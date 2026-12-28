@@ -362,6 +362,20 @@ Agents 29-43 (`three-tsl` + `three-wgpu`) are now running. `three-tsl` is a
 leaf crate (only `three-math`, which is green); `three-wgpu` depends on all six
 completed crates plus `three-tsl` (in parallel).
 
+### Wave 3 loaders dispatched early (D-021)
+`three-loaders` depends only on the six completed Wave-1 crates (plus
+`three-tsl`, which it does not reference at the type level). Agents 44-47 were
+therefore dispatched concurrently with Wave 2 to maximise throughput. Agents
+48-50 (`three-addons`) remain queued until `three-wgpu` lands, since they
+depend on the renderer.
+
+### Documentation
+* `README.md` rewritten with architecture diagrams (arena scene graph,
+  TSL->WGSL, renderer pipeline), crate map with LoC/tests, feature comparison
+  vs Three.js r188, gate commands, headless rendering, and the examples list.
+* `CONTRIBUTING.md` — swarm contribution rules.
+* `.three-rs/TASKS/README.md` — task schema + ownership invariants.
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace
