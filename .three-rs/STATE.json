@@ -1,6 +1,6 @@
 {
   "project": "three-rs",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "High-performance 1:1 Rust + wgpu rewrite of Three.js",
   "upstream": {
     "name": "three.js",
@@ -53,6 +53,38 @@
       "crates": 11,
       "examples": 15
     }
+  },
+  "v030": {
+    "version": "0.3.0",
+    "theme": "Zero-Allocation Render Loop, Device-Resident CUDA, SAH BVH",
+    "gates": {
+      "test": { "command": "cargo test --workspace --all-targets", "exit": 0, "tests_passed": 3776, "tests_failed": 0 },
+      "clippy": { "command": "cargo clippy --workspace --all-targets -- -D warnings", "exit": 0, "warnings": 0 }
+    },
+    "release": {
+      "tag": "v0.3.0",
+      "commit": "80a7426e871b82e809eb2f7b1c72485bfdc13473",
+      "url": "https://github.com/Yashhh999/three-rs/releases/tag/v0.3.0",
+      "latest": true,
+      "author": "Yash Gupta <Yashhh999@users.noreply.github.com>",
+      "co_author": "three-rs Orchestrator <orchestrator@three-rs.dev>",
+      "loc": 258997,
+      "crates": 11
+    },
+    "performance_vs_threejs": {
+      "hardware": "NVIDIA RTX 4050 Laptop (sm_89), 1920x1080, Vulkan",
+      "instanced_100k_cubes_fps": 1484,
+      "threejs_webgl2_fps": 274,
+      "threejs_webgpu_fps": 141,
+      "bvh_raycast_speedup": 2313,
+      "cuda_morph_vs_rayon": 22.08,
+      "cuda_skinning_vs_rayon": 3.70,
+      "cuda_instancing_vs_rayon": 2.17
+    },
+    "root_cause_fixes": [
+      "single-material meshes ignore geometry.groups -> 1 draw item (was 6)",
+      "discrete-GPU adapter selection (was Intel iGPU via LowPower)"
+    ]
   },
   "waves": {
     "current": 4,
