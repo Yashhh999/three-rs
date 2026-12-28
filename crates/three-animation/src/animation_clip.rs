@@ -37,7 +37,10 @@ use std::cmp::Ordering;
 
 use three_math::math_utils::generate_uuid;
 
-use crate::keyframe_track::{KeyframeTrack, NumberKeyframeTrack};
+use crate::keyframe_track::{
+    BooleanKeyframeTrack, ColorKeyframeTrack, KeyframeTrack, NumberKeyframeTrack,
+    QuaternionKeyframeTrack, StringKeyframeTrack, VectorKeyframeTrack,
+};
 
 /// Defines how an animation is blended/combined when two or more animations
 /// are simultaneously played (upstream `NormalAnimationBlendMode` /
@@ -82,7 +85,7 @@ impl AnimationBlendMode {
 ///         ".rotation[y]".into(),
 ///         vec![0.0, 1.0],
 ///         vec![0.0, std::f32::consts::TAU],
-///     ).unwrap());
+///     ));
 /// assert_eq!(clip.name, "spin");
 /// assert_eq!(clip.duration, 1.0);
 /// assert_eq!(clip.tracks.len(), 1);
@@ -137,8 +140,8 @@ impl AnimationClip {
     /// The duration never shrinks, so an explicit [`with_duration`](Self::with_duration)
     /// larger than the tracks is preserved.
     #[must_use]
-    pub fn with_track(mut self, track: KeyframeTrack) -> Self {
-        self.tracks.push(track);
+    pub fn with_track(mut self, track: impl Into<KeyframeTrack>) -> Self {
+        self.tracks.push(track.into());
         self.extend_duration();
         self
     }
@@ -394,6 +397,42 @@ impl Clone for AnimationClip {
     }
 }
 
+impl From<BooleanKeyframeTrack> for KeyframeTrack {
+    fn from(track: BooleanKeyframeTrack) -> Self {
+        Self::Boolean(track)
+    }
+}
+
+impl From<QuaternionKeyframeTrack> for KeyframeTrack {
+    fn from(track: QuaternionKeyframeTrack) -> Self {
+        Self::Quaternion(track)
+    }
+}
+
+impl From<StringKeyframeTrack> for KeyframeTrack {
+    fn from(track: StringKeyframeTrack) -> Self {
+        Self::String(track)
+    }
+}
+
+impl From<NumberKeyframeTrack> for KeyframeTrack {
+    fn from(track: NumberKeyframeTrack) -> Self {
+        Self::Number(track)
+    }
+}
+
+impl From<VectorKeyframeTrack> for KeyframeTrack {
+    fn from(track: VectorKeyframeTrack) -> Self {
+        Self::Vector(track)
+    }
+}
+
+impl From<ColorKeyframeTrack> for KeyframeTrack {
+    fn from(track: ColorKeyframeTrack) -> Self {
+        Self::Color(track)
+    }
+}
+
 /// Upstream `AnimationUtils.getKeyframeOrder`: returns the indices that sort
 /// `times` ascending (stable, like ES2019 `Array.prototype.sort`).
 fn get_keyframe_order(times: &[f32]) -> Vec<usize> {
@@ -454,10 +493,7 @@ mod tests {
     #![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better than an empty-slice comparison.
 
     use super::*;
-    use crate::keyframe_track::{
-        BooleanKeyframeTrack, ColorKeyframeTrack, InterpolateMode, QuaternionKeyframeTrack,
-        StringKeyframeTrack, VectorKeyframeTrack,
-    };
+    use crate::keyframe_track::InterpolateMode;
 
     const EPS: f32 = 1e-6;
 

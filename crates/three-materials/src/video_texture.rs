@@ -265,7 +265,7 @@ impl VideoTexture {
         self.video_width = source.video_width;
         self.video_height = source.video_height;
         self.request_video_frame_callback_id = source.request_video_frame_callback_id;
-        let _ = self.texture.copy(&source.texture);
+        self.texture.copy(&source.texture);
         self
     }
 }
@@ -423,7 +423,7 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&count);
         let id = texture.texture.add_event_listener("dispose", move |_event| {
-            let _ = c.fetch_add(1, Ordering::SeqCst);
+            c.fetch_add(1, Ordering::SeqCst);
         });
 
         texture.dispose();
@@ -493,7 +493,7 @@ mod tests {
         let mut target = VideoTexture::new("target".to_string());
         let source = VideoTexture::new("source".to_string());
 
-        let _ = target.copy(&source);
+        target.copy(&source);
         assert_eq!(target.video, "source");
         assert_eq!(target.texture.version, 1);
     }

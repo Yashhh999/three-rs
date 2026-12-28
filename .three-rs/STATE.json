@@ -38,7 +38,7 @@
   "crates": {
     "three-math": {
       "status": "scaffolded",
-      "loc": 23437,
+      "loc": 23617,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -48,11 +48,11 @@
         4,
         5
       ],
-      "test_loc": 7884
+      "test_loc": 8032
     },
     "three-core": {
       "status": "scaffolded",
-      "loc": 15193,
+      "loc": 15238,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -63,11 +63,11 @@
         10,
         11
       ],
-      "test_loc": 5756
+      "test_loc": 5755
     },
     "three-geometries": {
       "status": "scaffolded",
-      "loc": 19297,
+      "loc": 19381,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -76,11 +76,11 @@
         14,
         15
       ],
-      "test_loc": 5739
+      "test_loc": 5792
     },
     "three-materials": {
       "status": "scaffolded",
-      "loc": 17015,
+      "loc": 17045,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -91,11 +91,11 @@
         20,
         21
       ],
-      "test_loc": 5485
+      "test_loc": 5498
     },
     "three-lights": {
       "status": "scaffolded",
-      "loc": 5512,
+      "loc": 5550,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -107,7 +107,7 @@
     },
     "three-animation": {
       "status": "scaffolded",
-      "loc": 14562,
+      "loc": 12979,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -116,11 +116,11 @@
         27,
         28
       ],
-      "test_loc": 4287
+      "test_loc": 3333
     },
     "three-tsl": {
       "status": "scaffolded",
-      "loc": 88,
+      "loc": 87,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -137,7 +137,7 @@
     },
     "three-wgpu": {
       "status": "scaffolded",
-      "loc": 108,
+      "loc": 107,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -153,7 +153,7 @@
     },
     "three-loaders": {
       "status": "scaffolded",
-      "loc": 70,
+      "loc": 69,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -166,7 +166,7 @@
     },
     "three-addons": {
       "status": "scaffolded",
-      "loc": 128,
+      "loc": 127,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -207,9 +207,9 @@
     }
   },
   "storage": {
-    "source_loc": 95410,
-    "source_code_loc": 66335,
-    "test_loc": 30995,
+    "source_loc": 94200,
+    "source_code_loc": 65397,
+    "test_loc": 30254,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T14:56:48Z"

@@ -152,7 +152,7 @@ impl CubeTexture {
     /// `Texture.copy`). The inner texture's `version` is incremented by one.
     pub fn copy(&mut self, source: &CubeTexture) -> &mut Self {
         self.images.clone_from(&source.images);
-        let _ = self.texture.copy(&source.texture);
+        self.texture.copy(&source.texture);
         self
     }
 }
@@ -307,7 +307,7 @@ mod tests {
         let mut target = CubeTexture::new();
         let source = CubeTexture::with_images(faces(4, 4));
 
-        let _ = target.copy(&source);
+        target.copy(&source);
         assert_eq!(target.images.len(), 6);
         assert_eq!(target.texture.mapping, TextureMapping::CubeReflection);
         assert_eq!(target.texture.version, 1);

@@ -970,12 +970,7 @@ mod tests {
 
     /// Builds a clip with one linear number track spanning `[0, duration]`.
     fn test_clip(duration: f32) -> AnimationClip {
-        let track = NumberKeyframeTrack::new(
-            ".position[x]".into(),
-            vec![0.0, duration],
-            vec![0.0, 1.0],
-        )
-        .unwrap();
+        let track = NumberKeyframeTrack::new(".position[x]".into(), vec![0.0, duration], vec![0.0, 1.0]);
         let mut clip = AnimationClip::new("test").with_track(KeyframeTrack::Number(track));
         clip.reset_duration();
         clip
@@ -1420,8 +1415,7 @@ mod tests {
             ".position[x]".into(),
             vec![0.0, 1.0, 2.0],
             vec![0.0, 10.0, 20.0],
-        )
-        .unwrap();
+        );
         let mut track = KeyframeTrack::Number(track);
         track.set_interpolation(InterpolateMode::Cubic);
         let mut clip = AnimationClip::new("cubic").with_track(track);

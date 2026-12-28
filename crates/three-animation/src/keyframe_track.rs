@@ -2288,6 +2288,29 @@ mod tests {
     }
 
     #[test]
+    fn track_new_panics_on_invalid_input() {
+        // The infallible constructor (upstream throws) panics on bad input.
+        let track = NumberKeyframeTrack::new("n", vec![0.0, 1.0], vec![0.0, 1.0]);
+        assert_eq!(track.times, vec![0.0, 1.0]);
+        assert_eq!(track.values, vec![0.0, 1.0]);
+
+        let result = std::panic::catch_unwind(|| {
+            let _ = NumberKeyframeTrack::new("bad", vec![0.0], vec![0.0, 1.0]);
+        });
+        assert!(result.is_err());
+
+        let result = std::panic::catch_unwind(|| {
+            let _ = BooleanKeyframeTrack::new("bad", vec![], vec![]);
+        });
+        assert!(result.is_err());
+
+        let result = std::panic::catch_unwind(|| {
+            let _ = KeyframeTrack::new("bad", vec![0.0], vec![0.0], 2, InterpolateMode::Linear);
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn keyframe_track_new_infers_variant() {
         let track = KeyframeTrack::new("t", vec![0.0, 1.0], vec![0.0, 1.0], 1, InterpolateMode::Linear);
         assert!(matches!(track, KeyframeTrack::Number(_)));

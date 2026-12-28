@@ -945,7 +945,7 @@ impl Clone for Texture {
     /// increments it) and a fresh event dispatcher with no listeners.
     fn clone(&self) -> Self {
         let mut texture = Self::new();
-        let _ = texture.copy(self);
+        texture.copy(self);
         texture
     }
 }
@@ -1207,7 +1207,7 @@ mod tests {
         let source_uuid = source.uuid;
         let target_uuid = target.uuid;
 
-        let _ = target.copy(&source);
+        target.copy(&source);
         assert_eq!(target.version, 1);
         assert_eq!(target.uuid, target_uuid);
         assert_ne!(target.uuid, source_uuid);
@@ -1218,12 +1218,12 @@ mod tests {
     fn texture_transform_uv_clamp_and_flip() {
         let texture = Texture::new(); // ClampToEdge + flipY
         let mut uv = Vector2::new(2.0, -1.0);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         // x > 1 clamps to 1; y < 0 clamps to 0; flipY: y = 1 - 0 = 1.
         assert_eq!(uv, Vector2::new(1.0, 1.0));
 
         let mut uv = Vector2::new(0.5, 0.5);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         // In range: no wrap; flipY still applies.
         assert_eq!(uv, Vector2::new(0.5, 0.5));
     }
@@ -1236,7 +1236,7 @@ mod tests {
         texture.flip_y = false;
 
         let mut uv = Vector2::new(2.25, -0.5);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         assert!((uv.x - 0.25).abs() < 1e-6);
         assert!((uv.y - 0.5).abs() < 1e-6);
     }
@@ -1250,19 +1250,19 @@ mod tests {
 
         // floor(1.25) % 2 == 1 -> ceil(1.25) - 1.25 == 0.75
         let mut uv = Vector2::new(1.25, 1.25);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         assert!((uv.x - 0.75).abs() < 1e-6);
         assert!((uv.y - 0.75).abs() < 1e-6);
 
         // floor(2.25) % 2 == 0 -> 2.25 - 2 == 0.25
         let mut uv = Vector2::new(2.25, 2.25);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         assert!((uv.x - 0.25).abs() < 1e-6);
         assert!((uv.y - 0.25).abs() < 1e-6);
 
         // Negative: floor(-0.5) % 2 == -1, abs == 1 -> ceil(-0.5) - (-0.5) == 0.5
         let mut uv = Vector2::new(-0.5, -0.5);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         assert!((uv.x - 0.5).abs() < 1e-6);
         assert!((uv.y - 0.5).abs() < 1e-6);
     }
@@ -1271,7 +1271,7 @@ mod tests {
     fn texture_transform_uv_non_uv_mapping_is_noop() {
         let texture = Texture::with_mapping(TextureMapping::CubeReflection);
         let mut uv = Vector2::new(2.0, -1.0);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         assert_eq!(uv, Vector2::new(2.0, -1.0));
     }
 
@@ -1285,7 +1285,7 @@ mod tests {
 
         // matrix = setUvTransform(0, 0, 2, 3, 0, 0, 0) scales UV by (2, 3).
         let mut uv = Vector2::new(0.5, 0.5);
-        let _ = texture.transform_uv(&mut uv);
+        texture.transform_uv(&mut uv);
         // x = 1.0 (not > 1, no wrap); y = 1.5 -> Repeat wraps to 0.5.
         assert!((uv.x - 1.0).abs() < 1e-6);
         assert!((uv.y - 0.5).abs() < 1e-6);
@@ -1398,7 +1398,7 @@ mod tests {
         let c = Arc::clone(&count);
         let id = texture.add_event_listener("dispose", move |event| {
             assert_eq!(event.event_type(), "dispose");
-            let _ = c.fetch_add(1, Ordering::SeqCst);
+            c.fetch_add(1, Ordering::SeqCst);
         });
 
         assert!(texture.has_event_listener("dispose", id));
@@ -1419,8 +1419,8 @@ mod tests {
         let mut texture = Texture::new();
         let count = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&count);
-        let _ = texture.add_event_listener("change", move |_event| {
-            let _ = c.fetch_add(1, Ordering::SeqCst);
+        texture.add_event_listener("change", move |_event| {
+            c.fetch_add(1, Ordering::SeqCst);
         });
         let mut event = Event::new("change");
         texture.dispatch_event(&mut event);
@@ -1666,7 +1666,7 @@ mod tests {
     fn texture_get_size_into_vector3() {
         let texture = Texture::with_image(rgba(5, 7));
         let mut target = Vector3::new(-1.0, -1.0, -1.0);
-        let _ = texture.source.get_size_into(&mut target);
+        texture.source.get_size_into(&mut target);
         assert_eq!(target, Vector3::new(5.0, 7.0, 0.0));
     }
 }

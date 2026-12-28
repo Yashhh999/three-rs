@@ -51,8 +51,10 @@ env_logger = "0.11"
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
-rust_2018_idioms = "warn"
-rust_2024_compatibility = "warn"
+# Lint *groups* must carry a lower priority than the individual lints they
+# contain, otherwise clippy/rustc emits `lint_groups_priority` warnings.
+rust_2018_idioms = { level = "warn", priority = -1 }
+rust_2024_compatibility = { level = "warn", priority = -1 }
 unused_qualifications = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"

@@ -59,7 +59,8 @@
 //!                                              is_numeric, is_boolean,
 //!                                              is_string, evaluate,
 //!                                              evaluate_bool, evaluate_string}
-//! crate::keyframe_track::PropertyBinding::create(Option<ObjectHandle>, &str)
+//! crate::keyframe_track::PropertyBinding::parse(&str) -> PropertyBinding
+//!                                       (public `root_node: Option<ObjectHandle>` field)
 //! crate::interpolant::{Ending, InterpolantSettings}
 //! three_core::handle::ObjectHandle
 //! ```
@@ -933,7 +934,8 @@ impl MixerInner {
                 binding.borrow_mut().reference_count += 1;
                 binding
             } else {
-                let property_binding = PropertyBinding::create(root, &track_name);
+                                let mut property_binding = PropertyBinding::parse(&track_name);
+                property_binding.root_node = Some(root);
                 let binding = Rc::new(RefCell::new(PropertyMixer::new(
                     property_binding,
                     type_name,
@@ -1326,6 +1328,10 @@ impl MixerInner {
     // -- control interpolant memory manager ----------------------------------
 
     /// Lends a control interpolant (mirrors `_lendControlInterpolant`).
+    ///
+    /// [`crate::animation_action::AnimationAction`] currently owns its control
+    /// interpolants, so the mixer pool is reserved for future use.
+    #[allow(dead_code, reason = "control interpolants are owned by AnimationAction")]
     fn lend_control_interpolant(&mut self) -> Rc<RefCell<ControlInterpolant>> {
         let last_active_index = self.n_active_control_interpolants;
         self.n_active_control_interpolants += 1;
@@ -1341,6 +1347,7 @@ impl MixerInner {
     }
 
     /// Returns a control interpolant (mirrors `_takeBackControlInterpolant`).
+    #[allow(dead_code, reason = "control interpolants are owned by AnimationAction")]
     fn take_back_control_interpolant(&mut self, interpolant: &Rc<RefCell<ControlInterpolant>>) {
         let prev_index = interpolant.borrow().cache_index;
 
@@ -1400,8 +1407,7 @@ impl MixerInner {
 
         // the contract returns an owned handle; activate eagerly so the common
         // `mixer.clip_action(&clip).play(); mixer.update(dt);` sequence works
-        let index = self.actions.len() - 1;
-        self.lend_action(index);
+        self.activate_action(&action);
 
         action.borrow().clone()
     }
