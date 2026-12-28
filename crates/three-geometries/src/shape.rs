@@ -3722,7 +3722,7 @@ mod tests {
     }
 
     #[test]
-    fn cubic_bezier_curve3_get_point() {
+    fn cubic_bezier_curve3() {
         let curve = CubicBezierCurve3::new(
             Vector3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 0.0),
@@ -3769,7 +3769,7 @@ mod tests {
     }
 
     #[test]
-    fn catmull_rom_curve3_endpoints() {
+    fn catmull_rom_curve3() {
         let curve = CatmullRomCurve3::new(vec![
             Vector3::new(-10.0, 0.0, 10.0),
             Vector3::new(-5.0, 5.0, 5.0),
@@ -4045,7 +4045,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-    fn path_move_to_line_to_quadratic_bezier() {
+    fn shape_move_to_line_to_quadratic_bezier() {
         let mut path = Path::new();
         path.move_to(0.0, 0.0);
         path.line_to(10.0, 0.0);
@@ -4097,6 +4097,20 @@ mod tests {
         // Ellipse starting at (0, 1) is not connected to (5, 0): a line is inserted.
         path.absellipse(0.0, 0.0, 1.0, 1.0, PI / 2.0, PI * 2.0, false, 0.0);
         assert_eq!(path.curves.len(), 3); // lineTo + joining lineTo + ellipse
+    }
+
+    #[test]
+    fn path_get_points() {
+        let path = Path::from_points(&[
+            Vector2::new(0.0, 0.0),
+            Vector2::new(1.0, 0.0),
+            Vector2::new(1.0, 1.0),
+        ]);
+        let points = path.get_points(2);
+        assert_eq!(points.len(), 3);
+        assert_vec2(points[0], Vector2::new(0.0, 0.0), "p0");
+        assert_vec2(points[1], Vector2::new(1.0, 0.0), "p1");
+        assert_vec2(points[2], Vector2::new(1.0, 1.0), "p2");
     }
 
     #[test]
@@ -4260,7 +4274,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-    fn earcut_triangulate_polygon_triangle() {
+    fn earcut_triangulate_polygon() {
         let data = [0.0, 0.0, 10.0, 0.0, 0.0, 10.0];
         let triangles = Earcut::triangulate(&data, &[]);
         // The port starts from the last inserted node, so the single triangle

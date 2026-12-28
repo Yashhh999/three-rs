@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn wireframe_geometry_box() {
+    fn wireframe_geometry() {
         // A box has 12 box edges + 6 coplanar face diagonals = 18 unique
         // triangle edges (WireframeGeometry does not threshold by angle).
         let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());

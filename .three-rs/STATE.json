@@ -12,10 +12,8 @@
   "repo_url": "https://github.com/Yashhh999/three-rs",
   "workspace_root": "C:\\Users\\gupta\\Documents\\Qoder\\2026-12-14\\93ea4c3b\\three-rs",
   "waves": {
-    "current": 0,
-    "completed": [
-      0
-    ],
+    "current": 2,
+    "completed": [0, 1],
     "total": 4,
     "history": [
       {
@@ -24,156 +22,106 @@
         "gate": "cargo check --workspace",
         "exit_code": 0,
         "warnings": 0,
-        "completed_at": "2026-12-28T00:00:00Z"
+        "completed_at": "2026-12-28T14:56:48Z"
+      },
+      {
+        "wave": 1,
+        "status": "passed",
+        "gate": "cargo test -p three-math -p three-core -p three-geometries -p three-materials -p three-lights -p three-animation",
+        "exit_code": 0,
+        "warnings": 0,
+        "tests_passed": 1770,
+        "tests_failed": 0,
+        "completed_at": "2026-12-28T16:03:52Z"
       }
     ]
   },
   "subagents": {
     "max": 50,
-    "active": 28,
-    "completed": 0,
+    "active": 15,
+    "completed": 28,
     "failed": 0,
     "status": {}
   },
   "crates": {
     "three-math": {
-      "status": "scaffolded",
+      "status": "complete",
       "loc": 23617,
-      "tests": 0,
+      "tests": 349,
       "warnings": 0,
-      "agents": [
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
+      "agents": [1, 2, 3, 4, 5],
       "test_loc": 8032
     },
     "three-core": {
-      "status": "scaffolded",
+      "status": "complete",
       "loc": 15241,
-      "tests": 0,
+      "tests": 252,
       "warnings": 0,
-      "agents": [
-        6,
-        7,
-        8,
-        9,
-        10,
-        11
-      ],
+      "agents": [6, 7, 8, 9, 10, 11],
       "test_loc": 5759
     },
     "three-geometries": {
-      "status": "scaffolded",
-      "loc": 19395,
-      "tests": 0,
+      "status": "complete",
+      "loc": 19455,
+      "tests": 337,
       "warnings": 0,
-      "agents": [
-        12,
-        13,
-        14,
-        15
-      ],
-      "test_loc": 5801
+      "agents": [12, 13, 14, 15],
+      "test_loc": 5847
     },
     "three-materials": {
-      "status": "scaffolded",
+      "status": "complete",
       "loc": 17046,
-      "tests": 0,
+      "tests": 392,
       "warnings": 0,
-      "agents": [
-        16,
-        17,
-        18,
-        19,
-        20,
-        21
-      ],
+      "agents": [16, 17, 18, 19, 20, 21],
       "test_loc": 5498
     },
     "three-lights": {
-      "status": "scaffolded",
+      "status": "complete",
       "loc": 5597,
-      "tests": 0,
+      "tests": 141,
       "warnings": 0,
-      "agents": [
-        22,
-        23,
-        24
-      ],
+      "agents": [22, 23, 24],
       "test_loc": 1890
     },
     "three-animation": {
-      "status": "scaffolded",
-      "loc": 14044,
-      "tests": 0,
+      "status": "complete",
+      "loc": 14150,
+      "tests": 297,
       "warnings": 0,
-      "agents": [
-        25,
-        26,
-        27,
-        28
-      ],
-      "test_loc": 4317
+      "agents": [25, 26, 27, 28],
+      "test_loc": 4393
     },
     "three-tsl": {
-      "status": "scaffolded",
+      "status": "in_progress",
       "loc": 87,
       "tests": 0,
       "warnings": 0,
-      "agents": [
-        29,
-        30,
-        31,
-        32,
-        33,
-        34,
-        35,
-        36
-      ],
+      "agents": [29, 30, 31, 32, 33, 34, 35, 36],
       "test_loc": 0
     },
     "three-wgpu": {
-      "status": "scaffolded",
+      "status": "in_progress",
       "loc": 107,
       "tests": 0,
       "warnings": 0,
-      "agents": [
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43
-      ],
+      "agents": [37, 38, 39, 40, 41, 42, 43],
       "test_loc": 0
     },
     "three-loaders": {
-      "status": "scaffolded",
+      "status": "pending",
       "loc": 69,
       "tests": 0,
       "warnings": 0,
-      "agents": [
-        44,
-        45,
-        46,
-        47
-      ],
+      "agents": [44, 45, 46, 47],
       "test_loc": 0
     },
     "three-addons": {
-      "status": "scaffolded",
+      "status": "pending",
       "loc": 127,
       "tests": 0,
       "warnings": 0,
-      "agents": [
-        48,
-        49,
-        50
-      ],
+      "agents": [48, 49, 50],
       "test_loc": 0
     }
   },
@@ -214,10 +162,10 @@
     }
   },
   "storage": {
-    "source_loc": 95330,
-    "source_code_loc": 66263,
-    "test_loc": 31297,
+    "source_loc": 95496,
+    "source_code_loc": 66391,
+    "test_loc": 31419,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
-  "last_updated": "2026-12-28T16:03:52Z"
+  "last_updated": "2026-12-28T16:10:00Z"
 }
