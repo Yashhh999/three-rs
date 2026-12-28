@@ -1166,13 +1166,14 @@ mod tests {
                     .cloned()
                     .unwrap_or_else(|| renderer.render_target.clone())
             };
-            let mut render_pass = begin_color_pass(
+            // An empty pass: dropping the `RenderPass` ends it (wgpu 31 has
+            // no `RenderPass::end`).
+            drop(begin_color_pass(
                 &mut encoder,
                 &target,
                 "clear pass",
                 LoadOp::Clear(self.color),
-            );
-            render_pass.end();
+            ));
             renderer.queue.submit(Some(encoder.finish()));
             Ok(())
         }

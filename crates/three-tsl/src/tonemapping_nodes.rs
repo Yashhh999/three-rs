@@ -2556,7 +2556,7 @@ mod tests {
         });
         let mapped = color.tone_mapping(ToneMappingMode::AcesFilmic, exposure);
         let global = crate::math_nodes::drain_global_arena();
-        assert!(global.len() > 0);
+        assert!(!global.is_empty());
         assert!(matches!(
             *global.get(mapped).expect("root"),
             Node::ConstructVec4 { .. }

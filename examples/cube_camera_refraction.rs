@@ -175,7 +175,9 @@ impl RefractionWorld {
             ground_material,
             Vector3::new(0.0, -1.2, 0.0),
         );
-        scene.object_mut(ground).name = "ground".to_string();
+        scene
+            .object_mut(ground.into())
+            .name = "ground".to_string();
 
         add_box(
             &mut scene,
@@ -230,19 +232,19 @@ impl RefractionWorld {
             ..MeshPhongMaterialParameters::default()
         });
 
-        let centre = add_mesh(
+        let centre = add_phong_mesh(
             &mut scene,
             sphere_geometry.clone(),
             material1,
             Vector3::new(0.0, 0.0, 0.0),
         );
-        let left = add_mesh(
+        let left = add_phong_mesh(
             &mut scene,
             sphere_geometry.clone(),
             material2,
             Vector3::new(-SPHERE_OFFSET, 0.0, 0.0),
         );
-        let right = add_mesh(
+        let right = add_phong_mesh(
             &mut scene,
             sphere_geometry,
             material3,
