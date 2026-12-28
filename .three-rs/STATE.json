@@ -15,11 +15,8 @@
     "version": "0.2.0",
     "wave": 1,
     "agents_dispatched": 50,
-    "agents_complete": 48,
-    "agents_running": [
-      "18",
-      "50"
-    ],
+    "agents_complete": 50,
+    "agents_running": [],
     "objectives": [
       "Thread-safe AnimationMixer (Send+Sync)",
       "AnimationClip Uuid migration",
