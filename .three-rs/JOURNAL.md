@@ -272,6 +272,96 @@ Several agents built isolated harnesses under
 against stubs while sibling agents were mid-edit. This is a good pattern —
 keep it, but **never commit harness code into the repo**.
 
+---
+
+## 2026-12-28 — WAVE 1 COMPLETE — GATE 1 PASSED
+
+### Gate 1 result
+```
+cargo test -p three-math -p three-core -p three-geometries \
+           -p three-materials -p three-lights -p three-animation
+  exit=0  warnings=0  tests_passed=1770  tests_failed=0  tests_ignored=17
+```
+
+### Per-crate results
+| Crate | LoC | Tests | Agents |
+| --- | ---: | ---: | --- |
+| three-math | 23,617 | 349 | 01-05 |
+| three-core | 15,241 | 252 | 06-11 |
+| three-geometries | 19,455 | 337 | 12-15 |
+| three-materials | 17,046 | 392 | 16-21 |
+| three-lights | 5,597 | 141 | 22-24 |
+| three-animation | 14,150 | 297 | 25-28 |
+| **Total** | **95,106** | **1,768** | **28** |
+
+### Orchestrator integration fixes (D-013 .. D-020)
+* **D-013** `Uuid` centralized in `three-core` (RFC 4122 v4).
+* **D-014** Functional math style is the frozen convention (`&self/self -> Self`).
+* **D-015** `unused_results` lint removed (overly noisy for a JS-style API).
+* **D-016** Clippy 1.100 infra: `enum-variant-size-threshold` rename + lint-group
+  priorities (`all = { level = "warn", priority = -1 }`).
+* **D-017** `Scene::update_matrix_world` now writes through to the SoA
+  `world_matrices` hot array (fixed 3 raycaster failures).
+* **D-018** `BufferGeometry::index_count()` returns `0` for non-indexed
+  (Three.js `geometry.index === null` parity); added `draw_count()`.
+* **D-019** `BoxGeometryParameters::default()` returns the upstream defaults
+  (`1,1,1,1,1,1`), not all-zeros.
+* **D-020** Corrected two parity-test expectations that contradicted the
+  upstream algorithm (`EllipseCurve` uses `divisions*2` resolution;
+  `set_from_points` builds N-1 curves with `auto_close = false`).
+
+### Agent completion log (all 28)
+| Agent | Crate | LoC | Tests |
+| --- | --- | ---: | ---: |
+| 01 | three-math | 4,989 | 44 |
+| 02 | three-math | 5,181 | 97 |
+| 03 | three-math | 3,970 | 54 |
+| 04 | three-math | 4,284 | 80 |
+| 05 | three-math | 5,090 | 31+23+11 |
+| 06 | three-core | 3,364 | 28 |
+| 07 | three-core | 2,221 | 36 |
+| 08 | three-core | 1,645 | 44 |
+| 09 | three-core | 3,756 | 54 |
+| 10 | three-core | 2,346 | 41 |
+| 11 | three-core | 988 | 24 |
+| 12 | three-geometries | 5,164 | 64 |
+| 13 | three-geometries | 2,864 | 60 |
+| 14 | three-geometries | 3,420 | 95 |
+| 15 | three-geometries | ~5,200 | ~100 |
+| 16 | three-materials | 2,418 | 35 |
+| 17 | three-materials | 1,664 | 40 |
+| 18 | three-materials | 3,033 | 62 |
+| 19 | three-materials | 4,272 | 64 |
+| 20 | three-materials | 3,684 | 79 |
+| 21 | three-materials | 1,658 | 66 |
+| 22 | three-lights | 1,004 | 31 |
+| 23 | three-lights | 1,190 | 29 |
+| 24 | three-lights | 2,883 | 141 |
+| 25 | three-animation | 3,428 | 60 |
+| 26 | three-animation | 1,596 | 28 |
+| 27 | three-animation | 3,943 | 79 |
+| 28 | three-animation | 4,557 | 117 |
+
+### Known remaining inconsistencies (for Wave-3/4 repair)
+1. `AnimationClip.uuid` / `Skeleton` use `String`, not `three_core::Uuid`
+   (agents 25/28 coded against `math_utils::generate_uuid() -> String`).
+2. `AnimationMixer` is `Rc<RefCell<MixerInner>>`-backed (not `Send + Sync`) —
+   the "no Rc<RefCell>" rule was scoped to the scene graph, but this is flagged.
+3. `MeshDepthMaterial::depth_packing` defaults to `RGBADepthPacking` (task
+   spec) but upstream r188 uses `BasicDepthPacking`.
+4. `ShadowMaterial` opacity defaults to 0.2 (task spec) but upstream keeps 1.0.
+5. `normal_map_type` is `u32` in Standard/Physical but `NormalMapType` enum
+   elsewhere.
+6. `InterpolateMode` (keyframe_track) vs `InterpolationMode` (interpolant)
+   naming split.
+7. `Material::clone_box` shares the UUID (derived Clone) vs upstream minting a
+   fresh one.
+
+### Wave 2 dispatched
+Agents 29-43 (`three-tsl` + `three-wgpu`) are now running. `three-tsl` is a
+leaf crate (only `three-math`, which is green); `three-wgpu` depends on all six
+completed crates plus `three-tsl` (in parallel).
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace
