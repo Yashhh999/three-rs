@@ -4,7 +4,7 @@
   "crate": "three-wgpu",
   "wave": 2,
   "subwave": "2",
-  "status": "pending",
+  "status": "done",
   "owned_files": [
     "crates/three-wgpu/src/texture.rs",
     "crates/three-wgpu/src/buffer.rs",

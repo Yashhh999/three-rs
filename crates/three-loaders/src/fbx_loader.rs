@@ -45,10 +45,10 @@ use three_animation::{
     SkeletonStore, VectorKeyframeTrack,
 };
 use three_core::{
-    Camera, CameraHandle, CameraKind, Light, LightKind, MaterialHandle, Mesh, Object3D,
-    ObjectHandle, ObjectKind, Scene, TextureHandle, World,
+    Camera, CameraHandle, CameraKind, GeometryHandle, Light, LightHandle, LightKind, MaterialHandle,
+    Mesh, MeshHandle, Object3D, ObjectHandle, ObjectKind, Scene, TextureHandle, World,
 };
-use three_geometries::{Attribute, BufferGeometry};
+use three_geometries::{Attribute, BufferAttribute, BufferGeometry};
 use three_lights::{AmbientLight, DirectionalLight, PointLight, SpotLight};
 use three_materials::{
     DataTexture, LineBasicMaterial, LineBasicMaterialParameters, MeshLambertMaterial,
@@ -2379,9 +2379,7 @@ impl<'a> FbxTreeParser<'a> {
                         id: child.id,
                         indices: Vec::new(),
                         weights: Vec::new(),
-                        transform_link: Matrix4::from_array(
-                            &bone_node.array("TransformLink").unwrap_or_default(),
-                        ),
+                        transform_link: matrix4_from_f64(&bone_node.array("TransformLink").unwrap_or_default()),
                     };
                     if let Some(indices) = bone_node.int_array("Indexes") {
                         raw_bone.indices = indices;
@@ -2549,7 +2547,7 @@ impl<'a> FbxTreeParser<'a> {
             if !cluster_bone_ids.contains(id) {
                 if let Some(bind_pose) = bind_pose_matrices.get(id) {
                     if let Some(object) = scene.world.object(*handle) {
-                        if object.kind.is_bone() {
+                        if matches!(object.kind, ObjectKind::Bone) {
                             if let Some(parent) = object.parent {
                                 if let Some(parent_object) = scene.world.object(parent) {
                                     temp_matrix.copy(&parent_object.matrix_world);
@@ -2696,7 +2694,7 @@ impl<'a> FbxTreeParser<'a> {
                 let sub_bone = bone;
                 let mut bone_object = Bone::new();
                 if let Some(name) = name {
-                    bone_object = bone_object.with_name(&sanitize_node_name(name));
+                    bone_object = Bone::with_name(&sanitize_node_name(name));
                 }
                 let handle = bone_object.insert(&mut scene.world);
                 if let Some(object) = scene.world.object_mut(handle) {
@@ -3025,8 +3023,7 @@ impl<'a> FbxTreeParser<'a> {
                 .collect();
             for pose_child in pose_children {
                 let node_id = pose_child.integer("Node").unwrap_or(0);
-                let matrix =
-                    Matrix4::from_array(&pose_child.array("Matrix").unwrap_or_default());
+                let matrix = matrix4_from_f64(&pose_child.array("Matrix").unwrap_or_default());
                 bind_matrices.insert(node_id, matrix);
             }
         }
@@ -3083,7 +3080,7 @@ impl<'a> FbxTreeParser<'a> {
                     let bones: Vec<ObjectHandle> = skeleton
                         .bones
                         .iter()
-                        .filter_map(Option::copied)
+                        .filter_map(|bone| *bone)
                         .collect();
                     let skeleton_data =
                         Skeleton::with_bone_inverses(bones, bone_inverses.clone());
@@ -3138,6 +3135,7 @@ struct MaterialParams {
     shininess: Option<f32>,
     specular: Option<Color>,
     bump_map: Option<TextureHandle>,
+    light_map: Option<TextureHandle>,
     ao_map: Option<TextureHandle>,
     map: Option<TextureHandle>,
     displacement_map: Option<TextureHandle>,
@@ -3339,7 +3337,7 @@ impl<'a> GeometryParser<'a> {
                         geo.add_group(
                             start_index,
                             i as u32 - start_index,
-                            prev_material_index.clamp(0, i32::MAX as i32) as u32,
+                            prev_material_index.max(0) as u32,
                         );
                         prev_material_index = current_index;
                         start_index = i as u32;
@@ -3351,7 +3349,7 @@ impl<'a> GeometryParser<'a> {
                         geo.add_group(
                             last_index,
                             buffers.material_index.len() as u32 - last_index,
-                            prev_material_index.clamp(0, i32::MAX as i32) as u32,
+                            prev_material_index.max(0) as u32,
                         );
                     }
                 }
@@ -3359,7 +3357,7 @@ impl<'a> GeometryParser<'a> {
                     geo.add_group(
                         0,
                         buffers.material_index.len() as u32,
-                        prev_material_index.clamp(0, i32::MAX as i32) as u32,
+                        prev_material_index.max(0) as u32,
                     );
                 }
             }
@@ -3388,7 +3386,7 @@ impl<'a> GeometryParser<'a> {
             .find(|n| n.name == "LayerElementColor")
         {
             if color_layer.child("Colors").is_some() {
-                geo_info.color = self.parse_vertex_colors(color_layer);
+                geo_info.color = Some(self.parse_vertex_colors(color_layer));
             }
         }
 
@@ -3397,7 +3395,7 @@ impl<'a> GeometryParser<'a> {
             .iter()
             .find(|n| n.name == "LayerElementMaterial")
         {
-            geo_info.material = self.parse_material_indices(material_layer);
+            geo_info.material = Some(self.parse_material_indices(material_layer));
         }
 
         if let Some(normal_layer) = geo_node
@@ -3405,7 +3403,7 @@ impl<'a> GeometryParser<'a> {
             .iter()
             .find(|n| n.name == "LayerElementNormal")
         {
-            geo_info.normal = self.parse_normals(normal_layer);
+            geo_info.normal = Some(self.parse_normals(normal_layer));
         }
 
         let uv_layers: Vec<&FbxNode> = geo_node
@@ -4139,6 +4137,16 @@ struct AnimationParser<'a> {
 }
 
 impl<'a> AnimationParser<'a> {
+    /// Returns the model node with the given id.
+    fn model_node(&self, id: i64) -> Option<&'a FbxNode> {
+        self.tree
+            .child("Objects")?
+            .child("Model")?
+            .children
+            .iter()
+            .find(|node| node.id == Some(id))
+    }
+
     /// Parses all animation clips (upstream `AnimationParser.parse`).
     fn parse(
         &self,
@@ -4746,6 +4754,15 @@ fn morph_target_index(scene: &Scene, model_name: &str, morph_name: &str) -> Opti
 // Utilities
 // ===========================================================================
 
+/// Builds a `Matrix4` from an `f64` array (FBX stores f64 matrices).
+fn matrix4_from_f64(values: &[f64]) -> Matrix4 {
+    let mut array = [0.0f32; 16];
+    for (slot, value) in array.iter_mut().zip(values.iter().take(16)) {
+        *slot = *value as f32;
+    }
+    Matrix4::from_array(&array)
+}
+
 /// Converts FBX ticks into seconds (upstream `convertFBXTimeToSeconds`).
 #[must_use]
 pub fn convert_fbx_time_to_seconds(time: f64) -> f64 {
@@ -4837,7 +4854,7 @@ fn generate_transform(transform_data: &TransformData) -> Matrix4 {
         ));
     }
     if let Some(rotation) = &transform_data.rotation {
-        let order = transform_data.euler_order.unwrap_or(default_euler_order);
+        let order = transform_data.euler_order;
         l_rotation_m = Matrix4::make_rotation_from_euler(&euler_from_degrees(rotation, order));
     }
     if let Some(post_rotation) = &transform_data.post_rotation {
@@ -5181,7 +5198,7 @@ fn interpolate_rotations(
                 current_value_rad[2],
                 euler_order,
             );
-            let mut q1 = e1.to_quaternion();
+            let q1 = e1.to_quaternion();
             let mut q2 = e2.to_quaternion();
             if q1.dot(&q2) < 0.0 {
                 q2.set(-q2.x, -q2.y, -q2.z, -q2.w);

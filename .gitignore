@@ -12,5 +12,8 @@ Cargo.lock.bak
 *.out
 *.err
 *.txt
+*.bak
+*.orig
+*.rej
 .idea/
 .vscode/

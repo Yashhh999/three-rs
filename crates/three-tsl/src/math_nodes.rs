@@ -1270,7 +1270,7 @@ pub fn snoise(arena: &mut NodeArena, v: NodeId) -> NodeId {
     let p = permute4(arena, t2);
 
     // Gradients: 7x7 points over a square, mapped onto an octahedron.
-    let n_ = float(arena, 0.142857142857);
+    let n_ = float(arena, 1.0 / 7.0);
     let n_dwyz = mul(arena, n_, dwyz);
     let ns = sub(arena, n_dwyz, dxzx);
     let nsz = swz(arena, ns, 2);
@@ -1501,7 +1501,7 @@ fn perlin_gradient(arena: &mut NodeArena, cell: NodeId) -> NodeId {
     let freq = vec3(arena, 127.1, 311.7, 74.7);
     let d = dot(arena, cell, freq);
     let s = sin(arena, d);
-    let c43758 = float(arena, 43758.5453);
+    let c43758 = float(arena, 43758.5453f32);
     let s_scaled = mul(arena, s, c43758);
     let h = fract(arena, s_scaled);
     // Map h onto a smooth closed curve of gradient directions.
@@ -1672,7 +1672,7 @@ pub fn rand(arena: &mut NodeArena, uv: NodeId) -> NodeId {
     let pi_node = pi(arena);
     let sn = mod_(arena, dt, pi_node);
     let s = sin(arena, sn);
-    let c43758 = float(arena, 43758.5453);
+    let c43758 = float(arena, 43758.5453f32);
     let scaled = mul(arena, s, c43758);
     fract(arena, scaled)
 }
@@ -2474,8 +2474,6 @@ mod tests {
 
     fn m4_inv(m: &[f32; 16]) -> [f32; 16] {
         // Gauss-Jordan elimination on [M | I] (column-major input).
-        let mut a = [0.0f32; 4][..];
-        let _ = &mut a;
         let mut aug = [[0.0f32; 8]; 4];
         for col in 0..4 {
             for row in 0..4 {
@@ -2496,8 +2494,8 @@ mod tests {
                 aug.swap(pivot, col);
             }
             let piv = aug[col][col];
-            for k in 0..8 {
-                aug[col][k] /= piv;
+            for v in &mut aug[col] {
+                *v /= piv;
             }
             for row in 0..4 {
                 if row != col {
@@ -2531,9 +2529,9 @@ mod tests {
     thread_local! {
         /// Memoisation cache: `NodeId -> (generation, value)`.
         static EVAL_CACHE: RefCell<std::collections::HashMap<NodeId, (u64, Val)>> =
-            RefCell::new(std::collections::HashMap::new());
+            const { RefCell::new(std::collections::HashMap::new()) };
         /// Bumped at every top-level evaluation so stale cache entries are ignored.
-        static EVAL_GEN: std::cell::Cell<u64> = std::cell::Cell::new(0);
+        static EVAL_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
 
     fn bump_eval_gen() {
@@ -2542,10 +2540,10 @@ mod tests {
 
     fn eval(arena: &NodeArena, id: NodeId) -> Val {
         let generation = EVAL_GEN.with(|g| g.get());
-        if let Some((cached_gen, v)) = EVAL_CACHE.with(|c| c.borrow().get(&id).copied()) {
-            if cached_gen == generation {
-                return v;
-            }
+        if let Some((cached_gen, v)) = EVAL_CACHE.with(|c| c.borrow().get(&id).copied())
+            && cached_gen == generation
+        {
+            return v;
         }
         let v = eval_uncached(arena, id);
         EVAL_CACHE.with(|c| c.borrow_mut().insert(id, (generation, v)));
@@ -2695,8 +2693,8 @@ mod tests {
                 let v = eval(arena, a);
                 let (c, len) = comps(v);
                 let mut sum = 0.0;
-                for i in 0..len {
-                    sum += c[i] * c[i];
+                for v in c.iter().take(len) {
+                    sum += v * v;
                 }
                 let inv = 1.0 / sum.sqrt();
                 let mut out = [0.0f32; 4];
@@ -2709,8 +2707,8 @@ mod tests {
                 let v = eval(arena, a);
                 let (c, len) = comps(v);
                 let mut sum = 0.0;
-                for i in 0..len {
-                    sum += c[i] * c[i];
+                for v in c.iter().take(len) {
+                    sum += v * v;
                 }
                 Val::F(sum.sqrt())
             }
@@ -3056,7 +3054,7 @@ mod tests {
             p1[3] + i289[0] + 1.0,
         ];
         let p = permute(t2);
-        let n_ = 0.142857142857f32;
+        let n_ = 1.0f32 / 7.0;
         let ns = [
             n_ * d[3] - d[0],
             n_ * d[1] - d[2],
@@ -3135,7 +3133,7 @@ mod tests {
             let _ = c;
             let cell = [cell[0] + offset[0], cell[1] + offset[1], cell[2] + offset[2]];
             let d = cell[0] * 127.1 + cell[1] * 311.7 + cell[2] * 74.7;
-            let h = (d.sin() * 43758.5453).fract();
+            let h = (d.sin() * 43758.5453f32).fract();
             let theta = h * std::f32::consts::TAU;
             let g = [theta.sin(), theta.cos(), (theta * 2.0).sin()];
             let df = [f[0] - offset[0], f[1] - offset[1], f[2] - offset[2]];
@@ -3449,7 +3447,7 @@ mod tests {
             let got = eval_arena(&arena, node).f();
             let want = ref_pcg_hash(seed);
             assert!(close(got, want), "hash({seed}) = {got}, want {want}");
-            assert!(got >= 0.0 && got < 1.0, "hash({seed}) out of range: {got}");
+            assert!((0.0..1.0).contains(&got), "hash({seed}) out of range: {got}");
         }
         // Distinct seeds produce distinct values (no trivial collisions).
         let s1 = uint(&mut arena, 1);
@@ -3726,7 +3724,7 @@ mod tests {
         let uv = vec2(&mut arena, 0.5, 0.5);
         let r = rand(&mut arena, uv);
         let rv = eval_arena(&arena, r).f();
-        assert!(rv >= 0.0 && rv < 1.0, "rand out of range: {rv}");
+        assert!((0.0..1.0).contains(&rv), "rand out of range: {rv}");
     }
 
     #[test]

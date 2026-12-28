@@ -483,7 +483,7 @@ impl VertexLayout {
         self.attributes
             .iter()
             .map(|attribute| {
-                u32::try_from(attribute.offset)
+                attribute.offset
                     .unwrap_or(0)
                     + attribute
                         .ty
@@ -503,7 +503,7 @@ impl VertexLayout {
         let alignment = ty.byte_alignment().unwrap_or(4);
         let offset = self.stride();
         let alignment = u32::try_from(alignment).unwrap_or(4);
-        let aligned = (offset + alignment - 1) / alignment * alignment;
+        let aligned = offset.div_ceil(alignment) * alignment;
         self.attributes.push(VertexAttribute::new(name, location, ty, aligned));
         location
     }
@@ -935,7 +935,7 @@ impl<'a> Context<'a> {
         }
         let binding = self.next_binding;
         self.next_binding = self.next_binding.saturating_add(1);
-        let base_name = name.map_or_else(|| format!("nodeUniform{binding}"), |name| name.to_string());
+        let base_name = name.map_or_else(|| format!("nodeUniform{binding}"), str::to_string);
         let name = self.register_declaration(&base_name)?;
         let index = self.uniforms.len();
         self.uniforms.push(UniformEntry {
@@ -1056,7 +1056,7 @@ impl<'a> Context<'a> {
         let location = self.next_varying_location;
         self.next_varying_location = self.next_varying_location.saturating_add(1);
         let base_name =
-            name.map_or_else(|| format!("nodeVarying{location}"), |name| name.to_string());
+            name.map_or_else(|| format!("nodeVarying{location}"), str::to_string);
         let name = self.register_declaration(&base_name)?;
         let index = self.varyings.len();
         self.varyings.push(VaryingEntry {
@@ -1114,7 +1114,7 @@ impl<'a> Context<'a> {
                 let prefix = if read_only { "nodeConst" } else { "nodeVar" };
                 format!("{prefix}{}", self.vars.len())
             },
-            |name| name.to_string(),
+            str::to_string,
         );
         let name = self.register_declaration(&base_name)?;
         let index = self.vars.len();
@@ -1200,7 +1200,7 @@ impl<'a> Context<'a> {
             .attributes
             .iter()
             .map(|attribute| {
-                u32::try_from(attribute.offset).unwrap_or(0)
+                attribute.offset
                     + attribute
                         .ty
                         .byte_size()
@@ -1210,7 +1210,7 @@ impl<'a> Context<'a> {
             .max()
             .unwrap_or(0);
         let alignment = u32::try_from(alignment).unwrap_or(4);
-        let aligned = (offset + alignment - 1) / alignment * alignment;
+        let aligned = offset.div_ceil(alignment) * alignment;
         self.attributes.push(VertexAttribute::new(name, location, ty, aligned));
         Ok(location)
     }
@@ -1286,10 +1286,10 @@ impl<'a> Context<'a> {
             }
             return Ok(varying.name.clone());
         }
-        if let Ok(Node::Var(id)) = self.node(node) {
-            if let Some(index) = self.var_by_node.get(&id) {
-                return Ok(self.vars[*index].name.clone());
-            }
+        if let Ok(Node::Var(id)) = self.node(node)
+            && let Some(index) = self.var_by_node.get(&id)
+        {
+            return Ok(self.vars[*index].name.clone());
         }
         Err(TslError::UnknownUniform(format!("node {node:?}")))
     }
@@ -1469,7 +1469,7 @@ impl Shader {
     ///
     /// The node ids of this shader are interpreted against `ctx`'s arena, which
     /// may differ from [`Self::arena`].
-    pub fn compile_to_wgsl_with<'b>(&self, ctx: &Context<'b>) -> Result<String> {
+    pub fn compile_to_wgsl_with(&self, ctx: &Context<'_>) -> Result<String> {
         let mut context = ctx.clone();
         crate::wgsl::WgslEmitter::compile_to_wgsl(&mut context, self)
     }
@@ -1509,7 +1509,7 @@ impl fmt::Debug for Shader {
             .field("defines", &self.defines)
             .field("vertex_layout", &self.vertex_layout)
             .field("render_target_format", &self.render_target_format)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

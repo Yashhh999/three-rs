@@ -689,10 +689,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
             return Ok(cached.clone());
         }
         if let Some(index) = self.ctx.uniform_by_node.get(&node).copied() {
-            if let Some(struct_name) = &self.ctx.uniforms[index].wgsl_type {
-                if let Some(struct_index) = self.ctx.struct_index(struct_name) {
-                    self.mark_struct(struct_index);
-                }
+            if let Some(struct_name) = &self.ctx.uniforms[index].wgsl_type
+                && let Some(struct_index) = self.ctx.struct_index(struct_name)
+            {
+                self.mark_struct(struct_index);
             }
             let name = self.ctx.uniforms[index].decl.name.clone();
             self.mark_uniform(index);
@@ -1018,17 +1018,17 @@ impl<'a, 'b> Emitter<'a, 'b> {
             self.mark_uniform(index);
             return Ok(self.ctx.uniforms[index].decl.name.clone());
         }
-        if let Ok(Node::Var(id)) = self.ctx.node(node) {
-            if let Some(index) = self.ctx.var_by_node.get(&id).copied() {
-                let ty = self.ctx.vars[index].ty;
-                if !ty.is_texture() {
-                    return Err(TslError::TypeMismatch {
-                        expected: "texture".to_string(),
-                        found: ty.wgsl_type(),
-                    });
-                }
-                return self.declare_var(index);
+        if let Ok(Node::Var(id)) = self.ctx.node(node)
+            && let Some(index) = self.ctx.var_by_node.get(&id).copied()
+        {
+            let ty = self.ctx.vars[index].ty;
+            if !ty.is_texture() {
+                return Err(TslError::TypeMismatch {
+                    expected: "texture".to_string(),
+                    found: ty.wgsl_type(),
+                });
             }
+            return self.declare_var(index);
         }
         Err(TslError::UnsupportedNode("texture node is not a uniform or variable".to_string()))
     }
@@ -1046,17 +1046,17 @@ impl<'a, 'b> Emitter<'a, 'b> {
             self.mark_uniform(index);
             return Ok(self.ctx.uniforms[index].decl.name.clone());
         }
-        if let Ok(Node::Var(id)) = self.ctx.node(node) {
-            if let Some(index) = self.ctx.var_by_node.get(&id).copied() {
-                let ty = self.ctx.vars[index].ty;
-                if !ty.is_sampler() {
-                    return Err(TslError::TypeMismatch {
-                        expected: "sampler".to_string(),
-                        found: ty.wgsl_type(),
-                    });
-                }
-                return self.declare_var(index);
+        if let Ok(Node::Var(id)) = self.ctx.node(node)
+            && let Some(index) = self.ctx.var_by_node.get(&id).copied()
+        {
+            let ty = self.ctx.vars[index].ty;
+            if !ty.is_sampler() {
+                return Err(TslError::TypeMismatch {
+                    expected: "sampler".to_string(),
+                    found: ty.wgsl_type(),
+                });
             }
+            return self.declare_var(index);
         }
         Err(TslError::UnsupportedNode("sampler node is not a uniform or variable".to_string()))
     }
@@ -1849,6 +1849,11 @@ pub fn promote(a: &UniformType, b: &UniformType) -> Result<UniformType> {
 }
 
 /// Assembles a WGSL module from the stage outputs.
+///
+/// `format_push_string` is allowed: assembly is cold (once per shader) and
+/// `write!` would require handling a `fmt::Result` that can never fail for a
+/// `String`.
+#[allow(clippy::format_push_string)]
 fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&StageOutput>) -> String {
     let mut out = String::new();
     out.push_str("// Three.js r188 - Node System\n");
@@ -2026,6 +2031,7 @@ fn assemble_varyings_struct(ctx: &Context<'_>, vertex: &StageOutput) -> String {
 }
 
 /// Returns the `@location` / `@interpolate` attribute string of a varying.
+#[allow(clippy::format_push_string)]
 fn varying_attribute(varying: &crate::context::VaryingEntry) -> String {
     let mut attribute = format!("@location( {} )", varying.location);
     if let Some(interpolation) = varying.interpolation {

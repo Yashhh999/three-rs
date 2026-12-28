@@ -2527,4 +2527,48 @@ mod tests {
         assert_eq!(uniform.view_proj, [[0.0; 4]; 4]);
         assert_eq!(uniform.near_far, [0.0, 0.0]);
     }
+
+    // --- strict headless acceptance tests ---
+    //
+    // These panic (rather than skip) when no adapter is available, because
+    // headless operation is a hard requirement of the crate.
+
+    #[test]
+    fn test_headless_strict() {
+        let renderer = WebGpuRenderer::new_headless(64, 64)
+            .expect("headless renderer creation must succeed");
+        assert_eq!(renderer.width, 64);
+        assert_eq!(renderer.height, 64);
+        assert_eq!(renderer.msaa.samples, 4);
+        assert!(!renderer.device.adapter_name().is_empty());
+    }
+
+    #[test]
+    fn test_headless_render_triangle_strict() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64)
+            .expect("headless renderer creation must succeed");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer
+            .render(&scene, camera)
+            .expect("headless render must succeed");
+        let frame = renderer
+            .capture_frame()
+            .expect("headless capture must succeed");
+        assert!(
+            !frame.is_blank(0),
+            "rendered triangle must produce non-blank pixels"
+        );
+    }
+
+    #[test]
+    fn test_headless_read_pixels_strict() {
+        let mut renderer = WebGpuRenderer::new_headless(32, 32)
+            .expect("headless renderer creation must succeed");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let pixels = renderer.read_pixels().expect("read pixels");
+        assert_eq!(pixels.len(), 32 * 32 * 4);
+    }
 }

@@ -4405,7 +4405,7 @@ mod tests {
             6, // color type RGBA
             0, 0, 0,
         ];
-        write_png_chunk(&mut png, b"IHDR", &ihdr);
+        write_png_chunk(&mut png, *b"IHDR", &ihdr);
         // IDAT: 2 scanlines, each filter byte 0 + 4 bytes RGBA
         let mut raw = Vec::new();
         for _ in 0..2 {
@@ -4423,8 +4423,8 @@ mod tests {
         compressed.extend_from_slice(&raw);
         let crc = crc32(&compressed);
         compressed.extend_from_slice(&crc.to_be_bytes());
-        write_png_chunk(&mut png, b"IDAT", &compressed);
-        write_png_chunk(&mut png, b"IEND", &[]);
+        write_png_chunk(&mut png, *b"IDAT", &compressed);
+        write_png_chunk(&mut png, *b"IEND", &[]);
         png
     }
 
@@ -5073,7 +5073,8 @@ mod tests {
     fn loader_trait_load_async() {
         let loader = GltfLoader::new();
         let future = loader.load_async("dummy");
-        let _ = future; // the URL does not exist; we only check the type compiles
+        // The URL does not exist; we only check the type compiles.
+        drop(future);
     }
 
     // ------------------------------------------------------------------

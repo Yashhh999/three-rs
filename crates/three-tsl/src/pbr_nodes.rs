@@ -50,12 +50,12 @@
 //!
 //! [`NodeId`]: crate::node::NodeId
 
-use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
-
 // The PBR constants below are transcribed 1:1 from the JavaScript source, which
 // uses f64 literals. Clippy's `excessive_precision` lint fires on every one of
 // them even though they are the exact upstream values (CONTRACTS.md §0.5).
 #![allow(clippy::excessive_precision)]
+
+use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 
 /// Mathematical constant π, matching `Math.PI`.
 pub const PI: f32 = std::f32::consts::PI;
@@ -1232,6 +1232,7 @@ pub mod lobes {
     /// Beer's-law volume attenuation.
     ///
     /// Upstream: `PhysicalLightingModel.js` (`volumeAttenuation`).
+    #[allow(clippy::float_cmp)]
     pub fn volume_attenuation(
         transmission_distance: f32,
         attenuation_color: Vec3,
@@ -1253,7 +1254,7 @@ pub mod lobes {
     /// `viewport_width` is `cameraViewport.z` (used for the LOD).
     ///
     /// Upstream: `PhysicalLightingModel.js` (`getIBLVolumeRefraction`).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::float_cmp)]
     pub fn get_ibl_volume_refraction(
         n: Vec3,
         v: Vec3,
@@ -1642,6 +1643,7 @@ pub mod physical {
         pub diffuse_roughness: bool,
     }
 
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     impl PhysicalLightingModel {
         /// Constructs the model with every feature flag explicit.
         #[must_use]

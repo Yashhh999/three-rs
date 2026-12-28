@@ -492,16 +492,18 @@ impl UniformBinding {
 
     /// The default GPU buffer size in bytes.
     ///
-    /// `CameraUniform` (224), `ObjectUniform` (216) and `MaterialUniform` (56)
-    /// are the frozen layouts of `.three-rs/CONTRACTS.md` §9.4. `LightsUniform`,
-    /// `FogUniform` and `ShadowUniform` are renderer-defined starting sizes;
+    /// `CameraUniform` (224), `ObjectUniform` (224) and `MaterialUniform` (64)
+    /// are the frozen layouts of `.three-rs/CONTRACTS.md` §9.4 (amended: WGSL
+    /// rounds a struct's size up to its 16-byte alignment, so the raw sums
+    /// 224/216/56 become 224/224/64). `LightsUniform`, `FogUniform` and
+    /// `ShadowUniform` are renderer-defined starting sizes;
     /// [`GpuUniformBuffer`] grows automatically when more bytes are written.
     #[must_use]
     pub const fn default_size(self) -> u64 {
         match self {
             Self::Camera => 224,
-            Self::Object => 216,
-            Self::Material => 56,
+            Self::Object => 224,
+            Self::Material => 64,
             Self::Lights => 4096,
             Self::Fog => 64,
             Self::Shadow => 256,
@@ -1039,10 +1041,11 @@ mod tests {
         assert_eq!(UniformBinding::Lights.name(), "lights");
         assert_eq!(UniformBinding::Fog.name(), "fog");
         assert_eq!(UniformBinding::Shadow.name(), "shadow");
-        // Frozen CONTRACTS.md §9.4 layouts.
+        // Frozen CONTRACTS.md §9.4 layouts (amended: WGSL rounds struct sizes
+        // up to 16-byte alignment).
         assert_eq!(UniformBinding::Camera.default_size(), 224);
-        assert_eq!(UniformBinding::Object.default_size(), 216);
-        assert_eq!(UniformBinding::Material.default_size(), 56);
+        assert_eq!(UniformBinding::Object.default_size(), 224);
+        assert_eq!(UniformBinding::Material.default_size(), 64);
         for index in 0..6 {
             assert_eq!(
                 UniformBinding::from_binding(index),

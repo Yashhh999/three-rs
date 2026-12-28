@@ -445,7 +445,21 @@ trailer to every future commit automatically. Verified via `gh api`.
 30. `Node` is `Clone`, not `Copy` (owns `Vec<NodeId>` in `Call`).
 31. Accessors take `&mut NodeArena` (no global arena in Rust).
 
-**Addons** — pending agent reports.
+**WGPU (from agent 38)**
+32. `TextureFormat::Undefined` removed in wgpu 31 — depth enabled iff
+    `depth_format.is_depth_stencil_format()`.
+33. `RendererError` canonical home = `device.rs` (agent 37's superset).
+34. `VertexLayout` has 3 definitions: wgpu GPU-physical (agent 38, canonical),
+    renderer simplified (agent 37), TSL semantic (agent 30). Keep all three,
+    disambiguate in the contract.
+35. `uniform.rs:1155` — `NonZeroU64` not in scope (agent 41).
+
+**Addons (from agent 48)**
+36. Controls `update` needs `world: &mut World` — contract amendment requested.
+37. `CameraHandle::default()` is arena index 0, not null — use `Handle::NULL`.
+38. `Object3D::update_world_matrix` never refreshes `Camera::matrix_world_inverse`.
+
+**Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```

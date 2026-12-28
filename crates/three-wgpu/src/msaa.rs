@@ -49,9 +49,11 @@ use wgpu::{
 
 /// The default colour format used for MSAA capability queries.
 ///
-/// Matches the WebGPU default framebuffer layout (`rgba8unorm`) and
-/// [`crate::render_target::DEFAULT_COLOR_FORMAT`].
-pub const DEFAULT_COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+/// Re-exported from [`crate::render_target::DEFAULT_COLOR_FORMAT`] (the
+/// canonical definition) so the crate root does not gain a duplicate
+/// `DEFAULT_COLOR_FORMAT` glob re-export. Matches the WebGPU default
+/// framebuffer layout (`rgba8unorm`).
+pub use crate::render_target::DEFAULT_COLOR_FORMAT;
 
 /// The largest sample count the WebGPU specification permits (`16`).
 pub const MAX_SAMPLE_COUNT: u32 = 16;
