@@ -1997,12 +1997,11 @@ fn fog_builder_validate() {
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let factor = node.factor(&mut arena);
     let root = node.build_rgb(&mut arena, input);
-    fragment_shader("fog_node_build_rgb", root, arena);
-    let root = fold(&mut arena, &[factor, root]);
-    fragment_shader("fog_node_factor", root, arena);
     let wgsl = node.emit_wgsl(&arena);
     assert_valid(&wgsl);
     node.validate(&arena).expect("fog node validate");
+    let root = fold(&mut arena, &[factor, root]);
+    fragment_shader("fog_node_factor", root, arena);
 
     // `FogExp2Node` surface.
     let mut arena = NodeArena::new();
@@ -2012,12 +2011,11 @@ fn fog_builder_validate() {
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let factor = node.factor(&mut arena);
     let root = node.build_rgb(&mut arena, input);
-    fragment_shader("fog_exp2_node_build_rgb", root, arena);
-    let root = fold(&mut arena, &[factor, root]);
-    fragment_shader("fog_exp2_node_factor", root, arena);
     let wgsl = node.emit_wgsl(&arena);
     assert_valid(&wgsl);
     node.validate(&arena).expect("fog exp2 node validate");
+    let root = fold(&mut arena, &[factor, root]);
+    fragment_shader("fog_exp2_node_factor", root, arena);
 
     // Height fog factor node.
     let mut arena = NodeArena::new();
@@ -2745,7 +2743,8 @@ fn all_categories_deterministic() {
         let mut arena = NodeArena::new();
         let f = float(&mut arena, 1.5);
         let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
-        let swz = swizzle(&mut arena, vec4(&mut arena, 1.0, 2.0, 3.0, 4.0), SwizzleMask::XYZ);
+        let v4 = vec4(&mut arena, 1.0, 2.0, 3.0, 4.0);
+        let swz = swizzle(&mut arena, v4, SwizzleMask::XYZ);
         let added = add(&mut arena, f, f);
         let dotted = dot(&mut arena, v3, v3);
         let dotted_f = to_float(&mut arena, dotted);

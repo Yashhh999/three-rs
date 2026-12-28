@@ -715,7 +715,7 @@ mod tests {
             if let three_core::ObjectKind::Light(handle) = object.kind {
                 let payload = bundle.scene.light(handle);
                 if payload.kind == LightKind::Directional {
-                    directional = Some(*payload);
+                    directional = Some(payload.clone());
                 }
             }
         });

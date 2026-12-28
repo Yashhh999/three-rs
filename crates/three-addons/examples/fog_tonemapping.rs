@@ -22,10 +22,11 @@
 //!    `d = near·far / (far − depth·(far − near))`.
 //! 3. **Fog**: `factor = 1 − exp(−density²·d²)` and
 //!    `mix(color, fogColor, factor)` — the exact `three_tsl::fog_nodes`
-//!    `FogExp2` mathematics, evaluated per pixel.
-//! 4. **Tone mapping**: sRGB → linear (`srgb_transfer_eotf`), ACES Filmic /
-//!    AgX / Neutral (`three_tsl::tonemapping_nodes::apply_tone_mapping`),
-//!    linear → sRGB (`srgb_transfer_oetf`).
+//!    `FogExp2` mathematics, evaluated per pixel in linear space (the
+//!    renderer writes linear values into its `Rgba8Unorm` target).
+//! 4. **Tone mapping**: ACES Filmic / AgX / Neutral
+//!    (`three_tsl::tonemapping_nodes::apply_tone_mapping`) followed by the
+//!    linear → sRGB encode (`srgb_transfer_oetf`).
 //!
 //! ## Renderer limitation (documented, not a bug)
 //!
@@ -43,17 +44,15 @@
 
 use std::path::{Path, PathBuf};
 
-use three_core::{Background, Camera, CameraKind, Fog, FogExp2, LightKind, Scene};
+use three_core::{Background, Camera, CameraKind, FogExp2, LightKind, Scene};
 use three_geometries::{
-    BufferGeometry, PlaneGeometry, PlaneGeometryParameters, SphereGeometry, SphereGeometryParameters,
+    PlaneGeometry, PlaneGeometryParameters, SphereGeometry, SphereGeometryParameters,
 };
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
 use three_math::{Color, Vector3};
 use three_tsl::{
     fog_nodes::{fog_exp2_factor, fog_mix},
-    tonemapping_nodes::{
-        srgb_transfer_eotf, srgb_transfer_oetf, apply_tone_mapping, ToneMappingMode,
-    },
+    tonemapping_nodes::{srgb_transfer_oetf, apply_tone_mapping, ToneMappingMode},
 };
 use three_wgpu::{
     headless::{HeadlessDevice, HEADLESS_BACKENDS},
@@ -205,18 +204,18 @@ fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         frame.unique_colors()
     );
     // Fog must change the image (distant spheres blend toward the fog colour).
-    let fogged_frame = three_wgpu::Frame::new(base.width, base.height, fogged.clone())?;
     assert_ne!(
         base.rgba, fogged,
         "{EXAMPLE_NAME}: fog did not change the frame"
     );
-    // Tone mapping must change the image too.
+    // ACES tone mapping must change the image (compare against NoToneMapping,
+    // both sRGB-encoded so the comparison isolates the operator).
+    let aces = tone_map_frame(&fogged, ToneMappingMode::AcesFilmic, EXPOSURE);
     let unmapped = tone_map_frame(&fogged, ToneMappingMode::None, EXPOSURE);
     assert_ne!(
-        fogged, unmapped,
+        aces, unmapped,
         "{EXAMPLE_NAME}: ACES tone mapping did not change the frame"
     );
-    let _ = fogged_frame;
 
     std::fs::create_dir_all(&args.output)?;
     let path = png_path(&args.output, EXAMPLE_NAME);
@@ -643,8 +642,11 @@ fn view_depth_from_buffer(depth_value: f32, near: f32, far: f32) -> f32 {
 
 /// Applies `FogExp2` per pixel using the read-back depth buffer.
 ///
-/// The colour is mixed in linear space: `mix(color, fogColor, factor)` with
+/// The renderer writes **linear** values into the `Rgba8Unorm` target (the
+/// main shader has no linear → sRGB stage), so the mix happens directly in
+/// linear space: `mix(color, fogColor, factor)` with
 /// `factor = 1 − exp(−density²·d²)` (the exact `three_tsl::fog_nodes` math).
+/// The output is linear; [`tone_map_frame`] performs the final sRGB encode.
 fn apply_fog_exp2(
     rgba: &[u8],
     depths: &[f32],
@@ -661,31 +663,32 @@ fn apply_fog_exp2(
         let depth_value = depths.get(index).copied().unwrap_or(1.0);
         let view_depth = view_depth_from_buffer(depth_value, near, far);
         let factor = fog_exp2_factor(density, view_depth);
-        let linear = srgb_transfer_eotf([
+        let linear = [
             f32::from(pixel[0]) / 255.0,
             f32::from(pixel[1]) / 255.0,
             f32::from(pixel[2]) / 255.0,
-        ]);
+        ];
         let fogged = fog_mix(linear, fog_rgb, factor);
-        let display = srgb_transfer_oetf(fogged);
         for channel in 0..3 {
-            out.push((display[channel].clamp(0.0, 1.0) * 255.0).round() as u8);
+            out.push((fogged[channel].clamp(0.0, 1.0) * 255.0).round() as u8);
         }
         out.push(pixel[3]);
     }
     out
 }
 
-/// Applies a tone mapping operator per pixel (sRGB → linear → operator →
-/// sRGB).
+/// Applies a tone mapping operator per pixel (linear → operator → sRGB).
+///
+/// The input is the linear frame produced by [`apply_fog_exp2`]; the output
+/// is sRGB-encoded so the PNG displays with the correct brightness.
 fn tone_map_frame(rgba: &[u8], mode: ToneMappingMode, exposure: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
     for pixel in rgba.chunks_exact(4) {
-        let linear = srgb_transfer_eotf([
+        let linear = [
             f32::from(pixel[0]) / 255.0,
             f32::from(pixel[1]) / 255.0,
             f32::from(pixel[2]) / 255.0,
-        ]);
+        ];
         let mapped = apply_tone_mapping(linear, exposure, mode);
         let display = srgb_transfer_oetf(mapped);
         for channel in 0..3 {
@@ -721,6 +724,7 @@ fn png_path(dir: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use three_tsl::tonemapping_nodes::srgb_transfer_eotf;
 
     /// The acceptance test: render the fog scene headless, apply fog + ACES
     /// tone mapping and assert a deterministic, non-blank PNG.

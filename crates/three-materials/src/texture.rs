@@ -3156,7 +3156,7 @@ mod tests {
     fn hdr_mipmap() {
         // Acceptance test: a 4x4 RGB ramp reduces 4x4 -> 2x2 -> 1x1 with
         // exact 2x2 box averages.
-        let data: Vec<f32> = (0..48).map(|i| f32::from(i)).collect();
+        let data: Vec<f32> = (0..48).map(|i| i as f32).collect();
         let mipmaps = generate_hdr_mipmaps(&data, 4, 4, 3).expect("valid data");
         assert_eq!(mipmaps.len(), 3);
         assert_eq!((mipmaps[0].width, mipmaps[0].height), (4, 4));
@@ -3179,7 +3179,7 @@ mod tests {
         assert_eq!(mipmaps[1].data, vec![4.0f32, 5.0, 6.0]);
 
         // 3x3 -> 1x1: average of all nine texels.
-        let data: Vec<f32> = (0..27).map(|i| f32::from(i)).collect();
+        let data: Vec<f32> = (0..27).map(|i| i as f32).collect();
         let mipmaps = generate_hdr_mipmaps(&data, 3, 3, 3).expect("valid");
         assert_eq!(mipmaps.len(), 2);
         // Channel 0 sum = 0+3+..+24 = 108, /9 = 12.
@@ -3260,7 +3260,11 @@ mod tests {
     #[test]
     fn texture_generate_hdr_mipmaps_rgb_conversion() {
         // RGBA8 -> RGB f32 conversion normalizes to [0, 1] and drops alpha.
-        let image = Image::from_pixel(2, 2, image::Rgba([255u8, 128, 0, 255]));
+        let image = Image::ImageRgba8(image::ImageBuffer::from_pixel(
+            2,
+            2,
+            image::Rgba([255u8, 128, 0, 255]),
+        ));
         let texture = Texture::with_image(image);
         let mipmaps = texture.generate_hdr_mipmaps().expect("image texture");
         assert_eq!(mipmaps.len(), 2);
@@ -3293,12 +3297,12 @@ mod tests {
         // (roughness 0, direct sample) and levels 1..=3 use the integration
         // kernel (max_lod 3, integration threshold 0).
         let mut generator = pmrem_generator_at(64);
-        let width = 16;
-        let height = 8;
-        let mut data = vec![0.0f32; width * height * 3];
+        let width = 16u32;
+        let height = 8u32;
+        let mut data = vec![0.0f32; (width * height * 3) as usize];
         for y in 0..height {
             for x in 0..width {
-                let idx = (y * width + x) * 3;
+                let idx = ((y * width + x) * 3) as usize;
                 data[idx] = x as f32 / width as f32; // R ramp
                 data[idx + 1] = y as f32 / height as f32; // G ramp
                 data[idx + 2] = 0.5; // B constant
@@ -3340,7 +3344,7 @@ mod tests {
         assert!((pmrem.lod_to_roughness(0) - 0.0).abs() < 1e-6);
         assert!((pmrem.lod_to_roughness(3) - 1.0).abs() < 1e-6);
         let mid = pmrem.lod_to_roughness(1);
-        assert!((mid - (1.0 - (1.0 - 1.0 / 3.0).sqrt())).abs() < 1e-6);
+        assert!((mid - (1.0 - (1.0f32 - 1.0 / 3.0).sqrt())).abs() < 1e-6);
         // Inverse mapping (upstream roughnessToMip parity).
         assert!((pmrem.roughness_to_lod(0.0) - 0.0).abs() < 1e-6);
         assert!((pmrem.roughness_to_lod(1.0) - 3.0).abs() < 1e-6);
@@ -3437,12 +3441,12 @@ mod tests {
     #[test]
     fn pmrem_equirect_sampling() {
         // A horizontal ramp equirect: u = atan2(z, x) / 2π + 0.5.
-        let width = 16;
-        let height = 8;
-        let mut data = vec![0.0f32; width * height * 3];
+        let width = 16u32;
+        let height = 8u32;
+        let mut data = vec![0.0f32; (width * height * 3) as usize];
         for y in 0..height {
             for x in 0..width {
-                data[(y * width + x) * 3] = x as f32 / width as f32;
+                data[((y * width + x) * 3) as usize] = x as f32 / width as f32;
             }
         }
         // Direction +X maps to u = 0.5 -> bilinear between columns 7 and 8.
@@ -3456,11 +3460,11 @@ mod tests {
     #[test]
     fn pmrem_from_cubemap() {
         // Six constant faces with distinct colors; resampled 8 -> 16.
-        let size = 8;
+        let size = 8u32;
         let mut faces = Vec::new();
         for face in 0..6 {
             let value = face as f32 + 1.0;
-            faces.push(vec![value; size * size * 3]);
+            faces.push(vec![value; (size * size * 3) as usize]);
         }
         let mut generator = pmrem_generator_at(16);
         let pmrem = generator.from_cubemap_f32(&faces, size).expect("valid cubemap");
@@ -3563,10 +3567,9 @@ mod tests {
             TextureError::InvalidCubeFaces(0)
         );
         // Face data length mismatch.
+        let short_faces: Vec<Vec<f32>> = (0..6).map(|_| vec![0.0f32; 4]).collect();
         assert_eq!(
-            generator
-                .from_cubemap_f32(&[vec![0.0f32; 4]; 6], 8)
-                .unwrap_err(),
+            generator.from_cubemap_f32(&short_faces, 8).unwrap_err(),
             TextureError::DataLengthMismatch {
                 expected: 192,
                 actual: 4,

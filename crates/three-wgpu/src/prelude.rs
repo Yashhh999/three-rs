@@ -85,6 +85,8 @@ pub use crate::shadow_pass::*;
 pub use crate::texture::*;
 #[allow(unused_imports)]
 pub use crate::uniform::*;
+#[allow(unused_imports)]
+pub use crate::window::*;
 
 #[cfg(test)]
 mod tests {

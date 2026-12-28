@@ -49,9 +49,8 @@ use std::path::{Path, PathBuf};
 
 use three_core::{Background, Camera, CameraKind, LightKind, Scene};
 use three_geometries::{
-    BufferGeometry, IcosahedronGeometry, IcosahedronParameters, PlaneGeometry,
-    PlaneGeometryParameters, TorusGeometry, TorusGeometryParameters, TorusKnotGeometry,
-    TorusKnotParameters,
+    IcosahedronGeometry, IcosahedronParameters, PlaneGeometry, PlaneGeometryParameters,
+    TorusGeometry, TorusGeometryParameters, TorusKnotGeometry, TorusKnotParameters,
 };
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
 use three_math::{Color, Vector3};
@@ -630,8 +629,8 @@ fn upsample_bilinear(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32
 /// `threshold` (with a `smoothWidth` knee), zeroing the rest.
 fn bright_pass(
     src: &[f32],
-    width: u32,
-    height: u32,
+    _width: u32,
+    _height: u32,
     threshold: f32,
     smooth_width: f32,
 ) -> Vec<f32> {
@@ -644,7 +643,6 @@ fn bright_pass(
         out[index * 4 + 2] = pixel[2] * alpha;
         out[index * 4 + 3] = pixel[3];
     }
-    let _ = height;
     out
 }
 
@@ -728,10 +726,9 @@ fn apply_bloom(base: &[u8], width: u32, height: u32) -> Vec<u8> {
     // 2. Progressive separable blur over the five mip levels.
     let mut mips: Vec<(u32, u32, Vec<f32>)> = Vec::with_capacity(BLOOM_N_MIPS);
     let (mut cw, mut ch) = (hw, hh);
-    for (mip, kernel_radius) in BLOOM_KERNEL_RADII.iter().enumerate() {
+    for kernel_radius in BLOOM_KERNEL_RADII.iter() {
         let blurred = blur_separable(&input, cw, ch, *kernel_radius);
         mips.push((cw, ch, blurred.clone()));
-        let _ = mip;
         let nw = (cw / 2).max(1);
         let nh = (ch / 2).max(1);
         if nw == cw && nh == ch {

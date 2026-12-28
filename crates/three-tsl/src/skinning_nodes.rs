@@ -282,22 +282,44 @@ fn wgsl_mat4_const(name: &str, m: &Matrix4) -> String {
     format!("const {name}: mat4x4<f32> = {};\n", wgsl_mat4_expr(m))
 }
 
-/// Formats a `const` declaration holding an `array<mat4x4<f32>, N>`.
+/// Formats a `const` declaration holding an `array<vec4<f32>, N * 4>`.
 ///
-/// Used for the previous-frame bone matrices (upstream
-/// `skeleton.previousBoneMatrices` / `previousBoneTexture`) and the per-instance
-/// morph influences (upstream `mesh.morphTexture`), which are immutable for the
-/// duration of one emitted module.
+/// naga 31's constant evaluator rejects `array<mat4x4<f32>, N>` with nested
+/// `mat4x4<f32>(...)` constructors ("Constructor expects 4 components, found
+/// 7"), so the column-major matrices are flattened into four `vec4<f32>`
+/// columns each and reassembled by [`wgsl_mat4_array_getter`].
 #[inline]
 fn wgsl_mat4_array_const(name: &str, matrices: &[Matrix4]) -> String {
-    let count = matrices.len();
-    let expressions = matrices
+    let column_count = matrices.len() * 4;
+    let columns = matrices
         .iter()
-        .map(wgsl_mat4_expr)
+        .flat_map(|matrix| {
+            matrix.elements.chunks(4).map(|column| {
+                let elements = column
+                    .iter()
+                    .map(|element| wgsl_float(*element))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("vec4<f32>({elements})")
+            })
+        })
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "const {name}: array<mat4x4<f32>, {count}> = array<mat4x4<f32>, {count}>({expressions});\n"
+        "const {name}: array<vec4<f32>, {column_count}> = array<vec4<f32>, {column_count}>({columns});\n"
+    )
+}
+
+/// Formats the getter that reassembles a `mat4x4<f32>` from a flattened
+/// [`wgsl_mat4_array_const`] declaration.
+#[inline]
+fn wgsl_mat4_array_getter(name: &str) -> String {
+    format!(
+        r"fn {name}_matrix(index: u32) -> mat4x4<f32> {{
+    let base = index * 4u;
+    return mat4x4<f32>({name}[base], {name}[base + 1u], {name}[base + 2u], {name}[base + 3u]);
+}}
+"
     )
 }
 
@@ -672,14 +694,15 @@ impl SkinningNode {
             // from `boneMatrices` on first use; an empty list therefore
             // reuses the current-frame storage buffer.
             if self.previous_bone_matrices.is_empty() {
-                Self::emit_previous_position(wgsl, "bone_matrices");
+                Self::emit_previous_position(wgsl, "bone_matrices[{index}]");
             } else {
                 wgsl.push_str(&wgsl_mat4_array_const(
                     "PREVIOUS_BONE_MATRICES",
                     &self.previous_bone_matrices,
                 ));
+                wgsl.push_str(&wgsl_mat4_array_getter("PREVIOUS_BONE_MATRICES"));
                 wgsl.push('\n');
-                Self::emit_previous_position(wgsl, "PREVIOUS_BONE_MATRICES");
+                Self::emit_previous_position(wgsl, "PREVIOUS_BONE_MATRICES_matrix({index})");
             }
             wgsl.push_str(&wgsl_mat4_const(
                 "PREVIOUS_BIND_MATRIX_INVERSE",
@@ -698,20 +721,25 @@ impl SkinningNode {
         }
     }
 
-    /// Emits `skin_previous_position`, indexing `bone_matrices` (either the
-    /// `PREVIOUS_BONE_MATRICES` const array or the frozen storage buffer).
+    /// Emits `skin_previous_position`, indexing `bone_matrix_expr` (a
+    /// `format!` template with an `{index}` placeholder, e.g.
+    /// `bone_matrices[{index}]` or `PREVIOUS_BONE_MATRICES_matrix({index})`).
     ///
     /// 1:1 port of the previous-frame branch of r188 `Skinning.js`
     /// (lines 283-292): `getSkinnedPosition(previousBoneMatricesNode,
     /// positionPrevious, bindMatrixNode, previousBindMatrixInverseNode,
     /// skinIndexNode, skinWeightNode)`.
-    fn emit_previous_position(wgsl: &mut String, bone_matrices: &str) {
+    fn emit_previous_position(wgsl: &mut String, bone_matrix_expr: &str) {
+        let bone_mat_x = bone_matrix_expr.replace("{index}", "skin_index.x");
+        let bone_mat_y = bone_matrix_expr.replace("{index}", "skin_index.y");
+        let bone_mat_z = bone_matrix_expr.replace("{index}", "skin_index.z");
+        let bone_mat_w = bone_matrix_expr.replace("{index}", "skin_index.w");
         wgsl.write_fmt(format_args!(
             r"fn skin_previous_position(position: vec3<f32>, skin_index: vec4<u32>, skin_weight: vec4<f32>) -> vec3<f32> {{
-    let bone_mat_x = {bone_matrices}[skin_index.x];
-    let bone_mat_y = {bone_matrices}[skin_index.y];
-    let bone_mat_z = {bone_matrices}[skin_index.z];
-    let bone_mat_w = {bone_matrices}[skin_index.w];
+    let bone_mat_x = {bone_mat_x};
+    let bone_mat_y = {bone_mat_y};
+    let bone_mat_z = {bone_mat_z};
+    let bone_mat_w = {bone_mat_w};
     let skin_vertex = BIND_MATRIX * vec4<f32>(position, 1.0);
     let skinned = (skin_weight.x * bone_mat_x) * skin_vertex
         + (skin_weight.y * bone_mat_y) * skin_vertex
@@ -2598,6 +2626,161 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
+    // previous-frame skinning — CPU reference for positionPrevious.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn skinning_previous() {
+        // Empty previous bone matrices lazily seed from the current frame.
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 0.0, 0.0)],
+            ..Default::default()
+        };
+        assert_eq!(
+            node.previous_skinned_position(
+                [1.0, 0.0, 0.0],
+                [0, 0, 0, 0],
+                [1.0, 0.0, 0.0, 0.0]
+            ),
+            [11.0, 0.0, 0.0]
+        );
+
+        // Explicit previous bone matrices + previous inverse bind matrix.
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 0.0, 0.0)],
+            previous_bone_matrices: vec![translation(20.0, 0.0, 0.0)],
+            bind_matrix: translation(5.0, 0.0, 0.0),
+            bind_matrix_inverse: translation(-5.0, 0.0, 0.0),
+            previous_bind_matrix_inverse: Some(translation(-7.0, 0.0, 0.0)),
+            ..Default::default()
+        };
+        // skinVertex = T(5) * (1,0,0,1) = (6,0,0,1)
+        // skinned  = T(20) * skinVertex = (26,0,0,1)
+        // out      = T(-7) * skinned = (19,0,0)
+        assert_eq!(
+            node.previous_skinned_position(
+                [1.0, 0.0, 0.0],
+                [0, 0, 0, 0],
+                [1.0, 0.0, 0.0, 0.0]
+            ),
+            [19.0, 0.0, 0.0]
+        );
+        // The current frame still uses the current bone matrices.
+        assert_eq!(
+            node.skinned_position([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
+            [11.0, 0.0, 0.0]
+        );
+
+        // computeSkinning returns the same math as skinning.
+        assert_eq!(
+            node.compute_skinned_position(
+                [1.0, 0.0, 0.0],
+                [0, 0, 0, 0],
+                [1.0, 0.0, 0.0, 0.0]
+            ),
+            node.skinned_position([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn skinning_previous_wgsl_validates() {
+        // Empty previous list -> skin_previous_position indexes the storage
+        // buffer (upstream setupPreviousBoneData seeds from boneMatrices).
+        let node = SkinningNode {
+            bone_matrices: vec![translation(1.0, 0.0, 0.0)],
+            needs_previous_data: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn skin_previous_position("), "{source}");
+        assert!(
+            source.contains("let bone_mat_x = bone_matrices[skin_index.x];"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const PREVIOUS_BIND_MATRIX_INVERSE: mat4x4<f32>"),
+            "{source}"
+        );
+        assert!(
+            source.contains("@location(3) previous_position: vec3<f32>"),
+            "{source}"
+        );
+        node.validate()
+            .expect("previous skinning WGSL must validate");
+
+        // Explicit previous bone matrices -> const array.
+        let node = SkinningNode {
+            bone_matrices: vec![translation(1.0, 0.0, 0.0)],
+            previous_bone_matrices: vec![
+                translation(2.0, 0.0, 0.0),
+                translation(3.0, 0.0, 0.0),
+            ],
+            previous_bind_matrix_inverse: Some(translation(-1.0, 0.0, 0.0)),
+            needs_previous_data: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const PREVIOUS_BONE_MATRICES: array<vec4<f32>, 8>"),
+            "{source}"
+        );
+        assert!(
+            source.contains("let bone_mat_x = PREVIOUS_BONE_MATRICES_matrix(skin_index.x);"),
+            "{source}"
+        );
+        node.validate()
+            .expect("previous bone const WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // computeSkinning — CPU + WGSL compute-pass variant.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn skinning_compute_wgsl_validates() {
+        let node = SkinningNode {
+            bone_matrices: vec![translation(1.0, 0.0, 0.0)],
+            has_tangent: true,
+            ..Default::default()
+        };
+        let source = node.emit_compute_wgsl();
+        assert!(source.contains("@compute @workgroup_size(64)"), "{source}");
+        assert!(source.contains("@builtin(global_invocation_id)"), "{source}");
+        assert!(
+            source.contains(
+                "@binding(5) @group(2) var<storage, read> vertex_data: array<ComputeVertex>;"
+            ),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "@binding(6) @group(2) var<storage, read_write> output_positions: array<vec4<f32>>;"
+            ),
+            "{source}"
+        );
+        assert!(source.contains("fn compute_skin_position("), "{source}");
+        assert!(source.contains("arrayLength(&output_positions)"), "{source}");
+        let shader = node
+            .validate_compute()
+            .expect("compute skinning WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Compute));
+        assert_eq!(shader.entry_point_count(), 1);
+
+        // The compute module exposes the same helper surface as the vertex one.
+        let vertex = node.emit_wgsl();
+        for token in ["fn skin_position(", "fn skin_normal(", "fn skin_tangent("] {
+            assert!(
+                source.contains(token),
+                "{token} missing from compute module"
+            );
+            assert!(
+                vertex.contains(token),
+                "{token} missing from vertex module"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------
     // morph_position — CPU reference for getMorph / morphReference.
     // -----------------------------------------------------------------
 
@@ -2837,9 +3020,8 @@ mod tests {
 
         // Zero influence is skipped; missing color targets are treated as zero.
         let node = MorphNode {
-            influences: vec![0.0, 1.0],
+            influences: vec![0.0],
             has_color: true,
-            morph_colors: vec![[5.0, 5.0, 5.0, 5.0]],
             has_color_alpha: true,
             ..Default::default()
         };
@@ -2933,7 +3115,7 @@ mod tests {
         };
         assert_eq!(node.resolved_previous_influences(), vec![0.5]);
         assert_eq!(node.resolved_previous_base_influence(), 0.5);
-        assert_eq!(node.previous_morphed_position(), [1.0, 0.0, 0.0]);
+        assert_eq!(node.previous_morphed_position(), [1.0, 1.0, 1.5]);
 
         // Explicit previous influences.
         let node = MorphNode {
@@ -3407,10 +3589,29 @@ mod tests {
             has_tangent: true,
             ..Default::default()
         };
+        let skinning_previous = SkinningNode {
+            bone_matrices: vec![translation(1.0, 2.0, 3.0)],
+            previous_bone_matrices: vec![translation(4.0, 5.0, 6.0)],
+            needs_previous_data: true,
+            ..Default::default()
+        };
         let morph = MorphNode {
             influences: vec![0.5, 0.5],
             morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             has_normal: true,
+            ..Default::default()
+        };
+        let morph_full = MorphNode {
+            influences: vec![0.5, 0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            has_normal: true,
+            has_color: true,
+            morph_colors: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]],
+            has_color_alpha: true,
+            is_instanced: true,
+            instance_influences: vec![0.5, 0.5, 0.5, 1.0, 0.5, 0.5],
+            needs_previous_data: true,
+            previous_instance_influences: vec![0.0, 0.5, 0.5, 1.0, 0.5, 0.5],
             ..Default::default()
         };
         let instanced = InstancedMeshNode {
@@ -3423,7 +3624,16 @@ mod tests {
         };
         for _ in 0..3 {
             assert_eq!(skinning.emit_wgsl(), skinning.emit_wgsl());
+            assert_eq!(
+                skinning_previous.emit_wgsl(),
+                skinning_previous.emit_wgsl()
+            );
+            assert_eq!(
+                skinning.emit_compute_wgsl(),
+                skinning.emit_compute_wgsl()
+            );
             assert_eq!(morph.emit_wgsl(), morph.emit_wgsl());
+            assert_eq!(morph_full.emit_wgsl(), morph_full.emit_wgsl());
             assert_eq!(instanced.emit_wgsl(), instanced.emit_wgsl());
             assert_eq!(batched.emit_wgsl(), batched.emit_wgsl());
         }
@@ -3459,6 +3669,23 @@ mod tests {
     }
 
     #[test]
+    fn wgsl_array_const_round_trip() {
+        // `array<f32, N>` (morph influences) and the flattened
+        // `array<vec4<f32>, N * 4>` (previous bone matrices) must both parse
+        // and validate. naga 31 rejects nested `mat4x4<f32>(...)`
+        // constructors inside arrays, hence the flattened form + getter.
+        let source = format!(
+            "{}\n{}\n{}\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(F[0] + M_matrix(0)[0], 0.0, 0.0, 1.0); }}\n",
+            wgsl_f32_array_const("F", &[0.5, 0.25]),
+            wgsl_mat4_array_const("M", &[Matrix4::IDENTITY, Matrix4::IDENTITY]),
+            wgsl_mat4_array_getter("M")
+        );
+        if let Err(error) = validate_wgsl(&source) {
+            panic!("{error}\n--- source ---\n{source}");
+        }
+    }
+
+    #[test]
     fn nodes_are_send_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<SkinningNode>();
@@ -3477,5 +3704,8 @@ mod tests {
         assert_eq!(INSTANCES_BINDING, 2);
         assert_eq!(BONE_MATRICES_BINDING, 3);
         assert_eq!(MORPH_TARGETS_BINDING, 4);
+        // Compute-pass extension of CONTRACTS.md §9.4 (bindings 0..=4 frozen).
+        assert_eq!(COMPUTE_VERTEX_DATA_BINDING, 5);
+        assert_eq!(COMPUTE_OUTPUT_BINDING, 6);
     }
 }

@@ -50,7 +50,7 @@ tracing = "0.1"
 env_logger = "0.11"
 # ---- v0.2.0 additions ----
 # NOTE: crates.io has no stable winit 0.31 release (only `0.31.0-beta.x`),
-# so the original `winit = "0.31"` caret requirement could not resolve.
+# so the original `winit = "0.31.0-beta.5"` caret requirement could not resolve.
 # Pinned to the newest 0.31 beta (agent 19, see JOURNAL.md).
 winit = "0.31.0-beta.5"
 uuid = { version = "1", features = ["v4", "serde"] }

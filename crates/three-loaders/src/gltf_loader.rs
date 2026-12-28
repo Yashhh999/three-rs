@@ -3283,7 +3283,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 .world
                 .texture::<Texture>(texture)
                 .map_or(0, |t| t.channel);
-            let no_op = tex_coord.map_or(true, |v| v as u32 == channel)
+            let no_op = tex_coord.is_none_or(|v| v as u32 == channel)
                 && transform.get("offset").is_none()
                 && transform.get("rotation").is_none()
                 && transform.get("scale").is_none();
@@ -6633,6 +6633,400 @@ mod tests {
         assert!((texture.matrix.elements[7] - 0.25).abs() < 1e-6);
     }
 
+    // ------------------------------------------------------------------
+    // PBR extensions (KHR_materials_* / KHR_texture_transform)
+    // ------------------------------------------------------------------
+
+    /// Acceptance test `gltf_extensions`: clearcoat, sheen, transmission, ior,
+    /// emissive-strength and texture-transform applied to one material.
+    #[test]
+    fn gltf_extensions() {
+        let png = red_png();
+        let image_uri = format!("data:image/png;base64,{}", base64_encode(&png));
+        let mut json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "name": "AllExtensions",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [0.5, 0.6, 0.7, 1.0],
+                    "baseColorTexture": {
+                        "index": 0,
+                        "extensions": {
+                            "KHR_texture_transform": {
+                                "offset": [0.1, 0.2],
+                                "rotation": 0.3,
+                                "scale": [1.5, 2.5]
+                            }
+                        }
+                    }
+                },
+                "emissiveFactor": [0.1, 0.2, 0.3],
+                "extensions": {
+                    "KHR_materials_clearcoat": {
+                        "clearcoatFactor": 0.8,
+                        "clearcoatRoughnessFactor": 0.2
+                    },
+                    "KHR_materials_sheen": {
+                        "sheenColorFactor": [0.1, 0.2, 0.3],
+                        "sheenRoughnessFactor": 0.4
+                    },
+                    "KHR_materials_transmission": { "transmissionFactor": 0.6 },
+                    "KHR_materials_ior": { "ior": 1.8 },
+                    "KHR_materials_emissive_strength": { "emissiveStrength": 3.0 }
+                }
+            }],
+            "textures": [{ "source": 0 }],
+            "images": [{ "uri": "placeholder", "mimeType": "image/png" }]
+        }));
+        json["images"][0]["uri"] = Value::String(image_uri);
+        let document = parse_value(json);
+        assert_eq!(document.textures.len(), 1);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert_eq!(material.name, "AllExtensions");
+        // base color
+        assert!((material.parameters.color.r - 0.5).abs() < 1e-6);
+        assert!((material.parameters.color.g - 0.6).abs() < 1e-6);
+        assert!((material.parameters.color.b - 0.7).abs() < 1e-6);
+        // clearcoat
+        assert!((material.parameters.clearcoat - 0.8).abs() < 1e-6);
+        assert!((material.parameters.clearcoat_roughness - 0.2).abs() < 1e-6);
+        // sheen (extension present -> sheen 1.0)
+        assert!((material.parameters.sheen - 1.0).abs() < 1e-6);
+        assert!((material.parameters.sheen_color.r - 0.1).abs() < 1e-6);
+        assert!((material.parameters.sheen_roughness - 0.4).abs() < 1e-6);
+        // transmission
+        assert!((material.parameters.transmission - 0.6).abs() < 1e-6);
+        // ior
+        assert!((material.parameters.ior - 1.8).abs() < 1e-6);
+        // emissive strength
+        assert!((material.parameters.emissive_intensity - 3.0).abs() < 1e-6);
+        assert!((material.parameters.emissive.r - 0.1).abs() < 1e-6);
+        // texture transform
+        let map = material.parameters.map.expect("baseColorTexture");
+        let texture = scene.world.texture::<Texture>(map).unwrap();
+        assert!((texture.offset.x - 0.1).abs() < 1e-6);
+        assert!((texture.offset.y - 0.2).abs() < 1e-6);
+        assert!((texture.rotation - 0.3).abs() < 1e-6);
+        assert!((texture.repeat.x - 1.5).abs() < 1e-6);
+        assert!((texture.repeat.y - 2.5).abs() < 1e-6);
+    }
+
+    /// Legacy `KHR_materials_pbrSpecularGlossiness` mapped onto
+    /// `MeshPhysicalMaterial`, with the texture handle preserved in `user_data`.
+    #[test]
+    fn gltf_extensions_specular_glossiness() {
+        let png = red_png();
+        let image_uri = format!("data:image/png;base64,{}", base64_encode(&png));
+        let mut json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "name": "SpecGloss",
+                "doubleSided": true,
+                "emissiveFactor": [0.1, 0.2, 0.3],
+                "extensions": {
+                    "KHR_materials_pbrSpecularGlossiness": {
+                        "diffuseFactor": [0.2, 0.4, 0.6, 0.5],
+                        "specularFactor": [0.9, 0.8, 0.7],
+                        "glossinessFactor": 0.25,
+                        "specularGlossinessTexture": { "index": 0 }
+                    }
+                }
+            }],
+            "textures": [{ "source": 0 }],
+            "images": [{ "uri": "placeholder", "mimeType": "image/png" }]
+        }));
+        json["images"][0]["uri"] = Value::String(image_uri);
+        let document = parse_value(json);
+        assert_eq!(document.textures.len(), 1);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert_eq!(material.name, "SpecGloss");
+        assert_eq!(material.parameters.side, Side::Double);
+        // diffuseFactor -> color / opacity
+        assert!((material.parameters.color.r - 0.2).abs() < 1e-6);
+        assert!((material.parameters.color.g - 0.4).abs() < 1e-6);
+        assert!((material.parameters.color.b - 0.6).abs() < 1e-6);
+        assert!((material.parameters.opacity - 0.5).abs() < 1e-6);
+        // specularFactor -> specular_color
+        assert!((material.parameters.specular_color.r - 0.9).abs() < 1e-6);
+        assert!((material.parameters.specular_color.g - 0.8).abs() < 1e-6);
+        assert!((material.parameters.specular_color.b - 0.7).abs() < 1e-6);
+        assert!((material.parameters.specular_intensity - 1.0).abs() < 1e-6);
+        // glossiness -> roughness = 1 - glossiness
+        assert!((material.parameters.roughness - 0.75).abs() < 1e-6);
+        // emissiveFactor
+        assert!((material.parameters.emissive.r - 0.1).abs() < 1e-6);
+        // no diffuseTexture -> map is None
+        assert!(material.parameters.map.is_none());
+        // user_data preserves the raw extension + the texture handle
+        let user_data = &material.parameters.user_data;
+        assert!(user_data
+            .get(EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS)
+            .is_some());
+        let handle_json = user_data
+            .get("specularGlossinessTexture")
+            .expect("specularGlossinessTexture handle");
+        let index = handle_json["index"].as_u64().unwrap() as u32;
+        let generation = handle_json["generation"].as_u64().unwrap() as u32;
+        let handle = TextureHandle::new(three_core::Handle::new(index, generation));
+        assert_eq!(handle, document.textures[0]);
+        let texture = scene.world.texture::<Texture>(handle).unwrap();
+        assert!(texture.source.data.as_image().is_some());
+    }
+
+    /// Empty `KHR_materials_pbrSpecularGlossiness` extension: upstream defaults.
+    #[test]
+    fn gltf_extensions_specular_glossiness_defaults() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "name": "SGDefaults",
+                "extensions": {
+                    "KHR_materials_pbrSpecularGlossiness": {}
+                }
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert_eq!(material.name, "SGDefaults");
+        assert!((material.parameters.color.r - 1.0).abs() < 1e-6);
+        assert!((material.parameters.opacity - 1.0).abs() < 1e-6);
+        assert!((material.parameters.specular_color.r - 1.0).abs() < 1e-6);
+        assert!((material.parameters.specular_intensity - 1.0).abs() < 1e-6);
+        // glossiness default 1.0 -> roughness 0.0
+        assert!((material.parameters.roughness - 0.0).abs() < 1e-6);
+        assert!(material.parameters.map.is_none());
+        let user_data = &material.parameters.user_data;
+        assert!(user_data
+            .get(EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS)
+            .is_some());
+        assert!(user_data.get("specularGlossinessTexture").is_none());
+    }
+
+    /// `KHR_materials_ior` with `ior: 0` -> 1000 (three.js #26167).
+    #[test]
+    fn gltf_extensions_ior_zero() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "extensions": {
+                    "KHR_materials_ior": { "ior": 0.0 }
+                }
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert!((material.parameters.ior - 1000.0).abs() < 1e-6);
+    }
+
+    /// `KHR_materials_volume`: thickness, `attenuationDistance: 0` -> Infinity,
+    /// attenuation colour.
+    #[test]
+    fn gltf_extensions_volume() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "extensions": {
+                    "KHR_materials_volume": {
+                        "thicknessFactor": 2.5,
+                        "attenuationDistance": 0.0,
+                        "attenuationColor": [0.4, 0.5, 0.6]
+                    }
+                }
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert!((material.parameters.thickness - 2.5).abs() < 1e-6);
+        // Upstream `attenuationDistance || Infinity`: 0 becomes Infinity.
+        assert!(material.parameters.attenuation_distance.is_infinite());
+        assert!((material.parameters.attenuation_color.r - 0.4).abs() < 1e-6);
+        assert!((material.parameters.attenuation_color.g - 0.5).abs() < 1e-6);
+        assert!((material.parameters.attenuation_color.b - 0.6).abs() < 1e-6);
+    }
+
+    /// `KHR_materials_anisotropy` uses the `anisotropyStrength` field.
+    #[test]
+    fn gltf_extensions_anisotropy() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "extensions": {
+                    "KHR_materials_anisotropy": {
+                        "anisotropyStrength": 0.7,
+                        "anisotropyRotation": 0.5
+                    }
+                }
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert!((material.parameters.anisotropy - 0.7).abs() < 1e-6);
+        assert!((material.parameters.anisotropy_rotation - 0.5).abs() < 1e-6);
+    }
+
+    /// `EXT_materials_bump` uses the `bumpFactor` field and makes the material
+    /// physical (upstream `getMaterialType`).
+    #[test]
+    fn gltf_extensions_bump() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "extensions": {
+                    "EXT_materials_bump": { "bumpFactor": 0.3 }
+                }
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert!((material.parameters.bump_scale - 0.3).abs() < 1e-6);
+    }
+
+    /// Empty `KHR_materials_sheen` extension: upstream sets sheen 1,
+    /// sheenRoughness 0 and black sheenColor unconditionally.
+    #[test]
+    fn gltf_extensions_sheen_defaults() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "extensions": {
+                    "KHR_materials_sheen": {}
+                }
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshPhysicalMaterial>(mesh.material)
+            .unwrap();
+        assert!((material.parameters.sheen - 1.0).abs() < 1e-6);
+        assert!((material.parameters.sheen_roughness - 0.0).abs() < 1e-6);
+        assert!((material.parameters.sheen_color.r - 0.0).abs() < 1e-6);
+        assert!((material.parameters.sheen_color.g - 0.0).abs() < 1e-6);
+        assert!((material.parameters.sheen_color.b - 0.0).abs() < 1e-6);
+    }
+
+    /// A no-op `KHR_texture_transform` returns the original texture handle
+    /// (upstream `extendTexture`, three.js #21819).
+    #[test]
+    fn gltf_extensions_texture_transform_noop() {
+        let png = red_png();
+        let image_uri = format!("data:image/png;base64,{}", base64_encode(&png));
+        let mut json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {
+                        "index": 0,
+                        "extensions": { "KHR_texture_transform": {} }
+                    }
+                }
+            }],
+            "textures": [{ "source": 0 }],
+            "images": [{ "uri": "placeholder", "mimeType": "image/png" }]
+        }));
+        json["images"][0]["uri"] = Value::String(image_uri);
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshStandardMaterial>(mesh.material)
+            .unwrap();
+        let map = material.parameters.map.expect("baseColorTexture");
+        assert_eq!(map, document.textures[0]);
+    }
+
     #[test]
     fn gltf_lights_punctual() {
         let json = triangle_with(serde_json::json!({
@@ -7051,10 +7445,10 @@ mod tests {
         let indices = [0u16, 1, 2];
 
         let mut bin = Vec::new();
-        push_f32(&mut bin, &positions); // 0..36
+        push_f32_slice(&mut bin, &positions); // 0..36
         bin.extend_from_slice(&[0u8; 4]); // 36..40
-        push_f32(&mut bin, &normals); // 40..76
-        push_f32(&mut bin, &uvs); // 76..100
+        push_f32_slice(&mut bin, &normals); // 40..76
+        push_f32_slice(&mut bin, &uvs); // 76..100
         push_u16(&mut bin, &indices); // 100..106
 
         let json = serde_json::json!({
@@ -7361,9 +7755,9 @@ mod tests {
         let positions_a = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let positions_b = [2.0f32, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0, 1.0, 0.0];
         let mut bin_a = Vec::new();
-        push_f32(&mut bin_a, &positions_a);
+        push_f32_slice(&mut bin_a, &positions_a);
         let mut bin_b = Vec::new();
-        push_f32(&mut bin_b, &positions_b);
+        push_f32_slice(&mut bin_b, &positions_b);
         std::fs::write(dir.path().join("b.bin"), &bin_b).unwrap();
 
         let json = serde_json::json!({

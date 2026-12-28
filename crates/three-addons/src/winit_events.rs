@@ -77,7 +77,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
     ButtonSource, DeviceEvent, DeviceId, FingerId, MouseButton, MouseScrollDelta, PointerSource,
-    WindowEvent,
+    TouchPhase, WindowEvent,
 };
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
@@ -403,9 +403,14 @@ impl WinitEventAdapter {
     /// events (winit generates those when focus changes; a browser would not
     /// dispatch them to the page).
     ///
-    /// `PointerEntered` / `PointerLeft` update the remembered pointer position
-    /// but produce no event (DOM `pointerenter` / `pointerleave` are not
-    /// consumed by any control).
+    /// `PointerEntered` updates the remembered pointer position but produces
+    /// no event (DOM `pointerenter` / `pointerleave` are not consumed by any
+    /// control).
+    ///
+    /// Key repeat, key location and IME text are not modelled by
+    /// [`InputEvent`] and are dropped. `pointercancel` has no winit equivalent;
+    /// the app synthesizes [`InputKind::PointerCancel`] when it knows the OS
+    /// cancelled a touch.
     #[must_use]
     pub fn translate_window_event(&mut self, event: &WindowEvent) -> Option<InputEvent> {
         match event {
@@ -426,7 +431,9 @@ impl WinitEventAdapter {
                 None
             }
             WindowEvent::PointerLeft { .. } => None,
-            WindowEvent::PointerMoved { position, source, .. } => {
+            WindowEvent::PointerMoved {
+                position, source, ..
+            } => {
                 let client = self.to_client(*position);
                 let page = self.to_page(*position);
                 let (pointer_id, is_touch) = self.pointer_identity(source);
@@ -477,7 +484,7 @@ impl WinitEventAdapter {
                 // DOM has no gesture phase: only the continuous phase maps to
                 // a `wheel` event (Windows emits one `Moved` per wheel tick;
                 // macOS touchpad gestures are `Started` + `Moved` * n + `Ended`).
-                if *phase != winit::event::TouchPhase::Moved {
+                if *phase != TouchPhase::Moved {
                     return None;
                 }
                 let (delta_y, delta_mode) = scroll_delta(*delta);
@@ -572,10 +579,7 @@ impl WinitEventAdapter {
         } else {
             1.0
         };
-        Vector2::new(
-            (position.x / scale) as f32,
-            (position.y / scale) as f32,
-        )
+        Vector2::new((position.x / scale) as f32, (position.y / scale) as f32)
     }
 
     /// Converts a DOM `clientX` / `clientY` position to `pageX` / `pageY`
@@ -609,9 +613,7 @@ impl WinitEventAdapter {
     #[inline]
     fn pointer_identity(&mut self, source: &PointerSource) -> (i32, bool) {
         match source {
-            PointerSource::Touch { finger_id, .. } => {
-                (self.fingers.pointer_id(*finger_id), true)
-            }
+            PointerSource::Touch { finger_id, .. } => (self.fingers.pointer_id(*finger_id), true),
             _ => (MOUSE_POINTER_ID, false),
         }
     }
@@ -1028,9 +1030,7 @@ mod tests {
             MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -120.0)),
             TouchPhase::Moved,
         );
-        let wheel = adapter
-            .translate_window_event(&event)
-            .expect("pixel wheel");
+        let wheel = adapter.translate_window_event(&event).expect("pixel wheel");
         assert_eq!(wheel.delta_y, -120.0);
         assert_eq!(wheel.delta_mode, 0);
     }
@@ -1054,9 +1054,11 @@ mod tests {
     #[test]
     fn device_mouse_wheel_uses_last_position() {
         let mut adapter = WinitEventAdapter::default();
-        assert!(adapter
-            .translate_window_event(&pointer_moved(PhysicalPosition::new(30.0, 40.0)))
-            .is_some());
+        assert!(
+            adapter
+                .translate_window_event(&pointer_moved(PhysicalPosition::new(30.0, 40.0)))
+                .is_some()
+        );
         let input = adapter
             .translate_device_event(&DeviceEvent::MouseWheel {
                 delta: MouseScrollDelta::LineDelta(0.0, -1.0),
@@ -1140,14 +1142,19 @@ mod tests {
             (-3.0, 1)
         );
         assert_eq!(
-            scroll_delta(MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, -120.0))),
+            scroll_delta(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                4.0, -120.0
+            ))),
             (-120.0, 0)
         );
     }
 
     #[test]
     fn modifier_flags_mapping() {
-        assert_eq!(modifier_flags(ModifiersState::empty()), (false, false, false, false));
+        assert_eq!(
+            modifier_flags(ModifiersState::empty()),
+            (false, false, false, false)
+        );
         let all = ModifiersState::CONTROL
             | ModifiersState::META
             | ModifiersState::SHIFT
@@ -1309,7 +1316,6 @@ mod tests {
         app.route_window_event(WindowEvent::SurfaceResized(PhysicalSize::new(
             640u32, 480u32,
         )));
-        assert!(received.is_empty());
 
         // Input events are translated and forwarded.
         app.route_window_event(pointer_moved(PhysicalPosition::new(100.0, 200.0)));
@@ -1321,6 +1327,7 @@ mod tests {
         assert_eq!(state.resized, Some(PhysicalSize::new(640u32, 480u32)));
         assert_eq!(app.take_state(), WinitAppState::default());
 
+        // `received` is mutably borrowed by the handler until `app` is dropped.
         drop(app);
         assert_eq!(received.len(), 2);
         assert_eq!(received[0].kind, InputKind::PointerMove);

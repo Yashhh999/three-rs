@@ -1867,7 +1867,9 @@ fn ltc_edge_vector_form_factor( v1 : vec3<f32>, v2 : vec3<f32> ) -> vec3<f32> {
 	let a = ( y * 0.0145206 + 0.4965155 ) * y + 0.8543985;
 	let b = ( y + 4.1616724 ) * y + 3.4175940;
 	let v = a / b;
-	let theta_sintheta = select( inverseSqrt( max( 1.0 - x * x, 1e-7 ) ) * 0.5 - v, v, x > 0.0 );
+	// NOTE: WGSL has no inverse-sqrt builtin (that is GLSL); upstream
+	// .inverseSqrt().mul( 0.5 ) is emitted as 0.5 / sqrt( ... ).
+	let theta_sintheta = select( 0.5 / sqrt( max( 1.0 - x * x, 1e-7 ) ) - v, v, x > 0.0 );
 	return cross( v1, v2 ) * theta_sintheta;
 }
 
@@ -6417,6 +6419,7 @@ mod tests {
         let node = HemisphereLightNode::new(light);
 
         let mut context = LightingContext::new();
+        context.normal_world = Vector3::UNIT_Y;
         node.setup(&mut context, &OverrideModel);
         // irradiance += sky white; radiance = the model's recording
         assert_color_approx(context.irradiance, Color::WHITE, 1e-6);
@@ -6429,6 +6432,7 @@ mod tests {
         // The default Lambert model accumulates the same radiance through
         // LightModel::indirect_radiance's default body.
         let mut context = LightingContext::new();
+        context.normal_world = Vector3::UNIT_Y;
         node.setup(&mut context, &LambertLightingModel);
         assert_color_approx(
             context.radiance,
@@ -6981,7 +6985,7 @@ mod tests {
         fn custom(cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
             breaks.clear();
             for i in 1..cascades {
-                breaks.push(f32::from(i) / f32::from(cascades));
+                breaks.push(i as f32 / cascades as f32);
             }
             breaks.push(1.0);
         }
@@ -7062,11 +7066,11 @@ mod tests {
         fn scheme_a(cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
             breaks.clear();
             for i in 1..cascades {
-                breaks.push(f32::from(i) / f32::from(cascades));
+                breaks.push(i as f32 / cascades as f32);
             }
             breaks.push(1.0);
         }
-        fn scheme_b(cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
+        fn scheme_b(_cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
             breaks.clear();
             breaks.push(0.5);
             breaks.push(1.0);

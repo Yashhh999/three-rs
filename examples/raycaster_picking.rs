@@ -37,8 +37,8 @@
 use std::error::Error;
 
 use three_core::{
-    Camera, CameraHandle, CameraKind, Intersection, LightHandle, LightKind, MeshHandle, ObjectHandle,
-    ObjectKind, Raycaster, Scene,
+    Background, CameraHandle, CameraKind, Intersection, LightHandle, LightKind, MeshHandle,
+    ObjectHandle, ObjectKind, Raycaster, Scene,
 };
 use three_geometries::{
     BoxGeometry, BoxGeometryParameters, BufferGeometry, PlaneGeometry, PlaneGeometryParameters,
@@ -51,7 +51,7 @@ use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowBuilder, WindowId};
+use winit::window::{Window, WindowAttributes, WindowId};
 
 /// Headless framebuffer width.
 const WIDTH: u32 = 640;
@@ -99,7 +99,7 @@ impl PickingWorld {
     #[must_use]
     pub fn build() -> Self {
         let mut scene = Scene::new();
-        scene.background = Some(three_core::Background::Color(Color::new_hex(BACKGROUND)));
+        scene.background = Some(Background::Color(Color::new_hex(BACKGROUND)));
 
         // Ground plane.
         let ground = PlaneGeometry::new(PlaneGeometryParameters {
@@ -125,7 +125,7 @@ impl PickingWorld {
         for z in 0..GRID {
             for x in 0..GRID {
                 let index = z * GRID + x;
-                let hue = f32::from(index) / f32::from(GRID * GRID);
+                let hue = index as f32 / (GRID * GRID) as f32;
                 let color = Color::new_hsl(hue, 0.7, 0.55);
                 let geometry = BoxGeometry::new(BoxGeometryParameters {
                     width: CUBE_SIZE,
@@ -139,9 +139,13 @@ impl PickingWorld {
                 });
                 let mesh = add_mesh(
                     &mut scene,
-                    geometry,
+                    geometry.into_buffer_geometry(),
                     material,
-                    Vector3::new(f32::from(x) * SPACING - half, 0.0, f32::from(z) * SPACING - half),
+                    Vector3::new(
+                        x as f32 * SPACING - half,
+                        0.0,
+                        z as f32 * SPACING - half,
+                    ),
                 );
                 cubes.push(mesh);
                 base_colors.push(color);
@@ -173,7 +177,11 @@ impl PickingWorld {
             orbit_yaw: 0.0,
             orbit_pitch: ORBIT_PITCH,
         };
-        world.camera = make_camera(&mut world.scene, Vector3::new(0.0, 5.5, 15.0), Vector3::ZERO);
+        world.camera = make_camera(
+            &mut world.scene,
+            Vector3::new(0.0, 5.5, 15.0),
+            Vector3::ZERO,
+        );
         sync_bounding_spheres(&mut world.scene);
         world
     }
@@ -197,7 +205,11 @@ impl PickingWorld {
         {
             return Vec::new();
         }
-        let objects: Vec<ObjectHandle> = self.cubes.iter().map(|&cube| cube.into()).collect();
+        let objects: Vec<ObjectHandle> = self
+            .cubes
+            .iter()
+            .map(|&cube| ObjectHandle::from(cube))
+            .collect();
         raycaster.intersect_objects(&self.scene, &objects, false)
     }
 
@@ -207,8 +219,7 @@ impl PickingWorld {
             return;
         }
         if let Some(previous) = self.hovered {
-            self.scene
-                .set_scale(self.cubes[previous], 1.0, 1.0, 1.0);
+            self.scene.set_scale(self.cubes[previous], 1.0, 1.0, 1.0);
             let material_handle = self.scene.mesh(self.cubes[previous]).material;
             if let Some(material) = self
                 .scene
@@ -219,8 +230,12 @@ impl PickingWorld {
             }
         }
         if let Some(next) = index {
-            self.scene
-                .set_scale(self.cubes[next], HIGHLIGHT_SCALE, HIGHLIGHT_SCALE, HIGHLIGHT_SCALE);
+            self.scene.set_scale(
+                self.cubes[next],
+                HIGHLIGHT_SCALE,
+                HIGHLIGHT_SCALE,
+                HIGHLIGHT_SCALE,
+            );
             let material_handle = self.scene.mesh(self.cubes[next]).material;
             if let Some(material) = self
                 .scene
@@ -264,7 +279,7 @@ fn make_camera(scene: &mut Scene, position: Vector3, target: Vector3) -> CameraH
         let payload = scene.camera_mut(camera);
         payload.kind = CameraKind::Perspective {
             fov: 45.0,
-            aspect: f32::from(WIDTH) / f32::from(HEIGHT),
+            aspect: WIDTH as f32 / HEIGHT as f32,
         };
         payload.near = 0.1;
         payload.far = 500.0;
@@ -340,8 +355,11 @@ fn sync_bounding_spheres(scene: &mut Scene) {
     }
 }
 
-/// Renders the scene offscreen and returns the highlighted frame.
-fn render_frame(renderer: &mut WebGpuRenderer, world: &mut PickingWorld) -> Result<Frame, RendererError> {
+/// Renders the scene offscreen and returns the frame.
+fn render_frame(
+    renderer: &mut WebGpuRenderer,
+    world: &mut PickingWorld,
+) -> Result<Frame, RendererError> {
     world.update_matrix_world();
     let camera = world.scene.camera(world.camera);
     renderer.render(&world.scene, camera)?;
@@ -360,17 +378,26 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
 
     // Frame 1: the untouched grid.
     let first = render_frame(&mut renderer, &mut world)?;
-    assert!(!first.is_blank(0), "raycaster_picking: first frame is blank");
-    assert!(first.unique_colors() > 8, "raycaster_picking: first frame has too few colours");
+    assert!(
+        !first.is_blank(0),
+        "raycaster_picking: first frame is blank"
+    );
+    assert!(
+        first.unique_colors() > 8,
+        "raycaster_picking: first frame has too few colours"
+    );
 
     // Pick the centre of the grid.
     let hits = world.pick(Vector2::new(0.0, 0.0));
-    assert!(!hits.is_empty(), "raycaster_picking: centre ray missed every cube");
+    assert!(
+        !hits.is_empty(),
+        "raycaster_picking: centre ray missed every cube"
+    );
     let picked = hits[0].object;
     let picked_index = world
         .cubes
         .iter()
-        .position(|&cube| cube.into() == picked)
+        .position(|&cube| ObjectHandle::from(cube) == picked)
         .unwrap_or(usize::MAX);
     let expected = usize::try_from((GRID / 2) * GRID + GRID / 2).unwrap_or(0);
     assert_eq!(
@@ -385,7 +412,10 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
     // Frame 2: highlight the picked cube.
     world.set_hovered(Some(picked_index));
     let second = render_frame(&mut renderer, &mut world)?;
-    assert!(!second.is_blank(0), "raycaster_picking: highlighted frame is blank");
+    assert!(
+        !second.is_blank(0),
+        "raycaster_picking: highlighted frame is blank"
+    );
     assert_ne!(
         first.rgba, second.rgba,
         "raycaster_picking: highlighting must change the framebuffer"
@@ -488,7 +518,7 @@ impl Presenter {
     /// Propagates `wgpu` surface-creation errors.
     fn new(
         renderer: &WebGpuRenderer,
-        window: &'static Window,
+        window: &'static dyn Window,
         width: u32,
         height: u32,
     ) -> Result<Self, RendererError> {
@@ -653,10 +683,15 @@ impl Presenter {
                     },
                 ],
             });
-        let frame = self
-            .surface
-            .get_current_texture()
-            .map_err(|error| RendererError::Surface(format!("get_current_texture: {error}")))?;
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            other => {
+                return Err(RendererError::Surface(format!(
+                    "get_current_texture: {other:?}"
+                )));
+            }
+        };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = renderer
             .device
@@ -670,6 +705,7 @@ impl Presenter {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
+                    depth_slice: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
@@ -682,7 +718,7 @@ impl Presenter {
             pass.draw(0..3, 0..1);
         }
         renderer.queue.submit(Some(encoder.finish()));
-        frame.present();
+        renderer.queue.present(frame);
         Ok(())
     }
 }
@@ -690,7 +726,7 @@ impl Presenter {
 /// The `winit` application state.
 struct InteractiveApp {
     /// The leaked window (the surface borrows it for `'static`).
-    window: Option<&'static Window>,
+    window: Option<&'static dyn Window>,
     /// The surface blitter.
     presenter: Option<Presenter>,
     /// The offscreen renderer.
@@ -703,14 +739,14 @@ impl ApplicationHandler for InteractiveApp {
     fn can_create_surfaces(&mut self, _event_loop: &dyn ActiveEventLoop) {}
 
     fn resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
-        let builder = WindowBuilder::new()
+        let attributes = WindowAttributes::default()
             .with_title("three-rs — raycaster_picking")
-            .with_inner_size(PhysicalSize::new(WIDTH, HEIGHT))
-            .with_min_inner_size(PhysicalSize::new(320, 240));
-        let Ok(window) = event_loop.create_window(builder) else {
+            .with_surface_size(PhysicalSize::new(WIDTH, HEIGHT))
+            .with_min_surface_size(PhysicalSize::new(320, 240));
+        let Ok(window) = event_loop.create_window(attributes) else {
             return;
         };
-        let window: &'static Window = Box::leak(Box::new(window));
+        let window: &'static dyn Window = Box::leak(window);
         let Ok(mut renderer) = WebGpuRenderer::new_headless(WIDTH, HEIGHT) else {
             return;
         };
@@ -744,7 +780,7 @@ impl ApplicationHandler for InteractiveApp {
             WindowEvent::RedrawRequested => {
                 let _ = self.redraw();
             }
-            WindowEvent::Resized(size) => {
+            WindowEvent::SurfaceResized(size) => {
                 if let (Some(renderer), Some(presenter)) =
                     (self.renderer.as_mut(), self.presenter.as_mut())
                 {
@@ -752,10 +788,10 @@ impl ApplicationHandler for InteractiveApp {
                     presenter.resize(renderer, size.width, size.height);
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => {
+            WindowEvent::PointerMoved { position, .. } => {
                 let ndc = Vector2::new(
-                    (2.0 * position.x / f64::from(WIDTH) - 1.0) as f32,
-                    (1.0 - 2.0 * position.y / f64::from(HEIGHT)) as f32,
+                    (2.0 * position.x / WIDTH as f64 - 1.0) as f32,
+                    (1.0 - 2.0 * position.y / HEIGHT as f64) as f32,
                 );
                 if let Some(world) = self.world.as_mut() {
                     let hits = world.pick(ndc);
@@ -763,7 +799,7 @@ impl ApplicationHandler for InteractiveApp {
                         world
                             .cubes
                             .iter()
-                            .position(|&cube| cube.into() == hit.object)
+                            .position(|&cube| ObjectHandle::from(cube) == hit.object)
                     });
                     world.set_hovered(index);
                 }
@@ -817,8 +853,7 @@ impl InteractiveApp {
         ) else {
             return Ok(());
         };
-        let frame = render_frame(renderer, world)?;
-        let _ = frame;
+        let _frame = render_frame(renderer, world)?;
         presenter.present(renderer)
     }
 }

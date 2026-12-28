@@ -62,6 +62,7 @@ pub mod shader;
 pub mod shadow_pass;
 pub mod texture;
 pub mod uniform;
+pub mod window;
 
 #[allow(unused_imports)]
 pub use bind_group_cache::*;
@@ -93,3 +94,5 @@ pub use shadow_pass::*;
 pub use texture::*;
 #[allow(unused_imports)]
 pub use uniform::*;
+#[allow(unused_imports)]
+pub use window::*;

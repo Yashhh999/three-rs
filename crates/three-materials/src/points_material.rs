@@ -38,7 +38,7 @@
 //! and its `Default` implementation, and accepts an optional `overrides { ... }`
 //! block for base defaults that a specific material changes after the base
 //! constructor (e.g. `SpriteMaterial`'s `transparent = true`,
-//! `ShadowMaterial`'s `opacity = 0.2`, `ShaderMaterial`'s `fog = false`).
+//! `ShadowMaterial`'s `opacity = 1.0`, `ShaderMaterial`'s `fog = false`).
 //! It is `pub(crate)` and re-exported for the sibling material modules.
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
@@ -62,7 +62,7 @@ use crate::material::{
 /// macro (see [`crate::material`]). It is used by the materials in this crate
 /// that change a base default after the base constructor — `SpriteMaterial`
 /// (`transparent = true`), `ShadowMaterial` (`transparent = true`,
-/// `opacity = 0.2`), `ShaderMaterial` / `RawShaderMaterial` (`fog = false`,
+/// `opacity = 1.0`), `ShaderMaterial` / `RawShaderMaterial` (`fog = false`,
 /// `forceSinglePass = true`). Materials that keep every base default can use
 /// either macro; the generated struct shape is identical.
 ///

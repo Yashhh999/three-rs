@@ -26,8 +26,8 @@
 
 use std::collections::HashMap;
 
-use three_tsl::tonemapping_nodes::ToneMappingMode;
 use three_math::ColorSpace;
+use three_tsl::tonemapping_nodes::ToneMappingMode;
 use three_wgpu::{RenderTarget, RendererError, WebGpuRenderer};
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, LoadOp, Sampler, ShaderStages, TextureSampleType,
@@ -35,9 +35,9 @@ use wgpu::{
 };
 
 use crate::effect_composer::{
-    Pass, MaskPassKind, create_bind_group, create_bind_group_layout, create_sampler,
-    create_uniform_buffer, draw_fullscreen, get_or_create_pipeline, begin_color_pass,
-    sample_view, texture_entry, uniform_entry, sampler_entry, FullscreenTriangle, PipelineKey,
+    FullscreenTriangle, MaskPassKind, Pass, PipelineKey, begin_color_pass, create_bind_group,
+    create_bind_group_layout, create_sampler, create_uniform_buffer, draw_fullscreen,
+    get_or_create_pipeline, sample_view, sampler_entry, texture_entry, uniform_entry,
     write_uniform_buffer,
 };
 
@@ -336,7 +336,10 @@ impl OutputPass {
             .bind_group_layout
             .as_ref()
             .expect("output pass bind-group layout initialised");
-        let sampler = self.sampler.as_ref().expect("output pass sampler initialised");
+        let sampler = self
+            .sampler
+            .as_ref()
+            .expect("output pass sampler initialised");
         let uniform_buffer = self
             .uniform_buffer
             .as_ref()
@@ -365,7 +368,9 @@ impl OutputPass {
         let target = if self.render_to_screen {
             renderer.render_target.clone()
         } else {
-            write.cloned().unwrap_or_else(|| renderer.render_target.clone())
+            write
+                .cloned()
+                .unwrap_or_else(|| renderer.render_target.clone())
         };
         let pipeline = get_or_create_pipeline(
             device,
@@ -573,9 +578,8 @@ mod tests {
     // --- GPU round-trip ---
 
     fn test_renderer() -> WebGpuRenderer {
-        WebGpuRenderer::new_headless(8, 8).unwrap_or_else(|error| {
-            panic!("headless renderer creation failed: {error:?}")
-        })
+        WebGpuRenderer::new_headless(8, 8)
+            .unwrap_or_else(|error| panic!("headless renderer creation failed: {error:?}"))
     }
 
     /// A pass that fills the write buffer with a known linear colour.
@@ -593,12 +597,15 @@ mod tests {
             _mask_active: bool,
         ) -> Result<(), RendererError> {
             let device = &renderer.device;
-            let target = write.cloned().unwrap_or_else(|| renderer.render_target.clone());
-            let mut encoder = device
-                .inner
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("fill pass"),
-                });
+            let target = write
+                .cloned()
+                .unwrap_or_else(|| renderer.render_target.clone());
+            let mut encoder =
+                device
+                    .inner
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("fill pass"),
+                    });
             let mut render_pass = begin_color_pass(
                 &mut encoder,
                 &target,
@@ -636,14 +643,8 @@ mod tests {
         let mut pass = OutputPass::new();
         pass.render_to_screen = true;
         pass.set_render_to_screen(true);
-        pass.render(
-            &mut renderer,
-            None,
-            Some(&target),
-            0.016,
-            false,
-        )
-        .expect("output pass render");
+        pass.render(&mut renderer, None, Some(&target), 0.016, false)
+            .expect("output pass render");
         let pixels = renderer.read_pixels().expect("read pixels");
         assert!(!pixels.is_empty());
         let _ = &mut target;

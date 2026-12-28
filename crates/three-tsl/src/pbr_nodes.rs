@@ -6135,10 +6135,6 @@ mod transmission_tests {
         );
     }
 
-    fn assert_v3_finite(a: Vec3, ctx: &str) {
-        assert!(a.is_finite(), "{ctx}: expected finite, got {a:?}");
-    }
-
     fn assert_v4_finite(a: Vec4, ctx: &str) {
         assert!(a.is_finite(), "{ctx}: expected finite, got {a:?}");
     }

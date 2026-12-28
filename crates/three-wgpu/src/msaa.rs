@@ -13,9 +13,17 @@
 //!   to `RenderPipeline`); it carries no MSAA logic of its own. The resolve
 //!   semantics documented here follow the WebGPU `resolveTarget` contract that
 //!   `RenderPipeline` / `WebGPUBackend` implement.
-//! * `src/renderers/webgpu/WebGPUBackend.js` — `getMaxSamples` /
-//!   `createTexture` MSAA allocation and the `MULTISAMPLE_RESOLVE` capability
-//!   check.
+//! * `src/renderers/webgpu/WebGPUBackend.js` — `_getDefaultRenderPassDescriptor`
+//!   (canvas MSAA resolve), `_getExternalMSAATextures` /
+//!   `_createExternalTextureViews` (per-face MSAA resolve) and
+//!   `_getRenderPassDescriptor` (render-target MSAA resolve).
+//! * `src/renderers/webgpu/utils/WebGPUUtils.js#getSampleCount` — the
+//!   upstream 1-or-4 sample-count rule (see the parity note below).
+//! * `src/renderers/webgpu/utils/WebGPUTextureUtils.js#getColorBuffer` /
+//!   `getDepthBuffer` — the multisampled colour / depth texture allocation.
+//! * `src/core/RenderTarget.js` — `samples`, `resolveColorBuffer`,
+//!   `resolveDepthBuffer`, `resolveStencilBuffer`, `storeMultisampled*`.
+//! * `src/renderers/common/CubeRenderTarget.js` — the cube render target.
 //!
 //! # Sample counts
 //!
@@ -531,10 +539,7 @@ mod tests {
         assert!(!Msaa::resolve_supported(Flags::empty()));
         assert_eq!(Msaa::max_resolve_sample_count(Flags::empty()), 1);
         assert!(!Msaa::resolve_supported(Flags::MULTISAMPLE_X4));
-        assert_eq!(
-            Msaa::max_resolve_sample_count(Flags::MULTISAMPLE_X4),
-            1
-        );
+        assert_eq!(Msaa::max_resolve_sample_count(Flags::MULTISAMPLE_X4), 1);
 
         // With the flag the full supported count is resolvable.
         let resolvable = Flags::MULTISAMPLE_RESOLVE | Flags::MULTISAMPLE_X2 | Flags::MULTISAMPLE_X4;

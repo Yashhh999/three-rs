@@ -714,7 +714,9 @@ Each is a `#[repr(C)]` struct with a `parameters: XxxParameters` field plus
   `LineBasicMaterialParameters`, `LineDashedMaterialParameters` (dash_size 3, gap_size 1, scale 1),
   `ShaderMaterialParameters` (uniforms, vertex_shader, fragment_shader,
   defines, glsl_version, default_attribute_values), `RawShaderMaterialParameters`,
-  `SpriteMaterialParameters`, `ShadowMaterialParameters` (color 0x000000, opacity 0.2).
+  `SpriteMaterialParameters`, `ShadowMaterialParameters` (color 0x000000,
+  **opacity 1.0** — v0.2.0 correction: upstream r188 `ShadowMaterial.js` does not
+  override opacity; the base `Material` default is 1.0).
 
 ### 6.3 Textures
 

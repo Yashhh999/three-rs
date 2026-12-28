@@ -54,7 +54,7 @@
 //!
 //! [`ShaderPass`] renders a full-screen triangle. The vertex stage is fixed
 //! ([`FULLSCREEN_VERTEX_WGSL`]); the fragment stage is user supplied. The
-//! fragment source is *only* the `@fragment fn fs_main(...)` body —
+//! fragment source is *only* the `@fragment fn main(...)` body —
 //! [`ShaderPass`] prepends [`FRAGMENT_PRELUDE_WGSL`], which declares:
 //!
 //! ```wgsl
@@ -142,7 +142,7 @@ struct VertexOutput {
 }
 
 @vertex
-fn vs_main(@location(0) position : vec3<f32>, @location(1) uv : vec2<f32>) -> VertexOutput {
+fn main(@location(0) position : vec3<f32>, @location(1) uv : vec2<f32>) -> VertexOutput {
     var out : VertexOutput;
     out.clip = vec4<f32>(position.xy, 0.0, 1.0);
     out.uv = uv;
@@ -154,7 +154,7 @@ fn vs_main(@location(0) position : vec3<f32>, @location(1) uv : vec2<f32>) -> Ve
 ///
 /// Declares the shared `VertexOutput`, the [`PostUniforms`] struct and the
 /// three bind-group-0 bindings (`post`, `tDiffuse`, `tDiffuseSampler`). User
-/// fragment bodies only need to define `@fragment fn fs_main(...)`.
+/// fragment bodies only need to define `@fragment fn main(...)`.
 pub const FRAGMENT_PRELUDE_WGSL: &str = r#"
 struct VertexOutput {
     @builtin(position) clip : vec4<f32>,
@@ -183,7 +183,7 @@ struct PostUniforms {
 /// does this automatically.
 pub const COPY_SHADER_BODY_WGSL: &str = r#"
 @fragment
-fn fs_main(in : VertexOutput) -> @location(0) vec4<f32> {
+fn main(in : VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(tDiffuse, tDiffuseSampler, in.uv);
     return post.opacity * texel;
 }
@@ -213,7 +213,7 @@ struct PostUniforms {
 @group(0) @binding(2) var tDiffuseSampler : sampler;
 
 @fragment
-fn fs_main(in : VertexOutput) -> @location(0) vec4<f32> {
+fn main(in : VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(tDiffuse, tDiffuseSampler, in.uv);
     return post.opacity * texel;
 }
@@ -228,7 +228,7 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4<f32> {
 /// ```
 /// use three_wgpu::postprocessing::{fullscreen_fragment_wgsl, COPY_SHADER_BODY_WGSL};
 /// let module = fullscreen_fragment_wgsl(COPY_SHADER_BODY_WGSL);
-/// assert!(module.contains("fs_main"));
+/// assert!(module.contains("main"));
 /// ```
 #[must_use]
 pub fn fullscreen_fragment_wgsl(body: &str) -> String {
@@ -337,7 +337,7 @@ impl PostUniforms {
 /// Upstream exposes these as public mutable fields (`pass.enabled = false`);
 /// Rust accesses them through [`Pass::base`] / [`Pass::base_mut`] or the
 /// convenience accessors on the [`Pass`] trait.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PassBase {
     /// Whether the pass is processed by the composer (default `true`).
     pub enabled: bool,
@@ -362,6 +362,14 @@ impl PassBase {
             clear: false,
             render_to_screen: false,
         }
+    }
+}
+
+impl Default for PassBase {
+    /// Returns [`PassBase::new`] (the upstream constructor defaults), **not**
+    /// the all-`false` struct default.
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -744,7 +752,7 @@ impl fmt::Debug for FullScreenQuad {
 /// A full-screen shader pass (upstream `ShaderPass`).
 ///
 /// Renders a full-screen triangle with a user-supplied WGSL fragment body. The
-/// fragment body only defines `@fragment fn fs_main(in: VertexOutput) ->
+/// fragment body only defines `@fragment fn main(in: VertexOutput) ->
 /// @location(0) vec4<f32>`; [`FRAGMENT_PRELUDE_WGSL`] (the shared
 /// `VertexOutput`, `PostUniforms` and the `post` / `tDiffuse` /
 /// `tDiffuseSampler` bindings) is prepended automatically.
@@ -923,13 +931,13 @@ impl ShaderPass {
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: self.quad.vertex_module(),
-                        entry_point: Some("vs_main"),
+                        entry_point: Some("main"),
                         compilation_options: PipelineCompilationOptions::default(),
                         buffers: &[Some(vertex_layout)],
                     },
                     fragment: Some(FragmentState {
                         module: &fragment.module,
-                        entry_point: Some("fs_main"),
+                        entry_point: Some("main"),
                         compilation_options: PipelineCompilationOptions::default(),
                         targets: &[Some(ColorTargetState {
                             format,
@@ -1875,6 +1883,8 @@ impl<'a> EffectComposer<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::{align_of, size_of};
+
     use super::*;
     use three_core::{CameraKind, ObjectHandle};
     use three_geometries::{Attribute, BufferGeometry};
@@ -1899,7 +1909,7 @@ mod tests {
             .validate()
             .expect("fullscreen vertex must validate");
         assert_eq!(validated.stage, ShaderStage::Vertex);
-        assert!(validated.has_entry_point("vs_main", ShaderStage::Vertex));
+        assert!(validated.has_entry_point("main", ShaderStage::Vertex));
     }
 
     #[test]
@@ -1908,14 +1918,14 @@ mod tests {
             .validate()
             .expect("copy shader must validate");
         assert_eq!(validated.stage, ShaderStage::Fragment);
-        assert!(validated.has_entry_point("fs_main", ShaderStage::Fragment));
+        assert!(validated.has_entry_point("main", ShaderStage::Fragment));
     }
 
     #[test]
     fn fullscreen_fragment_wgsl_prepends_prelude() {
         let module = fullscreen_fragment_wgsl(COPY_SHADER_BODY_WGSL);
-        assert!(module.starts_with(FRAGMENT_PRELUDE_WGSL.trim_start()));
-        assert!(module.contains("fs_main"));
+        assert!(module.trim_start().starts_with(FRAGMENT_PRELUDE_WGSL.trim_start()));
+        assert!(module.contains("fn main"));
         crate::shader::ShaderSource::wgsl(module)
             .validate()
             .expect("assembled module must validate");
@@ -1926,8 +1936,8 @@ mod tests {
     #[test]
     fn post_uniforms_size_and_alignment() {
         assert_eq!(PostUniforms::SIZE, 48);
-        assert_eq!(std::mem::size_of::<PostUniforms>(), 48);
-        assert_eq!(std::mem::align_of::<PostUniforms>(), 16);
+        assert_eq!(size_of::<PostUniforms>(), 48);
+        assert_eq!(align_of::<PostUniforms>(), 16);
         assert_eq!(bytemuck::bytes_of(&PostUniforms::default()).len(), 48);
     }
 
@@ -2012,7 +2022,7 @@ mod tests {
             return;
         };
         let quad = FullScreenQuad::new(&device, &queue);
-        assert!(quad.bind_group_layout().is_valid());
+        let _ = quad.bind_group_layout();
         let _ = quad.pipeline_layout();
         let _ = quad.vertex_module();
         // Debug must not panic.
@@ -2110,7 +2120,7 @@ mod tests {
         let removed = composer.remove_pass(1);
         assert!(removed.is_some());
         assert_eq!(composer.pass_count(), 2);
-        assert_eq!(composer.remove_pass(99), None);
+        assert!(composer.remove_pass(99).is_none());
 
         // Render the full graph to the screen.
         composer
@@ -2135,7 +2145,6 @@ mod tests {
             eprintln!("composer_clear_pass_to_screen: no adapter, skipping");
             return;
         };
-        let scene = Scene::new();
         let mut camera = Camera::new();
         camera.update_projection_matrix();
 
@@ -2214,7 +2223,6 @@ mod tests {
             eprintln!("composer_disabled_pass_is_skipped: no adapter, skipping");
             return;
         };
-        let scene = Scene::new();
         let mut camera = Camera::new();
         camera.update_projection_matrix();
 

@@ -567,6 +567,11 @@ impl RenderTarget {
     /// When MSAA is active the returned attachment's `resolve_target` is the
     /// single-sampled resolve view, so the driver performs the resolve at the
     /// end of the pass.
+    ///
+    /// Upstream `RenderTarget~Options.storeMultisampledColorBuffer === false`
+    /// maps to `store: StoreOp::Discard`: the multisampled colour data is
+    /// discarded after the resolve, saving memory bandwidth. The resolve
+    /// target is always written, so the resolved image stays readable.
     #[must_use]
     pub fn color_attachment(
         &self,
@@ -646,6 +651,10 @@ impl RenderTarget {
     /// resolve flag are recovered from the existing textures, so a target
     /// created with [`RenderTarget::new_with_options`] keeps its configuration.
     ///
+    /// Cube targets stay cube targets: a cube is square, so the new size is
+    /// `max(width, height)` and the six-layer array layout (including the
+    /// per-face MSAA resolve texture) is preserved.
+    ///
     /// # Panics
     ///
     /// Panics if `wgpu` rejects the recreated texture descriptor.
@@ -653,6 +662,10 @@ impl RenderTarget {
         let width = width.max(1);
         let height = height.max(1);
         if width == self.width && height == self.height {
+            return;
+        }
+        if self.is_cube() {
+            *self = Self::new_cube(device, width.max(height), self.format, self.sample_count);
             return;
         }
         let mut options = self.options();
@@ -742,7 +755,7 @@ impl RenderTarget {
     /// reset on the active context.
     #[must_use]
     pub fn viewport_rect(&self) -> [f32; 4] {
-        [0.0, 0.0, f32::from(self.width), f32::from(self.height)]
+        [0.0, 0.0, self.width as f32, self.height as f32]
     }
 
     /// Returns the full-target scissor rectangle `[0, 0, width, height]`.
@@ -1126,7 +1139,7 @@ struct Slot {
 /// let mut pool = RenderTargetPool::new();
 /// let a = pool.create(&device, 800, 600, TextureFormat::Rgba8Unorm, 1);
 /// let b = pool.create(&device, 800, 600, TextureFormat::Rgba8Unorm, 4);
-/// pool.get(a).unwrap().resize(&device, 1024, 768);
+/// pool.get(a).expect("live target").resize(&device, 1024, 768);
 /// pool.swap(a, b);
 /// ```
 pub struct RenderTargetPool {
@@ -3411,6 +3424,17 @@ mod hdr_tests {
                 .resolve_target
                 .is_none()
         );
+
+        // Resizing a cube preserves the six-layer layout and the resolve.
+        let mut target = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 4);
+        target.resize(&device, 32, 32);
+        assert!(target.is_cube());
+        assert_eq!(target.texture.depth_or_array_layers(), 6);
+        assert_eq!(target.width, 32);
+        assert_eq!(target.height, 32);
+        assert_eq!(target.sample_count, 4);
+        assert!(target.has_resolve());
+        assert!(target.cube_resolve_view().is_some());
     }
 
     /// Triangle WGSL used by [`render_target_msaa_resolve_readback`].
@@ -3535,7 +3559,7 @@ fn fs_main() -> @location(0) vec4<f32> {
                 texture: &resolve_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                aspect: TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
                 buffer: &readback,
@@ -3545,7 +3569,7 @@ fn fs_main() -> @location(0) vec4<f32> {
                     rows_per_image: Some(size),
                 },
             },
-            wgpu::Extent3d {
+            Extent3d {
                 width: size,
                 height: size,
                 depth_or_array_layers: 1,
@@ -3572,7 +3596,7 @@ fn fs_main() -> @location(0) vec4<f32> {
 
         let view = slice.get_mapped_range().expect("mapped range");
         let bytes_per_row = bytes_per_row as usize;
-        let center = usize::from(size / 2);
+        let center = (size / 2) as usize;
         let center_offset = center * bytes_per_row + center * 4;
         assert_eq!(
             &view[center_offset..center_offset + 4],

@@ -44,7 +44,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use three_core::{LightKind, Scene};
+use three_core::{GeometryHandle, LightHandle, LightKind, MeshHandle, Scene};
 use three_geometries::{BoxGeometry, BoxGeometryParameters, BufferGeometry};
 use three_lights::PointLight;
 use three_materials::{
@@ -129,7 +129,7 @@ pub struct RoomEnvironment {
     /// Handle of the geometry snapshot stored in [`RoomEnvironment::scene`].
     /// Equal to `scene.mesh(room_mesh).geometry` and to the geometry handle of
     /// every box / area-light mesh.
-    pub geometry_handle: three_core::GeometryHandle,
+    pub geometry_handle: GeometryHandle,
     /// The two `MeshStandardMaterial`s in upstream construction order:
     /// `[room_material, box_material]`. `room_material` uses `side = BackSide`;
     /// `box_material` is a default standard material.
@@ -149,15 +149,15 @@ pub struct RoomEnvironment {
     /// entry.
     pub box_transforms: [Matrix4; BOX_COUNT],
     /// Scene-graph handle of the room shell mesh (upstream `room`).
-    pub room_mesh: three_core::MeshHandle,
+    pub room_mesh: MeshHandle,
     /// Scene-graph handles of the six floating boxes (upstream `boxes`
     /// instances), in instance order.
-    pub box_meshes: Vec<three_core::MeshHandle>,
+    pub box_meshes: Vec<MeshHandle>,
     /// Scene-graph handles of the six area-light panels (upstream `light1` …
     /// `light6`), in upstream construction order.
-    pub area_light_meshes: Vec<three_core::MeshHandle>,
+    pub area_light_meshes: Vec<MeshHandle>,
     /// Scene-graph handle of the main point light (upstream `mainLight`).
-    pub main_light_handle: three_core::LightHandle,
+    pub main_light_handle: LightHandle,
 }
 
 impl RoomEnvironment {
@@ -342,8 +342,11 @@ fn create_area_light_material(intensity: f32) -> MeshLambertMaterial {
 #[allow(clippy::unreadable_literal, clippy::assert_is_empty)]
 mod tests {
     use super::*;
+    use std::mem::size_of;
+
     use three_core::ObjectKind;
     use three_geometries::{Attribute, IndexArray};
+    use three_materials::Material;
     use three_math::{Quaternion, Vector3};
 
     /// Asserts a `Vector3` against three exact f32 literals (the same values
@@ -551,10 +554,7 @@ mod tests {
         assert_eq!(point.decay, 2.0);
         assert!(!point.cast_shadow);
         assert!(point.visible);
-        assert_eq!(
-            point.power(),
-            900.0 * 4.0 * std::f32::consts::PI
-        );
+        assert_eq!(point.power(), 900.0 * 4.0 * std::f32::consts::PI);
     }
 
     #[test]
@@ -571,7 +571,11 @@ mod tests {
         // Child world translation = local translation + (0, -3.5, 0).
         assert_world_translation(
             env.scene.object(env.room_mesh.into()).matrix_world,
-            [ROOM_POSITION[0], ROOM_POSITION[1] + POSITION_Y, ROOM_POSITION[2]],
+            [
+                ROOM_POSITION[0],
+                ROOM_POSITION[1] + POSITION_Y,
+                ROOM_POSITION[2],
+            ],
         );
         assert_world_translation(
             env.scene.object(env.main_light_handle.into()).matrix_world,
@@ -589,7 +593,9 @@ mod tests {
         }
         for (index, expected) in AREA_LIGHTS.iter().enumerate() {
             assert_world_translation(
-                env.scene.object(env.area_light_meshes[index].into()).matrix_world,
+                env.scene
+                    .object(env.area_light_meshes[index].into())
+                    .matrix_world,
                 [expected[1], expected[2] + POSITION_Y, expected[3]],
             );
         }
@@ -618,15 +624,20 @@ mod tests {
             assert_eq!(group.material_index, index as u32);
         }
 
-        // Position / normal are V3 attributes; the index buffer is u16.
-        assert!(matches!(
-            env.geometry.get_attribute("position"),
-            Some(Attribute::V3(_))
-        ));
-        assert!(matches!(
-            env.geometry.get_attribute("normal"),
-            Some(Attribute::V3(_))
-        ));
+        // Position / normal are flat F32 attributes with item_size 3; the
+        // index buffer is u16 (24 vertices < 65535).
+        let position = env
+            .geometry
+            .get_attribute("position")
+            .expect("position attribute");
+        assert!(matches!(position, Attribute::F32(_)));
+        assert_eq!(position.item_size(), 3);
+        let normal = env
+            .geometry
+            .get_attribute("normal")
+            .expect("normal attribute");
+        assert!(matches!(normal, Attribute::F32(_)));
+        assert_eq!(normal.item_size(), 3);
         assert!(matches!(env.geometry.index, Some(IndexArray::U16(_))));
 
         // The snapshot stored in the scene graph matches.
@@ -712,7 +723,7 @@ mod tests {
 
     #[test]
     fn room_environment_into_scene_and_deref() {
-        let env = RoomEnvironment::new();
+        let mut env = RoomEnvironment::new();
 
         // Deref / DerefMut: `env` behaves like the upstream Scene subclass.
         let root = env.root();
@@ -734,7 +745,10 @@ mod tests {
         // Fresh UUIDs: the two environments share no material state.
         assert_ne!(a.materials[0].uuid, b.materials[0].uuid);
         assert_ne!(a.materials[1].uuid, b.materials[1].uuid);
-        assert_ne!(a.area_light_materials[0].uuid, b.area_light_materials[0].uuid);
+        assert_ne!(
+            a.area_light_materials[0].uuid,
+            b.area_light_materials[0].uuid
+        );
 
         // Mutating one environment does not affect the other.
         a.scene.set_position(a.room_mesh, 1.0, 2.0, 3.0);
@@ -770,12 +784,9 @@ mod tests {
         // The box instance matrices are `bytemuck::Pod` and upload zero-copy.
         let env = RoomEnvironment::new();
         let matrix = Matrix4::identity();
-        assert_eq!(
-            bytemuck::bytes_of(&matrix).len(),
-            std::mem::size_of::<Matrix4>()
-        );
-        assert_eq!(std::mem::size_of::<Matrix4>(), 64);
-        let bytes = bytemuck::cast_slice(&env.box_transforms);
+        assert_eq!(bytemuck::bytes_of(&matrix).len(), size_of::<Matrix4>());
+        assert_eq!(size_of::<Matrix4>(), 64);
+        let bytes: &[u8] = bytemuck::cast_slice(&env.box_transforms);
         assert_eq!(bytes.len(), BOX_COUNT * 64);
     }
 

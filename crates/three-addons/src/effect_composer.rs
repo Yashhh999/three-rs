@@ -51,10 +51,10 @@ use three_wgpu::{
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
-    Color, CommandEncoder, FilterMode, LoadOp, Sampler, SamplerBindingType, SamplerDescriptor,
-    ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureSampleType,
-    TextureView, TextureViewDimension,
+    BindGroupLayoutEntry, BindingType, BlendComponent, BlendFactor, BlendOperation, BlendState,
+    Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, CommandEncoder, FilterMode,
+    LoadOp, Sampler, SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource,
+    ShaderStages, StoreOp, TextureSampleType, TextureView, TextureViewDimension,
 };
 
 /// The shared fullscreen-triangle vertex stage.
@@ -110,7 +110,9 @@ impl FullscreenTriangle {
         device
             .queue
             .write_buffer(&buffer, 0, bytemuck::cast_slice(&vertices));
-        Self { vertex_buffer: buffer }
+        Self {
+            vertex_buffer: buffer,
+        }
     }
 
     /// Binds the vertex buffer and draws the triangle.
@@ -326,11 +328,7 @@ pub(crate) fn write_uniform_buffer<T: bytemuck::Pod>(
 /// Creates a clamp-to-edge sampler (linear or nearest).
 pub(crate) fn create_sampler(device: &GpuDevice, filtering: bool, label: &str) -> Sampler {
     let (mag, min, mip) = if filtering {
-        (
-            FilterMode::Linear,
-            FilterMode::Linear,
-            FilterMode::Linear,
-        )
+        (FilterMode::Linear, FilterMode::Linear, FilterMode::Linear)
     } else {
         (
             FilterMode::Nearest,
@@ -601,6 +599,172 @@ impl CopyPass {
     }
 }
 
+/// Additive blend state (JS `AdditiveBlending` with `premultipliedAlpha`).
+pub(crate) const ADDITIVE_BLEND: BlendState = BlendState {
+    color: BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+    alpha: BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+};
+
+/// A reusable fullscreen shader: the shared triangle, a bind-group layout with
+/// `num_textures` sampled textures (one sampler each) plus one uniform buffer,
+/// and a per-`(format, samples)` pipeline cache.
+///
+/// This is the workhorse behind [`crate::bloom_pass::UnrealBloomPass`],
+/// [`crate::smaa_pass::SMAAPass`] and [`crate::ssao_pass::SSAOPass`]. The
+/// WGSL fragment source is expected to declare:
+///
+/// ```wgsl
+/// @group(0) @binding(0) var t0 : texture_2d<f32>;      // texture i
+/// @group(0) @binding(N) var s0 : sampler;              // sampler i
+/// @group(0) @binding(2*N) var<uniform> params : ...;   // uniform block
+/// ```
+pub(crate) struct FullscreenShader {
+    triangle: FullscreenTriangle,
+    bind_group_layout: BindGroupLayout,
+    samplers: Vec<Sampler>,
+    uniform_buffer: Buffer,
+    pipeline_cache: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    fragment_wgsl: String,
+    blend: Option<BlendState>,
+    num_textures: usize,
+}
+
+impl FullscreenShader {
+    /// Creates the shader resources.
+    ///
+    /// # Arguments
+    ///
+    /// * `device` — the GPU device.
+    /// * `label` — debug label prefix.
+    /// * `fragment_wgsl` — the fragment shader source (entry point `fs_main`).
+    /// * `num_textures` — number of sampled-texture bindings.
+    /// * `sampler_filtering` — per-texture linear (`true`) / nearest (`false`)
+    ///   filtering. Missing entries default to linear.
+    /// * `uniform_size` — size in bytes of the uniform block.
+    /// * `blend` — optional blend state for the colour target.
+    pub fn new(
+        device: &GpuDevice,
+        label: &str,
+        fragment_wgsl: impl Into<String>,
+        num_textures: usize,
+        sampler_filtering: &[bool],
+        uniform_size: usize,
+        blend: Option<BlendState>,
+    ) -> Self {
+        let mut entries = Vec::with_capacity(2 * num_textures + 1);
+        for i in 0..num_textures {
+            entries.push(texture_entry(
+                i as u32,
+                ShaderStages::FRAGMENT,
+                TextureSampleType::Float { filterable: true },
+                TextureViewDimension::D2,
+                false,
+            ));
+        }
+        for i in 0..num_textures {
+            let filtering = sampler_filtering.get(i).copied().unwrap_or(true);
+            entries.push(sampler_entry(
+                (num_textures + i) as u32,
+                ShaderStages::FRAGMENT,
+                if filtering {
+                    SamplerBindingType::Filtering
+                } else {
+                    SamplerBindingType::NonFiltering
+                },
+            ));
+        }
+        entries.push(uniform_entry(
+            (2 * num_textures) as u32,
+            ShaderStages::FRAGMENT,
+        ));
+        let bind_group_layout = create_bind_group_layout(device, label, &entries);
+        let samplers = (0..num_textures)
+            .map(|i| {
+                let filtering = sampler_filtering.get(i).copied().unwrap_or(true);
+                create_sampler(device, filtering, label)
+            })
+            .collect();
+        let uniform_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some(label),
+            size: uniform_size as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            triangle: FullscreenTriangle::new(device),
+            bind_group_layout,
+            samplers,
+            uniform_buffer,
+            pipeline_cache: HashMap::new(),
+            fragment_wgsl: fragment_wgsl.into(),
+            blend,
+            num_textures,
+        }
+    }
+
+    /// Returns the number of sampled-texture bindings.
+    #[must_use]
+    pub fn num_textures(&self) -> usize {
+        self.num_textures
+    }
+
+    /// Renders the fullscreen quad into `dest`, sampling `source_views`.
+    ///
+    /// `uniform_bytes` must be exactly the size passed to [`FullscreenShader::new`].
+    pub fn render(
+        &mut self,
+        device: &GpuDevice,
+        encoder: &mut CommandEncoder,
+        source_views: &[&TextureView],
+        dest: &RenderTarget,
+        uniform_bytes: &[u8],
+        load: LoadOp<Color>,
+        label: &str,
+    ) {
+        device
+            .queue
+            .write_buffer(&self.uniform_buffer, 0, uniform_bytes);
+        let mut entries = Vec::with_capacity(2 * self.num_textures + 1);
+        for (i, view) in source_views.iter().enumerate() {
+            entries.push(BindGroupEntry {
+                binding: i as u32,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
+        for (i, sampler) in self.samplers.iter().enumerate() {
+            entries.push(BindGroupEntry {
+                binding: (self.num_textures + i) as u32,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            });
+        }
+        entries.push(BindGroupEntry {
+            binding: (2 * self.num_textures) as u32,
+            resource: self.uniform_buffer.as_entire_binding(),
+        });
+        let bind_group = create_bind_group(device, label, &self.bind_group_layout, &entries);
+        let pipeline = get_or_create_pipeline(
+            device,
+            &mut self.pipeline_cache,
+            label,
+            &self.fragment_wgsl,
+            &self.bind_group_layout,
+            dest.format,
+            dest.sample_count,
+            self.blend,
+        );
+        let mut render_pass = begin_color_pass(encoder, dest, label, load);
+        draw_fullscreen(&mut render_pass, &pipeline, &bind_group, &self.triangle);
+    }
+}
+
 /// The post-processing chain manager (JS `EffectComposer`).
 ///
 /// See the [module documentation](self) for the renderer-ownership model.
@@ -826,7 +990,13 @@ impl EffectComposer {
             } else {
                 &self.render_target1
             };
-            pass.render(&mut self.renderer, Some(write), Some(read), delta, mask_active)?;
+            pass.render(
+                &mut self.renderer,
+                Some(write),
+                Some(read),
+                delta,
+                mask_active,
+            )?;
             let needs_swap = pass.needs_swap();
             let mask_kind = pass.mask_kind();
             if needs_swap {
@@ -852,11 +1022,7 @@ impl EffectComposer {
             None => {
                 let (effective_width, effective_height) = self.effective_size();
                 let mut target = self.render_target1.clone();
-                target.resize(
-                    &self.renderer.device,
-                    effective_width,
-                    effective_height,
-                );
+                target.resize(&self.renderer.device, effective_width, effective_height);
                 target
             }
         };
@@ -912,13 +1078,13 @@ impl EffectComposer {
         } else {
             self.render_target2.clone()
         };
-        let mut encoder = self
-            .renderer
-            .device
-            .inner
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("three-rs mask copy"),
-            });
+        let mut encoder =
+            self.renderer
+                .device
+                .inner
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("three-rs mask copy"),
+                });
         if self.copy_pass.is_none() {
             self.copy_pass = Some(CopyPass::new(&self.renderer.device));
         }
@@ -944,9 +1110,8 @@ mod tests {
 
     /// Creates a small headless renderer for the GPU tests.
     fn test_renderer() -> WebGpuRenderer {
-        WebGpuRenderer::new_headless(16, 16).unwrap_or_else(|error| {
-            panic!("headless renderer creation failed: {error:?}")
-        })
+        WebGpuRenderer::new_headless(16, 16)
+            .unwrap_or_else(|error| panic!("headless renderer creation failed: {error:?}"))
     }
 
     /// A trivial pass that clears the write buffer to a solid colour.
@@ -978,15 +1143,18 @@ mod tests {
             _mask_active: bool,
         ) -> Result<(), RendererError> {
             let device = &renderer.device;
-            let mut encoder = device
-                .inner
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("clear pass"),
-                });
+            let mut encoder =
+                device
+                    .inner
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("clear pass"),
+                    });
             let target = if self.render_to_screen {
                 renderer.render_target.clone()
             } else {
-                write.cloned().unwrap_or_else(|| renderer.render_target.clone())
+                write
+                    .cloned()
+                    .unwrap_or_else(|| renderer.render_target.clone())
             };
             let mut render_pass = begin_color_pass(
                 &mut encoder,

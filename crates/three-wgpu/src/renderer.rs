@@ -38,6 +38,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+use std::mem::align_of;
+
 use three_core::{
     Camera, GeometryHandle, LightHandle, MaterialHandle, ObjectKind, Scene, World,
 };
@@ -620,6 +623,7 @@ pub struct WebGpuRenderer {
     post_bind_group: Option<BindGroup>,
     post_uniform_buffer: Option<Buffer>,
     post_sampler: Option<Sampler>,
+    post_key: Option<(TextureFormat, u32)>,
 }
 
 #[allow(
@@ -841,6 +845,7 @@ impl WebGpuRenderer {
             post_bind_group: None,
             post_uniform_buffer: None,
             post_sampler: None,
+            post_key: None,
         };
         Ok(renderer)
     }
@@ -1314,6 +1319,7 @@ impl WebGpuRenderer {
         self.post_bind_group = None;
         self.post_uniform_buffer = None;
         self.post_sampler = None;
+        self.post_key = None;
         self.disposed = true;
     }
 
@@ -1468,12 +1474,16 @@ impl WebGpuRenderer {
     /// Lazily creates the fullscreen post-process pipeline.
     ///
     /// The pipeline renders a single fullscreen triangle into the 8-bit
-    /// default framebuffer; its target format is the renderer's colour format
-    /// and its multisample count matches the default render target.
+    /// default framebuffer; its target format and multisample count are taken
+    /// from the *current* [`WebGpuRenderer::render_target`] (which a
+    /// post-processing composer may replace) and cached, so a pipeline is
+    /// only rebuilt when that key changes.
     fn ensure_post_pipeline(&mut self) {
-        if self.post_pipeline.is_some() {
+        let key = (self.render_target.format, self.render_target.sample_count);
+        if self.post_pipeline.is_some() && self.post_key == Some(key) {
             return;
         }
+        let (format, samples) = key;
         let device = &self.device;
         let shader = device.create_shader_module_from_wgsl("three-rs post", POST_SHADER_WGSL);
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -1526,7 +1536,7 @@ impl WebGpuRenderer {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: self.colour_format,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1542,7 +1552,7 @@ impl WebGpuRenderer {
             },
             depth_stencil: None,
             multisample: MultisampleState {
-                count: self.msaa.samples.max(1),
+                count: samples.max(1),
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
@@ -1552,6 +1562,9 @@ impl WebGpuRenderer {
         self.post_bind_group_layout = Some(bind_group_layout);
         self.post_pipeline_layout = Some(pipeline_layout);
         self.post_pipeline = Some(pipeline);
+        self.post_key = Some(key);
+        // The bind-group layout was rebuilt.
+        self.post_bind_group = None;
     }
 
     /// Lazily creates the post-process bind group (uniform buffer + HDR
@@ -3296,6 +3309,295 @@ mod tests {
         assert_eq!(uniform.near_far, Vector2::new(0.0, 0.0));
     }
 
+    // --- instancing / multi-draw-indirect (agent 21) ---
+
+    /// Returns the first mesh payload in `scene`.
+    fn first_mesh(scene: &Scene) -> MeshHandle {
+        scene
+            .world
+            .objects
+            .iter()
+            .find_map(|(_, object)| match object.kind {
+                ObjectKind::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .expect("test scene mesh")
+    }
+
+    /// Builds a scene with two draws sharing geometry, material and pipeline.
+    fn build_batch_test_scene() -> (Scene, CameraHandle) {
+        let (mut scene, camera_handle) = build_test_scene();
+        let first = first_mesh(&scene);
+        let (geometry, material) = {
+            let mesh = scene.world.mesh(first).expect("first mesh");
+            (mesh.geometry, mesh.material)
+        };
+        let second = scene.create_mesh(geometry, material);
+        scene.add(second);
+        scene.set_position(second, 0.25, 0.0, 0.0);
+        scene.update_matrix_world(true);
+        (scene, camera_handle)
+    }
+
+    /// Builds a three-instance scene with distinct transforms and colours.
+    fn build_instanced_test_scene() -> (Scene, CameraHandle) {
+        let (mut scene, camera_handle) = build_test_scene();
+        let mesh = first_mesh(&scene);
+        let geometry = scene.world.mesh(mesh).expect("mesh").geometry;
+        scene.world.mesh_mut(mesh).expect("mesh").instance_count = 3;
+        let mut matrices = Vec::new();
+        for x in [-0.6, 0.0, 0.6] {
+            matrices.extend_from_slice(&Matrix4::make_translation(x, 0.0, 0.0).elements);
+        }
+        let geometry = scene.world.geometry_mut::<BufferGeometry>(geometry).expect("geometry");
+        geometry.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
+        geometry.set_attribute(
+            "instanceColor",
+            Attribute::v3(vec![
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ]),
+        );
+        scene.update_matrix_world(true);
+        (scene, camera_handle)
+    }
+
+    #[test]
+    fn multidraw_capabilities_fallback() {
+        let base = MultidrawCapabilities {
+            enabled: true,
+            indirect_execution: true,
+            vertex_storage: true,
+            first_instance: true,
+            native: false,
+        };
+        assert!(base.active());
+        assert!(base.storage_instancing());
+        assert!(!base.native);
+
+        for capabilities in [
+            MultidrawCapabilities {
+                enabled: false,
+                ..base
+            },
+            MultidrawCapabilities {
+                indirect_execution: false,
+                ..base
+            },
+            MultidrawCapabilities {
+                vertex_storage: false,
+                ..base
+            },
+            MultidrawCapabilities {
+                first_instance: false,
+                ..base
+            },
+        ] {
+            assert!(!capabilities.active());
+        }
+        let no_storage = MultidrawCapabilities {
+            vertex_storage: false,
+            ..base
+        };
+        assert!(!no_storage.storage_instancing());
+    }
+
+    #[test]
+    fn multidraw_indirect() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_batch_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("indirect render");
+
+        assert_eq!(renderer.render_list.opaque.len(), 2);
+        assert_eq!(renderer.frame_instances(), 2);
+        if renderer.multidraw_active() {
+            assert_eq!(renderer.frame_batches(), 1);
+            assert_eq!(renderer.frame_indirect_draws(), 2);
+            assert_eq!(renderer.info.render.draw_calls, 1);
+            assert_eq!(renderer.info.render.triangles, 2);
+        } else {
+            assert_eq!(renderer.frame_batches(), 0);
+            assert_eq!(renderer.frame_indirect_draws(), 0);
+            assert_eq!(renderer.info.render.draw_calls, 2);
+            assert_eq!(renderer.info.render.triangles, 2);
+        }
+
+        // Runtime disable is a real direct-draw fallback, not just a flag.
+        renderer.set_multidraw(false);
+        renderer.render(&scene, camera).expect("fallback render");
+        assert_eq!(renderer.frame_batches(), 0);
+        assert_eq!(renderer.frame_indirect_draws(), 0);
+        assert_eq!(renderer.info.render.draw_calls, 2);
+    }
+
+    #[test]
+    fn multidraw_indexed_indirect() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (mut scene, camera_handle) = build_batch_test_scene();
+        let mesh = first_mesh(&scene);
+        let geometry = scene.world.mesh(mesh).expect("mesh").geometry;
+        scene
+            .world
+            .geometry_mut::<BufferGeometry>(geometry)
+            .expect("geometry")
+            .set_index(IndexArray::from_slice(&[0, 1, 2]));
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("indexed indirect render");
+
+        assert_eq!(renderer.render_list.opaque.len(), 2);
+        if renderer.multidraw_active() {
+            assert_eq!(renderer.frame_batches(), 1);
+            assert_eq!(renderer.frame_indirect_draws(), 2);
+            assert_eq!(renderer.info.render.draw_calls, 1);
+        } else {
+            assert_eq!(renderer.info.render.draw_calls, 2);
+        }
+        assert_eq!(renderer.info.render.triangles, 2);
+    }
+
+    #[test]
+    fn instanced_batch() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_instanced_test_scene();
+        let mesh = first_mesh(&scene);
+        let (geometry_handle, mesh) = {
+            let mesh = scene.world.mesh(mesh).expect("mesh");
+            (mesh.geometry, mesh.clone())
+        };
+        let data = collect_instance_data(&scene.world, &mesh, 3);
+        assert_eq!(data.len(), 3);
+        for (index, x) in [-0.6, 0.0, 0.6].into_iter().enumerate() {
+            assert_eq!(data[index].matrix.matrix, Matrix4::make_translation(x, 0.0, 0.0));
+            assert_eq!(data[index].color.w, 1.0);
+        }
+        assert!((data[0].color.r - 1.0).abs() < 1e-6);
+        assert!((data[1].color.g - 1.0).abs() < 1e-6);
+        assert!((data[2].color.b - 1.0).abs() < 1e-6);
+
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("instanced render");
+        assert_eq!(renderer.render_list.opaque.len(), 1);
+        assert_eq!(renderer.render_list.opaque[0].instance_count, 3);
+        assert_eq!(renderer.frame_instances(), 3);
+        assert_eq!(renderer.info.render.triangles, 3);
+        assert_eq!(renderer.info.render.draw_calls, 1);
+        let frame = renderer.capture_frame().expect("instanced capture");
+        assert!(!frame.is_blank(0), "instances must produce pixels");
+
+        // The same data path accepts InstancedBufferGeometry resources.
+        let mut instanced = InstancedBufferGeometry::new();
+        instanced.set_attribute("instanceMatrix", Attribute::f32(vec![1.0], 16));
+        let handle = scene.world.insert_geometry(instanced);
+        assert!(geometry_view(&scene.world, handle).is_some());
+        assert!(geometry_view(&scene.world, geometry_handle).is_some());
+    }
+
+    #[test]
+    fn instance_data_layouts_and_indirect_arguments() {
+        assert_eq!(DrawObject::SIZE, 288);
+        assert_eq!(size_of::<DrawObject>(), DrawObject::SIZE);
+        assert_eq!(align_of::<DrawObject>(), 16);
+        assert_eq!(InstanceMatrix::SIZE, 64);
+        assert_eq!(size_of::<InstanceMatrix>(), 64);
+        assert_eq!(align_of::<InstanceMatrix>(), 16);
+        assert_eq!(InstanceData::SIZE, 80);
+        assert_eq!(size_of::<InstanceData>(), 80);
+        assert_eq!(align_of::<InstanceData>(), 16);
+        assert_eq!(size_of::<wgpu::util::DrawIndirectArgs>(), 20);
+        assert_eq!(size_of::<wgpu::util::DrawIndexedIndirectArgs>(), 20);
+        assert_eq!(INDIRECT_ARGS_SIZE, 20);
+        assert_eq!(MULTI_DRAW_INDIRECT, wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
+    }
+
+    #[test]
+    fn draw_ranges_and_uniform_slots_are_aligned() {
+        let mut geometry = BufferGeometry::new();
+        geometry.draw_range = (3, u32::MAX);
+        let mut item = RenderItem::new(
+            ObjectHandle::NULL,
+            MeshHandle::NULL,
+            GeometryHandle::NULL,
+            MaterialHandle::NULL,
+            0.0,
+            0,
+            0,
+            0,
+            0,
+        );
+        let mesh = three_core::Mesh::default();
+        assert_eq!(draw_range(&mesh, &geometry, &item, 12), (3, 9));
+
+        item.group = Some(three_geometries::Group::new(4, 6, 0));
+        assert_eq!(draw_range(&mesh, &geometry, &item, 12), (4, 6));
+        item.group = Some(three_geometries::Group::new(20, 3, 0));
+        assert_eq!(draw_range(&mesh, &geometry, &item, 12), (12, 0));
+        item.group = Some(three_geometries::Group::new(2, u32::MAX, 0));
+        assert_eq!(draw_range(&mesh, &geometry, &item, 12), (2, 10));
+
+        let mut mesh = three_core::Mesh::default();
+        mesh.draw_range = (1, 2);
+        item.group = None;
+        assert_eq!(draw_range(&mesh, &geometry, &item, 12), (1, 2));
+
+        assert_eq!(object_uniform_offset(0), 0);
+        assert_eq!(material_uniform_offset(0), 256);
+        assert_eq!(object_uniform_offset(2), 1024);
+        assert_eq!(material_uniform_offset(2), 1280);
+        assert_eq!(object_uniform_offset(2) % 256, 0);
+        assert_eq!(material_uniform_offset(2) % 256, 0);
+    }
+
+    #[test]
+    fn instance_attribute_layouts_and_fallbacks() {
+        let mut world = World::new();
+        let mut geometry = BufferGeometry::new();
+        let mut flat = Matrix4::make_translation(2.0, 3.0, 4.0).elements.to_vec();
+        flat.extend_from_slice(&Matrix4::IDENTITY.elements);
+        geometry.set_attribute("matrix", Attribute::f32(flat, 16));
+        let handle = world.insert_geometry(geometry);
+        let mesh = three_core::Mesh {
+            geometry: handle,
+            ..three_core::Mesh::default()
+        };
+        let data = collect_instance_data(&world, &mesh, 3);
+        assert_eq!(data.len(), 3);
+        assert_eq!(data[0].matrix.matrix, Matrix4::make_translation(2.0, 3.0, 4.0));
+        assert_eq!(data[1].matrix.matrix, Matrix4::IDENTITY);
+        assert_eq!(data[2].matrix.matrix, Matrix4::IDENTITY);
+        assert_eq!(data[2].color, Vector4::new(1.0, 1.0, 1.0, 1.0));
+
+        // The V4 representation stores four vec4 rows per matrix.
+        let flat: Vec<[f32; 4]> = Matrix4::make_translation(5.0, 6.0, 7.0)
+            .elements
+            .chunks_exact(4)
+            .map(|chunk| [chunk[0], chunk[1], chunk[2], chunk[3]])
+            .collect();
+        let attribute = Attribute::V4(three_geometries::BufferAttribute::new(flat, 4));
+        let matrix = read_instance_matrix(Some(&attribute), 0).expect("V4 matrix");
+        assert_eq!(matrix, Matrix4::make_translation(5.0, 6.0, 7.0));
+        assert!(read_instance_matrix(Some(&attribute), 1).is_none());
+        assert!(read_instance_matrix(None, 0).is_none());
+        let malformed = Attribute::f32(vec![1.0], 16);
+        assert!(read_instance_matrix(Some(&malformed), 0).is_none());
+    }
+
+    #[test]
+    fn storage_shaders_validate_with_naga() {
+        for source in [MAIN_SHADER_WGSL, STORAGE_SHADER_WGSL] {
+            let module = naga::front::wgsl::parse_str(source).expect("WGSL parse failed");
+            let mut validator = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            );
+            validator.validate(&module).expect("WGSL validation failed");
+        }
+        assert!(!STORAGE_SHADER_WGSL.contains("@builtin(draw_index)"));
+        assert!(STORAGE_SHADER_WGSL.contains("@builtin(instance_index)"));
+        assert!(STORAGE_SHADER_WGSL.contains("var<storage, read> draw_ids"));
+    }
+
     // --- strict headless acceptance tests ---
     //
     // These panic (rather than skip) when no adapter is available, because
@@ -4054,10 +4356,11 @@ mod hdr_tests {
     fn expected_byte(
         mode: ToneMappingMode,
         srgb: bool,
+        exposure: f32,
         radiance: [f32; 3],
         channel: usize,
     ) -> u8 {
-        let mapped = apply_tone_mapping(radiance, 1.0, mode);
+        let mapped = apply_tone_mapping(radiance, exposure, mode);
         let value = if srgb { linear_to_srgb(mapped) } else { mapped };
         (value[channel].clamp(0.0, 1.0) * 255.0).round() as u8
     }
@@ -4343,7 +4646,7 @@ mod hdr_tests {
             );
             assert_ne!(centre, none_centre, "{mode:?} must change the output");
             for channel in 0..3 {
-                let expected = expected_byte(mode, true, radiance, channel);
+                let expected = expected_byte(mode, true, 1.0, radiance, channel);
                 let actual = centre[channel];
                 assert!(
                     actual.abs_diff(expected) <= 3,
@@ -4375,7 +4678,7 @@ mod hdr_tests {
             bright_centre[0] > dark_centre[0],
             "exposure 2.0 must be brighter than 0.5: {dark_centre:?} vs {bright_centre:?}"
         );
-        let expected = expected_byte(ToneMappingMode::AcesFilmic, true, radiance, 0);
+        let expected = expected_byte(ToneMappingMode::AcesFilmic, true, 0.5, radiance, 0);
         assert!(
             dark_centre[0].abs_diff(expected) <= 3,
             "exposure 0.5 centre: expected {expected}, got {dark_centre:?}"
@@ -4404,7 +4707,7 @@ mod hdr_tests {
             srgb_centre[0] > linear_centre[0],
             "sRGB output must be brighter than linear: {srgb_centre:?} vs {linear_centre:?}"
         );
-        let expected = expected_byte(ToneMappingMode::None, false, radiance, 0);
+        let expected = expected_byte(ToneMappingMode::None, false, 1.0, radiance, 0);
         assert!(
             linear_centre[0].abs_diff(expected) <= 3,
             "linear centre: expected {expected}, got {linear_centre:?}"
