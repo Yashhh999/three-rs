@@ -211,10 +211,11 @@ fn view_z_to_orthographic_depth(view_z : f32, near : f32, far : f32) -> f32 {
     return (view_z + near) / (near - far);
 }
 fn get_depth(screenPosition : vec2<f32>) -> f32 {
-    return textureSampleLevel(tDepth, sDepth, screenPosition, 0.0).r;
+    // A `texture_depth_2d` samples to a scalar `f32` (not a vec4).
+    return textureSampleLevel(tDepth, sDepth, screenPosition, 0.0);
 }
 fn get_linear_depth(screenPosition : vec2<f32>) -> f32 {
-    let fragCoordZ = textureSampleLevel(tDepth, sDepth, screenPosition, 0.0).r;
+    let fragCoordZ = textureSampleLevel(tDepth, sDepth, screenPosition, 0.0);
     let viewZ = perspective_depth_to_view_z(fragCoordZ, params.camera_near, params.camera_far);
     return view_z_to_orthographic_depth(viewZ, params.camera_near, params.camera_far);
 }
@@ -272,7 +273,7 @@ struct SsaoBlurUniform {
 }
 @group(0) @binding(0) var tDiffuse : texture_2d<f32>;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : SsaoBlurUniform;
+@group(0) @binding(2) var<storage, read> params : SsaoBlurUniform;
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     let texelSize = 1.0 / params.resolution;
@@ -297,7 +298,7 @@ struct DepthUniform {
 }
 @group(0) @binding(0) var tDepth : texture_depth_2d;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : DepthUniform;
+@group(0) @binding(2) var<storage, read> params : DepthUniform;
 fn perspective_depth_to_view_z(inv_clip_z : f32, near : f32, far : f32) -> f32 {
     return (near * far) / ((far - near) * inv_clip_z - far);
 }
@@ -306,7 +307,7 @@ fn view_z_to_orthographic_depth(view_z : f32, near : f32, far : f32) -> f32 {
 }
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
-    let fragCoordZ = textureSampleLevel(tDepth, tSampler, uv, 0.0).r;
+    let fragCoordZ = textureSampleLevel(tDepth, tSampler, uv, 0.0);
     let viewZ = perspective_depth_to_view_z(fragCoordZ, params.camera_near, params.camera_far);
     let depth = view_z_to_orthographic_depth(viewZ, params.camera_near, params.camera_far);
     return vec4<f32>(vec3<f32>(1.0 - depth), 1.0);
@@ -323,7 +324,7 @@ struct CopyUniform {
 }
 @group(0) @binding(0) var tDiffuse : texture_2d<f32>;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : CopyUniform;
+@group(0) @binding(2) var<storage, read> params : CopyUniform;
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     return params.opacity * textureSample(tDiffuse, tSampler, uv);

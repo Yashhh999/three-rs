@@ -2740,7 +2740,7 @@ pub fn material_color(world: &World, handle: MaterialHandle) -> Color {
 }
 
 /// Returns the base `BufferGeometry` for either supported geometry resource type.
-fn geometry_view<'a>(world: &'a World, handle: GeometryHandle) -> Option<&'a BufferGeometry> {
+fn geometry_view(world: &World, handle: GeometryHandle) -> Option<&BufferGeometry> {
     if let Some(geometry) = world.geometry::<BufferGeometry>(handle) {
         return Some(geometry);
     }

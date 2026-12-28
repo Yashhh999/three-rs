@@ -875,3 +875,86 @@ exit=0 warnings=0 tests_passed=2939 tests_failed=0 tests_ignored=0
 $ cargo clippy --workspace --all-targets -- -D warnings
 exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
 ```
+
+---
+
+## v0.2.0 mid-wave checkpoint (2026-12-29T02:25Z)
+
+**39/50 agents complete.** Workspace at ~247.8k LoC (v0.1.0: 183.5k).
+
+### Completed agents
+| Agent | Mission | Tests |
+| --- | --- | --- |
+| 01 | AnimationMixer Send+Sync | green |
+| 02 | uuid::Uuid migration | green |
+| 03 | material defaults | green |
+| 05 | NormalMapType enum | green |
+| 06 | InterpolateMode | green |
+| 07 | BRDF GGX WGSL | 570 |
+| 08 | IBL/PMREM | 565 |
+| 09 | clearcoat WGSL | 570 |
+| 10 | sheen/iridescence/anisotropy | 570 |
+| 11 | transmission/volume | 570 |
+| 12 | shadow sampling + CSM | 570 |
+| 13 | fog/FogExp2 | 570 |
+| 14 | tonemapping ACES/AgX/Neutral | 570 |
+| 15 | direct lighting WGSL | 570 |
+| 16 | hemisphere/rect-area LTC | 572 |
+| 17 | skinning/morph WGSL | 572 |
+| 20 | postprocessing graph | 20 |
+| 22 | cascaded shadows | 41 |
+| 24 | MSAA resolve | 49 |
+| 25 | render-target pingpong | 379 |
+| 26 | bind-group/pipeline cache | green |
+| 29 | glTF PBR extensions | 391 |
+| 30 | glTF skinning/morph | 391 |
+| 31 | glTF buffers | 391 |
+| 32 | FBX binary | 391 |
+| 33 | FBX ASCII | 391 |
+| 34 | RGBE HDR | green |
+| 35 | EXR HDR | 312 |
+| 36 | OBJ/MTL | 391 |
+| 37 | winit events | 235 |
+| 38 | OrbitControls | 44 |
+| 39 | TransformControls | 39 |
+| 41 | RoomEnvironment | 20 |
+| 42 | Fly/Trackball | green |
+| 43 | CUDA skinning | 127 |
+| 44 | CUDA morph | 127 |
+| 45 | CUDA instancing | 127 |
+| 46 | CUDA/Vulkan interop | 127 |
+| 49 | examples batch 49 | 4 |
+
+### Orchestrator fixes this session
+- `cudarc` pinned with `features = ["cuda-12080"]` (D-027).
+- UNSAFE JOURNAL entry for `three-cuda` kernel launches.
+- `tonemapping_nodes.rs` `len_zero` clippy fix.
+- `three-materials/tests/parity.rs` `normal_map_type` enum fix.
+- `three-animation/tests/parity.rs` `uuid.to_string().len()` fix.
+- `wgsl.rs` `Node::ToBool` vector emission fix (vecN != vecN<f32>(0.0)).
+- `three-wgpu/src/prelude.rs` exports `postprocessing` + `windowed`.
+- Disk emergencies: freed ~48 GB (per-agent target dirs), then ~18 GB more
+  (verification harnesses). C: free stabilized at ~43 GB.
+
+### Repair backlog (owned by still-running agents — do NOT edit)
+1. `crates/three-addons/examples/cascaded_shadows.rs:587,648` — `Frame`
+   not imported (exists at `three-wgpu/src/headless.rs:285`). Agent 47/48.
+2. `crates/three-wgpu/src/window.rs:4543-4555` — 4x E0596
+   `ReentrantMutexGuard` DerefMut in test code. Agent 19.
+3. `crates/three-wgpu/src/window.rs:2318` — `unused_must_use`
+   `request_surface_size`. Agent 19.
+4. `crates/three-tsl/tests/wgsl_validation.rs` (agent 18) —
+   `all_uniform_types_validate` (bool uniform not HOST_SHAREABLE),
+   `noise_functions_validate` (3.6 GB DAG expansion OOM),
+   `blend_nodes_validate` (naga const-fold division bug),
+   `color_space_nodes_validate` (ToBool — FIXED by orchestrator).
+5. `crates/three-wgpu/src/renderer.rs` — agent 21/23 HDR path attaches
+   rgba16float as depth-stencil (25 test failures); multidraw uniform
+   write_buffer ordering bug.
+6. `crates/three-cuda/src/lib.rs:25` — `VERSION` missing_docs.
+7. `crates/three-cuda/src/kernels.rs` instancing tests fail under
+   `--features cuda` without nvrtc.dll (need catch_unwind guard).
+8. `three-addons` postprocessing WGSL shader tests (agent 40) — 10 failures.
+9. Root `Cargo.toml` is virtual — `cargo test --example <name>` from
+   workspace root fails; examples need `[[example]]` entries or a root
+   package (agent 49 report).

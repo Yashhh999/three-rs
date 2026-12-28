@@ -114,7 +114,7 @@ struct HighPassUniform {
 }
 @group(0) @binding(0) var tDiffuse : texture_2d<f32>;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : HighPassUniform;
+@group(0) @binding(2) var<storage, read> params : HighPassUniform;
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     let texel = clamp(textureSample(tDiffuse, tSampler, uv), vec4<f32>(0.0), vec4<f32>(65504.0));
@@ -137,7 +137,7 @@ struct BlurUniform {
 }
 @group(0) @binding(0) var colorTexture : texture_2d<f32>;
 @group(0) @binding(1) var colorSampler : sampler;
-@group(0) @binding(2) var<uniform> params : BlurUniform;
+@group(0) @binding(2) var<storage, read> params : BlurUniform;
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     var diffuseSum = textureSample(colorTexture, colorSampler, uv).rgb * params.center_weight;
@@ -170,7 +170,7 @@ struct CompositeUniform {
 @group(0) @binding(7) var s4 : sampler;
 @group(0) @binding(8) var blurTexture5 : texture_2d<f32>;
 @group(0) @binding(9) var s5 : sampler;
-@group(0) @binding(10) var<uniform> params : CompositeUniform;
+@group(0) @binding(10) var<storage, read> params : CompositeUniform;
 fn lerp_bloom_factor(factor : f32, radius : f32) -> f32 {
     let mirror = 1.2 - factor;
     return mix(factor, mirror, radius);
@@ -199,7 +199,7 @@ struct BlendUniform {
 }
 @group(0) @binding(0) var tDiffuse : texture_2d<f32>;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : BlendUniform;
+@group(0) @binding(2) var<storage, read> params : BlendUniform;
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     return params.opacity * textureSample(tDiffuse, tSampler, uv);

@@ -2508,8 +2508,9 @@ impl PmremGenerator {
 
 #[cfg(test)]
 mod tests {
-    use three_math::Vector3;
     use super::*;
+    use three_math::Vector3;
+
     fn rgba(width: u32, height: u32) -> Image {
         Image::new_rgba8(width, height)
     }

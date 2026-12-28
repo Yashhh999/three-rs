@@ -1268,6 +1268,7 @@ mod tests {
     }
 
     fn phase_create() {
+        eprintln!("PHASE create: start");
         let config = WindowedRendererConfig {
             title: "three-rs window_create".into(),
             width: 320,
@@ -1277,18 +1278,24 @@ mod tests {
             ..Default::default()
         };
         let Some(report) = with_renderer(config, |renderer, _event_loop| {
+            eprintln!("PHASE create: body start");
             assert!(
                 renderer.is_ready(),
                 "renderer must be ready after can_create_surfaces"
             );
+            eprintln!("PHASE create: ready");
             let window = renderer.window().expect("window must exist");
+            eprintln!("PHASE create: window {:?}", window.id());
             assert_eq!(window.title(), "three-rs window_create");
+            eprintln!("PHASE create: title ok");
             assert!(window.is_resizable());
             assert_eq!(window.surface_size(), PhysicalSize::new(320, 200));
+            eprintln!("PHASE create: size ok");
             assert!(renderer.surface().is_some(), "surface must exist");
             let surface_config = renderer.surface_config().expect("surface config");
             assert_eq!(surface_config.width, 320);
             assert_eq!(surface_config.height, 200);
+            eprintln!("PHASE create: config ok");
             assert!(
                 surface_config.usage.contains(TextureUsages::COPY_DST),
                 "swapchain must allow the present blit"

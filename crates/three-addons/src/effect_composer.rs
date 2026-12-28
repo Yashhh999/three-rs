@@ -644,10 +644,13 @@ pub(crate) const ADDITIVE_BLEND: BlendState = BlendState {
 /// WGSL fragment source is expected to declare:
 ///
 /// ```wgsl
-/// @group(0) @binding(0) var t0 : texture_2d<f32>;      // texture i
-/// @group(0) @binding(N) var s0 : sampler;              // sampler i
-/// @group(0) @binding(2*N) var<uniform> params : ...;   // uniform block
+/// @group(0) @binding(0) var t0 : texture_2d<f32>;          // texture i
+/// @group(0) @binding(N) var s0 : sampler;                  // sampler i
+/// @group(0) @binding(2*N) var<storage, read> params : ...; // parameter block
 /// ```
+///
+/// The parameter block is a **read-only storage buffer** (not a uniform) so
+/// that `array<f32, N>` fields are legal — see [`storage_entry`].
 pub(crate) struct FullscreenShader {
     /// The shared fullscreen triangle.
     pub(crate) triangle: FullscreenTriangle,

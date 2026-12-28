@@ -566,7 +566,7 @@ struct ResolutionUniform {
 }
 @group(0) @binding(0) var tDiffuse : texture_2d<f32>;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : ResolutionUniform;
+@group(0) @binding(2) var<storage, read> params : ResolutionUniform;
 fn color_edge_detection(texcoord : vec2<f32>, offset : array<vec4<f32>, 3>, colorTex : texture_2d<f32>, colorSampler : sampler) -> vec4<f32> {
     let threshold = vec2<f32>(0.1, 0.1);
     var delta : vec4<f32>;
@@ -625,7 +625,7 @@ struct ResolutionUniform {
 @group(0) @binding(3) var s1 : sampler;
 @group(0) @binding(4) var tSearch : texture_2d<f32>;
 @group(0) @binding(5) var s2 : sampler;
-@group(0) @binding(6) var<uniform> params : ResolutionUniform;
+@group(0) @binding(6) var<storage, read> params : ResolutionUniform;
 fn search_length(searchTex : texture_2d<f32>, searchSampler : sampler, e : vec2<f32>, bias : f32, scale : f32) -> f32 {
     var ee = e;
     ee.x = bias + ee.x * scale;
@@ -757,7 +757,7 @@ struct ResolutionUniform {
 @group(0) @binding(1) var s0 : sampler;
 @group(0) @binding(2) var tColor : texture_2d<f32>;
 @group(0) @binding(3) var s1 : sampler;
-@group(0) @binding(4) var<uniform> params : ResolutionUniform;
+@group(0) @binding(4) var<storage, read> params : ResolutionUniform;
 fn neighborhood_blending(texcoord : vec2<f32>, offset : array<vec4<f32>, 2>, colorTex : texture_2d<f32>, colorSampler : sampler, blendTex : texture_2d<f32>, blendSampler : sampler, resolution : vec2<f32>) -> vec4<f32> {
     // WGSL forbids swizzle assignment; gather into locals and rebuild.
     let axz = textureSample(blendTex, blendSampler, texcoord).xz;

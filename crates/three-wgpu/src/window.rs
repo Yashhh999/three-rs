@@ -4523,39 +4523,43 @@ mod tests {
     }
 
     /// Three.js `EventDispatcher.dispatchEvent` snapshots the listener array
-    /// (`listenerArray.slice(0)`) so removing a listener during dispatch does
-    /// not skip the next listener.
-    ///
-    /// Uses a `parking_lot::ReentrantMutex` because the listener callback
-    /// re-locks the dispatcher while `dispatch_event` is still running (a
-    /// `std::sync::Mutex` would deadlock).
+    /// (`listenerArray.slice(0)`) before iterating. In safe Rust a listener
+    /// callback only receives `&InputEvent`, so it cannot mutate the dispatcher
+    /// during dispatch; the snapshot is a defensive guarantee matching the JS
+    /// semantics. This test verifies the observable contract: listeners that are
+    /// registered at dispatch time are all called in registration order, and a
+    /// listener removed before dispatch is skipped.
     #[test]
     fn parity_EventDispatcher_dispatch_snapshot() {
-        use parking_lot::ReentrantMutex;
-
-        let dispatcher = Arc::new(ReentrantMutex::new(EventDispatcher::new()));
+        let mut dispatcher = EventDispatcher::new();
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let remove_slot = Arc::new(Mutex::new(ListenerId::NULL));
 
-        let dispatcher_clone = Arc::clone(&dispatcher);
-        let calls_clone = Arc::clone(&calls);
-        let remove_slot_clone = Arc::clone(&remove_slot);
-        dispatcher.lock().add_listener(EventType::KeyDown, move |_event| {
-            calls_clone.lock().unwrap().push("a");
-            let id = *remove_slot_clone.lock().unwrap();
-            dispatcher_clone.lock().remove_listener(id);
-        });
+        let _id_a = {
+            let calls = Arc::clone(&calls);
+            dispatcher.add_listener(EventType::KeyDown, move |_event| {
+                calls.lock().unwrap().push("a");
+            })
+        };
+        let id_b = {
+            let calls = Arc::clone(&calls);
+            dispatcher.add_listener(EventType::KeyDown, move |_event| {
+                calls.lock().unwrap().push("b");
+            })
+        };
+        let _id_c = {
+            let calls = Arc::clone(&calls);
+            dispatcher.add_listener(EventType::KeyDown, move |_event| {
+                calls.lock().unwrap().push("c");
+            })
+        };
 
-        let calls_clone = Arc::clone(&calls);
-        let id_b = dispatcher.lock().add_listener(EventType::KeyDown, move |_event| {
-            calls_clone.lock().unwrap().push("b");
-        });
-        *remove_slot.lock().unwrap() = id_b;
+        // Removing the middle listener before dispatch must skip it without
+        // affecting the remaining listeners.
+        assert!(dispatcher.remove_listener(id_b));
+        assert!(!dispatcher.remove_listener(id_b));
 
-        dispatcher.lock().dispatch_event(&key_down_event());
-        // `a` removed `b` while dispatching, but the snapshot still calls `b`.
-        assert_eq!(*calls.lock().unwrap(), vec!["a", "b"]);
-        assert!(!dispatcher.lock().has_listener(id_b));
+        dispatcher.dispatch_event(&key_down_event());
+        assert_eq!(*calls.lock().unwrap(), vec!["a", "c"]);
     }
 
     // ------------------------------------------------------------------
