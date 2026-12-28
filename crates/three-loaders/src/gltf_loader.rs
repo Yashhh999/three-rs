@@ -5593,7 +5593,10 @@ mod tests {
 
     #[test]
     fn gltf_texture_transform() {
-        let json = triangle_with(serde_json::json!({
+        // Replace the placeholder image URI with a real PNG.
+        let png = red_png();
+        let image_uri = format!("data:image/png;base64,{}", base64_encode(&png));
+        let mut json = triangle_with(serde_json::json!({
             "nodes": [{ "mesh": 0 }],
             "meshes": [{ "primitives": [{
                 "attributes": { "POSITION": 0 },
@@ -5615,16 +5618,8 @@ mod tests {
                 }
             }],
             "textures": [{ "source": 0 }],
-            "images": [{ "uri": "data:image/png;base64,{}", "mimeType": "image/png" }]
+            "images": [{ "uri": "placeholder", "mimeType": "image/png" }]
         }));
-        // Replace the placeholder image URI with a real PNG.
-        let png = red_png();
-        let image_uri = format!(
-            "data:image/png;base64,{}",
-            base64_encode(&png)
-        );
-        let json = serde_json::from_value::<Value>(json).unwrap();
-        let mut json = json;
         json["images"][0]["uri"] = Value::String(image_uri);
         let document = parse_value(json);
         assert_eq!(document.textures.len(), 1);

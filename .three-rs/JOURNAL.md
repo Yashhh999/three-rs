@@ -499,6 +499,21 @@ trailer to every future commit automatically. Verified via `gh api`.
 54. `gltf_loader.rs` (agent 44) mid-refactor: 6 unit tests fail, ~34 clippy lints.
 55. `fbx_loader.rs:472` test-only compile error (`[u8; 15]` with 13 elements).
 
+**TSL (from agent 30) — `three-tsl` is now GREEN: 425/425 tests**
+56. `Shader::render_target_format` is `Option<String>` (wgpu format name), not
+    `Option<wgpu::TextureFormat>` — three-tsl must not depend on wgpu.
+57. naga 31 quirk: `textureSampleLevel` requires `level: f32` for sampled
+    (non-depth) textures, not the spec's `u32`.
+58. naga 31 constant-evaluator bug: `mat4x4<f32>(16 scalars) * mat4x4<f32>(...)`
+    mis-reports "Constructor expects 4 components, found 12" — worked around by
+    emitting matrix literals through `tsl_mat3`/`tsl_mat4` helper fns.
+59. Upstream bug: `@interpolate(flat, either)` — `either` is not valid WGSL;
+    emit `@interpolate(flat)`.
+60. `Lighting`/`Pbr`/`Fog`/`ToneMapping`/`Skinning`/`Morph` emitters are
+    first-pass polyfills — agents 32-35 build the real nodes.
+61. 6 × `ambiguous_glob_reexports` at `lib.rs:60` (math_nodes ↔ pbr_nodes:
+    `one_minus`, `reciprocal`, `saturate`, `pow2`, `pow4`, `smoothstep`).
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
