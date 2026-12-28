@@ -1,0 +1,28 @@
+[package]
+name = "three-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Generational-arena scene graph: Object3D, Scene, Cameras, Layers, Raycaster, Clock"
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+three-math = { path = "../three-math" }
+slotmap = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+thiserror = { workspace = true }
+rayon = { workspace = true }
+hashbrown = { workspace = true }
+smallvec = { workspace = true }
+parking_lot = { workspace = true }
+num-traits = { workspace = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
+
+[lints]
+workspace = true

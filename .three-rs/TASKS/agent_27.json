@@ -1,0 +1,51 @@
+{
+  "id": 27,
+  "name": "anim-mixer-objectgroup",
+  "crate": "three-animation",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-animation/src/animation_mixer.rs",
+    "crates/three-animation/src/animation_object_group.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/AnimationMixer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/AnimationObjectGroup.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/AnimationUtils.js"
+  ],
+  "required_contracts": [
+    "AnimationMixer",
+    "AnimationAction",
+    "AnimationObjectGroup",
+    "AnimationUtils",
+    "PropertyMixer"
+  ],
+  "acceptance_tests": [
+    "mixer_clip_action",
+    "mixer_existing_action",
+    "mixer_stop_all_action",
+    "mixer_update",
+    "mixer_set_time",
+    "mixer_time_scale",
+    "mixer_uncache_clip",
+    "object_group_add_remove",
+    "object_group_uncache",
+    "animation_utils_make_clip_additive",
+    "mixer_multiple_actions_weight"
+  ],
+  "estimated_loc": 1400,
+  "depends_on": [
+    1,
+    6,
+    25,
+    26
+  ],
+  "notes": [
+    "AnimationMixer::update advances time and evaluates all active actions.",
+    "AnimationMixer::clip_action caches by clip uuid.",
+    "AnimationObjectGroup binds property paths to objects.",
+    "AnimationUtils::make_clip_additive creates an additive clip."
+  ],
+  "dispatch_prompt": "You are **Subagent 27/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_27.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-animation --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

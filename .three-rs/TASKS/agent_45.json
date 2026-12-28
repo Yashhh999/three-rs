@@ -1,0 +1,53 @@
+{
+  "id": 45,
+  "name": "loaders-obj-stl-ply",
+  "crate": "three-loaders",
+  "wave": 3,
+  "subwave": "3",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-loaders/src/obj_loader.rs",
+    "crates/three-loaders/src/stl_loader.rs",
+    "crates/three-loaders/src/ply_loader.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/OBJLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/MTLLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/STLLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/PLYLoader.js"
+  ],
+  "required_contracts": [
+    "ObjLoader",
+    "MtlLoader",
+    "StlLoader",
+    "PlyLoader",
+    "ObjDocument",
+    "PlyDocument"
+  ],
+  "acceptance_tests": [
+    "obj_parse_v_vt_vn_f",
+    "obj_parse_g_o_usemtl",
+    "obj_parse_negative_indices",
+    "obj_parse_materials",
+    "stl_ascii_parse",
+    "stl_binary_parse",
+    "ply_ascii_parse",
+    "ply_binary_little_endian",
+    "ply_binary_big_endian",
+    "ply_element_property",
+    "obj_geometry_normals_uv"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16
+  ],
+  "notes": [
+    "OBJ negative indices are relative to the end of the current list.",
+    "STL binary has an 80-byte header + u32 triangle count.",
+    "PLY supports ASCII and binary (little/big endian) with element/property lists."
+  ],
+  "dispatch_prompt": "You are **Subagent 45/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_45.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-loaders --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

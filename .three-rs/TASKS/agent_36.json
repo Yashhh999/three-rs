@@ -1,0 +1,48 @@
+{
+  "id": 36,
+  "name": "tsl-prelude-parity-suite",
+  "crate": "three-tsl",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/prelude.rs",
+    "crates/three-tsl/tests/parity.rs",
+    "crates/three-tsl/tests/wgsl_validation.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/Three.TSL.js"
+  ],
+  "required_contracts": [
+    "prelude",
+    "integration tests",
+    "WGSL parity suite"
+  ],
+  "acceptance_tests": [
+    "prelude_reexports",
+    "parity_full_pbr_shader_compiles",
+    "parity_skinning_shader_compiles",
+    "parity_fog_tonemapping_compiles",
+    "parity_all_node_types_emit",
+    "wgsl_validation_all_shaders",
+    "wgsl_validation_deterministic",
+    "wgsl_no_duplicate_bindings"
+  ],
+  "estimated_loc": 1200,
+  "depends_on": [
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35
+  ],
+  "notes": [
+    "The parity suite must compile a full PBR shader, a skinning shader, and a fog+tonemapping shader, and validate every one with naga.",
+    "WGSL output must be deterministic across runs (HashMap iteration order!).",
+    "No duplicate bindings or locations."
+  ],
+  "dispatch_prompt": "You are **Subagent 36/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_36.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-tsl --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

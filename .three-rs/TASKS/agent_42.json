@@ -1,0 +1,51 @@
+{
+  "id": 42,
+  "name": "wgpu-shader-bindgroups",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/shader.rs",
+    "crates/three-wgpu/src/bind_groups.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/ProgrammableStage.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/BindGroup.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Bindings.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/webgpu/WebGPUBackend.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Constants.js"
+  ],
+  "required_contracts": [
+    "Shader",
+    "ShaderModule",
+    "ShaderSource",
+    "BindGroupLayout",
+    "BindGroupLayouts",
+    "BindGroupEntries"
+  ],
+  "acceptance_tests": [
+    "shader_module_from_wgsl",
+    "shader_module_validate",
+    "shader_module_cache",
+    "bind_group_layout_uniforms",
+    "bind_group_layout_textures",
+    "bind_group_layout_storage",
+    "bind_group_layouts_default",
+    "bind_group_entries_construct"
+  ],
+  "estimated_loc": 1400,
+  "depends_on": [
+    1,
+    6,
+    29,
+    37,
+    38
+  ],
+  "notes": [
+    "Shader modules are cached by source hash.",
+    "Bind group layouts must match CONTRACTS.md section 9.4 exactly.",
+    "All WGSL is validated with naga before module creation."
+  ],
+  "dispatch_prompt": "You are **Subagent 42/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_42.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

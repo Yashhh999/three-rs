@@ -1,0 +1,67 @@
+{
+  "id": 20,
+  "name": "mat-textures",
+  "crate": "three-materials",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-materials/src/texture.rs",
+    "crates/three-materials/src/texture_source.rs",
+    "crates/three-materials/src/data_texture.rs",
+    "crates/three-materials/src/cube_texture.rs",
+    "crates/three-materials/src/canvas_texture.rs",
+    "crates/three-materials/src/video_texture.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/Texture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/TextureSource.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/DataTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/CubeTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/CanvasTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/VideoTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/CompressedTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/DepthTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/DataArrayTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/Data3DTexture.js"
+  ],
+  "required_contracts": [
+    "Texture",
+    "TextureSource",
+    "TextureData",
+    "DataTexture",
+    "CubeTexture",
+    "CanvasTexture",
+    "VideoTexture",
+    "TextureFilter",
+    "Wrapping",
+    "TextureMapping",
+    "PixelFormat",
+    "PixelType",
+    "Mipmap"
+  ],
+  "acceptance_tests": [
+    "texture_default_values",
+    "texture_flip_y_premultiply_alpha",
+    "texture_color_space",
+    "texture_min_mag_filter",
+    "texture_wrap_s_t",
+    "texture_anisotropy_mipmaps",
+    "texture_source_version",
+    "data_texture_data_width_height",
+    "cube_texture_six_faces",
+    "canvas_texture_needs_update",
+    "video_texture_play",
+    "texture_clone"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    16
+  ],
+  "notes": [
+    "Texture default: flip_y = true, unpack_alignment = 4, min_filter = LinearMipmapLinear, mag_filter = Linear, wrap_s = wrap_t = ClampToEdge, anisotropy = 1, generate_mipmaps = true.",
+    "TextureSource::needs_update bumps version.",
+    "DataTexture does NOT flip Y by default (flip_y = false)."
+  ],
+  "dispatch_prompt": "You are **Subagent 20/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_20.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-materials --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

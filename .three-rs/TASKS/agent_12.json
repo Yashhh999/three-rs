@@ -1,0 +1,63 @@
+{
+  "id": 12,
+  "name": "geo-buffer-attribute",
+  "crate": "three-geometries",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-geometries/src/buffer_geometry.rs",
+    "crates/three-geometries/src/buffer_attribute.rs",
+    "crates/three-geometries/src/instanced_buffer_geometry.rs",
+    "crates/three-geometries/src/attributes.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/BufferGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/BufferAttribute.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/InstancedBufferGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/InstancedBufferAttribute.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/InterleavedBuffer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/InterleavedBufferAttribute.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/GLBufferAttribute.js"
+  ],
+  "required_contracts": [
+    "BufferGeometry",
+    "BufferAttribute",
+    "Attribute",
+    "IndexArray",
+    "InstancedBufferGeometry",
+    "InterleavedBufferAttribute",
+    "Group"
+  ],
+  "acceptance_tests": [
+    "buffer_attribute_count_set_get",
+    "buffer_attribute_component_access",
+    "buffer_attribute_needs_update_ranges",
+    "buffer_attribute_as_bytes",
+    "buffer_geometry_set_get_attribute",
+    "buffer_geometry_set_index",
+    "buffer_geometry_compute_bounding_box_sphere",
+    "buffer_geometry_compute_vertex_normals",
+    "buffer_geometry_compute_tangents",
+    "buffer_geometry_add_group_draw_range",
+    "buffer_geometry_apply_matrix4",
+    "buffer_geometry_center",
+    "buffer_geometry_to_non_indexed",
+    "buffer_geometry_merge",
+    "buffer_geometry_vertex_count_index_count",
+    "instanced_buffer_geometry_instance_count"
+  ],
+  "estimated_loc": 2200,
+  "depends_on": [
+    1,
+    6
+  ],
+  "notes": [
+    "Attribute is an enum over typed BufferAttribute<T>; all T: Pod.",
+    "compute_vertex_normals must handle non-indexed and indexed geometry.",
+    "compute_tangents requires uv + normal + index; return GeoError otherwise.",
+    "merge must offset indices correctly.",
+    "as_bytes uses bytemuck::cast_slice."
+  ],
+  "dispatch_prompt": "You are **Subagent 12/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_12.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-geometries --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

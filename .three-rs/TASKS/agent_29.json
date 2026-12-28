@@ -1,0 +1,56 @@
+{
+  "id": 29,
+  "name": "tsl-ast-types-accessors",
+  "crate": "three-tsl",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/node.rs",
+    "crates/three-tsl/src/types.rs",
+    "crates/three-tsl/src/accessors.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/Node.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeBuilder.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeUniform.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeAttribute.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeVar.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeFunction.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeFrame.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/accessors/*.js"
+  ],
+  "required_contracts": [
+    "NodeExpr",
+    "NodeId",
+    "NodeArena",
+    "SwizzleMask",
+    "NodeType",
+    "accessors",
+    "UniformDecl",
+    "VarId",
+    "FunctionId"
+  ],
+  "acceptance_tests": [
+    "node_arena_insert_get",
+    "node_literal_constructors",
+    "swizzle_mask_parse",
+    "node_type_inference",
+    "accessor_uv_position_normal",
+    "accessor_matrices",
+    "accessor_time_frame",
+    "node_dag_shared_subexpression",
+    "node_cycle_detection"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [
+    1
+  ],
+  "notes": [
+    "NodeExpr is a typed AST; NodeId indexes into NodeArena.",
+    "The graph is a DAG; shared subexpressions must be CSE'd at codegen.",
+    "SwizzleMask supports .x/.y/.z/.w/.r/.g/.b/.a and multi-component swizzles.",
+    "Accessors emit the exact WGSL varyings/built-ins."
+  ],
+  "dispatch_prompt": "You are **Subagent 29/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_29.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-tsl --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

@@ -1,0 +1,56 @@
+{
+  "id": 1,
+  "name": "math-vectors",
+  "crate": "three-math",
+  "wave": 1,
+  "subwave": "1a",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-math/src/vector2.rs",
+    "crates/three-math/src/vector3.rs",
+    "crates/three-math/src/vector4.rs",
+    "crates/three-math/src/math_utils.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Vector2.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Vector3.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Vector4.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/MathUtils.js"
+  ],
+  "required_contracts": [
+    "Vector2",
+    "Vector3",
+    "Vector4",
+    "MathUtils",
+    "bytemuck::Pod",
+    "glam interop"
+  ],
+  "acceptance_tests": [
+    "vector3_arithmetic_matches_js",
+    "vector3_apply_matrix4_perspective_divide",
+    "vector3_cross_dot_length",
+    "vector3_lerp_clamp",
+    "vector3_apply_quaternion",
+    "vector3_from_array_to_array_roundtrip",
+    "vector3_random_direction_is_unit",
+    "vector2_width_height_aliases",
+    "vector4_w_component",
+    "mathutils_deg_to_rad_rad_to_deg",
+    "mathutils_euclidean_modulo",
+    "mathutils_smoothstep_smootherstep",
+    "mathutils_is_power_of_two",
+    "mathutils_clamp_map_linear_inverse_lerp",
+    "mathutils_rand_seed_deterministic",
+    "pod_size_matches_repr_c"
+  ],
+  "estimated_loc": 2400,
+  "depends_on": [],
+  "notes": [
+    "Vector3::apply_matrix4 must NOT do perspective divide (that is transform_vector4_array).",
+    "Vector3::cross_vectors is a - b cross order: self x v.",
+    "MathUtils::euclidean_modulo uses ((n % m) + m) % m to handle negatives.",
+    "MathUtils::smoothstep clamps x into [0,1] then returns x*x*(3-2x).",
+    "All types must be #[repr(C)] + bytemuck::Pod + Zeroable."
+  ],
+  "dispatch_prompt": "You are **Subagent 1/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_1.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-math --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

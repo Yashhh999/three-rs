@@ -1,0 +1,53 @@
+{
+  "id": 30,
+  "name": "tsl-context-wgsl-emitter",
+  "crate": "three-tsl",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/context.rs",
+    "crates/three-tsl/src/wgsl.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/core/NodeBuilder.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/webgpu/WebGPUBackend.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/code/WGSLNodeBuilder.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/utils/*.js"
+  ],
+  "required_contracts": [
+    "Context",
+    "NodeBuilder",
+    "WgslEmitter",
+    "Shader",
+    "UniformDecl",
+    "VertexLayout",
+    "TslError"
+  ],
+  "acceptance_tests": [
+    "context_uniform_allocation",
+    "context_varying_allocation",
+    "context_function_definition",
+    "wgsl_emit_float_vec",
+    "wgsl_emit_arithmetic",
+    "wgsl_emit_swizzle",
+    "wgsl_emit_matrix",
+    "wgsl_emit_select_if",
+    "wgsl_emit_texture_sample",
+    "wgsl_emit_function_call",
+    "shader_compile_to_wgsl",
+    "shader_uniform_bindings",
+    "wgsl_output_is_valid_wgsl"
+  ],
+  "estimated_loc": 2400,
+  "depends_on": [
+    29
+  ],
+  "notes": [
+    "The emitter must produce valid WGSL that naga accepts.",
+    "Uniforms are allocated to bind_group(0) bindings 0..N.",
+    "Varyings use @location(N) with a consistent layout.",
+    "Every node type must have an emitter; unknown nodes are a compile error."
+  ],
+  "dispatch_prompt": "You are **Subagent 30/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_30.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-tsl --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

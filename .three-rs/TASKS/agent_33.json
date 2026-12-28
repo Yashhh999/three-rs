@@ -1,0 +1,57 @@
+{
+  "id": 33,
+  "name": "tsl-pbr-nodes",
+  "crate": "three-tsl",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/pbr_nodes.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/pbr/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/pbr/PBRNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/pbr/PhysicallyCorrectLightsNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/pbr/BRDFNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/pbr/IBLNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/pbr/EnvironmentNode.js"
+  ],
+  "required_contracts": [
+    "pbr nodes",
+    "PbrBuilder",
+    "BRDF",
+    "IBL",
+    "Environment",
+    "Diffuse",
+    "Specular",
+    "Metalness",
+    "Roughness"
+  ],
+  "acceptance_tests": [
+    "pbr_diffuse_color",
+    "pbr_metalness_roughness",
+    "pbr_brdf_lambert",
+    "pbr_brdf_phong",
+    "pbr_brdf_standard",
+    "pbr_ibl_diffuse_specular",
+    "pbr_environment",
+    "pbr_clearcoat",
+    "pbr_transmission",
+    "pbr_sheen",
+    "pbr_iridescence",
+    "pbr_anisotropy"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [
+    29,
+    30,
+    31,
+    32
+  ],
+  "notes": [
+    "PBR uses the Disney/Three.js BRDF: D_GGX, V_Smith, F_Schlick.",
+    "IBL uses the PMREM environment map with roughness-based mip selection.",
+    "Clearcoat, sheen, iridescence, anisotropy are the physical material lobes."
+  ],
+  "dispatch_prompt": "You are **Subagent 33/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_33.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-tsl --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

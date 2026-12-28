@@ -1,0 +1,72 @@
+{
+  "id": 15,
+  "name": "geo-shape-extrude-helpers",
+  "crate": "three-geometries",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-geometries/src/shape.rs",
+    "crates/three-geometries/src/extrude_geometry.rs",
+    "crates/three-geometries/src/edges_geometry.rs",
+    "crates/three-geometries/src/wireframe_geometry.rs",
+    "crates/three-geometries/src/normals_geometry.rs",
+    "crates/three-geometries/src/prelude.rs",
+    "crates/three-geometries/tests/parity.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/core/Shape.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/core/Path.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/core/Curve.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/core/CurvePath.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/ShapeUtils.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/Earcut.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/curves/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/ShapeGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/ExtrudeGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/EdgesGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/WireframeGeometry.js"
+  ],
+  "required_contracts": [
+    "Shape",
+    "Path",
+    "Curve",
+    "CurvePath",
+    "ShapeGeometry",
+    "ExtrudeGeometry",
+    "EdgesGeometry",
+    "WireframeGeometry",
+    "NormalsGeometry",
+    "Earcut",
+    "ShapeUtils",
+    "prelude"
+  ],
+  "acceptance_tests": [
+    "shape_move_to_line_to_quadratic_bezier",
+    "shape_holes",
+    "path_get_points",
+    "curve_get_point_get_points",
+    "catmull_rom_curve3",
+    "cubic_bezier_curve3",
+    "shape_geometry_triangulate",
+    "extrude_geometry_depth_bevel",
+    "edges_geometry_threshold_angle",
+    "wireframe_geometry",
+    "earcut_triangulate_polygon",
+    "shape_utils_is_clock_wise",
+    "geo_prelude_reexports"
+  ],
+  "estimated_loc": 1800,
+  "depends_on": [
+    1,
+    6,
+    12
+  ],
+  "notes": [
+    "Earcut triangulation must match the JS earcut port exactly.",
+    "ExtrudeGeometry bevel segments use the bevelThickness/bevelSize/bevelOffset params.",
+    "EdgesGeometry keeps edges whose face angle > threshold_angle.",
+    "ShapeUtils::is_clock_wise uses the signed area."
+  ],
+  "dispatch_prompt": "You are **Subagent 15/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_15.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-geometries --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

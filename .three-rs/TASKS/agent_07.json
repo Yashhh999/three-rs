@@ -1,0 +1,51 @@
+{
+  "id": 7,
+  "name": "core-object3d-event",
+  "crate": "three-core",
+  "wave": 1,
+  "subwave": "1b",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-core/src/object3d.rs",
+    "crates/three-core/src/event.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Object3D.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/EventDispatcher.js"
+  ],
+  "required_contracts": [
+    "Object3D",
+    "ObjectKind",
+    "EventDispatcher",
+    "Event",
+    "Layers"
+  ],
+  "acceptance_tests": [
+    "object3d_default_values",
+    "object3d_add_child_remove_child",
+    "object3d_traverse",
+    "object3d_traverse_visible",
+    "object3d_update_matrix",
+    "object3d_update_matrix_world",
+    "object3d_look_at",
+    "object3d_translate_rotate_scale",
+    "object3d_get_world_position_direction_scale",
+    "object3d_local_to_world_world_to_local",
+    "object3d_equals",
+    "object3d_clone",
+    "event_dispatcher_add_remove_dispatch",
+    "event_dispatcher_has_listener"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    6
+  ],
+  "notes": [
+    "Object3D::update_matrix composes position/quaternion/scale via Matrix4::compose.",
+    "Object3D::update_matrix_world must propagate matrixWorldNeedsUpdate to children.",
+    "Object3D::look_at for cameras negates the direction (camera looks down -Z).",
+    "Object3D::add must set parent and push to children; remove must reverse.",
+    "EventDispatcher uses a HashMap<String, Vec<Callback>>; callbacks are Box<dyn Fn>."
+  ],
+  "dispatch_prompt": "You are **Subagent 7/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_7.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-core --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

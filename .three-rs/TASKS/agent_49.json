@@ -1,0 +1,80 @@
+{
+  "id": 49,
+  "name": "addons-postprocessing",
+  "crate": "three-addons",
+  "wave": 3,
+  "subwave": "3",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-addons/src/effect_composer.rs",
+    "crates/three-addons/src/render_pass.rs",
+    "crates/three-addons/src/shader_pass.rs",
+    "crates/three-addons/src/mask_pass.rs",
+    "crates/three-addons/src/bloom_pass.rs",
+    "crates/three-addons/src/fxaa_pass.rs",
+    "crates/three-addons/src/ssao_pass.rs",
+    "crates/three-addons/src/smaa_pass.rs",
+    "crates/three-addons/src/output_pass.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/EffectComposer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/Pass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/RenderPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/ShaderPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/MaskPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/UnrealBloomPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/BloomPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/FXAAPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/SMAAPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/SSAOPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/postprocessing/OutputPass.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/shaders/*.js"
+  ],
+  "required_contracts": [
+    "EffectComposer",
+    "Pass trait",
+    "RenderPass",
+    "ShaderPass",
+    "MaskPass",
+    "ClearMaskPass",
+    "UnrealBloomPass",
+    "BloomPass",
+    "FXAAPass",
+    "SMAAPass",
+    "SSAOPass",
+    "OutputPass",
+    "FullScreenQuad"
+  ],
+  "acceptance_tests": [
+    "composer_add_insert_remove_pass",
+    "composer_set_size_pixel_ratio",
+    "composer_render",
+    "composer_reset",
+    "composer_dispose",
+    "render_pass_render",
+    "shader_pass_uniforms",
+    "mask_pass_render",
+    "unreal_bloom_threshold_strength_radius",
+    "fxaa_shader",
+    "smaa_shader",
+    "ssao_shader",
+    "output_pass_tone_mapping",
+    "full_screen_quad"
+  ],
+  "estimated_loc": 2400,
+  "depends_on": [
+    1,
+    6,
+    16,
+    29,
+    37,
+    39
+  ],
+  "notes": [
+    "EffectComposer ping-pongs between two render targets.",
+    "Pass::render(renderer, write, read, delta, mask_active).",
+    "UnrealBloomPass uses a 5-mip Gaussian blur chain.",
+    "OutputPass applies tone mapping + color space conversion."
+  ],
+  "dispatch_prompt": "You are **Subagent 49/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_49.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-addons --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

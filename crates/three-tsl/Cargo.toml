@@ -1,0 +1,26 @@
+[package]
+name = "three-tsl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Three.js Shading Language (TSL) typed AST -> WGSL compiler with naga validation"
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+three-math = { path = "../three-math" }
+naga = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+thiserror = { workspace = true }
+smallvec = { workspace = true }
+hashbrown = { workspace = true }
+num-traits = { workspace = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
+
+[lints]
+workspace = true

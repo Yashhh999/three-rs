@@ -1,0 +1,48 @@
+{
+  "id": 17,
+  "name": "mat-standard-physical",
+  "crate": "three-materials",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-materials/src/mesh_standard.rs",
+    "crates/three-materials/src/mesh_physical.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshStandardMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshPhysicalMaterial.js"
+  ],
+  "required_contracts": [
+    "MeshStandardMaterial",
+    "MeshPhysicalMaterial",
+    "MeshStandardMaterialParameters",
+    "MeshPhysicalMaterialParameters"
+  ],
+  "acceptance_tests": [
+    "standard_default_roughness_metalness",
+    "standard_env_map_intensity",
+    "standard_normal_map_type_scale",
+    "standard_displacement",
+    "standard_roughness_metalness_maps",
+    "standard_emissive",
+    "physical_clearcoat",
+    "physical_transmission_thickness",
+    "physical_iridescence",
+    "physical_sheen",
+    "physical_anisotropy",
+    "physical_attenuation",
+    "physical_specular_intensity"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    16
+  ],
+  "notes": [
+    "MeshStandardMaterial default roughness = 1.0, metalness = 0.0.",
+    "MeshPhysicalMaterial extends Standard with clearcoat, transmission, sheen, iridescence, anisotropy, specular.",
+    "normal_scale default is Vector2(1,1).",
+    "All texture fields are Option<TextureHandle>."
+  ],
+  "dispatch_prompt": "You are **Subagent 17/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_17.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-materials --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

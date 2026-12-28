@@ -1,0 +1,39 @@
+[package]
+name = "three-addons"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Controls, post-processing, helpers, RoomEnvironment and the headless visual-parity harness"
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+three-math = { path = "../three-math" }
+three-core = { path = "../three-core" }
+three-geometries = { path = "../three-geometries" }
+three-materials = { path = "../three-materials" }
+three-lights = { path = "../three-lights" }
+three-animation = { path = "../three-animation" }
+three-tsl = { path = "../three-tsl" }
+three-wgpu = { path = "../three-wgpu" }
+three-loaders = { path = "../three-loaders" }
+wgpu = { workspace = true }
+naga = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+image = { workspace = true }
+png = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+smallvec = { workspace = true }
+
+[dev-dependencies]
+env_logger = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+{
+  "id": 21,
+  "name": "mat-prelude-image-conversion",
+  "crate": "three-materials",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-materials/src/prelude.rs",
+    "crates/three-materials/tests/parity.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/textures/Texture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/ImageLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/TextureUtils.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/extras/DataUtils.js"
+  ],
+  "required_contracts": [
+    "prelude",
+    "Texture",
+    "image conversion",
+    "integration tests"
+  ],
+  "acceptance_tests": [
+    "prelude_reexports",
+    "texture_from_image_rgba8",
+    "texture_from_image_luma8",
+    "texture_mipmap_generation",
+    "data_texture_half_float",
+    "texture_image_roundtrip",
+    "material_parameter_serialization"
+  ],
+  "estimated_loc": 800,
+  "depends_on": [
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "notes": [
+    "Image -> Texture conversion uses the `image` crate. RGBA8 -> TextureData::Image, Luma8 -> R8 format.",
+    "Mipmap generation uses image::imageops::resize with a triangle filter.",
+    "Integration tests must construct every material type and assert defaults."
+  ],
+  "dispatch_prompt": "You are **Subagent 21/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_21.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-materials --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

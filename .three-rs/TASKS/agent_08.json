@@ -1,0 +1,53 @@
+{
+  "id": 8,
+  "name": "core-scene-layers",
+  "crate": "three-core",
+  "wave": 1,
+  "subwave": "1b",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-core/src/scene.rs",
+    "crates/three-core/src/layers.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/scenes/Scene.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/scenes/Fog.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/scenes/FogExp2.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Layers.js"
+  ],
+  "required_contracts": [
+    "Scene",
+    "Background",
+    "Fog",
+    "FogExp2",
+    "Layers"
+  ],
+  "acceptance_tests": [
+    "scene_new_root",
+    "scene_add_remove_clear",
+    "scene_get_object_by_name",
+    "scene_traverse",
+    "scene_update_matrix_world_force",
+    "scene_create_mesh_camera_light_group",
+    "scene_set_position_scale_look_at",
+    "scene_background_color_texture",
+    "scene_fog_linear_exp2",
+    "layers_default_is_layer0",
+    "layers_set_enable_disable_toggle",
+    "layers_test",
+    "layers_enable_all_disable_all"
+  ],
+  "estimated_loc": 900,
+  "depends_on": [
+    6,
+    7
+  ],
+  "notes": [
+    "Scene::root() returns the ObjectHandle for the scene itself.",
+    "Scene::add returns the handle for chaining.",
+    "Scene::traverse visits root first, then children depth-first.",
+    "Layers::test is mask & other.mask != 0.",
+    "Fog::new(color, near, far) and FogExp2::new(color, density)."
+  ],
+  "dispatch_prompt": "You are **Subagent 8/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_8.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-core --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

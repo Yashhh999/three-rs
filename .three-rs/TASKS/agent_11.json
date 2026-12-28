@@ -1,0 +1,47 @@
+{
+  "id": 11,
+  "name": "core-prelude-integration",
+  "crate": "three-core",
+  "wave": 1,
+  "subwave": "1b",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-core/src/prelude.rs",
+    "crates/three-core/tests/parity.rs",
+    "crates/three-core/tests/traversal.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Object3D.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/scenes/Scene.js"
+  ],
+  "required_contracts": [
+    "prelude",
+    "Scene",
+    "Object3D",
+    "World",
+    "integration tests"
+  ],
+  "acceptance_tests": [
+    "prelude_reexports",
+    "integration_add_traverse_1000_objects",
+    "integration_update_matrix_world_deep_hierarchy",
+    "integration_raycaster_hits_mesh",
+    "integration_camera_projection_roundtrip",
+    "integration_soa_arrays_consistent",
+    "integration_remove_during_traversal_is_safe"
+  ],
+  "estimated_loc": 700,
+  "depends_on": [
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "notes": [
+    "Integration tests must build a real scene graph and exercise it end-to-end.",
+    "Removal during traversal must not panic (collect first, then remove).",
+    "Deep hierarchy (1000 levels) must not stack-overflow; use an explicit stack."
+  ],
+  "dispatch_prompt": "You are **Subagent 11/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_11.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-core --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

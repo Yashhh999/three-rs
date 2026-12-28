@@ -1,0 +1,70 @@
+{
+  "id": 4,
+  "name": "math-frustum-ray",
+  "crate": "three-math",
+  "wave": 1,
+  "subwave": "1a",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-math/src/frustum.rs",
+    "crates/three-math/src/frustum_array.rs",
+    "crates/three-math/src/ray.rs",
+    "crates/three-math/src/line3.rs",
+    "crates/three-math/src/plane.rs",
+    "crates/three-math/src/triangle.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Frustum.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/FrustumArray.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Ray.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Line3.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Plane.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Triangle.js"
+  ],
+  "required_contracts": [
+    "Frustum",
+    "FrustumArray",
+    "Ray",
+    "Line3",
+    "Plane",
+    "Triangle"
+  ],
+  "acceptance_tests": [
+    "frustum_set_from_projection_matrix",
+    "frustum_contains_point",
+    "frustum_intersects_sphere",
+    "frustum_intersects_box",
+    "frustum_intersects_ray",
+    "frustum_equals",
+    "ray_intersect_sphere",
+    "ray_intersect_box",
+    "ray_intersect_plane",
+    "ray_intersect_triangle_backface_culling",
+    "ray_intersect_triangle_double_sided",
+    "ray_distance_sq_to_point",
+    "ray_closest_point_to_point",
+    "ray_set_from_camera_perspective",
+    "ray_set_from_camera_orthographic",
+    "ray_apply_matrix4",
+    "ray_recast",
+    "line3_closest_point_to_point",
+    "line3_distance",
+    "plane_intersect_line",
+    "plane_coplanar_point",
+    "plane_distance_to_point",
+    "triangle_closest_point_to_point",
+    "triangle_intersects_box",
+    "triangle_barycoord",
+    "frustum_array_set_from_projection_matrix"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [],
+  "notes": [
+    "Frustum::intersects_sphere uses the negative-plane distance test (distance < -radius).",
+    "Ray::intersect_triangle backface-culls when backface_culling == true.",
+    "Ray::intersect_box returns the near intersection or None.",
+    "Triangle::closest_point_to_point is the Ericson algorithm.",
+    "Frustum planes are [Plane; 6] in order: right, left, top, bottom, far, near."
+  ],
+  "dispatch_prompt": "You are **Subagent 4/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_4.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-math --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

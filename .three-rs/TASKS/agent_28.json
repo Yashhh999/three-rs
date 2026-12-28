@@ -1,0 +1,70 @@
+{
+  "id": 28,
+  "name": "anim-skeleton-skinned-prelude",
+  "crate": "three-animation",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-animation/src/skeleton.rs",
+    "crates/three-animation/src/bone.rs",
+    "crates/three-animation/src/skinned_mesh.rs",
+    "crates/three-animation/src/morph_targets.rs",
+    "crates/three-animation/src/prelude.rs",
+    "crates/three-animation/tests/parity.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Skeleton.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Bone.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/SkinnedMesh.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Mesh.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/InstancedMesh.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Points.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Line.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Sprite.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/LOD.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/BatchedMesh.js"
+  ],
+  "required_contracts": [
+    "Skeleton",
+    "Bone",
+    "SkinnedMesh",
+    "MorphTarget",
+    "MorphTargets",
+    "InstancedMesh",
+    "Points",
+    "Line",
+    "Sprite",
+    "LOD",
+    "prelude"
+  ],
+  "acceptance_tests": [
+    "skeleton_init_calculate_inverses",
+    "skeleton_update",
+    "skeleton_pose",
+    "skeleton_bone_matrices",
+    "bone_is_bone",
+    "skinned_mesh_bind",
+    "skinned_mesh_pose",
+    "skinned_mesh_apply_bone_transform",
+    "skinned_mesh_update_matrix_world",
+    "morph_target_influences",
+    "morph_targets_relative",
+    "instanced_mesh_set_matrix_at",
+    "instanced_mesh_count",
+    "anim_prelude_reexports"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    1,
+    6,
+    7
+  ],
+  "notes": [
+    "Skeleton::init computes boneInverses from bone world matrices.",
+    "SkinnedMesh::bind sets bind_matrix and bind_matrix_inverse.",
+    "apply_bone_transform transforms a vertex by the skinned bone matrices.",
+    "InstancedMesh::set_matrix_at writes into instanceMatrix."
+  ],
+  "dispatch_prompt": "You are **Subagent 28/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_28.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-animation --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

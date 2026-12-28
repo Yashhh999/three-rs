@@ -1,0 +1,57 @@
+{
+  "id": 39,
+  "name": "wgpu-renderlist-rendertarget",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/render_list.rs",
+    "crates/three-wgpu/src/render_target.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/RenderList.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/RenderLists.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/RenderObject.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/RenderObjects.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/CubeRenderTarget.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/RenderContext.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/RenderTarget.js"
+  ],
+  "required_contracts": [
+    "RenderList",
+    "RenderItem",
+    "RenderTarget",
+    "RenderTargetHandle",
+    "opaque",
+    "transparent",
+    "transmissive"
+  ],
+  "acceptance_tests": [
+    "render_list_build_opaque_transparent",
+    "render_list_frustum_cull",
+    "render_list_sort",
+    "render_list_clear",
+    "render_list_groups",
+    "render_list_instanced",
+    "render_target_new_resize",
+    "render_target_depth",
+    "render_target_msaa_resolve",
+    "render_target_ping_pong"
+  ],
+  "estimated_loc": 1800,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    22,
+    37
+  ],
+  "notes": [
+    "Frustum culling uses Frustum::set_from_projection_matrix + intersects_sphere.",
+    "Opaque sorted front-to-back by z; transparent back-to-front.",
+    "RenderTarget owns color + depth textures and an MSAA resolve target."
+  ],
+  "dispatch_prompt": "You are **Subagent 39/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_39.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

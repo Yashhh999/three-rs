@@ -1,0 +1,49 @@
+{
+  "id": 10,
+  "name": "core-raycaster-clock",
+  "crate": "three-core",
+  "wave": 1,
+  "subwave": "1b",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-core/src/raycaster.rs",
+    "crates/three-core/src/clock.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Raycaster.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Clock.js"
+  ],
+  "required_contracts": [
+    "Raycaster",
+    "Intersection",
+    "Clock",
+    "Timer"
+  ],
+  "acceptance_tests": [
+    "raycaster_set_from_camera",
+    "raycaster_intersect_object_recursive",
+    "raycaster_intersect_objects",
+    "raycaster_near_far",
+    "raycaster_layers_test",
+    "intersection_sort_by_distance",
+    "clock_start_get_delta",
+    "clock_get_elapsed_time",
+    "clock_auto_start_stop",
+    "clock_running",
+    "timer_update_get_delta_get_elapsed"
+  ],
+  "estimated_loc": 1100,
+  "depends_on": [
+    6,
+    7,
+    8,
+    9
+  ],
+  "notes": [
+    "Raycaster::intersect_object must respect near/far and layers.",
+    "Intersection stores distance, point, normal, face, object, uv, instance_id.",
+    "Clock::get_delta returns 0 when not running.",
+    "Timer (src/core/Timer.js) is the modern replacement; port both."
+  ],
+  "dispatch_prompt": "You are **Subagent 10/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_10.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-core --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

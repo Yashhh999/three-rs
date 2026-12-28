@@ -1,0 +1,59 @@
+{
+  "id": 25,
+  "name": "anim-clip-tracks",
+  "crate": "three-animation",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-animation/src/animation_clip.rs",
+    "crates/three-animation/src/keyframe_track.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/AnimationClip.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/KeyframeTrack.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/PropertyBinding.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/PropertyMixer.js"
+  ],
+  "required_contracts": [
+    "AnimationClip",
+    "KeyframeTrack",
+    "NumberKeyframeTrack",
+    "QuaternionKeyframeTrack",
+    "VectorKeyframeTrack",
+    "ColorKeyframeTrack",
+    "BooleanKeyframeTrack",
+    "StringKeyframeTrack",
+    "InterpolateMode",
+    "PropertyBinding"
+  ],
+  "acceptance_tests": [
+    "clip_new_with_track",
+    "clip_duration",
+    "clip_optimize_trim",
+    "clip_reset_duration",
+    "clip_uuid",
+    "number_track_evaluate",
+    "quaternion_track_evaluate",
+    "vector_track_evaluate",
+    "color_track_evaluate",
+    "boolean_track_evaluate",
+    "string_track_evaluate",
+    "track_interpolation_modes",
+    "track_create_interpolant",
+    "track_times_sorted",
+    "property_binding_parse"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    1,
+    6
+  ],
+  "notes": [
+    "KeyframeTrack::new validates times.len() * value_size == values.len().",
+    "InterpolateMode: Linear, Discrete, Cubic, CubicCentripetal, CubicChordal, CubicCatmullRom.",
+    "AnimationClip::optimize removes unused tracks and sorts times.",
+    "PropertyBinding parses paths like '.rotation[y]', 'position', 'scale.x'."
+  ],
+  "dispatch_prompt": "You are **Subagent 25/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_25.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-animation --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

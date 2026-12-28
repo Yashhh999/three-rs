@@ -1,0 +1,54 @@
+{
+  "id": 46,
+  "name": "loaders-fbx-hdr-exr",
+  "crate": "three-loaders",
+  "wave": 3,
+  "subwave": "3",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-loaders/src/fbx_loader.rs",
+    "crates/three-loaders/src/hdr_loader.rs",
+    "crates/three-loaders/src/exr_loader.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/FBXLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/HDRLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/RGBELoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/EXRLoader.js"
+  ],
+  "required_contracts": [
+    "FbxLoader",
+    "HdrLoader",
+    "ExrLoader",
+    "FbxDocument",
+    "HdrDocument",
+    "ExrDocument"
+  ],
+  "acceptance_tests": [
+    "fbx_binary_parse",
+    "fbx_ascii_parse",
+    "fbx_nodes",
+    "fbx_meshes",
+    "fbx_animations",
+    "fbx_materials",
+    "hdr_rgbE_decode",
+    "hdr_header_parse",
+    "exr_scanline_parse",
+    "exr_half_float",
+    "exr_tile_parse"
+  ],
+  "estimated_loc": 2200,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    20
+  ],
+  "notes": [
+    "FBX binary uses the 7.1+ format with Zlib-compressed blocks.",
+    "HDR uses Radiance RGBE (shared exponent) encoding.",
+    "EXR uses the `exr` crate; support HALF and FLOAT pixel types."
+  ],
+  "dispatch_prompt": "You are **Subagent 46/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_46.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-loaders --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

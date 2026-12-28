@@ -1,0 +1,61 @@
+{
+  "id": 9,
+  "name": "core-cameras",
+  "crate": "three-core",
+  "wave": 1,
+  "subwave": "1b",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-core/src/camera.rs",
+    "crates/three-core/src/perspective_camera.rs",
+    "crates/three-core/src/orthographic_camera.rs",
+    "crates/three-core/src/array_camera.rs",
+    "crates/three-core/src/cube_camera.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/cameras/Camera.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/cameras/PerspectiveCamera.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/cameras/OrthographicCamera.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/cameras/ArrayCamera.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/cameras/CubeCamera.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/cameras/StereoCamera.js"
+  ],
+  "required_contracts": [
+    "Camera",
+    "CameraKind",
+    "PerspectiveCamera",
+    "OrthographicCamera",
+    "ArrayCamera",
+    "CubeCamera",
+    "StereoCamera"
+  ],
+  "acceptance_tests": [
+    "perspective_update_projection_matrix",
+    "perspective_fov_zoom",
+    "perspective_get_focal_length_set_focal_length",
+    "perspective_film_gauge_film_offset",
+    "orthographic_update_projection_matrix",
+    "orthographic_zoom",
+    "camera_get_world_direction",
+    "camera_get_world_position",
+    "camera_matrix_world_inverse",
+    "camera_projection_matrix_inverse",
+    "array_camera_set_cameras",
+    "cube_camera_update",
+    "stereo_camera_update_aspect"
+  ],
+  "estimated_loc": 1500,
+  "depends_on": [
+    6,
+    7,
+    8
+  ],
+  "notes": [
+    "PerspectiveCamera::update_projection_matrix uses fov/aspect/near/far/zoom.",
+    "PerspectiveCamera::get_focal_length uses film_gauge / (2 * tan(fov/2)).",
+    "OrthographicCamera::update_projection_matrix uses left/right/top/bottom/zoom.",
+    "Camera::get_world_direction returns the -Z axis of matrix_world.",
+    "CubeCamera::update renders 6 faces (renderer hook; keep the data model)."
+  ],
+  "dispatch_prompt": "You are **Subagent 9/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_9.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-core --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

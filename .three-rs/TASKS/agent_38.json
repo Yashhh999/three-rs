@@ -1,0 +1,54 @@
+{
+  "id": 38,
+  "name": "wgpu-pipeline-bindgroup-cache",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/pipeline_cache.rs",
+    "crates/three-wgpu/src/bind_group_cache.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Pipelines.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Pipeline.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/BindGroup.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Bindings.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Binding.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/RenderPipeline.js"
+  ],
+  "required_contracts": [
+    "PipelineCache",
+    "PipelineKey",
+    "BindGroupCache",
+    "BindGroupKey",
+    "LayoutKey",
+    "VertexLayout"
+  ],
+  "acceptance_tests": [
+    "pipeline_cache_get_or_create",
+    "pipeline_cache_key_hash",
+    "pipeline_cache_miss_creates",
+    "pipeline_cache_clear",
+    "bind_group_cache_get_or_create",
+    "bind_group_cache_key",
+    "bind_group_cache_clear",
+    "pipeline_layout_consistent",
+    "vertex_layout_hash"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    29,
+    37
+  ],
+  "notes": [
+    "PipelineKey = (material_hash, vertex_layout, target_format, msaa, depth_format, topology, cull_mode, blend).",
+    "BindGroupKey = (layout hash, resource hashes).",
+    "Both caches must be deterministic and never return stale pipelines."
+  ],
+  "dispatch_prompt": "You are **Subagent 38/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_38.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

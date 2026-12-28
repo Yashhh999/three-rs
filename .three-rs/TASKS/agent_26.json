@@ -1,0 +1,56 @@
+{
+  "id": 26,
+  "name": "anim-interpolant-action",
+  "crate": "three-animation",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-animation/src/interpolant.rs",
+    "crates/three-animation/src/animation_action.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/interpolants/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/AnimationAction.js"
+  ],
+  "required_contracts": [
+    "Interpolant",
+    "LinearInterpolant",
+    "CubicInterpolant",
+    "DiscreteInterpolant",
+    "QuaternionLinearInterpolant",
+    "AnimationAction",
+    "LoopMode",
+    "InterpolationMode"
+  ],
+  "acceptance_tests": [
+    "linear_interpolant_evaluate",
+    "cubic_interpolant_evaluate",
+    "discrete_interpolant_evaluate",
+    "quaternion_linear_interpolant_evaluate",
+    "action_play_pause_stop_reset",
+    "action_set_loop",
+    "action_set_effective_weight_time_scale",
+    "action_set_duration",
+    "action_clamp_when_finished",
+    "action_sync_with",
+    "action_warp",
+    "action_cross_fade_from_to",
+    "action_fade_in_out",
+    "action_enabled_paused",
+    "loop_once_repeat_pingpong"
+  ],
+  "estimated_loc": 1400,
+  "depends_on": [
+    1,
+    6,
+    25
+  ],
+  "notes": [
+    "AnimationAction::update computes time, weight, and interpolant evaluation.",
+    "LoopMode: Once, Repeat, PingPong.",
+    "cross_fade_to / cross_fade_from use the warping API.",
+    "CubicInterpolant uses Catmull-Rom with tension 0.5."
+  ],
+  "dispatch_prompt": "You are **Subagent 26/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_26.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-animation --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

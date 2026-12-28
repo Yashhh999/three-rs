@@ -1,0 +1,60 @@
+{
+  "id": 24,
+  "name": "lights-shadows-prelude",
+  "crate": "three-lights",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-lights/src/shadow.rs",
+    "crates/three-lights/src/directional_shadow.rs",
+    "crates/three-lights/src/point_shadow.rs",
+    "crates/three-lights/src/spot_shadow.rs",
+    "crates/three-lights/src/shadow_map.rs",
+    "crates/three-lights/src/prelude.rs",
+    "crates/three-lights/tests/parity.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/LightShadow.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/DirectionalLightShadow.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/PointLightShadow.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/SpotLightShadow.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/ShadowMap.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/webgpu/WebGPUShadowMap.js"
+  ],
+  "required_contracts": [
+    "LightShadow",
+    "DirectionalLightShadow",
+    "PointLightShadow",
+    "SpotLightShadow",
+    "ShadowMap",
+    "ShadowMapSlot",
+    "CascadeConfig",
+    "prelude"
+  ],
+  "acceptance_tests": [
+    "shadow_update_matrices",
+    "shadow_get_frustum",
+    "directional_cascade_split",
+    "point_cube_six_faces",
+    "spot_perspective_frustum",
+    "shadow_map_allocate_slot",
+    "shadow_map_atlas_layout",
+    "shadow_map_prelude",
+    "shadow_bias_normal_bias_defaults"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    1,
+    6,
+    22,
+    23
+  ],
+  "notes": [
+    "DirectionalLightShadow uses cascade splits: [near, far/4, far/2, far*3/4, far] or the practical CSM split.",
+    "PointLightShadow renders a cube (6 faces) with a PerspectiveCamera fov 90.",
+    "SpotLightShadow uses a PerspectiveCamera with fov = 2*angle.",
+    "ShadowMap allocates a texture atlas; slots are (x, y, w, h) in the atlas."
+  ],
+  "dispatch_prompt": "You are **Subagent 24/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_24.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-lights --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

@@ -1,0 +1,59 @@
+{
+  "id": 32,
+  "name": "tsl-lighting-nodes",
+  "crate": "three-tsl",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/lighting_nodes.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/LightsNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/LightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/DirectionalLightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/PointLightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/SpotLightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/HemisphereLightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/RectAreaLightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/AmbientLightNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/lighting/LightProbeNode.js"
+  ],
+  "required_contracts": [
+    "lighting nodes",
+    "LightsNode",
+    "LightNode",
+    "DirectionalLightNode",
+    "PointLightNode",
+    "SpotLightNode",
+    "HemisphereLightNode",
+    "RectAreaLightNode",
+    "AmbientLightNode",
+    "LightProbeNode"
+  ],
+  "acceptance_tests": [
+    "lighting_ambient",
+    "lighting_directional",
+    "lighting_point",
+    "lighting_spot",
+    "lighting_hemisphere",
+    "lighting_rect_area",
+    "lighting_light_probe",
+    "lights_node_iterate",
+    "lighting_attenuation",
+    "lighting_brdf_lambert"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [
+    29,
+    30
+  ],
+  "notes": [
+    "LightsNode iterates over the lights uniform array.",
+    "Point/spot use physically-correct attenuation: 1/d^decay.",
+    "RectAreaLight uses LTC (Linearly Transformed Cosines) matrices.",
+    "LightProbe uses SphericalHarmonics3 evaluation."
+  ],
+  "dispatch_prompt": "You are **Subagent 32/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_32.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-tsl --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

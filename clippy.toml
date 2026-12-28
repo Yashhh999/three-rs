@@ -1,0 +1,6 @@
+# Custom clippy thresholds tuned for a numerical 3D engine.
+too-many-lines-threshold = 800
+too-many-arguments-threshold = 12
+type-complexity-threshold = 400
+large-enum-variant-threshold = 512
+cognitive-complexity-threshold = 60

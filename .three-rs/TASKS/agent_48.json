@@ -1,0 +1,59 @@
+{
+  "id": 48,
+  "name": "addons-controls",
+  "crate": "three-addons",
+  "wave": 3,
+  "subwave": "3",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-addons/src/orbit_controls.rs",
+    "crates/three-addons/src/trackball_controls.rs",
+    "crates/three-addons/src/pointer_lock_controls.rs",
+    "crates/three-addons/src/fly_controls.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/OrbitControls.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/TrackballControls.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/PointerLockControls.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/FlyControls.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/MapControls.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/ArcballControls.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/controls/FirstPersonControls.js"
+  ],
+  "required_contracts": [
+    "OrbitControls",
+    "TrackballControls",
+    "PointerLockControls",
+    "FlyControls",
+    "InputEvent",
+    "ControlState"
+  ],
+  "acceptance_tests": [
+    "orbit_update_damping",
+    "orbit_zoom",
+    "orbit_rotate",
+    "orbit_pan",
+    "orbit_min_max_distance",
+    "orbit_min_max_polar",
+    "orbit_target",
+    "orbit_save_state_reset",
+    "orbit_auto_rotate",
+    "trackball_update",
+    "pointer_lock_move",
+    "fly_update",
+    "controls_dispose"
+  ],
+  "estimated_loc": 1800,
+  "depends_on": [
+    1,
+    6,
+    9
+  ],
+  "notes": [
+    "Controls are input-agnostic: feed InputEvent and call update(delta).",
+    "OrbitControls::update returns true if the camera changed.",
+    "Damping uses spherical delta accumulation.",
+    "No DOM dependencies; the caller translates window events."
+  ],
+  "dispatch_prompt": "You are **Subagent 48/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_48.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-addons --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

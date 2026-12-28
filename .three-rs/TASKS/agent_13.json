@@ -1,0 +1,67 @@
+{
+  "id": 13,
+  "name": "geo-primitives-box-sphere",
+  "crate": "three-geometries",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-geometries/src/box_geometry.rs",
+    "crates/three-geometries/src/plane_geometry.rs",
+    "crates/three-geometries/src/sphere_geometry.rs",
+    "crates/three-geometries/src/circle_geometry.rs",
+    "crates/three-geometries/src/ring_geometry.rs",
+    "crates/three-geometries/src/cylinder_geometry.rs",
+    "crates/three-geometries/src/cone_geometry.rs",
+    "crates/three-geometries/src/capsule_geometry.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/BoxGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/PlaneGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/SphereGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/CircleGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/RingGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/CylinderGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/ConeGeometry.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/geometries/CapsuleGeometry.js"
+  ],
+  "required_contracts": [
+    "BoxGeometry",
+    "PlaneGeometry",
+    "SphereGeometry",
+    "CircleGeometry",
+    "RingGeometry",
+    "CylinderGeometry",
+    "ConeGeometry",
+    "CapsuleGeometry",
+    "Parameters structs"
+  ],
+  "acceptance_tests": [
+    "box_geometry_vertex_index_counts",
+    "box_geometry_uv_normals",
+    "plane_geometry_segments",
+    "sphere_geometry_phi_theta",
+    "circle_geometry_theta_start",
+    "ring_geometry_inner_outer",
+    "cylinder_geometry_open_ended",
+    "cylinder_geometry_radius_top_bottom",
+    "cone_geometry_is_cylinder",
+    "capsule_geometry_cap_segments",
+    "primitives_default_parameters",
+    "primitives_bounding_sphere"
+  ],
+  "estimated_loc": 2000,
+  "depends_on": [
+    1,
+    6,
+    12
+  ],
+  "notes": [
+    "BoxGeometry with 1 segment: 24 vertices, 36 indices.",
+    "SphereGeometry: width_segments * height_segments grid with phi/theta ranges.",
+    "ConeGeometry is a CylinderGeometry with radius_top = 0.",
+    "CapsuleGeometry is a LatheGeometry with a specific point profile.",
+    "All parameter structs derive Default + Clone + Debug."
+  ],
+  "dispatch_prompt": "You are **Subagent 13/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_13.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-geometries --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

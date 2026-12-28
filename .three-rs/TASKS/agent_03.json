@@ -1,0 +1,70 @@
+{
+  "id": 3,
+  "name": "math-euler-bounds",
+  "crate": "three-math",
+  "wave": 1,
+  "subwave": "1a",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-math/src/euler.rs",
+    "crates/three-math/src/spherical.rs",
+    "crates/three-math/src/cylindrical.rs",
+    "crates/three-math/src/spherical_harmonics3.rs",
+    "crates/three-math/src/box2.rs",
+    "crates/three-math/src/box3.rs",
+    "crates/three-math/src/sphere.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Euler.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Spherical.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Cylindrical.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/SphericalHarmonics3.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Box2.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Box3.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Sphere.js"
+  ],
+  "required_contracts": [
+    "Euler",
+    "EulerOrder",
+    "Spherical",
+    "Cylindrical",
+    "SphericalHarmonics3",
+    "Box2",
+    "Box3",
+    "Sphere"
+  ],
+  "acceptance_tests": [
+    "euler_xyz_order_matches_js",
+    "euler_yxz_order_matches_js",
+    "euler_zxy_zyx_yzx_xzy_orders",
+    "euler_set_from_quaternion_roundtrip",
+    "euler_to_quaternion_xyz",
+    "euler_equals_epsilon",
+    "spherical_set_from_vector3",
+    "spherical_make_safe",
+    "cylindrical_set_from_vector3",
+    "spherical_harmonics3_add_scale",
+    "box3_set_from_points",
+    "box3_contains_point_box_sphere",
+    "box3_intersects_sphere",
+    "box3_apply_matrix4",
+    "box3_get_bounding_sphere",
+    "box3_clamp_point_distance",
+    "box3_union_intersect",
+    "sphere_contains_point",
+    "sphere_intersects_triangle",
+    "sphere_intersects_plane",
+    "sphere_apply_matrix4",
+    "box2_contains_point_intersects_box"
+  ],
+  "estimated_loc": 2200,
+  "depends_on": [],
+  "notes": [
+    "Euler order is a STRING in JS ('XYZ'); use an enum with FromStr/Display.",
+    "Euler::set_from_quaternion must handle all 6 orders with the exact JS math.",
+    "Box3::set_from_object traverses the scene graph (needs three-core; keep it generic).",
+    "Sphere::intersects_triangle uses the closest-point-on-triangle test.",
+    "Spherical::make_safe clamps phi to [EPS, PI-EPS] with EPS = 1e-6."
+  ],
+  "dispatch_prompt": "You are **Subagent 3/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_3.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-math --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

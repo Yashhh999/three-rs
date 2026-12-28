@@ -1,0 +1,51 @@
+{
+  "id": 35,
+  "name": "tsl-skinning-validate",
+  "crate": "three-tsl",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/skinning_nodes.rs",
+    "crates/three-tsl/src/validate.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/tsl/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/tsl/SkinningNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/tsl/MorphNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/tsl/BatchedMeshNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/tsl/InstancedMeshNode.js"
+  ],
+  "required_contracts": [
+    "skinning nodes",
+    "SkinningNode",
+    "MorphNode",
+    "BatchedMeshNode",
+    "InstancedMeshNode",
+    "validate_wgsl",
+    "ValidatedShader"
+  ],
+  "acceptance_tests": [
+    "skinning_skin_base",
+    "skinning_skin_normal",
+    "morph_position",
+    "morph_normal",
+    "instanced_matrix",
+    "batched_matrix",
+    "validate_wgsl_parse",
+    "validate_wgsl_module",
+    "validate_rejects_invalid_wgsl"
+  ],
+  "estimated_loc": 1400,
+  "depends_on": [
+    29,
+    30
+  ],
+  "notes": [
+    "validate_wgsl uses naga::front::wgsl::parse_str then naga::valid::Validator.",
+    "Every shader emitted by three-tsl must pass validate_wgsl in a unit test.",
+    "Skinning uses the bone texture / bone matrix array from bind_group(2).",
+    "Morph targets blend positions/normals by influence."
+  ],
+  "dispatch_prompt": "You are **Subagent 35/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_35.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-tsl --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

@@ -1,0 +1,48 @@
+{
+  "id": 40,
+  "name": "wgpu-shadow-msaa",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/shadow_pass.rs",
+    "crates/three-wgpu/src/msaa.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/ShadowMap.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/webgpu/WebGPUShadowMap.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/PostProcessing.js"
+  ],
+  "required_contracts": [
+    "ShadowPass",
+    "Msaa",
+    "ShadowMapSlot",
+    "CascadeConfig"
+  ],
+  "acceptance_tests": [
+    "shadow_pass_render_directional",
+    "shadow_pass_render_point",
+    "shadow_pass_render_spot",
+    "shadow_pass_cascades",
+    "shadow_pass_depth_only",
+    "msaa_supported_samples",
+    "msaa_resolve",
+    "msaa_new"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    1,
+    6,
+    22,
+    24,
+    37,
+    39
+  ],
+  "notes": [
+    "Shadow pass renders depth only (no color).",
+    "Directional uses cascade shadow maps; point uses a cube (6 faces); spot uses a perspective frustum.",
+    "MSAA samples must be supported by the adapter; fall back to 1."
+  ],
+  "dispatch_prompt": "You are **Subagent 40/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_40.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

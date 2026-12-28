@@ -1,0 +1,130 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/three-math",
+    "crates/three-core",
+    "crates/three-geometries",
+    "crates/three-materials",
+    "crates/three-lights",
+    "crates/three-animation",
+    "crates/three-tsl",
+    "crates/three-wgpu",
+    "crates/three-loaders",
+    "crates/three-addons",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Yashhh999/three-rs"
+keywords = ["3d", "graphics", "wgpu", "threejs", "rendering", "webgpu"]
+categories = ["rendering", "game-engines"]
+
+[workspace.dependencies]
+# ---- Third-party foundations (never re-implemented in-tree) ----
+glam = "0.34"
+bytemuck = { version = "1", features = ["min_const_generics"] }
+naga = "31"
+wgpu = "31"
+slotmap = "1"
+gltf = { version = "1", features = ["utils"] }
+image = "0.25"
+rayon = "1"
+thiserror = "2"
+pollster = "1"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+exr = "1"
+half = "2"
+smallvec = "2"
+hashbrown = "0.17"
+parking_lot = "0.13"
+num-traits = "0.2"
+png = "0.18"
+log = "0.4"
+tracing = "0.1"
+env_logger = "0.11"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = "warn"
+rust_2024_compatibility = "warn"
+unused_qualifications = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+unused_results = "warn"
+
+[workspace.lints.cargo]
+# Wave-0 scaffold: crates declare their full dependency surface up-front; every
+# dependency is consumed once Wave 1-3 implementations land. Re-enabled in Wave 4.
+unused_dependencies = "allow"
+unused_workspace_package_fields = "allow"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"
+nursery = "allow"
+# Pedantic lints that are noise for a numerical / graphics codebase.
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+too_many_arguments = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+single_match_else = "allow"
+struct_excessive_bools = "allow"
+fn_params_excessive_bools = "allow"
+type_complexity = "allow"
+large_enum_variant = "allow"
+enum_variant_names = "allow"
+wildcard_imports = "allow"
+items_after_statements = "allow"
+unnested_or_patterns = "allow"
+redundant_else = "allow"
+match_same_arms = "allow"
+manual_let_else = "allow"
+needless_pass_by_value = "allow"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+doc_markdown = "allow"
+missing_inline_in_public_items = "allow"
+significant_drop_tightening = "allow"
+option_if_let_else = "allow"
+implicit_hasher = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_lossless = "allow"
+default_trait_access = "allow"
+exhaustive_enums = "allow"
+exhaustive_structs = "allow"
+fallible_impl_from = "allow"
+unused_self = "allow"
+
+[profile.dev]
+opt-level = 1
+debug = 2
+split-debuginfo = "packed"
+
+[profile.test]
+opt-level = 1
+debug = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.bench]
+opt-level = 3
+debug = false
+lto = "thin"

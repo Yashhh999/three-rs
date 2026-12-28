@@ -1,0 +1,60 @@
+{
+  "id": 47,
+  "name": "loaders-texture-file-cache-prelude",
+  "crate": "three-loaders",
+  "wave": 3,
+  "subwave": "3",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-loaders/src/texture_loader.rs",
+    "crates/three-loaders/src/image_loader.rs",
+    "crates/three-loaders/src/file_loader.rs",
+    "crates/three-loaders/src/cache.rs",
+    "crates/three-loaders/src/prelude.rs",
+    "crates/three-loaders/tests/parity.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/TextureLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/ImageLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/FileLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/Cache.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/LoaderUtils.js"
+  ],
+  "required_contracts": [
+    "TextureLoader",
+    "ImageLoader",
+    "FileLoader",
+    "Cache",
+    "LoaderUtils",
+    "prelude"
+  ],
+  "acceptance_tests": [
+    "texture_loader_load_image",
+    "texture_loader_set_cross_origin",
+    "image_loader_load",
+    "image_loader_set_path",
+    "file_loader_load_array_buffer",
+    "file_loader_response_type",
+    "cache_add_get_remove_clear",
+    "loader_utils_extract_url_base",
+    "loader_utils_resolve_url",
+    "loaders_prelude",
+    "loaders_integration_obj",
+    "loaders_integration_gltf"
+  ],
+  "estimated_loc": 1400,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    20,
+    44
+  ],
+  "notes": [
+    "Cache is a HashMap<Url, Vec<u8>> with a max size.",
+    "LoaderUtils::extract_url_base and resolve_url must match the JS.",
+    "Integration tests load a small OBJ and a small GLTF from test fixtures."
+  ],
+  "dispatch_prompt": "You are **Subagent 47/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_47.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-loaders --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

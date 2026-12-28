@@ -1,0 +1,52 @@
+{
+  "id": 6,
+  "name": "core-handle-world",
+  "crate": "three-core",
+  "wave": 1,
+  "subwave": "1b",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-core/src/handle.rs",
+    "crates/three-core/src/world.rs",
+    "crates/three-core/src/constants.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Object3D.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/core/Layers.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/constants.js"
+  ],
+  "required_contracts": [
+    "Handle",
+    "Arena",
+    "World",
+    "DirtyFlags",
+    "Resource",
+    "typed handles"
+  ],
+  "acceptance_tests": [
+    "handle_generation_wraparound",
+    "handle_null_is_sentinel",
+    "arena_insert_remove_get",
+    "arena_generation_reuse",
+    "arena_iter_mut",
+    "arena_clear_reserve",
+    "world_soa_arrays_len_match",
+    "world_insert_geometry_typed",
+    "world_geometry_downcast",
+    "world_remove_object_cascades",
+    "dirty_flags_bitwise",
+    "constants_default_values"
+  ],
+  "estimated_loc": 1400,
+  "depends_on": [
+    1
+  ],
+  "notes": [
+    "Handle { index: u32, generation: u32 } is the dense SoA index.",
+    "Arena::remove must recycle the index via the free list.",
+    "World SoA arrays must be resized whenever the objects arena grows.",
+    "Resource trait blanket-impl for all 'static + Send + Sync types.",
+    "No Rc<RefCell> or Arc<Mutex> anywhere."
+  ],
+  "dispatch_prompt": "You are **Subagent 6/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_6.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-core --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

@@ -1,0 +1,60 @@
+{
+  "id": 16,
+  "name": "mat-basic-lambert-phong",
+  "crate": "three-materials",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-materials/src/material.rs",
+    "crates/three-materials/src/mesh_basic.rs",
+    "crates/three-materials/src/mesh_lambert.rs",
+    "crates/three-materials/src/mesh_phong.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/Material.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshBasicMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshLambertMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshPhongMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/Materials.js"
+  ],
+  "required_contracts": [
+    "Material trait",
+    "Side",
+    "Blending",
+    "BlendingFactor",
+    "BlendingEquation",
+    "MeshBasicMaterial",
+    "MeshLambertMaterial",
+    "MeshPhongMaterial",
+    "MeshBasicMaterialParameters",
+    "MeshLambertMaterialParameters",
+    "MeshPhongMaterialParameters"
+  ],
+  "acceptance_tests": [
+    "material_trait_defaults",
+    "material_uuid_version_needs_update",
+    "material_transparent_opacity_side",
+    "material_blending_factors",
+    "material_depth_test_write",
+    "material_wireframe",
+    "basic_default_color_white",
+    "basic_map_alpha_map",
+    "lambert_emissive",
+    "phong_shininess_specular",
+    "phong_bump_normal_displacement_maps",
+    "material_clone_box"
+  ],
+  "estimated_loc": 1800,
+  "depends_on": [
+    1,
+    6
+  ],
+  "notes": [
+    "Material::default: color white, opacity 1, transparent false, side Front, blending Normal, depth_test true, depth_write true, wireframe false.",
+    "MeshPhongMaterial default shininess = 30, specular = 0x111111.",
+    "Material::needs_update bumps version.",
+    "All parameter structs derive Default + Clone + Debug."
+  ],
+  "dispatch_prompt": "You are **Subagent 16/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_16.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-materials --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

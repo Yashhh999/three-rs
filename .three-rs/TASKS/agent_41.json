@@ -1,0 +1,62 @@
+{
+  "id": 41,
+  "name": "wgpu-texture-buffer-uniform",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/texture.rs",
+    "crates/three-wgpu/src/buffer.rs",
+    "crates/three-wgpu/src/uniform.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Textures.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/SampledTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/StorageTexture.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Buffer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/StorageBuffer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/UniformBuffer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Uniform.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Sampler.js"
+  ],
+  "required_contracts": [
+    "Texture",
+    "Buffer",
+    "Uniform",
+    "UniformBuffer",
+    "StorageBuffer",
+    "Sampler",
+    "GpuTexture",
+    "GpuBuffer"
+  ],
+  "acceptance_tests": [
+    "texture_from_texture",
+    "texture_upload_image",
+    "texture_mipmaps",
+    "texture_cube",
+    "texture_depth",
+    "buffer_create_write",
+    "buffer_update",
+    "buffer_destroy",
+    "uniform_buffer_write_pod",
+    "uniform_buffer_size_aligned",
+    "storage_buffer_read",
+    "sampler_default"
+  ],
+  "estimated_loc": 1600,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    20,
+    37
+  ],
+  "notes": [
+    "Uniform buffers must be 256-byte aligned; pad with Zeroable.",
+    "buffer.write_pod uses bytemuck::bytes_of + queue.write_buffer.",
+    "Texture upload uses queue.write_texture with the image bytes."
+  ],
+  "dispatch_prompt": "You are **Subagent 41/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_41.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

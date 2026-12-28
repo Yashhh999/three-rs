@@ -1,0 +1,61 @@
+{
+  "id": 44,
+  "name": "loaders-gltf",
+  "crate": "three-loaders",
+  "wave": 3,
+  "subwave": "3",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-loaders/src/loader.rs",
+    "crates/three-loaders/src/gltf_loader.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/GLTFLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/Loader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/DRACOLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/KTX2Loader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/MeshoptDecoder.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/libs/meshopt_decoder.module.js"
+  ],
+  "required_contracts": [
+    "Loader trait",
+    "LoaderError",
+    "GltfLoader",
+    "GltfDocument",
+    "DracoDecoder",
+    "Ktx2Decoder",
+    "MeshoptDecoder"
+  ],
+  "acceptance_tests": [
+    "loader_trait_parse",
+    "gltf_load_binary",
+    "gltf_load_gltf_json",
+    "gltf_parse_scene_graph",
+    "gltf_parse_meshes",
+    "gltf_parse_materials",
+    "gltf_parse_textures",
+    "gltf_parse_animations",
+    "gltf_parse_cameras",
+    "gltf_draco_hook",
+    "gltf_ktx2_hook",
+    "gltf_meshopt_hook",
+    "gltf_skins",
+    "gltf_morph_targets"
+  ],
+  "estimated_loc": 2600,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    20,
+    25
+  ],
+  "notes": [
+    "GltfLoader uses the `gltf` crate with features = [\"utils\"].",
+    "Draco/Meshopt/KTX2 are hooks: if the decoder is not registered, return LoaderError::UnsupportedFeature rather than failing.",
+    "GltfDocument contains scenes, animations, cameras, textures.",
+    "Skins map to three-animation Skeleton."
+  ],
+  "dispatch_prompt": "You are **Subagent 44/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_44.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-loaders --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

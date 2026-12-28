@@ -1,0 +1,41 @@
+[package]
+name = "three-wgpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WebGPU renderer: pipeline/bind-group caches, render lists, shadows, MSAA, render targets, headless"
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+three-math = { path = "../three-math" }
+three-core = { path = "../three-core" }
+three-geometries = { path = "../three-geometries" }
+three-materials = { path = "../three-materials" }
+three-lights = { path = "../three-lights" }
+three-tsl = { path = "../three-tsl" }
+wgpu = { workspace = true }
+naga = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+thiserror = { workspace = true }
+pollster = { workspace = true }
+anyhow = { workspace = true }
+image = { workspace = true }
+png = { workspace = true }
+hashbrown = { workspace = true }
+rayon = { workspace = true }
+parking_lot = { workspace = true }
+smallvec = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+env_logger = { workspace = true }
+
+[lints]
+workspace = true

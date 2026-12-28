@@ -1,0 +1,52 @@
+{
+  "id": 18,
+  "name": "mat-toon-matcap-normal-depth",
+  "crate": "three-materials",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-materials/src/mesh_toon.rs",
+    "crates/three-materials/src/mesh_matcap.rs",
+    "crates/three-materials/src/mesh_normal.rs",
+    "crates/three-materials/src/mesh_depth.rs",
+    "crates/three-materials/src/mesh_distance.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshToonMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshMatcapMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshNormalMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshDepthMaterial.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/materials/MeshDistanceMaterial.js"
+  ],
+  "required_contracts": [
+    "MeshToonMaterial",
+    "MeshMatcapMaterial",
+    "MeshNormalMaterial",
+    "MeshDepthMaterial",
+    "MeshDistanceMaterial",
+    "NormalMapType",
+    "RGBADepthPacking",
+    "BasicDepthPacking"
+  ],
+  "acceptance_tests": [
+    "toon_gradient_map",
+    "matcap_matcap_map",
+    "normal_flat_shading",
+    "normal_normal_map_type",
+    "depth_packing",
+    "depth_depth_test",
+    "distance_distance_field",
+    "depth_alpha_test"
+  ],
+  "estimated_loc": 1200,
+  "depends_on": [
+    16
+  ],
+  "notes": [
+    "MeshDepthMaterial default depth_packing = RGBADepthPacking.",
+    "MeshNormalMaterial default flat_shading = false.",
+    "MeshMatcapMaterial has no lights (unlit)."
+  ],
+  "dispatch_prompt": "You are **Subagent 18/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_18.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-materials --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

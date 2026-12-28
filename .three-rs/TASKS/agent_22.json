@@ -1,0 +1,48 @@
+{
+  "id": 22,
+  "name": "lights-ambient-hemi-directional",
+  "crate": "three-lights",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-lights/src/light.rs",
+    "crates/three-lights/src/ambient_light.rs",
+    "crates/three-lights/src/hemisphere_light.rs",
+    "crates/three-lights/src/directional_light.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/Light.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/AmbientLight.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/HemisphereLight.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/DirectionalLight.js"
+  ],
+  "required_contracts": [
+    "Light trait",
+    "AmbientLight",
+    "HemisphereLight",
+    "DirectionalLight",
+    "DirectionalLightShadow",
+    "LightShadow"
+  ],
+  "acceptance_tests": [
+    "light_trait_color_intensity",
+    "ambient_default_intensity",
+    "hemisphere_ground_color",
+    "directional_target",
+    "directional_shadow_camera",
+    "directional_shadow_bias_normal_bias",
+    "directional_shadow_map_size_radius_blur"
+  ],
+  "estimated_loc": 1000,
+  "depends_on": [
+    1,
+    6
+  ],
+  "notes": [
+    "Light default: color white, intensity 1, cast_shadow false.",
+    "DirectionalLightShadow camera is OrthographicCamera with left/right/top/bottom = -5/5/5/-5, near 0.5, far 500.",
+    "Shadow default: map_size 512x512, bias 0, normal_bias 0, radius 1, blur_samples 8."
+  ],
+  "dispatch_prompt": "You are **Subagent 22/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_22.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-lights --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

@@ -1,0 +1,13 @@
+/target
+**/target
+Cargo.lock.bak
+*.pdb
+*.ilk
+*.exp
+*.lib
+.DS_Store
+.three-rs/locks/
+.three-rs/logs/
+*.log
+.idea/
+.vscode/

@@ -1,0 +1,55 @@
+{
+  "id": 37,
+  "name": "wgpu-device-renderer",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/device.rs",
+    "crates/three-wgpu/src/renderer.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/webgpu/WebGPURenderer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Renderer.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Backend.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/webgpu/WebGPUBackend.js"
+  ],
+  "required_contracts": [
+    "WebGpuRenderer",
+    "RendererConfig",
+    "Device",
+    "HeadlessDevice",
+    "RendererError",
+    "RenderInfo"
+  ],
+  "acceptance_tests": [
+    "device_request_adapter",
+    "device_request_device_features",
+    "device_limits_defaults",
+    "headless_vulkan_llvmpipe",
+    "headless_dx12_warp",
+    "renderer_new_headless",
+    "renderer_set_size_pixel_ratio",
+    "renderer_set_clear_color",
+    "renderer_render_scene_camera",
+    "renderer_read_pixels",
+    "renderer_capture_frame",
+    "renderer_info_counts"
+  ],
+  "estimated_loc": 2600,
+  "depends_on": [
+    1,
+    6,
+    12,
+    16,
+    22,
+    29
+  ],
+  "notes": [
+    "HeadlessDevice must work without a display: try Vulkan llvmpipe/lavapipe, then DX12 WARP, then GL.",
+    "RendererConfig::default is 1920x1080, pixel_ratio 1.0, Backends::all(), HighPerformance, msaa 4, shadows true, multidraw true.",
+    "render() must build the render list, run shadow pass, then the main pass."
+  ],
+  "dispatch_prompt": "You are **Subagent 37/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_37.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

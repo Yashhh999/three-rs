@@ -1,0 +1,61 @@
+{
+  "id": 2,
+  "name": "math-matrices-quaternion",
+  "crate": "three-math",
+  "wave": 1,
+  "subwave": "1a",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-math/src/matrix3.rs",
+    "crates/three-math/src/matrix4.rs",
+    "crates/three-math/src/matrix2.rs",
+    "crates/three-math/src/quaternion.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Matrix3.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Matrix4.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Matrix2.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/Quaternion.js"
+  ],
+  "required_contracts": [
+    "Matrix3",
+    "Matrix4",
+    "Matrix2",
+    "Quaternion",
+    "bytemuck::Pod",
+    "glam interop"
+  ],
+  "acceptance_tests": [
+    "matrix4_identity_elements",
+    "matrix4_make_translation",
+    "matrix4_make_rotation_x_y_z",
+    "matrix4_make_perspective",
+    "matrix4_make_orthographic",
+    "matrix4_make_look_at",
+    "matrix4_multiply_matrices_order",
+    "matrix4_invert_determinant",
+    "matrix4_decompose_compose_roundtrip",
+    "matrix4_extract_scale_rotation",
+    "matrix4_apply_to_vector3_array",
+    "matrix4_from_glam_mat4",
+    "matrix3_get_normal_matrix",
+    "matrix3_set_uv_transform",
+    "quaternion_set_from_axis_angle",
+    "quaternion_set_from_rotation_matrix",
+    "quaternion_slerp",
+    "quaternion_multiply_order",
+    "quaternion_equals_epsilon_1e6",
+    "quaternion_set_from_unit_vectors"
+  ],
+  "estimated_loc": 2600,
+  "depends_on": [],
+  "notes": [
+    "elements are COLUMN-MAJOR: elements[0..4] is column 0 (Three.js order).",
+    "make_perspective(left,right,top,bottom,near,far): x = 2*near/(right-left).",
+    "multiply_matrices(a,b) computes a*b; premultiply computes a*self.",
+    "Quaternion::equals uses 1e-6 epsilon on all four components.",
+    "Matrix4::invert must return identity for singular matrices (JS behaviour).",
+    "decompose uses a specific algorithm: extract scale from column lengths, then rotation."
+  ],
+  "dispatch_prompt": "You are **Subagent 2/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_2.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-math --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

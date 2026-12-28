@@ -1,0 +1,53 @@
+{
+  "id": 23,
+  "name": "lights-point-spot-rectarea-probe",
+  "crate": "three-lights",
+  "wave": 1,
+  "subwave": "1c",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-lights/src/point_light.rs",
+    "crates/three-lights/src/spot_light.rs",
+    "crates/three-lights/src/rect_area_light.rs",
+    "crates/three-lights/src/light_probe.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/PointLight.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/SpotLight.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/RectAreaLight.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/lights/LightProbe.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/math/SphericalHarmonics3.js"
+  ],
+  "required_contracts": [
+    "PointLight",
+    "SpotLight",
+    "RectAreaLight",
+    "LightProbe",
+    "PointLightShadow",
+    "SpotLightShadow"
+  ],
+  "acceptance_tests": [
+    "point_distance_decay",
+    "point_shadow_cube_camera",
+    "spot_angle_penumbra",
+    "spot_target",
+    "spot_shadow_camera",
+    "rect_area_width_height_look_at",
+    "light_probe_sh_intensity",
+    "spot_angle_clamp"
+  ],
+  "estimated_loc": 1000,
+  "depends_on": [
+    1,
+    6,
+    22
+  ],
+  "notes": [
+    "PointLight default distance = 0, decay = 2.",
+    "SpotLight default angle = PI/3, penumbra = 0, decay = 2.",
+    "SpotLight::angle must be clamped to (0, PI/2).",
+    "RectAreaLight has no shadow (cast_shadow always false).",
+    "LightProbe uses SphericalHarmonics3."
+  ],
+  "dispatch_prompt": "You are **Subagent 23/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_23.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-lights --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}

@@ -1,0 +1,36 @@
+[package]
+name = "three-loaders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Asset loaders: GLTF (Draco/Meshopt/KTX2 hooks), OBJ, FBX, STL, PLY, HDR, EXR"
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+three-math = { path = "../three-math" }
+three-core = { path = "../three-core" }
+three-geometries = { path = "../three-geometries" }
+three-materials = { path = "../three-materials" }
+three-lights = { path = "../three-lights" }
+three-tsl = { path = "../three-tsl" }
+gltf = { workspace = true }
+image = { workspace = true }
+exr = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+half = { workspace = true }
+png = { workspace = true }
+rayon = { workspace = true }
+log = { workspace = true }
+smallvec = { workspace = true }
+
+[dev-dependencies]
+env_logger = { workspace = true }
+
+[lints]
+workspace = true

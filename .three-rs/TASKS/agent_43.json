@@ -1,0 +1,49 @@
+{
+  "id": 43,
+  "name": "wgpu-headless-prelude-tests",
+  "crate": "three-wgpu",
+  "wave": 2,
+  "subwave": "2",
+  "status": "pending",
+  "owned_files": [
+    "crates/three-wgpu/src/headless.rs",
+    "crates/three-wgpu/src/prelude.rs",
+    "crates/three-wgpu/tests/parity.rs",
+    "crates/three-wgpu/tests/headless.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/offscreen/*.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/renderers/common/Renderer.js"
+  ],
+  "required_contracts": [
+    "HeadlessDevice",
+    "HeadlessHarness",
+    "Frame",
+    "prelude",
+    "offscreen rendering",
+    "PNG export"
+  ],
+  "acceptance_tests": [
+    "headless_device_creation",
+    "headless_render_triangle",
+    "headless_frame_non_blank",
+    "headless_frame_png",
+    "headless_deterministic",
+    "headless_frame_time",
+    "prelude_reexports",
+    "headless_msaa"
+  ],
+  "estimated_loc": 1200,
+  "depends_on": [
+    37,
+    39,
+    41
+  ],
+  "notes": [
+    "Headless tests must create an offscreen device and render a triangle.",
+    "Frame::is_blank checks that not all pixels are the clear color.",
+    "Frame::to_png uses the `png` crate.",
+    "Determinism: two renders of the same scene produce identical bytes."
+  ],
+  "dispatch_prompt": "You are **Subagent 43/50** working on `three-rs`.\n1. Read `.three-rs/CONTRACTS.md` and your task file `.three-rs/TASKS/agent_43.json`.\n2. Inspect the exact upstream Three.js r188 reference files in\n   `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` listed in your task JSON\n   to ensure 1:1 behavioral, mathematical, and naming parity (translated to\n   idiomatic snake_case Rust).\n3. Implement ONLY the files assigned to you. Do NOT modify files owned by other\n   agents. Do NOT edit Cargo.toml, lib.rs, or CONTRACTS.md (owned by the\n   Orchestrator / your crate lead).\n4. Write thorough unit tests in your module (`#[cfg(test)] mod tests`) covering\n   edge cases and numerical accuracy. Every module needs tests.\n5. Run `cargo test -p three-wgpu --lib` and verify zero compiler warnings before\n   reporting completion. If a dependency crate is not yet implemented, code\n   carefully against CONTRACTS.md and report the dependency error separately.\n"
+}
