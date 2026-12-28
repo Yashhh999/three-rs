@@ -24,18 +24,22 @@ three-rs
 └── .three-rs/            # Orchestration control plane (state, contracts, tasks)
 ```
 
-## Status
+## Status — v0.1.0 RELEASED 🎉
 
 | Wave | Scope | Status |
 | --- | --- | --- |
 | 0 | Workspace scaffold + frozen contracts | ✅ passed |
-| 1 | Math, core, geometries, materials, lights, animation | ✅ **1,770 tests, 0 failures** |
-| 2 | TSL compiler + `wgpu` renderer | 🔄 in progress |
-| 3 | Loaders, controls, post-processing, visual parity | ⏳ queued |
-| 4 | Docs, release `v0.1.0` | ⏳ queued |
+| 1 | Math, core, geometries, materials, lights, animation | ✅ **1,770 tests** |
+| 2 | TSL compiler + `wgpu` renderer | ✅ **909 tests** |
+| 3 | Loaders, controls, post-processing, visual parity | ✅ **2,939 tests** |
+| 4 | Docs, release `v0.1.0` | ✅ **released** |
 
-Live progress: [`.three-rs/STATE.json`](.three-rs/STATE.json) ·
-Architectural log: [`.three-rs/JOURNAL.md`](.three-rs/JOURNAL.md)
+**Final: 10 crates · 183,508 lines · 2,939 tests · 0 failures · 0 warnings.**
+
+* Repository: <https://github.com/Yashhh999/three-rs>
+* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.1.0>
+* Live state: [`.three-rs/STATE.json`](.three-rs/STATE.json) ·
+  Architectural log: [`.three-rs/JOURNAL.md`](.three-rs/JOURNAL.md)
 
 ## Architecture
 
@@ -121,16 +125,17 @@ Scene + Camera
 
 | Crate | Upstream Three.js | LoC | Tests |
 | --- | --- | ---: | ---: |
-| [`three-math`](crates/three-math) | `src/math/*` | 23,617 | 349 |
-| [`three-core`](crates/three-core) | `src/core/*`, `src/scenes/*`, `src/cameras/*` | 15,241 | 252 |
-| [`three-geometries`](crates/three-geometries) | `src/geometries/*`, `BufferGeometry` | 19,455 | 337 |
-| [`three-materials`](crates/three-materials) | `src/materials/*`, `src/textures/*` | 17,046 | 392 |
-| [`three-lights`](crates/three-lights) | `src/lights/*` | 5,597 | 141 |
-| [`three-animation`](crates/three-animation) | `src/animation/*`, `Skeleton`, `SkinnedMesh` | 14,150 | 297 |
-| [`three-tsl`](crates/three-tsl) | `src/nodes/*` | — | — |
-| [`three-wgpu`](crates/three-wgpu) | `WebGPURenderer.js`, `renderers/common/*` | — | — |
-| [`three-loaders`](crates/three-loaders) | `examples/jsm/loaders/*` | — | — |
-| [`three-addons`](crates/three-addons) | `examples/jsm/{controls,postprocessing,helpers}` | — | — |
+| [`three-math`](crates/three-math) | `src/math/*` | 24,227 | 349 |
+| [`three-core`](crates/three-core) | `src/core/*`, `src/scenes/*`, `src/cameras/*` | 15,703 | 252 |
+| [`three-geometries`](crates/three-geometries) | `src/geometries/*`, `BufferGeometry` | 20,108 | 337 |
+| [`three-materials`](crates/three-materials) | `src/materials/*`, `src/textures/*` | 17,073 | 392 |
+| [`three-lights`](crates/three-lights) | `src/lights/*` | 5,715 | 141 |
+| [`three-animation`](crates/three-animation) | `src/animation/*`, `Skeleton`, `SkinnedMesh` | 14,446 | 297 |
+| [`three-tsl`](crates/three-tsl) | `src/nodes/*` | 30,832 | 425 |
+| [`three-wgpu`](crates/three-wgpu) | `WebGPURenderer.js`, `renderers/common/*` | 23,182 | 368 |
+| [`three-loaders`](crates/three-loaders) | `examples/jsm/loaders/*` | 25,357 | 335 |
+| [`three-addons`](crates/three-addons) | `examples/jsm/{controls,postprocessing,helpers}` | 6,865 | 91 |
+| **Total** | | **183,508** | **2,939** |
 
 ## Feature comparison vs. Three.js r188
 
