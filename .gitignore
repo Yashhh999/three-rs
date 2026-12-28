@@ -9,5 +9,8 @@ Cargo.lock.bak
 .three-rs/locks/
 .three-rs/logs/
 *.log
+*.out
+*.err
+*.txt
 .idea/
 .vscode/

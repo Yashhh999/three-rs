@@ -69,7 +69,7 @@ pub trait CubeCameraRenderer {
 /// A special camera that renders its surroundings into a cube render target.
 ///
 /// ```rust
-/// # use three_core::{CubeCamera, TextureHandle};
+/// # use three_core::CubeCamera;
 /// let cube = CubeCamera::new(1.0, 100_000.0, None);
 /// assert_eq!(cube.cameras.len(), 6);
 /// ```

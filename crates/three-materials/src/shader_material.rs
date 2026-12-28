@@ -1052,6 +1052,7 @@ impl ShaderMaterial {
         fog => set_fog: bool,
         wireframe => set_wireframe: bool,
         wireframe_line_width => set_wireframe_line_width: f32,
+        force_single_pass => set_force_single_pass: bool,
     );
 
     ref_accessors!(

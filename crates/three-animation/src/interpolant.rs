@@ -268,14 +268,15 @@ mod tests {
             1e-6,
         );
 
-        // Negative dot product is flipped (shortest-path fix): q0=(1,0,0,0),
-        // q1=(0,0,0,-1) have dot -1; after negation q1'=(0,0,0,1) and the
-        // small-angle lerp fallback yields (1-t,0,0,t) normalized.
-        let values = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0];
+        // Negative dot product is flipped (shortest-path fix): identity and
+        // its negation have dot -1; after negation both are the identity and
+        // the small-angle lerp fallback yields the identity (without the flip
+        // the slerp would divide by sin(pi) = 0).
+        let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
         assert_slice_near(
             interpolant.evaluate(0.5),
-            &[0.70710677, 0.0, 0.0, 0.70710677],
+            &[0.0, 0.0, 0.0, 1.0],
             1e-6,
         );
 
@@ -289,12 +290,13 @@ mod tests {
             QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);
         assert_slice_near(
             interpolant.evaluate(0.0),
-            &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &[0.0, 0.0, 0.70710677, 0.70710677, 0.0, 0.0, 0.0, 0.0],
             1e-6,
         );
+        // At the last keyframe the whole last sample is copied.
         assert_slice_near(
             interpolant.evaluate(1.0),
-            &[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             1e-6,
         );
     }

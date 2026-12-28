@@ -34,6 +34,7 @@ use image::Rgba;
 use three_core::Handle;
 use three_core::TextureHandle;
 use three_math::Color;
+use three_math::ColorSpace;
 use three_math::Vector2;
 use three_materials::prelude::*;
 
@@ -187,6 +188,10 @@ fn prelude_reexports() {
 /// The prelude must re-export the *same* items as the module paths, not
 /// look-alikes. `same_type` only compiles when both arguments share a type
 /// parameter, so a mismatch is a compile error.
+// The fully-qualified module paths are the whole point of this test (they
+// disambiguate the prelude glob from the module item), so the
+// `unused_qualifications` lint is intentionally suppressed.
+#[allow(unused_qualifications)]
 #[test]
 fn prelude_reexports_are_the_module_items() {
     fn same_type<T>(_: Option<&T>, _: Option<&T>) {}
@@ -1221,9 +1226,11 @@ fn parity_normal_flat_shading() {
 fn parity_normal_normal_map_type() {
     let material = MeshNormalMaterial::new(MeshNormalMaterialParameters::default());
 
+    // Unlike `MeshStandardMaterialParameters` (which stores the upstream `u32`
+    // constant), the normal-material parameter block stores the enum directly.
     assert_eq!(
         material.parameters.normal_map_type,
-        NormalMapType::TangentSpace.as_u32()
+        NormalMapType::TangentSpace
     );
     assert_eq!(material.parameters.normal_scale, Vector2::new(1.0, 1.0));
 }

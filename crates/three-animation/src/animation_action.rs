@@ -1188,9 +1188,10 @@ mod tests {
         assert!(near(a.get_effective_time_scale(), 1.0));
         assert!(near(b.get_effective_time_scale(), 2.0));
 
+        // once the warp finishes, cross_fade restores the original time scales
         a.update(1.5, 0.0, 1.0);
         b.update(1.5, 0.0, 1.0);
-        assert!(near(a.time_scale, 0.5));
+        assert!(near(a.time_scale, 1.0));
         assert!(near(b.time_scale, 1.0));
     }
 
@@ -1213,9 +1214,11 @@ mod tests {
         assert!(near(action.get_effective_weight(), 0.0));
         assert!(!action.enabled); // faded out
 
-        // reset re-enables
+        // reset re-enables; the effective weight is recomputed on the next
+        // update (upstream parity)
         action.reset();
         assert!(action.enabled);
+        action.update(0.0, 0.0, 1.0);
         assert_eq!(action.get_effective_weight(), 1.0);
     }
 
@@ -1303,6 +1306,7 @@ mod tests {
     #[test]
     fn action_start_at() {
         let mut action = make_action(1.0);
+        action.play();
         action.start_at(1.0);
         assert!(!action.is_running());
         action.update(0.5, 1.0, 1.0); // before start: delta clamped to 0

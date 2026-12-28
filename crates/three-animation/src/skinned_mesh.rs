@@ -52,6 +52,11 @@
 //! let _ = Mesh::new();
 //! ```
 
+// 1:1 JavaScript parity requires exact floating-point comparisons
+// (`weight !== 0`, `scale !== Infinity`, `distance === level.distance`),
+// which clippy::float_cmp would otherwise flag.
+#![allow(clippy::float_cmp)]
+
 use std::collections::HashMap;
 
 use three_core::{
