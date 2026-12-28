@@ -46,7 +46,7 @@
 
 use std::path::{Path, PathBuf};
 
-use three_core::{Background, Camera, CameraKind, LightKind, Mesh, Scene};
+use three_core::{Background, Camera, CameraKind, LightKind, Scene};
 use three_geometries::{
     Attribute, BufferAttribute, BufferGeometry, PlaneGeometry, PlaneGeometryParameters,
     SphereGeometry, SphereGeometryParameters,
@@ -306,8 +306,8 @@ fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Propagates every [`RendererError`] and every I/O error from the PNG writes.
 fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let width = args.width.min(640).max(1);
-    let height = args.height.min(360).max(1);
+    let width = args.width.clamp(1, 640);
+    let height = args.height.clamp(1, 360);
     let mut bundle = build_scene(width, height, [0.0, 0.0]);
     let mut renderer = make_renderer(width, height)?;
     std::fs::create_dir_all(&args.output)?;
@@ -893,7 +893,7 @@ mod tests {
     #[test]
     fn test_mesh_morph_state() {
         let bundle = build_scene(320, 180, HEADLESS_INFLUENCES);
-        let mesh: &Mesh = bundle.scene.mesh(bundle.mesh_handle);
+        let mesh: &three_core::Mesh = bundle.scene.mesh(bundle.mesh_handle);
         assert_eq!(mesh.morph_target_influences, HEADLESS_INFLUENCES);
         assert_eq!(
             mesh.morph_target_dictionary.get("pulse"),

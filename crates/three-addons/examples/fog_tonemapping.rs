@@ -306,8 +306,8 @@ fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Propagates every [`RendererError`] and every I/O error from the PNG writes.
 fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let width = args.width.min(640).max(1);
-    let height = args.height.min(360).max(1);
+    let width = args.width.clamp(1, 640);
+    let height = args.height.clamp(1, 360);
     let mut bundle = build_scene(width, height);
     let mut renderer = make_renderer(width, height)?;
     std::fs::create_dir_all(&args.output)?;
