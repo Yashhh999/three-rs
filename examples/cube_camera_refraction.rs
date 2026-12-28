@@ -479,14 +479,12 @@ pub fn add_light(
 pub fn sync_bounding_spheres(scene: &mut Scene) {
     let mut updates = Vec::new();
     for (index, object) in scene.world.objects.iter() {
-        if let three_core::ObjectKind::Mesh(mesh_handle) = object.kind {
-            if let Some(mesh) = scene.world.mesh(mesh_handle) {
-                if let Some(geometry) = scene.world.geometry::<BufferGeometry>(mesh.geometry) {
-                    if let Some(sphere) = geometry.bounding_sphere {
-                        updates.push((usize::try_from(index).unwrap_or(usize::MAX), sphere));
-                    }
-                }
-            }
+        if let three_core::ObjectKind::Mesh(mesh_handle) = object.kind
+            && let Some(mesh) = scene.world.mesh(mesh_handle)
+            && let Some(geometry) = scene.world.geometry::<BufferGeometry>(mesh.geometry)
+            && let Some(sphere) = geometry.bounding_sphere
+        {
+            updates.push((usize::try_from(index).unwrap_or(usize::MAX), sphere));
         }
     }
     for (index, sphere) in updates {
@@ -936,45 +934,46 @@ impl ApplicationHandler for InteractiveApp {
                     presenter.resize(renderer, size.width, size.height);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    match event.logical_key {
-                        Key::Named(NamedKey::Escape) => event_loop.exit(),
-                        Key::Named(NamedKey::ArrowLeft) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit(-0.1);
-                            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed =>
+            {
+                match event.logical_key {
+                    Key::Named(NamedKey::Escape) => event_loop.exit(),
+                    Key::Named(NamedKey::ArrowLeft) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit(-0.1);
                         }
-                        Key::Named(NamedKey::ArrowRight) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit(0.1);
-                            }
-                        }
-                        Key::Named(NamedKey::ArrowUp) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit_pitch(0.1);
-                            }
-                        }
-                        Key::Named(NamedKey::ArrowDown) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit_pitch(-0.1);
-                            }
-                        }
-                        Key::Character(c) => {
-                            let key = c.as_str();
-                            if key == "0" {
-                                if let Some(world) = self.world.as_mut() {
-                                    world.set_view_face(None);
-                                }
-                            } else if key.len() == 1 && key >= "1" && key <= "6" {
-                                if let Some(world) = self.world.as_mut() {
-                                    let digit = key.as_bytes()[0];
-                                    world.set_view_face(Some(usize::from(digit - b'1')));
-                                }
-                            }
-                        }
-                        _ => {}
                     }
+                    Key::Named(NamedKey::ArrowRight) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit(0.1);
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit_pitch(0.1);
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit_pitch(-0.1);
+                        }
+                    }
+                    Key::Character(c) => {
+                        let key = c.as_str();
+                        if key == "0"
+                            && let Some(world) = self.world.as_mut()
+                        {
+                            world.set_view_face(None);
+                        } else if key.len() == 1
+                            && ("1"..="6").contains(&key)
+                            && let Some(world) = self.world.as_mut()
+                        {
+                            let digit = key.as_bytes()[0];
+                            world.set_view_face(Some(usize::from(digit - b'1')));
+                        }
+                    }
+                    _ => {}
                 }
             }
             _ => {}

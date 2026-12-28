@@ -72,6 +72,8 @@ pub use crate::msaa::*;
 #[allow(unused_imports)]
 pub use crate::pipeline_cache::*;
 #[allow(unused_imports)]
+pub use crate::postprocessing::*;
+#[allow(unused_imports)]
 pub use crate::render_list::*;
 #[allow(unused_imports)]
 pub use crate::render_target::*;
@@ -87,6 +89,8 @@ pub use crate::texture::*;
 pub use crate::uniform::*;
 #[allow(unused_imports)]
 pub use crate::window::*;
+#[allow(unused_imports)]
+pub use crate::windowed::*;
 
 #[cfg(test)]
 mod tests {

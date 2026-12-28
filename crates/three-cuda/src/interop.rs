@@ -1039,8 +1039,10 @@ impl ImportedCudaBuffer {
 
     /// Consume the handle and return the descriptor.
     ///
-    /// The device pointer becomes invalid once the returned descriptor is
-    /// dropped; callers must not use it afterwards.
+    /// **The CUDA mapping is released by this call.** The returned descriptor's
+    /// `handle` is a dangling device pointer and must not be dereferenced;
+    /// prefer keeping the [`ImportedCudaBuffer`] alive for as long as the
+    /// device pointer is in use.
     #[must_use]
     pub fn into_buffer(self) -> CudaBuffer {
         self.buffer

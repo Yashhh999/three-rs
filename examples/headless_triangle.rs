@@ -757,32 +757,32 @@ impl ApplicationHandler for InteractiveApp {
                     presenter.resize(renderer, size.width, size.height);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    match event.logical_key {
-                        Key::Named(NamedKey::Escape) => event_loop.exit(),
-                        Key::Named(NamedKey::ArrowLeft) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit(-0.1);
-                            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed =>
+            {
+                match event.logical_key {
+                    Key::Named(NamedKey::Escape) => event_loop.exit(),
+                    Key::Named(NamedKey::ArrowLeft) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit(-0.1);
                         }
-                        Key::Named(NamedKey::ArrowRight) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit(0.1);
-                            }
-                        }
-                        Key::Named(NamedKey::ArrowUp) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit_pitch(0.1);
-                            }
-                        }
-                        Key::Named(NamedKey::ArrowDown) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit_pitch(-0.1);
-                            }
-                        }
-                        _ => {}
                     }
+                    Key::Named(NamedKey::ArrowRight) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit(0.1);
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit_pitch(0.1);
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit_pitch(-0.1);
+                        }
+                    }
+                    _ => {}
                 }
             }
             _ => {}

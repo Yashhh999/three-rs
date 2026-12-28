@@ -712,7 +712,9 @@ fn blending_weight_calculation(texcoord : vec2<f32>, pixcoord : vec2<f32>, offse
         let sqrt_d = sqrt(abs(d));
         coords.y -= 1.0 * resolution.y;
         let e2 = sample_level_zero_offset(edgesTex, edgesSampler, coords, vec2<f32>(1.0, 0.0), resolution).r;
-        weights.rg = area(areaTex, areaSampler, sqrt_d, e1, e2, 0.0);
+        let area_rg = area(areaTex, areaSampler, sqrt_d, e1, e2, 0.0);
+        weights.x = area_rg.x;
+        weights.y = area_rg.y;
     }
     if (e.x > 0.0) {
         var d : vec2<f32>;
@@ -727,7 +729,9 @@ fn blending_weight_calculation(texcoord : vec2<f32>, pixcoord : vec2<f32>, offse
         let sqrt_d = sqrt(abs(d));
         coords.y -= 1.0 * resolution.y;
         let e2 = sample_level_zero_offset(edgesTex, edgesSampler, coords, vec2<f32>(0.0, 1.0), resolution).g;
-        weights.ba = area(areaTex, areaSampler, sqrt_d, e1, e2, 0.0);
+        let area_ba = area(areaTex, areaSampler, sqrt_d, e1, e2, 0.0);
+        weights.z = area_ba.x;
+        weights.w = area_ba.y;
     }
     return weights;
 }
@@ -755,10 +759,11 @@ struct ResolutionUniform {
 @group(0) @binding(3) var s1 : sampler;
 @group(0) @binding(4) var<uniform> params : ResolutionUniform;
 fn neighborhood_blending(texcoord : vec2<f32>, offset : array<vec4<f32>, 2>, colorTex : texture_2d<f32>, colorSampler : sampler, blendTex : texture_2d<f32>, blendSampler : sampler, resolution : vec2<f32>) -> vec4<f32> {
-    var a : vec4<f32>;
-    a.xz = textureSample(blendTex, blendSampler, texcoord).xz;
-    a.y = textureSample(blendTex, blendSampler, offset[1].zw).g;
-    a.w = textureSample(blendTex, blendSampler, offset[1].xy).a;
+    // WGSL forbids swizzle assignment; gather into locals and rebuild.
+    let axz = textureSample(blendTex, blendSampler, texcoord).xz;
+    let ay = textureSample(blendTex, blendSampler, offset[1].zw).g;
+    let aw = textureSample(blendTex, blendSampler, offset[1].xy).a;
+    let a = vec4<f32>(axz.x, ay, axz.y, aw);
     if (dot(a, vec4<f32>(1.0, 1.0, 1.0, 1.0)) < 1e-5) {
         return textureSampleLevel(colorTex, colorSampler, texcoord, 0.0);
     } else {
@@ -770,15 +775,14 @@ fn neighborhood_blending(texcoord : vec2<f32>, offset : array<vec4<f32>, 2>, col
         } else {
             off.x = 0.0;
         }
-        var C = textureSampleLevel(colorTex, colorSampler, texcoord, 0.0);
+        let C = textureSampleLevel(colorTex, colorSampler, texcoord, 0.0);
         let tc = texcoord + sign(off) * resolution;
-        var Cop = textureSampleLevel(colorTex, colorSampler, tc, 0.0);
+        let Cop = textureSampleLevel(colorTex, colorSampler, tc, 0.0);
         let s = select(abs(off.y), abs(off.x), abs(off.x) > abs(off.y));
-        C.xyz = pow(C.xyz, vec3<f32>(2.2));
-        Cop.xyz = pow(Cop.xyz, vec3<f32>(2.2));
-        var mixed = mix(C, Cop, s);
-        mixed.xyz = pow(mixed.xyz, vec3<f32>(1.0 / 2.2));
-        return mixed;
+        let C_lin = vec4<f32>(pow(C.xyz, vec3<f32>(2.2)), C.a);
+        let Cop_lin = vec4<f32>(pow(Cop.xyz, vec3<f32>(2.2)), Cop.a);
+        let mixed = mix(C_lin, Cop_lin, s);
+        return vec4<f32>(pow(mixed.xyz, vec3<f32>(1.0 / 2.2)), mixed.a);
     }
 }
 @fragment

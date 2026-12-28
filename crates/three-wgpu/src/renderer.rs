@@ -335,8 +335,11 @@ const DRAW_INDIRECT_ARGS_SIZE: usize = size_of::<wgpu::util::DrawIndirectArgs>()
 const DRAW_INDEXED_INDIRECT_ARGS_SIZE: usize = size_of::<wgpu::util::DrawIndexedIndirectArgs>();
 /// Maximum indirect argument record size, used for buffer capacity. Actual
 /// non-indexed commands remain tightly packed at `DRAW_INDIRECT_ARGS_SIZE`.
-const INDIRECT_ARGS_SIZE: usize =
-    DRAW_INDIRECT_ARGS_SIZE.max(DRAW_INDEXED_INDIRECT_ARGS_SIZE);
+const INDIRECT_ARGS_SIZE: usize = if DRAW_INDIRECT_ARGS_SIZE > DRAW_INDEXED_INDIRECT_ARGS_SIZE {
+    DRAW_INDIRECT_ARGS_SIZE
+} else {
+    DRAW_INDEXED_INDIRECT_ARGS_SIZE
+};
 
 /// Capability snapshot controlling indirect and instanced rendering.
 ///

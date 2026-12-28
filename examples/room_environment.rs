@@ -625,14 +625,12 @@ pub fn add_light(
 pub fn sync_bounding_spheres(scene: &mut Scene) {
     let mut updates = Vec::new();
     for (index, object) in scene.world.objects.iter() {
-        if let three_core::ObjectKind::Mesh(mesh_handle) = object.kind {
-            if let Some(mesh) = scene.world.mesh(mesh_handle) {
-                if let Some(geometry) = scene.world.geometry::<BufferGeometry>(mesh.geometry) {
-                    if let Some(sphere) = geometry.bounding_sphere {
-                        updates.push((usize::try_from(index).unwrap_or(usize::MAX), sphere));
-                    }
-                }
-            }
+        if let three_core::ObjectKind::Mesh(mesh_handle) = object.kind
+            && let Some(mesh) = scene.world.mesh(mesh_handle)
+            && let Some(geometry) = scene.world.geometry::<BufferGeometry>(mesh.geometry)
+            && let Some(sphere) = geometry.bounding_sphere
+        {
+            updates.push((usize::try_from(index).unwrap_or(usize::MAX), sphere));
         }
     }
     for (index, sphere) in updates {
