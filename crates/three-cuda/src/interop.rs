@@ -3165,9 +3165,13 @@ mod tests {
     #[test]
     fn constants_are_sane() {
         assert_eq!(EXTERNAL_MEMORY_MIN_ALIGNMENT, 256);
-        assert!(EXTERNAL_MEMORY_MIN_SIZE >= EXTERNAL_MEMORY_MIN_ALIGNMENT);
+        // Compile-time checks (clippy::assertions_on_constants): these
+        // invariants involve only constants, so assert them in `const`.
+        const {
+            assert!(EXTERNAL_MEMORY_MIN_SIZE >= EXTERNAL_MEMORY_MIN_ALIGNMENT);
+            assert!(MAX_TRACKED_BUFFERS > 0);
+        }
         assert_eq!(CUDA_IPC_MEM_HANDLE_SIZE, 64);
-        assert!(MAX_TRACKED_BUFFERS > 0);
     }
 
     #[test]
