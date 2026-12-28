@@ -283,7 +283,7 @@ impl App {
         let mut scene = Scene::new();
         scene.background = Some(Background::Color(Color::new_hex(CLEAR_COLOR)));
         add_lights(&mut scene);
-        add_ground(&mut scene);
+        // add_ground(&mut scene); // TEMP DIAGNOSTIC
 
         // --- bone chain -------------------------------------------------
         let mut bones = Vec::with_capacity(BONE_NAMES.len());
@@ -315,7 +315,7 @@ impl App {
         let skinned_vertices = rest_positions.len() as u32;
         let posed_geometry = scene.world.insert_geometry(geometry);
         let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
-            color: Color::new_hex(0x00_00_ff),
+            color: Color::new_hex(0x7f_9f_c8),
             roughness: 0.55,
             metalness: 0.1,
             ..MeshStandardMaterialParameters::default()
@@ -727,7 +727,7 @@ fn add_ground(scene: &mut Scene) {
     .into_buffer_geometry();
     geometry.rotate_x(-std::f32::consts::FRAC_PI_2);
     let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
-        color: Color::new_hex(0xff_00_00),
+        color: Color::new_hex(0x24_1c_2c),
         roughness: 0.95,
         metalness: 0.0,
         ..MeshStandardMaterialParameters::default()

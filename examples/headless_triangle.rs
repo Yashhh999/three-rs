@@ -49,14 +49,8 @@
 //! an ambient term, modulated by the material colour. Lights are therefore
 //! scene-graph completeness only — the shader does not read the light arena.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "interactive demo diagnostics"
-)]
-#![allow(
-    clippy::too_many_lines,
-    reason = "reference scenes are long by nature"
-)]
+#![allow(clippy::print_stderr, reason = "interactive demo diagnostics")]
+#![allow(clippy::too_many_lines, reason = "reference scenes are long by nature")]
 
 use std::error::Error;
 
@@ -206,10 +200,8 @@ impl TriangleWorld {
         let x = ORBIT_RADIUS * self.orbit_yaw.sin() * self.orbit_pitch.cos();
         let y = ORBIT_RADIUS * self.orbit_pitch.sin();
         let z = ORBIT_RADIUS * self.orbit_yaw.cos() * self.orbit_pitch.cos();
-        self.scene
-            .set_position(self.camera, x, y.max(0.8), z);
-        self.scene
-            .look_at(self.camera, Vector3::new(0.0, 0.1, 0.0));
+        self.scene.set_position(self.camera, x, y.max(0.8), z);
+        self.scene.look_at(self.camera, Vector3::new(0.0, 0.1, 0.0));
         self.update_matrix_world();
     }
 }
@@ -224,11 +216,7 @@ pub fn build_triangle_geometry() -> BufferGeometry {
     let mut geometry = BufferGeometry::new();
 
     // A wide, slightly tilted face. The centroid is (0, 0.1, 0).
-    let positions = vec![
-        [-1.4, -0.7, 0.0],
-        [1.4, -0.7, 0.0],
-        [0.0, 1.3, 0.0],
-    ];
+    let positions = vec![[-1.4, -0.7, 0.0], [1.4, -0.7, 0.0], [0.0, 1.3, 0.0]];
     // Per-vertex normals: blend the face normal (+Z) with a radial term so
     // each corner shades differently under the fixed directional light.
     let normals = vec![
@@ -249,19 +237,11 @@ pub fn build_triangle_geometry() -> BufferGeometry {
 fn normalize3(vector: [f32; 3]) -> [f32; 3] {
     let length = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
     let length = if length > 0.0 { length } else { 1.0 };
-    [
-        vector[0] / length,
-        vector[1] / length,
-        vector[2] / length,
-    ]
+    [vector[0] / length, vector[1] / length, vector[2] / length]
 }
 
 /// Creates a perspective camera at `position` looking at `target`.
-pub fn make_camera(
-    scene: &mut Scene,
-    position: Vector3,
-    target: Vector3,
-) -> CameraHandle {
+pub fn make_camera(scene: &mut Scene, position: Vector3, target: Vector3) -> CameraHandle {
     let camera = scene.create_camera();
     scene.add(camera);
     {
@@ -378,9 +358,7 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
     );
 
     // The centre pixel must be the lit triangle colour (not the clear colour).
-    let centre = first
-        .pixel(WIDTH / 2, HEIGHT / 2)
-        .unwrap_or([0, 0, 0, 255]);
+    let centre = first.pixel(WIDTH / 2, HEIGHT / 2).unwrap_or([0, 0, 0, 255]);
     let clear = Color::new_hex(BACKGROUND);
     let centre_color = Color::new_rgb(
         f32::from(centre[0]) / 255.0,
@@ -520,40 +498,44 @@ impl Presenter {
         };
         surface.configure(&device.inner, &config);
 
-        let shader = device.inner.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("three-rs blit shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BLIT_WGSL)),
-        });
-        let bind_group_layout = device
+        let shader = device
             .inner
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("three-rs blit bgl"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            multisampled: false,
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("three-rs blit shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BLIT_WGSL)),
+            });
+        let bind_group_layout =
+            device
+                .inner
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("three-rs blit bgl"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                multisampled: false,
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-        let pipeline_layout = device
-            .inner
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("three-rs blit layout"),
-                bind_group_layouts: &[Some(&bind_group_layout)],
-                immediate_size: 0,
-            });
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ],
+                });
+        let pipeline_layout =
+            device
+                .inner
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("three-rs blit layout"),
+                    bind_group_layouts: &[Some(&bind_group_layout)],
+                    immediate_size: 0,
+                });
         let pipeline = device
             .inner
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -661,13 +643,16 @@ impl Presenter {
                 )));
             }
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = renderer
-            .device
-            .inner
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("three-rs blit encoder"),
-            });
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder =
+            renderer
+                .device
+                .inner
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("three-rs blit encoder"),
+                });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("three-rs blit"),
@@ -757,9 +742,7 @@ impl ApplicationHandler for InteractiveApp {
                     presenter.resize(renderer, size.width, size.height);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed =>
-            {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 match event.logical_key {
                     Key::Named(NamedKey::Escape) => event_loop.exit(),
                     Key::Named(NamedKey::ArrowLeft) => {

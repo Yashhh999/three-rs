@@ -100,9 +100,6 @@
     reason = "the prelude mirrors lib.rs's glob structure; keep it warning-free if a duplicate name ever reappears"
 )]
 
-use image::DynamicImage;
-use image::imageops::{FilterType, resize};
-
 pub use crate::canvas_texture::*;
 pub use crate::cube_texture::*;
 pub use crate::data_texture::*;
@@ -127,6 +124,9 @@ pub use crate::sprite_material::*;
 pub use crate::texture::*;
 pub use crate::texture_source::*;
 pub use crate::video_texture::*;
+
+use image::DynamicImage;
+use image::imageops::{FilterType, resize};
 
 // NOTE: `DataTexture`, `Mipmap`, `PixelFormat`, `PixelType`, `Texture` and
 // `TextureData` are already in scope through the `pub use crate::...::*;`
@@ -233,9 +233,7 @@ pub fn pixel_format_name(image: &DynamicImage) -> &'static str {
 /// Luma8, and so on. Images with an unsupported layout are converted to RGBA8.
 fn halve_mipmap(level: &DynamicImage) -> DynamicImage {
     let next_width = (level.width() / 2).max(1);
-
     let next_height = (level.height() / 2).max(1);
-
     match level {
         DynamicImage::ImageRgba8(image) => {
             DynamicImage::ImageRgba8(resize(image, next_width, next_height, FilterType::Triangle))
@@ -289,20 +287,15 @@ fn halve_mipmap(level: &DynamicImage) -> DynamicImage {
 #[must_use]
 pub fn generate_mipmaps(image: &DynamicImage) -> Vec<Mipmap> {
     let mut mipmaps = Vec::new();
-
     let mut level = image.clone();
-
     loop {
         let width = level.width();
-
         let height = level.height();
-
         mipmaps.push(Mipmap {
             width,
             height,
             data: level.as_bytes().to_vec(),
         });
-
         if width <= 1 && height <= 1 {
             break;
         }
@@ -336,23 +329,14 @@ pub fn generate_mipmaps(image: &DynamicImage) -> Vec<Mipmap> {
 #[must_use]
 pub fn texture_from_image(image: &DynamicImage) -> Texture {
     let mut texture = Texture::default();
-
     texture.source.data = TextureData::Image(image.clone());
-
     texture.source.needs_update = true;
-
     texture.generate_mipmaps = true;
-
     texture.flip_y = true;
-
     texture.format = pixel_format_for_image(image);
-
     texture.type_ = pixel_type_for_image(image);
-
     texture.internal_format = Some(pixel_format_name(image).to_string());
-
     texture.mipmaps = generate_mipmaps(image);
-
     texture
 }
 
@@ -377,17 +361,11 @@ pub fn texture_from_image(image: &DynamicImage) -> Texture {
 #[must_use]
 pub fn data_texture_from_image(image: &DynamicImage) -> DataTexture {
     let data = image.as_bytes().to_vec();
-
     let mut texture = texture_from_image(image);
-
     texture.flip_y = false;
-
     texture.generate_mipmaps = false;
-
     texture.mipmaps.clear();
-
     texture.source.data = TextureData::Data(data.clone());
-
     DataTexture {
         data,
         width: image.width(),
@@ -438,7 +416,6 @@ pub fn image_from_texture(texture: &Texture) -> Option<&DynamicImage> {
 /// ```
 pub fn hdr_mipmaps_from_image(image: &DynamicImage) -> Result<Vec<HdrMipmap>, TextureError> {
     let rgb = image.to_rgb32f();
-
     generate_hdr_mipmaps(rgb.as_raw(), rgb.width(), rgb.height(), 3)
 }
 
@@ -461,7 +438,6 @@ pub fn hdr_mipmaps_from_image(image: &DynamicImage) -> Result<Vec<HdrMipmap>, Te
 /// ```
 pub fn pmrem_from_image(image: &DynamicImage) -> Result<PmremTexture, TextureError> {
     let texture = Texture::with_image(image.clone());
-
     PmremGenerator::new().from_equirectangular(&texture)
 }
 
@@ -485,7 +461,6 @@ pub fn pmrem_from_image_with_size(
     size: u32,
 ) -> Result<PmremTexture, TextureError> {
     let texture = Texture::with_image(image.clone());
-
     PmremGenerator::new()
         .with_size(size)
         .from_equirectangular(&texture)

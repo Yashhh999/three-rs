@@ -129,7 +129,7 @@
     },
     "three-materials": {
       "status": "complete",
-      "loc": 20086,
+      "loc": 20073,
       "tests": 392,
       "warnings": 0,
       "agents": [
@@ -169,7 +169,7 @@
     },
     "three-tsl": {
       "status": "complete",
-      "loc": 44372,
+      "loc": 44551,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -182,11 +182,11 @@
         35,
         36
       ],
-      "test_loc": 14720
+      "test_loc": 14838
     },
     "three-wgpu": {
       "status": "complete",
-      "loc": 38319,
+      "loc": 38339,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -198,7 +198,7 @@
         42,
         43
       ],
-      "test_loc": 16293
+      "test_loc": 16295
     },
     "three-loaders": {
       "status": "complete",
@@ -215,7 +215,7 @@
     },
     "three-addons": {
       "status": "complete",
-      "loc": 26779,
+      "loc": 26742,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -223,7 +223,7 @@
         49,
         50
       ],
-      "test_loc": 7087
+      "test_loc": 6949
     }
   },
   "gates": {
@@ -286,9 +286,9 @@
     }
   },
   "storage": {
-    "source_loc": 247533,
-    "source_code_loc": 180668,
-    "test_loc": 90473,
+    "source_loc": 247813,
+    "source_code_loc": 180863,
+    "test_loc": 90541,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T18:21:12Z"

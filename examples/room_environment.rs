@@ -60,21 +60,13 @@
 //! visible. Emissive panel intensity is baked into the panel colour because
 //! the fixed shader does not read `emissive`.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "interactive demo diagnostics"
-)]
-#![allow(
-    clippy::too_many_lines,
-    reason = "reference scenes are long by nature"
-)]
+#![allow(clippy::print_stderr, reason = "interactive demo diagnostics")]
+#![allow(clippy::too_many_lines, reason = "reference scenes are long by nature")]
 
 use std::error::Error;
-use std::time::{Instant, Duration};
+use std::time::{Duration, Instant};
 
-use three_core::{
-    Background, CameraHandle, CameraKind, LightKind, ObjectHandle, Scene,
-};
+use three_core::{Background, CameraHandle, CameraKind, LightKind, ObjectHandle, Scene};
 use three_geometries::{
     BoxGeometry, BoxGeometryParameters, BufferGeometry, PlaneGeometry, PlaneGeometryParameters,
     TorusKnotGeometry, TorusKnotParameters,
@@ -291,8 +283,7 @@ impl RoomWorld {
         let x = ORBIT_RADIUS * self.orbit_yaw.sin() * self.orbit_pitch.cos();
         let y = ORBIT_RADIUS * self.orbit_pitch.sin();
         let z = ORBIT_RADIUS * self.orbit_yaw.cos() * self.orbit_pitch.cos();
-        self.scene
-            .set_position(self.camera, x, y + 5.0, z);
+        self.scene.set_position(self.camera, x, y + 5.0, z);
         self.scene.look_at(
             self.camera,
             Vector3::new(ORBIT_TARGET[0], ORBIT_TARGET[1], ORBIT_TARGET[2]),
@@ -459,10 +450,7 @@ pub fn build_room_walls(scene: &mut Scene, room: ObjectHandle) {
 
 /// Builds the six upstream prop boxes (a unit `BoxGeometry` per box, scaled
 /// and rotated exactly like the upstream `InstancedMesh` matrices).
-pub fn build_prop_boxes(
-    scene: &mut Scene,
-    room: ObjectHandle,
-) -> Vec<three_core::MeshHandle> {
+pub fn build_prop_boxes(scene: &mut Scene, room: ObjectHandle) -> Vec<three_core::MeshHandle> {
     let geometry = BoxGeometry::new(BoxGeometryParameters::new()).into_buffer_geometry();
     let geometry_handle = scene.world.insert_geometry(geometry);
     BOXES
@@ -482,12 +470,7 @@ pub fn build_prop_boxes(
             scene.set_scale(mesh, scale[0], scale[1], scale[2]);
             scene
                 .object_mut(mesh.into())
-                .set_rotation_from_euler(&Euler::new(
-                    0.0,
-                    *rotation_y,
-                    0.0,
-                    EulerOrder::XYZ,
-                ));
+                .set_rotation_from_euler(&Euler::new(0.0, *rotation_y, 0.0, EulerOrder::XYZ));
             mesh
         })
         .collect()
@@ -497,10 +480,7 @@ pub fn build_prop_boxes(
 /// uses `MeshLambertMaterial({ color: 0x000000, emissive: 0xffffff,
 /// emissiveIntensity })`; the fixed shader ignores `emissive`, so the
 /// intensity is baked into a bright `MeshBasicMaterial` colour.
-pub fn build_light_panels(
-    scene: &mut Scene,
-    room: ObjectHandle,
-) -> Vec<three_core::MeshHandle> {
+pub fn build_light_panels(scene: &mut Scene, room: ObjectHandle) -> Vec<three_core::MeshHandle> {
     let geometry = BoxGeometry::new(BoxGeometryParameters::new()).into_buffer_geometry();
     let geometry_handle = scene.world.insert_geometry(geometry);
     PANELS
@@ -557,11 +537,7 @@ pub fn build_torus_knot(scene: &mut Scene) -> three_core::MeshHandle {
 }
 
 /// Creates a perspective camera at `position` looking at `target`.
-pub fn make_camera(
-    scene: &mut Scene,
-    position: Vector3,
-    target: Vector3,
-) -> CameraHandle {
+pub fn make_camera(scene: &mut Scene, position: Vector3, target: Vector3) -> CameraHandle {
     let camera = scene.create_camera();
     scene.add(camera);
     {
@@ -673,16 +649,8 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         (room.position.y - ROOM_GROUP_Y).abs() < 1e-4,
         "room_environment: group Y offset must be {ROOM_GROUP_Y}"
     );
-    assert_eq!(
-        world.boxes.len(),
-        6,
-        "room_environment: six prop boxes"
-    );
-    assert_eq!(
-        world.panels.len(),
-        6,
-        "room_environment: six light panels"
-    );
+    assert_eq!(world.boxes.len(), 6, "room_environment: six prop boxes");
+    assert_eq!(world.panels.len(), 6, "room_environment: six light panels");
 
     // The torus knot must be an indexed geometry with a computed bounding sphere.
     let torus_mesh = world.scene.mesh(world.torus);
@@ -702,10 +670,7 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
 
     // Frame 1.
     let first = render_frame(&mut renderer, &mut world)?;
-    assert!(
-        !first.is_blank(0),
-        "room_environment: frame is blank"
-    );
+    assert!(!first.is_blank(0), "room_environment: frame is blank");
     assert!(
         first.unique_colors() > 8,
         "room_environment: too few unique colours: {}",
@@ -840,40 +805,44 @@ impl Presenter {
         };
         surface.configure(&device.inner, &config);
 
-        let shader = device.inner.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("three-rs blit shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BLIT_WGSL)),
-        });
-        let bind_group_layout = device
+        let shader = device
             .inner
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("three-rs blit bgl"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            multisampled: false,
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("three-rs blit shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BLIT_WGSL)),
+            });
+        let bind_group_layout =
+            device
+                .inner
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("three-rs blit bgl"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                multisampled: false,
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-        let pipeline_layout = device
-            .inner
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("three-rs blit layout"),
-                bind_group_layouts: &[Some(&bind_group_layout)],
-                immediate_size: 0,
-            });
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ],
+                });
+        let pipeline_layout =
+            device
+                .inner
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("three-rs blit layout"),
+                    bind_group_layouts: &[Some(&bind_group_layout)],
+                    immediate_size: 0,
+                });
         let pipeline = device
             .inner
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -981,13 +950,16 @@ impl Presenter {
                 )));
             }
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = renderer
-            .device
-            .inner
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("three-rs blit encoder"),
-            });
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder =
+            renderer
+                .device
+                .inner
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("three-rs blit encoder"),
+                });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("three-rs blit"),
@@ -1080,40 +1052,38 @@ impl ApplicationHandler for InteractiveApp {
                     presenter.resize(renderer, size.width, size.height);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    match event.logical_key {
-                        Key::Named(NamedKey::Escape) => event_loop.exit(),
-                        Key::Named(NamedKey::ArrowLeft) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit(-0.1);
-                            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                match event.logical_key {
+                    Key::Named(NamedKey::Escape) => event_loop.exit(),
+                    Key::Named(NamedKey::ArrowLeft) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit(-0.1);
                         }
-                        Key::Named(NamedKey::ArrowRight) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit(0.1);
-                            }
-                        }
-                        Key::Named(NamedKey::ArrowUp) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit_pitch(0.1);
-                            }
-                        }
-                        Key::Named(NamedKey::ArrowDown) => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.orbit_pitch(-0.1);
-                            }
-                        }
-                        Key::Character(c) => {
-                            let key = c.as_str();
-                            if key == "r" || key == "R" {
-                                if let Some(world) = self.world.as_mut() {
-                                    world.reset_view();
-                                }
-                            }
-                        }
-                        _ => {}
                     }
+                    Key::Named(NamedKey::ArrowRight) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit(0.1);
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit_pitch(0.1);
+                        }
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.orbit_pitch(-0.1);
+                        }
+                    }
+                    Key::Character(c) => {
+                        let key = c.as_str();
+                        if (key == "r" || key == "R")
+                            && let Some(world) = self.world.as_mut()
+                        {
+                            world.reset_view();
+                        }
+                    }
+                    _ => {}
                 }
             }
             _ => {}

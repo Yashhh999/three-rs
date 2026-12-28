@@ -261,6 +261,25 @@ pub(crate) fn uniform_entry(binding: u32, visibility: ShaderStages) -> BindGroup
     }
 }
 
+/// A read-only storage-buffer bind-group-layout entry.
+///
+/// Used for parameter blocks that contain `array<f32, N>` fields: the WGSL
+/// uniform address space requires array strides to be a multiple of 16 bytes
+/// (`Alignment::MIN_UNIFORM`), which scalar arrays violate. Storage buffers
+/// have no such restriction and use the same tight `#[repr(C)]` layout.
+pub(crate) fn storage_entry(binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
 /// A sampled-texture bind-group-layout entry.
 pub(crate) fn texture_entry(
     binding: u32,
@@ -686,7 +705,11 @@ impl FullscreenShader {
                 },
             ));
         }
-        entries.push(uniform_entry(
+        // Parameter blocks use a read-only storage buffer: several shaders
+        // carry `array<f32, N>` fields, which the WGSL uniform address space
+        // rejects (array stride must be a multiple of 16). Storage buffers use
+        // the same tight layout and have no such restriction.
+        entries.push(storage_entry(
             (2 * num_textures) as u32,
             ShaderStages::FRAGMENT,
         ));
@@ -700,7 +723,7 @@ impl FullscreenShader {
         let uniform_buffer = device.create_buffer(&BufferDescriptor {
             label: Some(label),
             size: uniform_size as u64,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Self {

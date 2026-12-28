@@ -623,7 +623,7 @@ fn skeleton_uuid_and_clone() {
     let (world, bones) = world_with_bones(1);
     let mut skeleton = Skeleton::new(bones);
     skeleton.init(&world);
-    assert_eq!(skeleton.uuid.len(), 36); // v4 UUID string
+    assert_eq!(skeleton.uuid.to_string().len(), 36); // v4 UUID string
 
     let cloned = skeleton.clone();
     assert_eq!(cloned, skeleton);

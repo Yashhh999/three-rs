@@ -950,12 +950,20 @@ mod tests {
     use three_materials::{MeshBasicMaterial, MeshBasicMaterialParameters};
     use winit::dpi::PhysicalSize;
 
+    /// The outcome of a phase body: either a value or a captured panic.
+    ///
+    /// Panics are caught *inside* the winit event-loop callback (so the event
+    /// loop exits cleanly and the process does not leak) and re-raised
+    /// outside the loop with [`std::panic::resume_unwind`].
+    type PhaseOutcome<T> = Result<T, Box<dyn std::any::Any + Send>>;
+
     /// Runs `body` inside a real winit event loop with a [`WindowedRenderer`].
     ///
     /// Returns `None` when the platform cannot create an event loop or a
     /// window (headless CI without a display server). The body runs inside
     /// `can_create_surfaces`, after the window / surface / device have been
-    /// created, and the event loop exits immediately afterwards.
+    /// created, and the event loop exits immediately afterwards. A panic in
+    /// the body is re-raised outside the event loop.
     ///
     /// On Windows the event loop is created with
     /// [`EventLoopBuilderExtWindows::with_any_thread`] so that it can run on
@@ -975,14 +983,18 @@ mod tests {
         let event_loop = builder.build().ok()?;
         event_loop.set_control_flow(ControlFlow::Poll);
         let renderer = WindowedRenderer::new(config);
-        let outcome: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
+        let outcome: Arc<Mutex<Option<PhaseOutcome<T>>>> = Arc::new(Mutex::new(None));
         let harness = TestHarness {
             renderer,
             body: Some(body),
             outcome: outcome.clone(),
         };
         let _ = event_loop.run_app(Box::new(harness));
-        outcome.lock().ok()?.take()
+        match outcome.lock().ok()?.take() {
+            Some(Ok(value)) => Some(value),
+            Some(Err(panic)) => std::panic::resume_unwind(panic),
+            None => None,
+        }
     }
 
     /// Test harness: creates the renderer, runs the body once, exits.
@@ -993,7 +1005,7 @@ mod tests {
     {
         renderer: WindowedRenderer,
         body: Option<F>,
-        outcome: Arc<Mutex<Option<T>>>,
+        outcome: Arc<Mutex<Option<PhaseOutcome<T>>>>,
     }
 
     impl<T, F> ApplicationHandler for TestHarness<T, F>
@@ -1008,7 +1020,11 @@ mod tests {
                 return;
             }
             if let Some(body) = self.body.take() {
-                let outcome = body(&mut self.renderer, event_loop);
+                // Catch panics here so the event loop can exit cleanly; the
+                // panic is re-raised outside the loop by `with_renderer`.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    body(&mut self.renderer, event_loop)
+                }));
                 if let Ok(mut guard) = self.outcome.lock() {
                     *guard = Some(outcome);
                 }
