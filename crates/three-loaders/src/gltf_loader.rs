@@ -2168,9 +2168,20 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 }
             };
             let material = self.load_material(primitive.material, flags, MaterialKind::from_mode(primitive.mode))?;
+            let morph_count = self
+                .world
+                .geometry::<BufferGeometry>(geometry_handle)
+                .and_then(|geometry| geometry.morph_attributes.values().next())
+                .map_or(0, Vec::len);
             let (object, mesh_handle) =
                 create_mesh_object(&mut self.world, geometry_handle, material);
             if let Some(mesh) = self.world.mesh_mut(mesh_handle) {
+                // `Mesh.updateMorphTargets()` initialises the influences to
+                // zero for every morph target, even when the glTF mesh has no
+                // explicit `weights`.
+                if morph_count > 0 {
+                    mesh.morph_target_influences = vec![0.0; morph_count];
+                }
                 if let Some(weights) = &mesh_def.weights {
                     mesh.morph_target_influences.clone_from(weights);
                 }
@@ -5398,5 +5409,555 @@ mod tests {
         let loader = GltfLoader::new();
         let debug = format!("{loader:?}");
         assert!(debug.contains("GltfLoader"));
+    }
+
+    // ------------------------------------------------------------------
+    // Additional edge cases
+    // ------------------------------------------------------------------
+
+    /// Serializes and parses a glTF JSON value.
+    fn parse_value(json: Value) -> GltfDocument {
+        GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap()
+    }
+
+    /// A minimal triangle JSON with a custom `nodes` / `meshes` / `materials`
+    /// section, for extension tests.
+    fn triangle_with(json: Value) -> Value {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut json = json;
+        let object = json.as_object_mut().unwrap();
+        object.insert(
+            "asset".into(),
+            serde_json::json!({ "version": "2.0" }),
+        );
+        object.insert(
+            "scenes".into(),
+            serde_json::json!([{ "nodes": [0] }]),
+        );
+        object.insert(
+            "accessors".into(),
+            serde_json::json!([{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }]),
+        );
+        object.insert(
+            "bufferViews".into(),
+            serde_json::json!([{ "buffer": 0, "byteLength": 36 }]),
+        );
+        object.insert(
+            "buffers".into(),
+            serde_json::json!([{
+                "byteLength": 36,
+                "uri": format!(
+                    "data:application/octet-stream;base64,{}",
+                    base64_encode(&bin)
+                )
+            }]),
+        );
+        json
+    }
+
+    #[test]
+    fn gltf_interleaved_accessors() {
+        // Two vertices, POSITION + NORMAL interleaved with byteStride 24.
+        let data: [f32; 12] = [
+            0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+        ];
+        let mut bin = Vec::new();
+        for value in data {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0, "NORMAL": 1 },
+                "mode": 4
+            }] }],
+            "accessors": [
+                { "bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": 2, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 0.0, 0.0] },
+                { "bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": 2, "type": "VEC3" }
+            ],
+            "bufferViews": [{ "buffer": 0, "byteLength": 48, "byteStride": 24 }],
+            "buffers": [{ "byteLength": 48, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+        let position = match geometry.get_attribute("position").unwrap() {
+            Attribute::F32(attribute) => attribute,
+            other => panic!("expected F32, got {other:?}"),
+        };
+        assert_eq!(position.array, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let normal = match geometry.get_attribute("normal").unwrap() {
+            Attribute::F32(attribute) => attribute,
+            other => panic!("expected F32, got {other:?}"),
+        };
+        assert_eq!(normal.array, vec![0.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn gltf_sparse_accessor() {
+        // Base POSITION accessor is all zeros; a sparse override sets vertex 1.
+        let mut bin = Vec::new();
+        bin.extend_from_slice(&[0u8; 36]); // base: 3 * VEC3 * f32
+        bin.extend_from_slice(&1u16.to_le_bytes()); // sparse index: vertex 1
+        for value in [1.0f32, 2.0, 3.0] {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 2.0, 3.0],
+                "sparse": {
+                    "count": 1,
+                    "indices": { "bufferView": 1, "componentType": 5123 },
+                    "values": { "bufferView": 2 }
+                }
+            }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 36, "byteLength": 2 },
+                { "buffer": 0, "byteOffset": 38, "byteLength": 12 }
+            ],
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+        let position = match geometry.get_attribute("position").unwrap() {
+            Attribute::F32(attribute) => attribute,
+            other => panic!("expected F32, got {other:?}"),
+        };
+        assert_eq!(position.array, vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn gltf_normalized_accessor() {
+        // COLOR_0 as normalized u8.
+        let bin: [u8; 4] = [255, 0, 0, 255];
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0, "COLOR_0": 1 },
+                "mode": 4
+            }] }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 1, "componentType": 5121, "count": 1, "type": "VEC4", "normalized": true }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 36, "byteLength": 4 }
+            ],
+            "buffers": [{ "byteLength": 40, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+        let color = geometry.get_attribute("color").unwrap();
+        assert!(color.normalized());
+        assert_eq!(color.item_size(), 4);
+    }
+
+    #[test]
+    fn gltf_texture_transform() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "material": 0,
+                "mode": 4
+            }] }],
+            "materials": [{
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {
+                        "index": 0,
+                        "extensions": {
+                            "KHR_texture_transform": {
+                                "offset": [0.5, 0.25],
+                                "rotation": 0.5,
+                                "scale": [2.0, 3.0]
+                            }
+                        }
+                    }
+                }
+            }],
+            "textures": [{ "source": 0 }],
+            "images": [{ "uri": "data:image/png;base64,{}", "mimeType": "image/png" }]
+        }));
+        // Replace the placeholder image URI with a real PNG.
+        let png = red_png();
+        let image_uri = format!(
+            "data:image/png;base64,{}",
+            base64_encode(&png)
+        );
+        let json = serde_json::from_value::<Value>(json).unwrap();
+        let mut json = json;
+        json["images"][0]["uri"] = Value::String(image_uri);
+        let document = parse_value(json);
+        assert_eq!(document.textures.len(), 1);
+        let scene = &document.scenes[0];
+        let texture = scene
+            .world
+            .texture::<Texture>(document.textures[0])
+            .unwrap();
+        assert!((texture.offset.x - 0.5).abs() < 1e-6);
+        assert!((texture.offset.y - 0.25).abs() < 1e-6);
+        assert!((texture.rotation - 0.5).abs() < 1e-6);
+        assert!((texture.repeat.x - 2.0).abs() < 1e-6);
+        assert!((texture.repeat.y - 3.0).abs() < 1e-6);
+        assert!(!texture.matrix_auto_update);
+        // glTF T * R * S order.
+        let c = 0.5f32.cos();
+        let s = 0.5f32.sin();
+        assert!((texture.matrix.elements[0] - 2.0 * c).abs() < 1e-5);
+        assert!((texture.matrix.elements[1] - 3.0 * s).abs() < 1e-5);
+        assert!((texture.matrix.elements[2] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gltf_lights_punctual() {
+        let json = triangle_with(serde_json::json!({
+            "extensionsUsed": ["KHR_lights_punctual"],
+            "nodes": [
+                { "name": "LightNode", "extensions": { "KHR_lights_punctual": { "light": 0 } } },
+                { "mesh": 0 }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }],
+            "extensions": {
+                "KHR_lights_punctual": {
+                    "lights": [
+                        { "type": "point", "intensity": 2.0, "color": [1.0, 0.5, 0.25], "name": "PointLight" },
+                        { "type": "directional", "intensity": 1.0, "name": "DirLight" }
+                    ]
+                }
+            }
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let light_object = scene.object(root).children[0];
+        assert_eq!(scene.object(light_object).name, "LightNode");
+        match scene.object(light_object).kind {
+            ObjectKind::Light(light_handle) => {
+                let light = scene.world.light(light_handle).unwrap();
+                assert_eq!(light.kind, LightKind::Point);
+                assert!((light.intensity - 2.0).abs() < 1e-6);
+                assert!((light.color.r - 1.0).abs() < 1e-6);
+                assert!((light.color.g - 0.5).abs() < 1e-6);
+                assert!((light.color.b - 0.25).abs() < 1e-6);
+            }
+            other => panic!("expected a light, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gltf_multiple_scenes() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scene": 1,
+            "scenes": [{ "name": "First", "nodes": [0] }, { "name": "Second", "nodes": [1] }],
+            "nodes": [{ "name": "A", "mesh": 0 }, { "name": "B", "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        assert_eq!(document.scenes.len(), 2);
+        assert_eq!(document.scene, 1);
+        assert_eq!(document.scenes[0].object(document.scenes[0].root()).name, "First");
+        assert_eq!(document.scenes[1].object(document.scenes[1].root()).name, "Second");
+    }
+
+    #[test]
+    fn gltf_shared_mesh_instancing() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0, 1] }],
+            "nodes": [{ "name": "Wheel", "mesh": 0 }, { "name": "Wheel", "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let children = scene.object(root).children.clone();
+        assert_eq!(children.len(), 2);
+        assert_ne!(children[0], children[1]);
+        let name0 = scene.object(children[0]).name.clone();
+        let name1 = scene.object(children[1]).name.clone();
+        assert!(name0.contains("_instance_"));
+        assert!(name1.contains("_instance_"));
+        assert_ne!(name0, name1);
+    }
+
+    #[test]
+    fn gltf_line_and_point_materials() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0, 1] }],
+            "nodes": [{ "mesh": 0 }, { "mesh": 1 }],
+            "meshes": [
+                { "primitives": [{ "attributes": { "POSITION": 0 }, "material": 0, "mode": 1 }] },
+                { "primitives": [{ "attributes": { "POSITION": 0 }, "material": 1, "mode": 0 }] }
+            ],
+            "materials": [
+                { "name": "LineMat", "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.0, 0.0, 1.0] } },
+                { "name": "PointMat", "pbrMetallicRoughness": { "baseColorFactor": [0.0, 1.0, 0.0, 1.0] } }
+            ],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let children = scene.object(root).children.clone();
+        let line_mesh = match scene.object(children[0]).kind {
+            ObjectKind::Mesh(mesh) => mesh,
+            other => panic!("expected mesh, got {other:?}"),
+        };
+        let line_material = scene.mesh(line_mesh).material;
+        let line = scene
+            .world
+            .material::<LineBasicMaterial>(line_material)
+            .unwrap();
+        assert_eq!(line.name, "LineMat");
+        let point_mesh = match scene.object(children[1]).kind {
+            ObjectKind::Mesh(mesh) => mesh,
+            other => panic!("expected mesh, got {other:?}"),
+        };
+        let point_material = scene.mesh(point_mesh).material;
+        let point = scene
+            .world
+            .material::<PointsMaterial>(point_material)
+            .unwrap();
+        assert_eq!(point.name, "PointMat");
+        assert!(!point.parameters.size_attenuation);
+    }
+
+    #[test]
+    fn gltf_node_matrix_transform() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{
+                "mesh": 0,
+                "matrix": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0, 1.0]
+            }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let child = scene.object(root).children[0];
+        assert_eq!(
+            scene.object(child).position,
+            Vector3::new(5.0, 6.0, 7.0)
+        );
+    }
+
+    #[test]
+    fn gltf_morph_target_weights_animation() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let morph: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let morph_start = bin.len();
+        for value in morph {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let times_start = bin.len();
+        for value in [0.0f32, 1.0] {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let weights_start = bin.len();
+        for value in [0.0f32, 1.0] {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "name": "Morphy", "mesh": 0 }],
+            "meshes": [{
+                "primitives": [{
+                    "attributes": { "POSITION": 0 },
+                    "targets": [{ "POSITION": 1 }],
+                    "mode": 4
+                }]
+            }],
+            "animations": [{
+                "channels": [{ "sampler": 0, "target": { "node": 0, "path": "weights" } }],
+                "samplers": [{ "input": 2, "output": 3, "interpolation": "LINEAR" }]
+            }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [0.0, 1.0, 0.0] },
+                { "bufferView": 2, "componentType": 5126, "count": 2, "type": "SCALAR" },
+                { "bufferView": 3, "componentType": 5126, "count": 2, "type": "SCALAR" }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": morph_start, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": times_start, "byteLength": 8 },
+                { "buffer": 0, "byteOffset": weights_start, "byteLength": 8 }
+            ],
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        assert_eq!(document.animations.len(), 1);
+        let track = &document.animations[0].tracks[0];
+        assert!(track.name().ends_with(".morphTargetInfluences"));
+        assert_eq!(track.values(), &[0.0, 1.0]);
+    }
+
+    #[test]
+    fn gltf_load_from_file() {
+        let (json, _) = triangle_json();
+        let bytes = serde_json::to_vec(&json).unwrap();
+        let dir = std::env::temp_dir().join("three_rs_gltf_loader_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("triangle.gltf");
+        std::fs::write(&path, &bytes).unwrap();
+        let document = GltfLoader::new().load(path.to_str().unwrap()).unwrap();
+        assert_eq!(document.scenes.len(), 1);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn gltf_empty_scene() {
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "name": "Empty" }],
+            "nodes": []
+        });
+        let document = parse_value(json);
+        assert_eq!(document.scenes.len(), 1);
+        let scene = &document.scenes[0];
+        assert!(scene.object(scene.root()).children.is_empty());
+    }
+
+    #[test]
+    fn gltf_plain_object_node() {
+        let json = triangle_with(serde_json::json!({
+            "nodes": [{ "name": "Group", "children": [1] }, { "name": "Empty" }]
+        }));
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let group = scene.object(root).children[0];
+        assert_eq!(scene.object(group).kind, ObjectKind::Other);
+        let empty = scene.object(group).children[0];
+        assert_eq!(scene.object(empty).kind, ObjectKind::Other);
+        assert_eq!(scene.object(empty).name, "Empty");
+    }
+
+    #[test]
+    fn gltf_skin_without_inverse_bind_matrices() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [
+                { "name": "Bone0", "translation": [2.0, 0.0, 0.0] },
+                { "name": "Skinned", "mesh": 0, "skin": 0 }
+            ],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 },
+                "mode": 4
+            }] }],
+            "skins": [{ "joints": [0] }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 0, "byteOffset": 36, "componentType": 5121, "count": 3, "type": "VEC4" },
+                { "bufferView": 0, "byteOffset": 48, "componentType": 5126, "count": 3, "type": "VEC4" }
+            ],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 96 }],
+            "buffers": [{ "byteLength": 96, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let mut document = parse_value(json);
+        assert_eq!(document.skeletons.len(), 1);
+        let (skeleton_handle, skeleton) = document.skeletons.iter().next().unwrap();
+        assert_eq!(skeleton.bones.len(), 1);
+        // Without inverseBindMatrices the skeleton computes the inverse from
+        // the bone's world matrix (identity at load time, like upstream).
+        assert_eq!(skeleton.bone_inverses.len(), 1);
+        // After updating the world matrices, recomputing the inverses yields
+        // the inverse of the bone's translation.
+        document.scenes[0].update_matrix_world(true);
+        let world = &document.scenes[0].world;
+        document
+            .skeletons
+            .get_mut(skeleton_handle)
+            .unwrap()
+            .calculate_inverses(world);
+        let inverse = document.skeletons.get(skeleton_handle).unwrap().bone_inverses[0];
+        assert!((inverse.elements[12] - -2.0).abs() < 1e-5);
     }
 }

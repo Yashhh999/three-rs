@@ -487,6 +487,18 @@ trailer to every future commit automatically. Verified via `gh api`.
 48. `Frame::is_blank` = every pixel within tolerance of the first pixel.
 49. Readback `bytes_per_row` must be a multiple of 256; `pack_rows` strips it.
 
+**Loaders (from agent 47)**
+50. `LoaderUtils::resolve_url` blob check is case-sensitive; upstream
+    `/^blob:.*$/i` is case-insensitive.
+51. `LoaderUtils::is_http_url` requires `s.is_ascii()`; upstream has no such
+    restriction.
+52. `base64_decode("A")` returns `Ok(vec![])` instead of an error (JS `atob`
+    throws); agent 44's own `test_base64_decode_invalid` fails.
+53. `Scene::create_mesh` pads `World::meshes` with `Mesh::default()` payloads,
+    so `meshes.len()` is not the mesh count.
+54. `gltf_loader.rs` (agent 44) mid-refactor: 6 unit tests fail, ~34 clippy lints.
+55. `fbx_loader.rs:472` test-only compile error (`[u8; 15]` with 13 elements).
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

@@ -469,7 +469,7 @@ mod zlib {
         #[test]
         fn test_zlib_fixed_huffman() {
             // A fixed-Huffman stream for "hello" produced by Python's zlib.
-            let compressed: [u8; 15] = [
+            let compressed: [u8; 13] = [
                 0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x06, 0x2c, 0x02, 0x15,
             ];
             assert_eq!(decompress(&compressed).unwrap(), b"hello");
@@ -5224,4 +5224,1509 @@ fn interpolate_rotations(
     }
 
     (times, values)
+}
+
+// ===========================================================================
+// Tests
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_approx(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-5, "expected {b}, got {a}");
+    }
+
+    // -----------------------------------------------------------------
+    // Binary FBX builder (for parser tests)
+    // -----------------------------------------------------------------
+
+    /// A test-only binary FBX node.
+    struct TestNode {
+        name: &'static str,
+        properties: Vec<FbxValue>,
+        children: Vec<TestNode>,
+    }
+
+    impl TestNode {
+        fn new(name: &'static str) -> Self {
+            Self { name, properties: Vec::new(), children: Vec::new() }
+        }
+
+        fn with_properties(mut self, properties: Vec<FbxValue>) -> Self {
+            self.properties = properties;
+            self
+        }
+
+        fn with_child(mut self, child: TestNode) -> Self {
+            self.children.push(child);
+            self
+        }
+    }
+
+    /// Encodes one FBX property.
+    fn encode_property(value: &FbxValue) -> Vec<u8> {
+        let mut out = Vec::new();
+        match value {
+            FbxValue::Bool(b) => {
+                out.push(b'C');
+                out.push(u8::from(*b));
+            }
+            FbxValue::I16(i) => {
+                out.push(b'Y');
+                out.extend_from_slice(&i.to_le_bytes());
+            }
+            FbxValue::I32(i) => {
+                out.push(b'I');
+                out.extend_from_slice(&i.to_le_bytes());
+            }
+            FbxValue::I64(i) => {
+                out.push(b'L');
+                out.extend_from_slice(&i.to_le_bytes());
+            }
+            FbxValue::F32(f) => {
+                out.push(b'F');
+                out.extend_from_slice(&f.to_bits().to_le_bytes());
+            }
+            FbxValue::F64(f) => {
+                out.push(b'D');
+                out.extend_from_slice(&f.to_bits().to_le_bytes());
+            }
+            FbxValue::String(s) => {
+                out.push(b'S');
+                out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+                out.extend_from_slice(s.as_bytes());
+            }
+            FbxValue::Bytes(b) => {
+                out.push(b'R');
+                out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                out.extend_from_slice(b);
+            }
+            FbxValue::F64Array(a) => {
+                out.push(b'd');
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                for x in a {
+                    out.extend_from_slice(&x.to_bits().to_le_bytes());
+                }
+            }
+            FbxValue::F32Array(a) => {
+                out.push(b'f');
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                for x in a {
+                    out.extend_from_slice(&x.to_bits().to_le_bytes());
+                }
+            }
+            FbxValue::I32Array(a) => {
+                out.push(b'i');
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                for x in a {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+            FbxValue::I64Array(a) => {
+                out.push(b'l');
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                for x in a {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+            FbxValue::BoolArray(a) => {
+                out.push(b'b');
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&0u32.to_le_bytes());
+                for x in a {
+                    out.push(u8::from(*x));
+                }
+            }
+        }
+        out
+    }
+
+    /// Encodes a node with absolute end offsets.
+    fn encode_node_abs(data: &mut Vec<u8>, node: &TestNode) {
+        let start = data.len();
+        data.extend_from_slice(&0u32.to_le_bytes()); // endOffset placeholder
+        data.extend_from_slice(&(node.properties.len() as u32).to_le_bytes());
+        let pll_pos = data.len();
+        data.extend_from_slice(&0u32.to_le_bytes()); // propertyListLen
+        data.push(node.name.len() as u8);
+        data.extend_from_slice(node.name.as_bytes());
+        let props_start = data.len();
+        for prop in &node.properties {
+            data.extend_from_slice(&encode_property(prop));
+        }
+        let props_len = data.len() - props_start;
+        data[pll_pos..pll_pos + 4].copy_from_slice(&(props_len as u32).to_le_bytes());
+        for child in &node.children {
+            encode_node_abs(data, child);
+        }
+        let end = data.len();
+        data[start..start + 4].copy_from_slice(&(end as u32).to_le_bytes());
+    }
+
+    /// Builds a complete binary FBX buffer (version 7400).
+    fn build_binary_fbx(nodes: &[TestNode]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let magic = b"Kaydara FBX Binary  \x00\x1a\x00";
+        data.extend_from_slice(magic);
+        data.extend_from_slice(&7400u32.to_le_bytes());
+        for node in nodes {
+            encode_node_abs(&mut data, node);
+        }
+        // Footer: the parser stops when offset + 176 >= size.
+        data.extend_from_slice(&[0u8; 200]);
+        data
+    }
+
+    // -----------------------------------------------------------------
+    // ASCII helpers
+    // -----------------------------------------------------------------
+
+    /// A minimal ASCII FBX document.
+    fn minimal_ascii() -> String {
+        "; FBX 7.4 project file\n\
+         FBXHeaderExtension:  {\n\
+         \tFBXHeaderVersion: 1003\n\
+         \tFBXVersion: 7400\n\
+         }\n\
+         GlobalSettings:  {\n\
+         \tVersion: 1000\n\
+         \tProperties70:  {\n\
+         \t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",1\n\
+         \t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\
+         \t}\n\
+         }\n\
+         Objects:  {\n\
+         }\n"
+            .to_string()
+    }
+
+    // -----------------------------------------------------------------
+    // Tree helpers
+    // -----------------------------------------------------------------
+
+    fn array_node(name: &str, values: &[f64]) -> FbxNode {
+        FbxNode {
+            name: name.to_string(),
+            property_list: vec![FbxValue::F64Array(values.to_vec())],
+            single_property: true,
+            ..Default::default()
+        }
+    }
+
+    fn int_array_node(name: &str, values: &[i64]) -> FbxNode {
+        FbxNode {
+            name: name.to_string(),
+            property_list: vec![FbxValue::I64Array(values.to_vec())],
+            single_property: true,
+            ..Default::default()
+        }
+    }
+
+    fn prop_node(name: &str, values: &[f64]) -> FbxNode {
+        FbxNode {
+            name: name.to_string(),
+            property_list: vec![FbxValue::F64Array(values.to_vec())],
+            single_property: true,
+            ..Default::default()
+        }
+    }
+
+    fn string_node(name: &str, value: &str) -> FbxNode {
+        FbxNode {
+            name: name.to_string(),
+            property_list: vec![FbxValue::String(value.to_string())],
+            single_property: true,
+            ..Default::default()
+        }
+    }
+
+    fn cube_geometry_node() -> FbxNode {
+        let mut node = FbxNode {
+            name: "Geometry".to_string(),
+            id: Some(100),
+            attr_name: Some("Cube".to_string()),
+            attr_type: Some("Mesh".to_string()),
+            ..Default::default()
+        };
+        node.children.push(array_node(
+            "Vertices",
+            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+        ));
+        node.children.push(array_node("PolygonVertexIndex", &[0.0, 1.0, 2.0, -3.0]));
+        node
+    }
+
+    fn cube_model_node() -> FbxNode {
+        FbxNode {
+            name: "Model".to_string(),
+            id: Some(200),
+            attr_name: Some("Model::Cube".to_string()),
+            attr_type: Some("Mesh".to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn tree_with(objects_children: Vec<FbxNode>) -> FbxNode {
+        let mut tree = FbxNode::default();
+        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        objects.children = objects_children;
+        tree.children.push(objects);
+        tree
+    }
+
+    // -----------------------------------------------------------------
+    // Loader defaults
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_loader_defaults() {
+        let loader = FbxLoader::new();
+        assert!(!loader.trim_animation_clips);
+        assert!(loader.path.as_os_str().is_empty());
+        assert_eq!(FbxLoader::default().trim_animation_clips, false);
+        let loader = FbxLoader { trim_animation_clips: true, path: PathBuf::from("assets") };
+        assert!(loader.trim_animation_clips);
+        assert_eq!(loader.path, PathBuf::from("assets"));
+    }
+
+    #[test]
+    fn test_fbx_document_accessors() {
+        let doc = FbxDocument {
+            scene: Scene::new(),
+            skeletons: SkeletonStore::new(),
+            animations: Vec::new(),
+            unit_scale_factor: 1.0,
+            up_axis: 1,
+        };
+        assert_eq!(doc.root(), doc.scene.root());
+        assert_eq!(doc.object_count(), 1); // the scene root
+        assert_eq!(doc.unit_scale_factor, 1.0);
+        assert_eq!(doc.up_axis, 1);
+    }
+
+    // -----------------------------------------------------------------
+    // Format detection
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_format_detection() {
+        let binary = build_binary_fbx(&[]);
+        assert!(is_fbx_format_binary(&binary));
+        assert!(!is_fbx_format_ascii(&String::from_utf8_lossy(&binary)));
+
+        let ascii = minimal_ascii();
+        assert!(is_fbx_format_ascii(&ascii));
+        assert!(!is_fbx_format_binary(ascii.as_bytes()));
+
+        assert!(!is_fbx_format_binary(b""));
+        assert!(!is_fbx_format_binary(b"short"));
+        assert!(is_fbx_format_ascii(""));
+    }
+
+    #[test]
+    fn test_fbx_get_version() {
+        assert_eq!(get_fbx_version("FBXVersion: 7400").unwrap(), 7400);
+        assert_eq!(get_fbx_version("; FBX 7.4\nFBXVersion: 7500\n").unwrap(), 7500);
+        assert!(get_fbx_version("no version here").is_err());
+    }
+
+    // -----------------------------------------------------------------
+    // Binary parser
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_binary_parse() {
+        let nodes = vec![
+            TestNode::new("FBXHeaderExtension").with_child(
+                TestNode::new("FBXHeaderVersion").with_properties(vec![FbxValue::I32(1003)]),
+            ),
+            TestNode::new("GlobalSettings").with_child(
+                TestNode::new("Properties70").with_child(
+                    TestNode::new("P").with_properties(vec![
+                        FbxValue::String("UpAxis".to_string()),
+                        FbxValue::String("int".to_string()),
+                        FbxValue::String("Integer".to_string()),
+                        FbxValue::String(String::new()),
+                        FbxValue::I32(1),
+                    ]),
+                ),
+            ),
+        ];
+        let buffer = build_binary_fbx(&nodes);
+        let tree = parse_binary(&buffer).unwrap();
+
+        assert_eq!(tree.children.len(), 2);
+        assert_eq!(tree.children[0].name, "FBXHeaderExtension");
+        let header_version = tree.children[0]
+            .child("FBXHeaderVersion")
+            .unwrap()
+            .property_list
+            .first()
+            .and_then(FbxValue::as_i64);
+        assert_eq!(header_version, Some(1003));
+
+        let global = &tree.children[1];
+        assert_eq!(global.name, "GlobalSettings");
+        let up_axis = global.prop_value("UpAxis").and_then(FbxValue::as_i64);
+        assert_eq!(up_axis, Some(1));
+    }
+
+    #[test]
+    fn test_fbx_binary_parse_version_too_low() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Kaydara FBX Binary  \x00\x1a\x00");
+        data.extend_from_slice(&6300u32.to_le_bytes());
+        data.extend_from_slice(&[0u8; 200]);
+        let err = parse_binary(&data).unwrap_err();
+        assert!(err.to_string().contains("FBX version not supported"));
+    }
+
+    #[test]
+    fn test_fbx_binary_parse_empty() {
+        let buffer = build_binary_fbx(&[]);
+        let tree = parse_binary(&buffer).unwrap();
+        assert!(tree.children.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_binary_parse_truncated() {
+        let buffer = build_binary_fbx(&[TestNode::new("A")]);
+        let truncated = &buffer[..30];
+        let _ = parse_binary(truncated); // must not panic
+    }
+
+    #[test]
+    fn test_fbx_binary_array_properties() {
+        let nodes = vec![TestNode::new("Geometry").with_child(
+            TestNode::new("Vertices").with_properties(vec![FbxValue::F64Array(vec![1.0, 2.0, 3.0])]),
+        )];
+        let buffer = build_binary_fbx(&nodes);
+        let tree = parse_binary(&buffer).unwrap();
+        let geo = &tree.children[0];
+        let vertices = geo.array("Vertices").unwrap();
+        assert_eq!(vertices, vec![1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn test_fbx_binary_connections() {
+        // Connections.C nodes: propertyList = ["OO", from, to, relationship]
+        let connection = TestNode::new("C").with_properties(vec![
+            FbxValue::String("OO".to_string()),
+            FbxValue::I64(100),
+            FbxValue::I64(200),
+            FbxValue::String("DiffuseColor".to_string()),
+        ]);
+        let nodes = vec![TestNode::new("Connections").with_child(connection)];
+        let buffer = build_binary_fbx(&nodes);
+        let tree = parse_binary(&buffer).unwrap();
+        let connections = parse_connections(&tree);
+        let from = connections.get(&100).unwrap();
+        assert_eq!(from.parents.len(), 1);
+        assert_eq!(from.parents[0].id, 200);
+        assert_eq!(from.parents[0].relationship.as_deref(), Some("DiffuseColor"));
+        let to = connections.get(&200).unwrap();
+        assert_eq!(to.children.len(), 1);
+        assert_eq!(to.children[0].id, 100);
+    }
+
+    #[test]
+    fn test_fbx_binary_single_property_child() {
+        // A single-property child with a non-array value becomes a named prop.
+        let nodes = vec![TestNode::new("Material").with_child(
+            TestNode::new("ShadingModel").with_properties(vec![FbxValue::String("phong".to_string())]),
+        )];
+        let buffer = build_binary_fbx(&nodes);
+        let tree = parse_binary(&buffer).unwrap();
+        let material = &tree.children[0];
+        assert_eq!(material.string("ShadingModel"), Some("phong"));
+        assert!(material.child("ShadingModel").is_none());
+    }
+
+    // -----------------------------------------------------------------
+    // ASCII parser
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_ascii_parse() {
+        let ascii = minimal_ascii();
+        let tree = TextParser::parse(&ascii).unwrap();
+        assert_eq!(tree.children.len(), 3);
+        assert_eq!(tree.children[0].name, "FBXHeaderExtension");
+        assert_eq!(tree.children[1].name, "GlobalSettings");
+        assert_eq!(tree.children[2].name, "Objects");
+
+        let global = &tree.children[1];
+        assert_eq!(global.integer("Version"), Some(1000));
+        assert_eq!(global.prop_value("UpAxis").and_then(FbxValue::as_i64), Some(1));
+        assert_eq!(
+            global.prop_value("UnitScaleFactor").and_then(FbxValue::as_f64),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn test_fbx_ascii_parse_objects() {
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tGeometry: 100, \"Geometry::Cube\", \"Mesh\" {\n\
+                     \t\tVertices: *12 {\n\
+                     \t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0\n\
+                     \t\t}\n\
+                     \t\tPolygonVertexIndex: *4 {\n\
+                     \t\t\ta: 0,1,2,-3\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii).unwrap();
+        let objects = tree.child("Objects").unwrap();
+        let geo = objects.child("Geometry").unwrap();
+        assert_eq!(geo.id, Some(100));
+        assert_eq!(geo.attr_name.as_deref(), Some("Cube"));
+        assert_eq!(geo.attr_type.as_deref(), Some("Mesh"));
+        assert_eq!(geo.array("Vertices").unwrap(), vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(geo.array("PolygonVertexIndex").unwrap(), vec![0.0, 1.0, 2.0, -3.0]);
+    }
+
+    #[test]
+    fn test_fbx_ascii_multi_line_array() {
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tGeometry: 1, \"G\", \"Mesh\" {\n\
+                     \t\tVertices: *6 {\n\
+                     \t\t\ta: 0,0,0,\n\
+                     1,0,0\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii).unwrap();
+        let geo = tree.child("Objects").unwrap().child("Geometry").unwrap();
+        assert_eq!(geo.array("Vertices").unwrap(), vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn test_fbx_ascii_properties70() {
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3\n\
+                     \t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,0,0\n\
+                     \t\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\",1,1,1\n\
+                     \t\t\tP: \"Shininess\", \"double\", \"Number\", \"\",30\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii).unwrap();
+        let model = tree.child("Objects").unwrap().child("Model").unwrap();
+        let translation = model.prop_value("Lcl_Translation").and_then(FbxValue::as_f64_array);
+        assert_eq!(translation, Some(vec![1.0, 2.0, 3.0]));
+        let rotation = model.prop_value("Lcl_Rotation").and_then(FbxValue::as_f64_array);
+        assert_eq!(rotation, Some(vec![0.0, 0.0, 0.0]));
+        let scaling = model.prop_value("Lcl_Scaling").and_then(FbxValue::as_f64_array);
+        assert_eq!(scaling, Some(vec![1.0, 1.0, 1.0]));
+        let shininess = model.prop_value("Shininess").and_then(FbxValue::as_f64);
+        assert_eq!(shininess, Some(30.0));
+    }
+
+    #[test]
+    fn test_fbx_ascii_connections() {
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nConnections:  {\n\
+                     \tC: \"OO\",100,200\n\
+                     \tC: \"OO\",101,200\n\
+                     }\n";
+        let tree = TextParser::parse(ascii).unwrap();
+        let connections = parse_connections(&tree);
+        let to = connections.get(&200).unwrap();
+        assert_eq!(to.children.len(), 2);
+        assert_eq!(to.children[0].id, 100);
+        assert_eq!(to.children[1].id, 101);
+    }
+
+    #[test]
+    fn test_fbx_ascii_comments_and_blanks() {
+        let ascii = "; comment\n\n\t\n; another\nFBXVersion: 7400\n";
+        let tree = TextParser::parse(ascii).unwrap();
+        assert!(tree.children.is_empty());
+    }
+
+    // -----------------------------------------------------------------
+    // Node accessors
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_node_accessors() {
+        let mut node = FbxNode { name: "Test".to_string(), ..Default::default() };
+        node.id = Some(42);
+        node.attr_name = Some("Name".to_string());
+        node.attr_type = Some("Mesh".to_string());
+        node.named.push(("Version".to_string(), FbxValue::I64(232)));
+        node.properties.push((
+            "Lcl_Translation".to_string(),
+            FbxProp {
+                type_: "Lcl_Translation".to_string(),
+                type2: "Lcl_Translation".to_string(),
+                flag: "A".to_string(),
+                value: FbxValue::F64Array(vec![1.0, 2.0, 3.0]),
+            },
+        ));
+        node.children.push(array_node("Vertices", &[1.0, 2.0, 3.0]));
+
+        assert_eq!(node.id_or_zero(), 42);
+        assert_eq!(node.integer("Version"), Some(232));
+        assert_eq!(node.number("Version"), Some(232.0));
+        assert_eq!(node.prop("Lcl_Translation").unwrap().type_, "Lcl_Translation");
+        assert_eq!(
+            node.prop_value("Lcl_Translation").and_then(FbxValue::as_f64_array),
+            Some(vec![1.0, 2.0, 3.0])
+        );
+        assert_eq!(node.array("Vertices"), Some(vec![1.0, 2.0, 3.0]));
+        assert_eq!(node.child_count(), 1);
+        assert!(node.child("Vertices").is_some());
+        assert_eq!(node.children_named("Vertices").count(), 1);
+    }
+
+    #[test]
+    fn test_fbx_value_accessors() {
+        assert_eq!(FbxValue::Bool(true).as_bool(), Some(true));
+        assert_eq!(FbxValue::I16(-5).as_i64(), Some(-5));
+        assert_eq!(FbxValue::I32(7).as_i64(), Some(7));
+        assert_eq!(FbxValue::I64(9).as_i64(), Some(9));
+        assert_eq!(FbxValue::F32(1.5).as_f64(), Some(1.5));
+        assert_eq!(FbxValue::F64(2.5).as_f64(), Some(2.5));
+        assert_eq!(FbxValue::String("x".to_string()).as_str(), Some("x"));
+        assert_eq!(FbxValue::Bytes(vec![1, 2]).as_i64(), None);
+
+        let array = FbxValue::F64Array(vec![1.0, 2.0]);
+        assert!(array.is_array());
+        assert_eq!(array.as_f64_array(), Some(vec![1.0, 2.0]));
+        assert_eq!(array.as_i64_array(), Some(vec![1, 2]));
+
+        let iarray = FbxValue::I64Array(vec![3, 4]);
+        assert_eq!(iarray.as_f64_array(), Some(vec![3.0, 4.0]));
+        assert_eq!(iarray.as_i64_array(), Some(vec![3, 4]));
+
+        let barray = FbxValue::BoolArray(vec![true, false]);
+        assert_eq!(barray.as_f64_array(), Some(vec![1.0, 0.0]));
+    }
+
+    // -----------------------------------------------------------------
+    // Geometry
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_meshes_quad() {
+        let geo_node = cube_geometry_node();
+        let tree = tree_with(vec![cube_model_node(), geo_node.clone()]);
+        let relationships = Connections {
+            parents: vec![Connection { id: 200, relationship: Some("OO".to_string()) }],
+            children: vec![],
+        };
+        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let geo = parser
+            .parse_geometry(&relationships, &geo_node, &Deformers::default())
+            .unwrap()
+            .unwrap();
+
+        let position = geo.get_attribute("position").unwrap();
+        assert_eq!(position.count(), 6); // quad -> 2 triangles
+        // First triangle: (0,0,0), (1,0,0), (1,1,0)
+        assert_approx(position.get_x(0), 0.0);
+        assert_approx(position.get_y(0), 0.0);
+        assert_approx(position.get_x(1), 1.0);
+        assert_approx(position.get_y(2), 1.0);
+    }
+
+    #[test]
+    fn test_fbx_meshes_triangle() {
+        let mut geo_node = FbxNode {
+            name: "Geometry".to_string(),
+            id: Some(100),
+            attr_name: Some("Tri".to_string()),
+            attr_type: Some("Mesh".to_string()),
+            ..Default::default()
+        };
+        geo_node.children.push(array_node("Vertices", &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+        geo_node.children.push(array_node("PolygonVertexIndex", &[0.0, 1.0, -2.0]));
+        // Normals
+        geo_node.children.push({
+            let mut layer = FbxNode { name: "LayerElementNormal".to_string(), ..Default::default() };
+            layer.children.push(string_node("MappingInformationType", "ByPolygonVertex"));
+            layer.children.push(string_node("ReferenceInformationType", "Direct"));
+            layer.children.push(array_node("Normals", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
+            layer
+        });
+        // UVs
+        geo_node.children.push({
+            let mut layer = FbxNode { name: "LayerElementUV".to_string(), ..Default::default() };
+            layer.children.push(string_node("MappingInformationType", "ByPolygonVertex"));
+            layer.children.push(string_node("ReferenceInformationType", "Direct"));
+            layer.children.push(array_node("UV", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
+            layer
+        });
+
+        let tree = tree_with(vec![cube_model_node(), geo_node.clone()]);
+        let relationships = Connections {
+            parents: vec![Connection { id: 200, relationship: Some("OO".to_string()) }],
+            children: vec![],
+        };
+        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let geo = parser
+            .parse_geometry(&relationships, &geo_node, &Deformers::default())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(geo.get_attribute("position").unwrap().count(), 3);
+        assert_eq!(geo.get_attribute("normal").unwrap().count(), 3);
+        assert_eq!(geo.get_attribute("uv").unwrap().count(), 3);
+        let uv = geo.get_attribute("uv").unwrap();
+        assert_approx(uv.get_x(0), 0.0);
+        assert_approx(uv.get_y(0), 0.0);
+        assert_approx(uv.get_x(1), 1.0);
+        assert_approx(uv.get_y(2), 1.0);
+    }
+
+    #[test]
+    fn test_fbx_meshes_material_groups() {
+        let mut geo_node = FbxNode {
+            name: "Geometry".to_string(),
+            id: Some(100),
+            attr_name: Some("Groups".to_string()),
+            attr_type: Some("Mesh".to_string()),
+            ..Default::default()
+        };
+        // Two triangles, different material indices.
+        geo_node.children.push(array_node(
+            "Vertices",
+            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0, 1.0, 0.0],
+        ));
+        geo_node.children.push(array_node(
+            "PolygonVertexIndex",
+            &[0.0, 1.0, -2.0, 3.0, 4.0, -5.0],
+        ));
+        geo_node.children.push({
+            let mut layer = FbxNode { name: "LayerElementMaterial".to_string(), ..Default::default() };
+            layer.children.push(string_node("MappingInformationType", "ByPolygon"));
+            layer.children.push(string_node("ReferenceInformationType", "IndexToDirect"));
+            layer.children.push(array_node("Materials", &[0.0, 1.0]));
+            layer
+        });
+
+        let tree = tree_with(vec![cube_model_node(), geo_node.clone()]);
+        let relationships = Connections {
+            parents: vec![Connection { id: 200, relationship: Some("OO".to_string()) }],
+            children: vec![],
+        };
+        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let geo = parser
+            .parse_geometry(&relationships, &geo_node, &Deformers::default())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(geo.groups.len(), 2);
+        assert_eq!(geo.groups[0].start, 0);
+        assert_eq!(geo.groups[0].count, 3);
+        assert_eq!(geo.groups[0].material_index, 0);
+        assert_eq!(geo.groups[1].start, 3);
+        assert_eq!(geo.groups[1].count, 3);
+        assert_eq!(geo.groups[1].material_index, 1);
+    }
+
+    #[test]
+    fn test_fbx_meshes_no_model() {
+        let geo_node = cube_geometry_node();
+        let tree = tree_with(vec![geo_node.clone()]);
+        let relationships = Connections::default();
+        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let result = parser.parse_geometry(&relationships, &geo_node, &Deformers::default());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_fbx_meshes_nurbs() {
+        let mut geo_node = FbxNode {
+            name: "Geometry".to_string(),
+            id: Some(100),
+            attr_name: Some("Curve".to_string()),
+            attr_type: Some("NurbsCurve".to_string()),
+            ..Default::default()
+        };
+        geo_node.named.push(("Order".to_string(), FbxValue::I64(3)));
+        geo_node.named.push(("Form".to_string(), FbxValue::String("Open".to_string())));
+        geo_node.children.push(array_node("KnotVector", &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
+        geo_node.children.push(array_node(
+            "Points",
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 1.0],
+        ));
+
+        let parser = GeometryParser { tree: &FbxNode::default(), negative_material_indices: false };
+        let geo = parser.parse_nurbs_geometry(&geo_node);
+        let position = geo.get_attribute("position").unwrap();
+        assert!(position.count() > 0);
+    }
+
+    #[test]
+    fn test_fbx_get_data_mapping() {
+        let info = LayerInfo {
+            data_size: 3,
+            buffer: vec![10.0, 11.0, 12.0, 20.0, 21.0, 22.0],
+            indices: vec![],
+            mapping_type: "ByPolygonVertex".to_string(),
+            reference_type: "Direct".to_string(),
+        };
+        let data = get_data(1, 0, 0, &info);
+        assert_eq!(data[0], 20.0);
+        assert_eq!(data[1], 21.0);
+
+        let info = LayerInfo {
+            data_size: 3,
+            buffer: vec![10.0, 11.0, 12.0, 20.0, 21.0, 22.0],
+            indices: vec![1],
+            mapping_type: "AllSame".to_string(),
+            reference_type: "IndexToDirect".to_string(),
+        };
+        let data = get_data(0, 0, 0, &info);
+        assert_eq!(data[0], 20.0);
+
+        let info = LayerInfo {
+            data_size: 3,
+            buffer: vec![10.0, 11.0, 12.0, 20.0, 21.0, 22.0],
+            indices: vec![1, 0],
+            mapping_type: "ByPolygon".to_string(),
+            reference_type: "IndexToDirect".to_string(),
+        };
+        let data = get_data(0, 1, 0, &info);
+        assert_eq!(data[0], 10.0);
+    }
+
+    #[test]
+    fn test_fbx_normal_newell() {
+        // A quad in the XY plane has a +Z normal.
+        let vertices = vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(1.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        ];
+        let normal = get_normal_newell(&vertices);
+        assert_approx(normal.x, 0.0);
+        assert_approx(normal.y, 0.0);
+        assert_approx(normal.z, 1.0);
+
+        let (tangent, bitangent) = get_normal_tangent_and_bitangent(&vertices);
+        assert!((tangent.length() - 1.0).abs() < 1e-5);
+        assert!((bitangent.length() - 1.0).abs() < 1e-5);
+    }
+
+    // -----------------------------------------------------------------
+    // Full loader (end-to-end)
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_loader_parse_ascii_end_to_end() {
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXHeaderExtension:  {\n\
+                     \tFBXVersion: 7400\n\
+                     }\n\
+                     GlobalSettings:  {\n\
+                     \tProperties70:  {\n\
+                     \t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",1\n\
+                     \t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\
+                     \t}\n\
+                     }\n\
+                     Objects:  {\n\
+                     \tGeometry: 100, \"Geometry::Cube\", \"Mesh\" {\n\
+                     \t\tVertices: *12 {\n\
+                     \t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0\n\
+                     \t\t}\n\
+                     \t\tPolygonVertexIndex: *4 {\n\
+                     \t\t\ta: 0,1,2,-3\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t}\n\
+                     }\n\
+                     Connections:  {\n\
+                     \tC: \"OO\",100,200\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        assert_eq!(doc.unit_scale_factor, 1.0);
+        assert_eq!(doc.up_axis, 1);
+        assert!(doc.animations.is_empty());
+        // root + model = 2 objects
+        assert_eq!(doc.object_count(), 2);
+        let model = doc.scene.get_object_by_name("Cube").unwrap();
+        assert!(matches!(doc.scene.world.object(model).unwrap().kind, ObjectKind::Mesh(_)));
+    }
+
+    #[test]
+    fn test_fbx_loader_parse_binary_end_to_end() {
+        let geometry = TestNode::new("Geometry").with_properties(vec![
+            FbxValue::I64(100),
+            FbxValue::String("Geometry::Cube".to_string()),
+            FbxValue::String("Mesh".to_string()),
+        ]);
+        let model = TestNode::new("Model").with_properties(vec![
+            FbxValue::I64(200),
+            FbxValue::String("Model::Cube".to_string()),
+            FbxValue::String("Mesh".to_string()),
+        ]);
+        let objects = TestNode::new("Objects").with_child(geometry).with_child(model);
+        let connection = TestNode::new("C").with_properties(vec![
+            FbxValue::String("OO".to_string()),
+            FbxValue::I64(100),
+            FbxValue::I64(200),
+        ]);
+        let connections = TestNode::new("Connections").with_child(connection);
+        let buffer = build_binary_fbx(&[objects, connections]);
+
+        let loader = FbxLoader::new();
+        let doc = loader.parse(&buffer).unwrap();
+        assert_eq!(doc.object_count(), 2);
+        assert!(doc.animations.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_loader_unknown_format() {
+        let loader = FbxLoader::new();
+        let err = loader.parse(b"not an fbx file").unwrap_err();
+        assert!(err.to_string().contains("Unknown format"));
+    }
+
+    #[test]
+    fn test_fbx_loader_unsupported_version() {
+        let ascii = "; FBX 6.0\nFBXVersion: 6000\n";
+        let loader = FbxLoader::new();
+        let err = loader.parse(ascii.as_bytes()).unwrap_err();
+        assert!(err.to_string().contains("FBX version not supported"));
+    }
+
+    #[test]
+    fn test_fbx_loader_missing_version() {
+        let ascii = "; FBX 7.4\nno version line\n";
+        let loader = FbxLoader::new();
+        let err = loader.parse(ascii.as_bytes()).unwrap_err();
+        assert!(err.to_string().contains("Cannot find the version number"));
+    }
+
+    #[test]
+    fn test_fbx_loader_load_from_file() {
+        let dir = std::env::temp_dir().join(format!("three_rs_fbx_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.fbx");
+        std::fs::write(&path, minimal_ascii().as_bytes()).unwrap();
+        let loader = FbxLoader::new();
+        let doc = loader.load(path.to_str().unwrap()).unwrap();
+        assert_eq!(doc.object_count(), 1);
+        let err = loader.load("C:\\definitely\\not\\here.fbx").unwrap_err();
+        assert!(matches!(err, FbxError::Io(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -----------------------------------------------------------------
+    // Materials
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_materials_phong() {
+        let mut material_node = FbxNode {
+            name: "Material".to_string(),
+            id: Some(300),
+            attr_name: Some("MyMaterial".to_string()),
+            attr_type: Some("Material".to_string()),
+            ..Default::default()
+        };
+        material_node.named.push(("ShadingModel".to_string(), FbxValue::String("phong".to_string())));
+        material_node.properties.push((
+            "Diffuse".to_string(),
+            FbxProp {
+                type_: "Color".to_string(),
+                type2: "Color".to_string(),
+                flag: "A".to_string(),
+                value: FbxValue::F64Array(vec![1.0, 0.0, 0.0]),
+            },
+        ));
+        material_node.properties.push((
+            "Shininess".to_string(),
+            FbxProp {
+                type_: "double".to_string(),
+                type2: "Number".to_string(),
+                flag: "A".to_string(),
+                value: FbxValue::F64(50.0),
+            },
+        ));
+        material_node.properties.push((
+            "Specular".to_string(),
+            FbxProp {
+                type_: "Color".to_string(),
+                type2: "Color".to_string(),
+                flag: "A".to_string(),
+                value: FbxValue::F64Array(vec![0.5, 0.5, 0.5]),
+            },
+        ));
+
+        let mut tree = FbxNode::default();
+        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        objects.children.push(material_node);
+        tree.children.push(objects);
+
+        let connections = HashMap::from([(
+            300i64,
+            Connections {
+                parents: vec![],
+                children: vec![],
+            },
+        )]);
+        let parser = FbxTreeParser { tree: &tree, connections, trim_animation_clips: false };
+        let mut scene = Scene::new();
+        let material = parser
+            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
+            .unwrap()
+            .unwrap();
+        let phong = scene.world.material::<MeshPhongMaterial>(material).unwrap();
+        assert_eq!(phong.name, "MyMaterial");
+        assert_approx(phong.parameters.color.r, 1.0);
+        assert_approx(phong.parameters.color.g, 0.0);
+        assert_approx(phong.parameters.shininess, 50.0);
+        assert_approx(phong.parameters.specular.r, 0.5);
+    }
+
+    #[test]
+    fn test_fbx_materials_lambert() {
+        let mut material_node = FbxNode {
+            name: "Material".to_string(),
+            id: Some(300),
+            attr_name: Some("Lambert".to_string()),
+            attr_type: Some("Material".to_string()),
+            ..Default::default()
+        };
+        material_node.named.push(("ShadingModel".to_string(), FbxValue::String("lambert".to_string())));
+        material_node.properties.push((
+            "DiffuseColor".to_string(),
+            FbxProp {
+                type_: "ColorRGB".to_string(),
+                type2: "ColorRGB".to_string(),
+                flag: "A".to_string(),
+                value: FbxValue::F64Array(vec![0.0, 1.0, 0.0]),
+            },
+        ));
+
+        let mut tree = FbxNode::default();
+        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        objects.children.push(material_node);
+        tree.children.push(objects);
+
+        let connections = HashMap::from([(
+            300i64,
+            Connections { parents: vec![], children: vec![] },
+        )]);
+        let parser = FbxTreeParser { tree: &tree, connections, trim_animation_clips: false };
+        let mut scene = Scene::new();
+        let material = parser
+            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
+            .unwrap()
+            .unwrap();
+        let lambert = scene.world.material::<MeshLambertMaterial>(material).unwrap();
+        assert_eq!(lambert.name, "Lambert");
+        assert_approx(lambert.parameters.color.g, 1.0);
+    }
+
+    #[test]
+    fn test_fbx_materials_unused_skipped() {
+        let material_node = FbxNode {
+            name: "Material".to_string(),
+            id: Some(300),
+            attr_name: Some("Unused".to_string()),
+            attr_type: Some("Material".to_string()),
+            ..Default::default()
+        };
+        let mut tree = FbxNode::default();
+        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        objects.children.push(material_node);
+        tree.children.push(objects);
+
+        let parser = FbxTreeParser { tree: &tree, connections: HashMap::new(), trim_animation_clips: false };
+        let mut scene = Scene::new();
+        let material = parser
+            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
+            .unwrap();
+        assert!(material.is_none());
+    }
+
+    #[test]
+    fn test_fbx_materials_transparency() {
+        let mut material_node = FbxNode {
+            name: "Material".to_string(),
+            id: Some(300),
+            attr_name: Some("Transparent".to_string()),
+            attr_type: Some("Material".to_string()),
+            ..Default::default()
+        };
+        material_node.named.push(("ShadingModel".to_string(), FbxValue::String("phong".to_string())));
+        material_node.properties.push((
+            "TransparencyFactor".to_string(),
+            FbxProp {
+                type_: "double".to_string(),
+                type2: "Number".to_string(),
+                flag: "A".to_string(),
+                value: FbxValue::F64(0.5),
+            },
+        ));
+
+        let mut tree = FbxNode::default();
+        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        objects.children.push(material_node);
+        tree.children.push(objects);
+
+        let connections = HashMap::from([(
+            300i64,
+            Connections { parents: vec![], children: vec![] },
+        )]);
+        let parser = FbxTreeParser { tree: &tree, connections, trim_animation_clips: false };
+        let mut scene = Scene::new();
+        let material = parser
+            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
+            .unwrap()
+            .unwrap();
+        let phong = scene.world.material::<MeshPhongMaterial>(material).unwrap();
+        assert_approx(phong.parameters.opacity, 0.5);
+        assert!(phong.parameters.transparent);
+    }
+
+    // -----------------------------------------------------------------
+    // Animations
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_animations_vector_track() {
+        let mut curves = HashMap::new();
+        curves.insert(
+            "x".to_string(),
+            AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![0.0, 10.0] },
+        );
+        curves.insert(
+            "y".to_string(),
+            AnimationCurve { id: 2, times: vec![0.0, 1.0], values: vec![0.0, 20.0] },
+        );
+        curves.insert(
+            "z".to_string(),
+            AnimationCurve { id: 3, times: vec![0.0, 1.0], values: vec![0.0, 30.0] },
+        );
+        let curve_node = CurveNode { id: 10, attr: "T".to_string(), curves };
+        let raw_tracks = LayerCurveNode {
+            model_name: "Cube".to_string(),
+            ..Default::default()
+        };
+        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: false };
+        let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
+        assert!(tracks.is_empty());
+
+        let mut raw_tracks = raw_tracks;
+        raw_tracks.curves.insert("T".to_string(), curve_node);
+        let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
+        assert_eq!(tracks.len(), 1);
+        let track = tracks[0].as_vector().unwrap();
+        assert_eq!(track.name, "Cube.position");
+        assert_eq!(track.times, vec![0.0, 1.0]);
+        assert_eq!(track.values, vec![0.0, 0.0, 0.0, 10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn test_fbx_animations_rotation_track() {
+        let mut curves = HashMap::new();
+        curves.insert(
+            "x".to_string(),
+            AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![0.0, 90.0] },
+        );
+        let curve_node = CurveNode { id: 10, attr: "R".to_string(), curves };
+        let mut raw_tracks = LayerCurveNode {
+            model_name: "Cube".to_string(),
+            ..Default::default()
+        };
+        raw_tracks.curves.insert("R".to_string(), curve_node);
+        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: false };
+        let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
+        assert_eq!(tracks.len(), 1);
+        let track = tracks[0].as_quaternion().unwrap();
+        assert_eq!(track.name, "Cube.quaternion");
+        assert_eq!(track.times, vec![0.0, 1.0]);
+        // First keyframe: identity quaternion.
+        assert_approx(track.values[3], 1.0);
+        // Second keyframe: 90 degrees around X.
+        assert_approx(track.values[4], (std::f32::consts::FRAC_PI_4).sin());
+        assert_approx(track.values[7], (std::f32::consts::FRAC_PI_4).cos());
+    }
+
+    #[test]
+    fn test_fbx_animations_rotation_unroll() {
+        // A 360-degree rotation should be unrolled into sub-intervals.
+        let mut curves = HashMap::new();
+        curves.insert(
+            "x".to_string(),
+            AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![0.0, 360.0] },
+        );
+        let curve_node = CurveNode { id: 10, attr: "R".to_string(), curves };
+        let mut raw_tracks = LayerCurveNode {
+            model_name: "Cube".to_string(),
+            ..Default::default()
+        };
+        raw_tracks.curves.insert("R".to_string(), curve_node);
+        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: false };
+        let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
+        assert_eq!(tracks.len(), 1);
+        let track = tracks[0].as_quaternion().unwrap();
+        // 360/180 = 2 sub-intervals -> 2 extra keyframes.
+        assert!(track.times.len() > 2);
+    }
+
+    #[test]
+    fn test_fbx_animations_trim() {
+        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: true };
+        let tracks = vec![KeyframeTrack::Vector(VectorKeyframeTrack::new(
+            "Cube.position",
+            vec![0.0, 1.0, 2.0, 3.0],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0],
+        ))];
+        let trimmed = parser.trim_tracks(tracks, 1.0, 2.0);
+        assert_eq!(trimmed.len(), 1);
+        let track = trimmed[0].as_vector().unwrap();
+        assert_eq!(track.times, vec![0.0, 1.0]);
+        assert_eq!(track.values, vec![1.0, 1.0, 1.0, 2.0, 2.0, 2.0]);
+    }
+
+    #[test]
+    fn test_fbx_animations_trim_discards() {
+        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: true };
+        let tracks = vec![KeyframeTrack::Vector(VectorKeyframeTrack::new(
+            "Cube.position",
+            vec![0.0, 1.0],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        ))];
+        let trimmed = parser.trim_tracks(tracks, 5.0, 10.0);
+        assert!(trimmed.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_animations_full_pipeline() {
+        // Build an ASCII FBX with an animation stack.
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t}\n\
+                     \tAnimationCurveNode: 10, \"T\", \"\" {\n\
+                     \t}\n\
+                     \tAnimationCurve: 1, \"\", \"\" {\n\
+                     \t\tKeyTime: *2 {\n\
+                     \t\t\ta: 0,46186158000\n\
+                     \t\t}\n\
+                     \t\tKeyValueFloat: *2 {\n\
+                     \t\t\ta: 0,10\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tAnimationLayer: 20, \"\", \"\" {\n\
+                     \t}\n\
+                     \tAnimationStack: 30, \"Take 001\", \"\" {\n\
+                     \t}\n\
+                     }\n\
+                     Connections:  {\n\
+                     \tC: \"OO\",1,10,\"X\"\n\
+                     \tC: \"OO\",10,20\n\
+                     \tC: \"OO\",20,30\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        assert_eq!(doc.animations.len(), 1);
+        assert_eq!(doc.animations[0].name, "Take 001");
+        assert_eq!(doc.animations[0].tracks.len(), 1);
+        let track = doc.animations[0].tracks[0].as_vector().unwrap();
+        assert_eq!(track.name, "Cube.position");
+        assert_eq!(track.times.len(), 2);
+        assert_approx(track.times[1], 1.0);
+        assert_approx(track.values[3], 10.0);
+    }
+
+    #[test]
+    fn test_fbx_animations_no_curves() {
+        let ascii = minimal_ascii();
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        assert!(doc.animations.is_empty());
+    }
+
+    // -----------------------------------------------------------------
+    // Utilities
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn test_fbx_convert_time() {
+        assert_approx(convert_fbx_time_to_seconds(0.0) as f32, 0.0);
+        assert_approx(convert_fbx_time_to_seconds(46186158000.0) as f32, 1.0);
+        assert_approx(convert_fbx_time_to_seconds(23093079000.0) as f32, 0.5);
+    }
+
+    #[test]
+    fn test_fbx_euler_order() {
+        assert_eq!(get_euler_order(0), EulerOrder::ZYX);
+        assert_eq!(get_euler_order(1), EulerOrder::YZX);
+        assert_eq!(get_euler_order(2), EulerOrder::XZY);
+        assert_eq!(get_euler_order(3), EulerOrder::ZXY);
+        assert_eq!(get_euler_order(4), EulerOrder::YXZ);
+        assert_eq!(get_euler_order(5), EulerOrder::XYZ);
+        assert_eq!(get_euler_order(6), EulerOrder::ZYX); // spherical fallback
+        assert_eq!(get_euler_order(99), EulerOrder::ZYX);
+    }
+
+    #[test]
+    fn test_fbx_sanitize_node_name() {
+        assert_eq!(sanitize_node_name("Model::Cube"), "Model::Cube");
+        assert_eq!(sanitize_node_name("My Node"), "My_Node");
+        assert_eq!(sanitize_node_name("a.b[c]:d/e"), "abcde");
+        assert_eq!(sanitize_node_name(""), "");
+    }
+
+    #[test]
+    fn test_fbx_generate_transform_identity() {
+        let data = TransformData::default();
+        let transform = generate_transform(&data);
+        for (i, value) in transform.elements.iter().enumerate() {
+            let expected = if i % 5 == 0 { 1.0 } else { 0.0 };
+            assert_approx(*value, expected);
+        }
+    }
+
+    #[test]
+    fn test_fbx_generate_transform_translation() {
+        let mut data = TransformData::default();
+        data.translation = Some(vec![1.0, 2.0, 3.0]);
+        let transform = generate_transform(&data);
+        assert_approx(transform.elements[12], 1.0);
+        assert_approx(transform.elements[13], 2.0);
+        assert_approx(transform.elements[14], 3.0);
+    }
+
+    #[test]
+    fn test_fbx_generate_transform_scale() {
+        let mut data = TransformData::default();
+        data.scale = Some(vec![2.0, 3.0, 4.0]);
+        let transform = generate_transform(&data);
+        assert_approx(transform.elements[0], 2.0);
+        assert_approx(transform.elements[5], 3.0);
+        assert_approx(transform.elements[10], 4.0);
+    }
+
+    #[test]
+    fn test_fbx_generate_transform_rotation() {
+        let mut data = TransformData::default();
+        data.rotation = Some(vec![0.0, 0.0, 90.0]);
+        let transform = generate_transform(&data);
+        // 90 degrees around Z: x axis -> y axis.
+        assert_approx(transform.elements[0], 0.0);
+        assert_approx(transform.elements[1], 1.0);
+        assert_approx(transform.elements[4], -1.0);
+        assert_approx(transform.elements[5], 0.0);
+    }
+
+    #[test]
+    fn test_fbx_generate_transform_inherit_types() {
+        for inherit_type in [0i64, 1, 2] {
+            let mut data = TransformData::default();
+            data.inherit_type = Some(inherit_type);
+            data.translation = Some(vec![1.0, 0.0, 0.0]);
+            let transform = generate_transform(&data);
+            assert_approx(transform.elements[12], 1.0);
+        }
+    }
+
+    #[test]
+    fn test_fbx_matrix4_from_f64() {
+        let values = vec![1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let matrix = matrix4_from_f64(&values);
+        assert_eq!(matrix, Matrix4::identity());
+        let short = matrix4_from_f64(&[1.0, 2.0]);
+        assert_approx(short.elements[0], 1.0);
+        assert_approx(short.elements[1], 2.0);
+    }
+
+    #[test]
+    fn test_fbx_nurbs_basis() {
+        // Linear B-spline basis at t=0.5 with knots [0,0,1,1].
+        let knots = vec![0.0, 0.0, 1.0, 1.0];
+        let b0 = nurbs_basis(0, 1, 0.5, &knots);
+        let b1 = nurbs_basis(1, 1, 0.5, &knots);
+        assert_approx(b0 as f32, 0.5);
+        assert_approx(b1 as f32, 0.5);
+    }
+
+    #[test]
+    fn test_fbx_nurbs_points_empty() {
+        let points = nurbs_points(3, &[0.0], &[], None, None, 10);
+        assert!(points.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_interpolate_rotations_small() {
+        let x = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 90.0] };
+        let y = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
+        let z = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
+        let (times, values) = interpolate_rotations(&x, &y, &z, EulerOrder::XYZ);
+        assert_eq!(times, vec![0.0, 1.0]);
+        assert_eq!(values.len(), 6);
+        assert_approx(values[0], 0.0);
+        assert_approx(values[3], std::f32::consts::FRAC_PI_2);
+    }
+
+    #[test]
+    fn test_fbx_interpolate_rotations_nan() {
+        let x = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, f32::NAN] };
+        let y = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
+        let z = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
+        let (times, _) = interpolate_rotations(&x, &y, &z, EulerOrder::XYZ);
+        assert_eq!(times, vec![0.0]);
+    }
+
+    #[test]
+    fn test_fbx_sample_curve_value() {
+        let curve = AnimationCurve { id: 1, times: vec![0.0, 1.0, 2.0], values: vec![0.0, 10.0, 20.0] };
+        assert_approx(sample_curve_value(&curve, -1.0, 99.0), 0.0);
+        assert_approx(sample_curve_value(&curve, 3.0, 99.0), 20.0);
+        assert_approx(sample_curve_value(&curve, 0.5, 99.0), 5.0);
+        assert_approx(sample_curve_value(&curve, 1.5, 99.0), 15.0);
+        let empty = AnimationCurve::default();
+        assert_approx(sample_curve_value(&empty, 0.5, 99.0), 99.0);
+    }
+
+    #[test]
+    fn test_fbx_synchronize_curve() {
+        let curve = AnimationCurve { id: 1, times: vec![0.0, 2.0], values: vec![0.0, 20.0] };
+        let sync = synchronize_curve(Some(&curve), &[0.0, 1.0, 2.0], 5.0);
+        assert_eq!(sync.times, vec![0.0, 1.0, 2.0]);
+        assert_approx(sync.values[0], 0.0);
+        assert_approx(sync.values[1], 10.0);
+        assert_approx(sync.values[2], 20.0);
+
+        let sync = synchronize_curve(None, &[0.0, 1.0], 5.0);
+        assert_eq!(sync.values, vec![5.0, 5.0]);
+    }
+
+    #[test]
+    fn test_fbx_get_times_for_all_axes() {
+        let mut curves = HashMap::new();
+        curves.insert("x".to_string(), AnimationCurve { id: 1, times: vec![1.0, 0.0], values: vec![] });
+        curves.insert("y".to_string(), AnimationCurve { id: 2, times: vec![0.0, 2.0], values: vec![] });
+        curves.insert("z".to_string(), AnimationCurve { id: 3, times: vec![1.0], values: vec![] });
+        let times = get_times_for_all_axes(&curves);
+        assert_eq!(times, vec![0.0, 1.0, 2.0]);
+
+        let empty = get_times_for_all_axes(&HashMap::new());
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_get_keyframe_track_values() {
+        let mut curves = HashMap::new();
+        curves.insert("x".to_string(), AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![1.0, 2.0] });
+        curves.insert("y".to_string(), AnimationCurve { id: 2, times: vec![1.0], values: vec![10.0] });
+        let times = vec![0.0, 1.0];
+        let values = get_keyframe_track_values(&times, &curves, &[0.0, 0.0, 0.0]);
+        assert_eq!(values, vec![1.0, 0.0, 0.0, 2.0, 10.0, 0.0]);
+    }
+
+    #[test]
+    fn test_fbx_parse_number_array() {
+        assert_eq!(parse_number_array("1,2,3"), vec![1.0, 2.0, 3.0]);
+        assert_eq!(parse_number_array("1.5,2.5"), vec![1.5, 2.5]);
+        assert_eq!(parse_number_array(""), vec![f64::NAN]);
+    }
+
+    #[test]
+    fn test_fbx_split_lines() {
+        assert_eq!(split_lines("a\r\nb\nc"), vec!["a", "b", "c"]);
+        assert_eq!(split_lines("a\n\nb"), vec!["a", "b"]);
+        assert_eq!(split_lines(""), vec![""]);
+    }
+
+    #[test]
+    fn test_fbx_is_comment_or_empty() {
+        assert!(is_comment_or_empty(""));
+        assert!(is_comment_or_empty("   "));
+        assert!(is_comment_or_empty("\t; comment"));
+        assert!(!is_comment_or_empty("Model:  {"));
+    }
+
+    #[test]
+    fn test_fbx_strip_quotes() {
+        assert_eq!(strip_quotes("\"hello\""), "hello");
+        assert_eq!(strip_quotes("hello"), "hello");
+        assert_eq!(strip_quotes("\"hello"), "hello");
+    }
+
+    #[test]
+    fn test_fbx_strip_word_colon() {
+        assert_eq!(strip_word_colon("Model::Cube"), "Cube");
+        assert_eq!(strip_word_colon("Geometry::Body"), "Body");
+        assert_eq!(strip_word_colon("Cube"), "Cube");
+    }
+
+    #[test]
+    fn test_fbx_parse_node_begin_line() {
+        let (name, attrs) = parse_node_begin_line("Model: 1, \"Model::Cube\", \"Mesh\" {").unwrap();
+        assert_eq!(name, "Model");
+        assert_eq!(attrs, vec!["1", "Model::Cube", "Mesh"]);
+        assert!(parse_node_begin_line("Version: 1000").is_none());
+    }
+
+    #[test]
+    fn test_fbx_parse_property_line() {
+        let (name, value) = parse_property_line("Version: 1000").unwrap();
+        assert_eq!(name, "Version");
+        assert_eq!(value, "1000");
+        let (name, value) = parse_property_line("a: 0,1,2").unwrap();
+        assert_eq!(name, "a");
+        assert_eq!(value, "0,1,2");
+        assert!(parse_property_line("NoColon").is_none());
+    }
+
+    #[test]
+    fn test_fbx_special_property() {
+        let mut node = FbxNode::default();
+        parse_special_property(&mut node, "\"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3");
+        let translation = node.prop_value("Lcl_Translation").and_then(FbxValue::as_f64_array);
+        assert_eq!(translation, Some(vec![1.0, 2.0, 3.0]));
+
+        let mut node = FbxNode::default();
+        parse_special_property(&mut node, "\"Shininess\", \"double\", \"Number\", \"\",30");
+        assert_eq!(node.prop_value("Shininess").and_then(FbxValue::as_f64), Some(30.0));
+
+        let mut node = FbxNode::default();
+        parse_special_property(&mut node, "\"Name\", \"string\", \"\", \"\",hello");
+        assert_eq!(node.prop_value("Name").and_then(FbxValue::as_str), Some("hello"));
+    }
+
+    #[test]
+    fn test_fbx_color_from_prop() {
+        let value = FbxValue::F64Array(vec![1.0, 0.5, 0.25]);
+        let color = color_from_prop(&value);
+        // sRGB -> linear working space.
+        assert_approx(color.r, 1.0);
+        assert!(color.g < 0.5);
+        assert!(color.b < 0.25);
+    }
+
+    #[test]
+    fn test_fbx_error_io() {
+        let loader = FbxLoader::new();
+        let err = loader.load("C:\\definitely\\not\\here.fbx").unwrap_err();
+        assert!(matches!(err, FbxError::Io(_)));
+    }
 }
