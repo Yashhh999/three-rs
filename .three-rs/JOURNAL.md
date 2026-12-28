@@ -1141,3 +1141,16 @@ files no v0.2.0 agent owned; all empirically confirmed:
 
 **Impact:** none on the v0.2.0 gate (validation suite green). These are
 correctness gaps in less-common TSL paths; file a v0.2.1 repair wave.
+
+### Gate repair (2026-12-29T02:55Z)
+Full `cargo test --workspace --all-targets` (fail-fast) aborted on ONE
+failure: `three-materials/tests/parity.rs::parity_depth_packing` expected
+`RGBADepthPacking` (3201) but the material (correctly, per upstream
+`MeshDepthMaterial.js:43`) defaults to `BasicDepthPacking` (3200). The
+test carried a stale v0.1.0 task-spec error; `mesh_depth.rs` already
+documents the correction. Fixed the test to assert `BasicDepthPacking`
+(commit `f7b047c`); full 66-test parity binary green.
+
+**Note:** `cargo test` is fail-fast by default — the first run stopped at
+this failure (2,199 tests / 30 binaries) and never reached
+three-tsl/three-wgpu. The release gate is re-run in full after the fix.
