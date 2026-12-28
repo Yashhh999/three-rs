@@ -676,6 +676,56 @@ Gate 3b: cargo clippy --workspace --all-targets -D warnings  exit 0, 0 warnings
 * Workspace: `C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs`.
 * `target/` git-ignored; ~2.9 MB repo size on GitHub.
 
+---
+
+## 2026-12-29 — v0.2.0 UPGRADE STARTED
+
+### Storage cleanup (pre-v0.2.0)
+Freed **48.37 GB** (16.4 GB → 64.77 GB free on C:):
+* `three-rs/target` (13.3 GB) — Cargo build artifacts
+* `Temp\opencode` harnesses (26 GB) — 50 subagents' verification crates
+* `joutldnr` (3.3 GB) — VS/.NET temp
+* parent `target` (2.9 GB) + random cargo temp dirs (~2 GB)
+* `threejs-ref` (0.55 GB) — re-cloned for v0.2.0
+
+### Wave 0 (Orchestrator)
+* Root `Cargo.toml`: version `0.2.0`, added `three-cuda` member, added
+  `winit 0.31`, `uuid 1.30` (v4+serde), `cudarc 0.19`, `ash 0.38`.
+* Scaffolded `crates/three-cuda` (feature-gated `cuda`, CPU fallback):
+  `backend.rs`, `interop.rs`, `kernels.rs`, `prelude.rs`.
+* Generated 50 `v2_agent_XX.json` task specs (`.three-rs/tools/gen_v2_tasks.py`).
+* **Gate 0:** `cargo check --workspace` exit 0.
+
+### D-023 .. D-026 (v0.2.0 decisions)
+* **D-023** `three-cuda` is feature-gated (`cuda`); without it every API
+  degrades to a `rayon` CPU fallback so CI passes without NVIDIA hardware.
+* **D-024** Workspace dependencies cannot be `optional` — optionality is set
+  in the crate manifest (`three-cuda/Cargo.toml`), not the workspace table.
+* **D-025** Agents set `CARGO_TARGET_DIR=/tmp/three-rs-agent-$ID` to avoid
+  target-directory lock contention across 50 parallel cargo invocations.
+* **D-026** `three-cuda` kernels: `skinning`, `morph_blend`,
+  `transform_instances`, `bvh_refit` — each with a CUDA launch path and a
+  `rayon` CPU reference.
+
+### v0.2.0 swarm allocation (all 50 dispatched)
+| Agents | Crate | Mission |
+| --- | --- | --- |
+| 01-06 | animation, materials | Send+Sync mixer, Uuid, material defaults, PMREM/HDR |
+| 07-18 | three-tsl | Full PBR/IBL/clearcoat/transmission/shadow/fog/tonemapping WGSL |
+| 19-28 | three-wgpu | winit surface, post-processing, multi-draw-indirect, CSM |
+| 29-36 | three-loaders | glTF extensions, FBX, RGBE/EXR, OBJ/MTL |
+| 37-42 | three-addons | winit events, controls, post-processing, RoomEnvironment |
+| 43-46 | three-cuda | CUDA kernels + Vulkan interop |
+| 47-50 | examples | 15 reference scenes (interactive + headless) |
+
+### v0.2.0 objectives (closing all v0.1.0 gaps)
+1. Thread-safe core & API parity (AnimationMixer Send+Sync, Uuid, defaults)
+2. Full TSL PBR shading & lighting WGSL codegen (100% naga-validated)
+3. Live winit windowing + full render pipeline
+4. Complete asset loaders
+5. 15 runnable reference examples + visual parity suite
+6. Optional CUDA compute backend (`three-cuda`)
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace

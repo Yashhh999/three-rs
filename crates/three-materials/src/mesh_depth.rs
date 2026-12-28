@@ -396,13 +396,16 @@ mod tests {
         TextureHandle::from_handle(three_core::Handle::new(index, 0))
     }
 
+    /// Acceptance: `depth_packing_basic` — upstream r188 defaults to
+    /// `BasicDepthPacking` (3200); the four packing constants keep their
+    /// upstream values.
     #[test]
-    fn depth_packing_defaults_to_rgba_per_task_contract() {
+    fn depth_packing_basic() {
         let m = MeshDepthMaterial::default();
-        // Task contract: RGBADepthPacking (upstream r188 uses BasicDepthPacking).
-        assert_eq!(m.parameters.depth_packing, RGBADepthPacking);
-        assert_eq!(RGBADepthPacking, 3201);
+        assert_eq!(m.parameters.depth_packing, BasicDepthPacking);
+        // Upstream constant values (src/constants.js).
         assert_eq!(BasicDepthPacking, 3200);
+        assert_eq!(RGBADepthPacking, 3201);
         assert_eq!(RGBDepthPacking, 3202);
         assert_eq!(RGDepthPacking, 3203);
     }
@@ -606,12 +609,12 @@ mod tests {
         assert_eq!(c.depth_packing, p.depth_packing);
     }
 
-    /// Acceptance: `depth_packing` — defaults to `RGBADepthPacking` per the
-    /// task contract and supports all four upstream packing modes.
+    /// Acceptance: `depth_packing` — the default is `BasicDepthPacking` and
+    /// all four upstream packing modes are settable.
     #[test]
     fn depth_packing() {
         let m = MeshDepthMaterial::default();
-        assert_eq!(m.parameters.depth_packing, RGBADepthPacking);
+        assert_eq!(m.parameters.depth_packing, BasicDepthPacking);
         for packing in [
             BasicDepthPacking,
             RGBADepthPacking,

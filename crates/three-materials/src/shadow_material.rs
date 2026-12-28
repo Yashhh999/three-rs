@@ -24,16 +24,15 @@
 //! * The material only darkens the fragments covered by a shadow; everything
 //!   else is fully transparent.
 //!
-//! # Contract note — default opacity
+//! # Default opacity
 //!
-//! The frozen contract ([`CONTRACTS.md`](../../../../.three-rs/CONTRACTS.md)
-//! §6.2) and the task specification both pin `ShadowMaterialParameters` to
-//! `color = 0x000000`, **`opacity = 0.2`**. Upstream r188 `ShadowMaterial.js`
-//! does *not* override `opacity`, so a bare `new THREE.ShadowMaterial()` has
-//! `opacity = 1` (the base `Material` default) and the canonical example sets
-//! `material.opacity = 0.2` manually. `three-rs` follows the frozen contract
-//! and defaults `opacity` to `0.2` directly. This is the only intentional
-//! divergence from the upstream constructor.
+//! Upstream r188 `ShadowMaterial.js` does *not* override `opacity`, so a bare
+//! `new THREE.ShadowMaterial()` has `opacity = 1` (the base `Material`
+//! default); the canonical doc example above sets `material.opacity = 0.2`
+//! manually. This port matches the upstream constructor exactly and defaults
+//! `opacity` to `1.0`. The v0.1.0 task spec pinned `0.2` (the example value);
+//! that was a spec error, corrected in the v0.2.0 repair pass
+//! (`.three-rs/JOURNAL.md`, Wave-1 repair plan and known divergences #4).
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
 #![allow(clippy::float_cmp, clippy::missing_const_for_fn)]
@@ -62,16 +61,16 @@ material_parameters! {
     ///
     /// let params = ShadowMaterialParameters::default();
     /// assert_eq!(params.color, Color::BLACK);
-    /// assert_eq!(params.opacity, 0.2);
+    /// assert_eq!(params.opacity, 1.0);
     /// ```
     ShadowMaterialParameters {
         /// Color of the material (upstream `color`, default `0x000000`).
         color: Color = Color::new_hex(0x000000),
     }
     // Upstream `ShadowMaterial` constructor: `this.transparent = true`.
-    // Frozen contract §6.2: `ShadowMaterialParameters` opacity = 0.2 (upstream
-    // r188 leaves the base default of 1 and sets 0.2 manually in examples).
-    overrides { transparent => true, opacity => 0.2 }
+    // `opacity` keeps the base `Material` default of 1.0 (upstream r188 does
+    // not override it; the doc example sets 0.2 manually).
+    overrides { transparent => true }
 }
 
 /// A material that can receive shadows, but otherwise is completely transparent.
@@ -84,7 +83,7 @@ material_parameters! {
 ///
 /// let material = ShadowMaterial::new(ShadowMaterialParameters::default());
 /// assert_eq!(material.color(), Color::BLACK);
-/// assert_eq!(material.opacity(), 0.2);
+/// assert_eq!(material.opacity(), 1.0);
 /// assert!(material.transparent());
 /// ```
 #[derive(Clone, Debug)]

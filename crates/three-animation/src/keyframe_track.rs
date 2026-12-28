@@ -65,6 +65,9 @@ use three_math::interpolant::{
 /// `InterpolateSmooth = 2302`, `InterpolateBezier = 2303`). The four cubic
 /// variants all map to [`CubicInterpolant`] (uniform Catmull-Rom with
 /// zero-curvature endings), matching upstream's single smooth interpolant.
+///
+/// This is the canonical name: [`crate::interpolant::InterpolationMode`] is a
+/// type alias for this enum, so both names denote the same type.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InterpolateMode {
     /// Linear interpolation (upstream `InterpolateLinear`, `2301`).
@@ -80,6 +83,12 @@ pub enum InterpolateMode {
     CubicChordal,
     /// Uniform Catmull-Rom cubic interpolation.
     CubicCatmullRom,
+    /// Cubic Bezier interpolation (upstream `InterpolateBezier`, `2303`).
+    ///
+    /// Upstream's `BezierInterpolant` requires explicit tangent data and is
+    /// not part of the frozen contract; tracks using this mode fall back to
+    /// linear interpolation (see [`InterpolateMode::create_interpolant`]).
+    Bezier,
 }
 
 impl InterpolateMode {
