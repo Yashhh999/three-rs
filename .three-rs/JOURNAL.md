@@ -976,3 +976,16 @@ exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
 **Follow-up:** split `gen_v2_tasks.py` so each file has exactly one owner
 (serialise window.rs / renderer.rs / kernels.rs / gltf_loader.rs /
 pbr_nodes.rs / lighting_nodes.rs / render_target.rs in future waves).
+
+### Build-state snapshot (2026-12-29T02:27Z)
+`cargo check --workspace --all-targets` → **EXIT 0** (compiles clean).
+Residual warnings (all in files owned by still-running agents — fix on
+completion, do NOT edit while active):
+1. `three-tsl/tests/wgsl_validation.rs:1840` — trivial cast closure→fn
+   (agent 18).
+2. `three-addons/examples/damaged_helmet_gltf.rs:765,766` — 2×
+   unnecessary qualification `three_geometries::` (agent 47).
+3. `three-addons/examples/morph_targets.rs:49` — unused import `Mesh`
+   (agent 48).
+4. `three-addons/examples/cascaded_shadows.rs:334` — fields
+   `light_world`/`shadow_config` never read (agent 47).

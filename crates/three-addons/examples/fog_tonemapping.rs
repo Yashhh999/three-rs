@@ -634,13 +634,16 @@ fn render_composited(
     let mut composite = vec![0u8; pixel_count * 4];
     let mut filled = vec![false; pixel_count];
 
-    for &index in &order {
+    for (render_index, &index) in order.iter().enumerate() {
         let handle = meshes[index];
         for &other in meshes {
             scene.object_mut(other.into()).visible = other == handle;
         }
         renderer.render(scene, camera)?;
         let frame = renderer.capture_frame()?;
+        if render_index == 0 {
+            println!("DEBUG composited: clear_rgba={clear_rgba:?} first_pixels={:?} frame0={:?}", &frame.rgba[..8], &frame.rgba[..8]);
+        }
         for (pixel, is_filled) in filled.iter_mut().enumerate() {
             if *is_filled {
                 continue;

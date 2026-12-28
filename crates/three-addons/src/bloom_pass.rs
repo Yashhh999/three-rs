@@ -441,8 +441,8 @@ impl UnrealBloomPass {
             size_of::<HighPassUniform>(),
             None,
         ));
-        for i in 0..NUM_MIPS {
-            self.blur_shaders[i] = Some(FullscreenShader::new(
+        for slot in self.blur_shaders.iter_mut() {
+            *slot = Some(FullscreenShader::new(
                 device,
                 "three-rs bloom blur",
                 BLUR_FRAGMENT_WGSL,
@@ -475,9 +475,9 @@ impl UnrealBloomPass {
 
     /// Updates the per-mip blur uniforms for the given resolution.
     fn update_blur_uniforms(&mut self, width: u32, height: u32) {
-        for i in 0..NUM_MIPS {
+        for (i, uniform) in self.blur_uniforms.iter_mut().enumerate() {
             let (w, h) = mip_size(width, height, i);
-            self.blur_uniforms[i].inv_size = [1.0 / (w) as f32, 1.0 / (h) as f32];
+            uniform.inv_size = [1.0 / w as f32, 1.0 / h as f32];
         }
     }
 
