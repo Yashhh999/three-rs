@@ -246,8 +246,9 @@ impl Msaa {
     /// exceed `max_samples`.
     ///
     /// `max_samples` is itself normalised first, so a request for `3` samples
-    /// clamps to `2` and a request for `0` clamps to `1`. [`Msaa::resolve`] is
-    /// recomputed from the clamped count.
+    /// clamps to `1` (non-power-of-two counts are not accepted by WebGPU) and
+    /// a request for `0` clamps to `1`. [`Msaa::resolve`] is recomputed from
+    /// the clamped count.
     pub fn clamp_to(&mut self, max_samples: u32) {
         let max_samples = normalize_samples(max_samples);
         if self.samples > max_samples {

@@ -2603,35 +2603,41 @@ impl<'a> FbxTreeParser<'a> {
 
         if let Some(connections) = self.connections.get(&id) {
             for child in &connections.children {
-                let relationship = child.relationship.as_deref().unwrap_or_default();
+                let relationship = child.relationship.as_deref();
                 let texture = self.get_texture(texture_map, child.id);
                 match relationship {
-                    "Bump" => params.bump_map = texture,
-                    "Maya|TEX_ao_map" => params.ao_map = texture,
-                    "DiffuseColor" | "Maya|TEX_color_map" => {
+                    Some("Bump") => params.bump_map = texture,
+                    Some("Maya|TEX_ao_map") => params.ao_map = texture,
+                    Some("DiffuseColor") | Some("Maya|TEX_color_map") => {
                         params.map = texture;
                         params.map_srgb = true;
                     }
-                    "DisplacementColor" => params.displacement_map = texture,
-                    "EmissiveColor" => {
+                    Some("DisplacementColor") => params.displacement_map = texture,
+                    Some("EmissiveColor") => {
                         params.emissive_map = texture;
                         params.emissive_map_srgb = true;
                     }
-                    "NormalMap" | "Maya|TEX_normal_map" => params.normal_map = texture,
-                    "ReflectionColor" => {
+                    Some("NormalMap") | Some("Maya|TEX_normal_map") => params.normal_map = texture,
+                    Some("ReflectionColor") => {
                         params.env_map = texture;
                         params.env_map_srgb = true;
                         params.env_map_equirect = true;
                     }
-                    "SpecularColor" => {
+                    Some("SpecularColor") => {
                         params.specular_map = texture;
                         params.specular_map_srgb = true;
                     }
-                    "TransparentColor" | "TransparencyFactor" => {
+                    Some("TransparentColor") | Some("TransparencyFactor") => {
                         params.alpha_map = texture;
                         params.transparent = true;
                     }
-                    _ => {}
+                    // Upstream warns for every unsupported relationship
+                    // (AmbientColor, ShininessExponent, SpecularFactor,
+                    // VectorDisplacementColor and anything else).
+                    _ => log::warn!(
+                        "THREE.FBXLoader: {} map is not supported in three.js, skipping texture.",
+                        relationship.unwrap_or("undefined")
+                    ),
                 }
             }
         }

@@ -843,6 +843,29 @@ impl ExrDocument {
     pub fn generate_mipmaps(&self) -> bool {
         false
     }
+
+    /// Returns the pixel type of the decoded data (upstream `type`).
+    #[must_use]
+    pub fn data_type(&self) -> ExrDataType {
+        match &self.data {
+            ExrData::Float(_) => ExrDataType::Float,
+            ExrData::Half(_) => ExrDataType::HalfFloat,
+        }
+    }
+
+    /// Returns the texture minification filter: always
+    /// [`three_materials::TextureFilter::Linear`] (upstream `LinearFilter`).
+    #[must_use]
+    pub fn min_filter(&self) -> three_materials::TextureFilter {
+        three_materials::TextureFilter::Linear
+    }
+
+    /// Returns the texture magnification filter: always
+    /// [`three_materials::TextureFilter::Linear`] (upstream `LinearFilter`).
+    #[must_use]
+    pub fn mag_filter(&self) -> three_materials::TextureFilter {
+        three_materials::TextureFilter::Linear
+    }
 }
 
 /// Decoded OpenEXR pixel data.
@@ -1466,6 +1489,18 @@ mod tests {
         assert_eq!(doc.pixel_count(), 1);
         assert_eq!(doc.channel_count(), 4);
         assert_eq!(doc.to_rgba_f32(), vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(doc.data_type(), ExrDataType::Float);
+        assert_eq!(doc.min_filter(), three_materials::TextureFilter::Linear);
+        assert_eq!(doc.mag_filter(), three_materials::TextureFilter::Linear);
+
+        let doc = ExrDocument {
+            width: 1,
+            height: 1,
+            data: ExrData::Half(vec![0x3c00]),
+            format: ExrOutputFormat::Rgba,
+            header: ExrHeaderInfo::default(),
+        };
+        assert_eq!(doc.data_type(), ExrDataType::HalfFloat);
     }
 
     #[test]
@@ -1474,6 +1509,7 @@ mod tests {
         assert_eq!(info.channels.len(), 0);
         assert_eq!(info.compression, ExrCompression::Uncompressed);
         assert_eq!(info.line_order, ExrLineOrder::Increasing);
+        assert_eq!(info.display_window, (0, 0, 0, 0));
         assert_eq!(info.blocks, ExrBlocks::ScanLines);
         assert_eq!(info.data_window, (0, 0, 0, 0));
         assert_eq!(info.layer_name, None);

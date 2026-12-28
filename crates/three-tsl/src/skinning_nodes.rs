@@ -1360,10 +1360,18 @@ impl MorphNode {
     /// Emits a standalone, naga-validatable WGSL module implementing the node.
     ///
     /// The module declares the frozen `@binding(4) @group(2)` morph-target
-    /// storage buffer, embeds the influences as a `const` array, and defines
-    /// `morph_base_influence`, `morph_texel`, `morph_position` and (when
-    /// [`MorphNode::has_normal`]) `morph_normal` plus a `@vertex` smoke-test
-    /// entry point.
+    /// storage buffer, embeds the influences as `const` arrays, and defines
+    /// `morph_base_influence`, `morph_texel`, `morph_position`,
+    /// `morph_normal` (when [`MorphNode::has_normal`]), `morph_color` (when
+    /// [`MorphNode::has_color`]) and `morph_previous_position` (when
+    /// [`MorphNode::needs_previous_data`]) plus a `@vertex` smoke-test entry
+    /// point.
+    ///
+    /// Every blend function takes an `instance_index: u32` parameter so the
+    /// same emitter covers both the regular-mesh path (influences from
+    /// [`MorphNode::influences`]) and the instanced-mesh path (influences from
+    /// [`MorphNode::instance_influences`], the upstream `mesh.morphTexture`
+    /// row layout).
     #[must_use]
     pub fn emit_wgsl(&self) -> String {
         let mut wgsl = String::new();
@@ -1377,29 +1385,53 @@ impl MorphNode {
         let height = self.height.max(1);
         let stride = self.vertex_data_count;
         let count = self.influences.len();
+        // Instanced meshes read the per-instance influences from a flattened
+        // `mesh.morphTexture` copy. When that copy is missing, fall back to the
+        // regular influence array so the emitted module is always valid.
+        let use_instance = self.is_instanced && !self.instance_influences.is_empty();
+        let use_previous_instance = use_instance && !self.previous_instance_influences.is_empty();
 
         if count == 0 {
             // No morph targets: the blend is the identity.
-            wgsl.push_str("fn morph_base_influence() -> f32 {\n    return 1.0;\n}\n\n");
             wgsl.push_str(
-                "fn morph_position(position: vec3<f32>, vertex_index: u32) -> vec3<f32> {\n    return position;\n}\n",
+                "fn morph_base_influence(instance_index: u32) -> f32 {\n    return 1.0;\n}\n\n",
+            );
+            wgsl.push_str(
+                "fn morph_position(position: vec3<f32>, vertex_index: u32, instance_index: u32) -> vec3<f32> {\n    return position;\n}\n",
             );
             if self.has_normal {
                 wgsl.push_str(
-                    "\nfn morph_normal(normal: vec3<f32>, vertex_index: u32) -> vec3<f32> {\n    return normal;\n}\n",
+                    "\nfn morph_normal(normal: vec3<f32>, vertex_index: u32, instance_index: u32) -> vec3<f32> {\n    return normal;\n}\n",
+                );
+            }
+            if self.has_color {
+                wgsl.push_str(
+                    "\nfn morph_color(color: vec4<f32>, vertex_index: u32, instance_index: u32) -> vec4<f32> {\n    return color;\n}\n",
+                );
+            }
+            if self.needs_previous_data {
+                wgsl.push_str(
+                    "\nfn morph_previous_base_influence(instance_index: u32) -> f32 {\n    return 1.0;\n}\n\nfn morph_previous_position(position: vec3<f32>, vertex_index: u32, instance_index: u32) -> vec3<f32> {\n    return position;\n}\n",
                 );
             }
         } else {
-            let influences = self
-                .influences
-                .iter()
-                .map(|influence| wgsl_float(*influence))
-                .collect::<Vec<_>>()
-                .join(", ");
-            wgsl.write_fmt(format_args!(
-                "const MORPH_INFLUENCES: array<f32, {count}> = array<f32, {count}>({influences});\n"
-            ))
-            .expect("writing to a String is infallible");
+            // --- const declarations -------------------------------------
+            if use_instance {
+                wgsl.push_str(&wgsl_f32_array_const(
+                    "MORPH_INSTANCE_INFLUENCES",
+                    &self.instance_influences,
+                ));
+                let instance_stride = count + 1;
+                wgsl.write_fmt(format_args!(
+                    "const MORPH_INSTANCE_STRIDE: u32 = {instance_stride}u;\n"
+                ))
+                .expect("writing to a String is infallible");
+            } else {
+                wgsl.push_str(&wgsl_f32_array_const(
+                    "MORPH_INFLUENCES",
+                    &self.influences,
+                ));
+            }
             wgsl.write_fmt(format_args!("const MORPH_WIDTH: u32 = {width}u;\n"))
                 .expect("writing to a String is infallible");
             wgsl.write_fmt(format_args!("const MORPH_HEIGHT: u32 = {height}u;\n"))
@@ -1408,11 +1440,40 @@ impl MorphNode {
                 "const MORPH_VERTEX_DATA_COUNT: u32 = {stride}u;\n\n"
             ))
             .expect("writing to a String is infallible");
-            if self.morph_targets_relative {
-                wgsl.push_str("fn morph_base_influence() -> f32 {\n    return 1.0;\n}\n\n");
+
+            // --- previous-frame consts ----------------------------------
+            if self.needs_previous_data {
+                if use_previous_instance {
+                    wgsl.push_str(&wgsl_f32_array_const(
+                        "PREVIOUS_MORPH_INSTANCE_INFLUENCES",
+                        &self.previous_instance_influences,
+                    ));
+                } else {
+                    let previous = if self.previous_influences.is_empty() {
+                        &self.influences
+                    } else {
+                        &self.previous_influences
+                    };
+                    wgsl.push_str(&wgsl_f32_array_const(
+                        "PREVIOUS_MORPH_INFLUENCES",
+                        previous,
+                    ));
+                }
+                wgsl.push('\n');
+            }
+
+            // --- morph_base_influence -----------------------------------
+            if use_instance {
+                wgsl.push_str(
+                    "fn morph_base_influence(instance_index: u32) -> f32 {\n    return MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE];\n}\n\n",
+                );
+            } else if self.morph_targets_relative {
+                wgsl.push_str(
+                    "fn morph_base_influence(instance_index: u32) -> f32 {\n    return 1.0;\n}\n\n",
+                );
             } else {
                 wgsl.write_fmt(format_args!(
-                    r"fn morph_base_influence() -> f32 {{
+                    r"fn morph_base_influence(instance_index: u32) -> f32 {{
     var sum = 0.0;
     for (var i = 0u; i < {count}u; i++) {{
         sum = sum + MORPH_INFLUENCES[i];
@@ -1424,13 +1485,24 @@ impl MorphNode {
                 ))
                 .expect("writing to a String is infallible");
             }
+
+            // --- morph_texel --------------------------------------------
             wgsl.push_str(MORPH_TEXEL_WGSL);
             wgsl.push('\n');
+
+            // --- influence expression -----------------------------------
+            let influence_expr = if use_instance {
+                "MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE + i + 1u]"
+            } else {
+                "MORPH_INFLUENCES[i]"
+            };
+
+            // --- morph_position -----------------------------------------
             wgsl.write_fmt(format_args!(
-                r"fn morph_position(position: vec3<f32>, vertex_index: u32) -> vec3<f32> {{
-    var result = position * morph_base_influence();
+                r"fn morph_position(position: vec3<f32>, vertex_index: u32, instance_index: u32) -> vec3<f32> {{
+    var result = position * morph_base_influence(instance_index);
     for (var i = 0u; i < {count}u; i++) {{
-        let influence = MORPH_INFLUENCES[i];
+        let influence = {influence_expr};
         if (influence != 0.0) {{
             result = result + morph_texel(i, vertex_index, 0u).xyz * influence;
         }}
@@ -1440,15 +1512,87 @@ impl MorphNode {
 "
             ))
             .expect("writing to a String is infallible");
+
+            // --- morph_normal -------------------------------------------
             if self.has_normal {
                 wgsl.write_fmt(format_args!(
                     r"
-fn morph_normal(normal: vec3<f32>, vertex_index: u32) -> vec3<f32> {{
-    var result = normal * morph_base_influence();
+fn morph_normal(normal: vec3<f32>, vertex_index: u32, instance_index: u32) -> vec3<f32> {{
+    var result = normal * morph_base_influence(instance_index);
     for (var i = 0u; i < {count}u; i++) {{
-        let influence = MORPH_INFLUENCES[i];
+        let influence = {influence_expr};
         if (influence != 0.0) {{
             result = result + morph_texel(i, vertex_index, 1u).xyz * influence;
+        }}
+    }}
+    return result;
+}}
+"
+                ))
+                .expect("writing to a String is infallible");
+            }
+
+            // --- morph_color --------------------------------------------
+            if self.has_color {
+                let alpha = if self.has_color_alpha {
+                    "return color * morph_base_influence(instance_index) + sum;"
+                } else {
+                    "return vec4<f32>(color.rgb * morph_base_influence(instance_index) + sum.rgb, color.a);"
+                };
+                wgsl.write_fmt(format_args!(
+                    r"
+fn morph_color(color: vec4<f32>, vertex_index: u32, instance_index: u32) -> vec4<f32> {{
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < {count}u; i++) {{
+        let influence = {influence_expr};
+        if (influence != 0.0) {{
+            sum = sum + morph_texel(i, vertex_index, 2u) * influence;
+        }}
+    }}
+    {alpha}
+}}
+"
+                ))
+                .expect("writing to a String is infallible");
+            }
+
+            // --- morph_previous_position --------------------------------
+            if self.needs_previous_data {
+                if use_previous_instance {
+                    wgsl.push_str(
+                        "fn morph_previous_base_influence(instance_index: u32) -> f32 {\n    return PREVIOUS_MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE];\n}\n\n",
+                    );
+                } else if self.morph_targets_relative {
+                    wgsl.push_str(
+                        "fn morph_previous_base_influence(instance_index: u32) -> f32 {\n    return 1.0;\n}\n\n",
+                    );
+                } else {
+                    wgsl.write_fmt(format_args!(
+                        r"fn morph_previous_base_influence(instance_index: u32) -> f32 {{
+    var sum = 0.0;
+    for (var i = 0u; i < {count}u; i++) {{
+        sum = sum + PREVIOUS_MORPH_INFLUENCES[i];
+    }}
+    return 1.0 - sum;
+}}
+
+"
+                    ))
+                    .expect("writing to a String is infallible");
+                }
+                let previous_expr = if use_previous_instance {
+                    "PREVIOUS_MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE + i + 1u]"
+                } else {
+                    "PREVIOUS_MORPH_INFLUENCES[i]"
+                };
+                wgsl.write_fmt(format_args!(
+                    r"
+fn morph_previous_position(position: vec3<f32>, vertex_index: u32, instance_index: u32) -> vec3<f32> {{
+    var result = position * morph_previous_base_influence(instance_index);
+    for (var i = 0u; i < {count}u; i++) {{
+        let influence = {previous_expr};
+        if (influence != 0.0) {{
+            result = result + morph_texel(i, vertex_index, 0u).xyz * influence;
         }}
     }}
     return result;
@@ -1460,22 +1604,42 @@ fn morph_normal(normal: vec3<f32>, vertex_index: u32) -> vec3<f32> {{
         }
 
         wgsl.push('\n');
-        wgsl.push_str(VERTEX_OUT_WGSL);
-        wgsl.push_str(
-            r"
+        if self.needs_previous_data {
+            wgsl.push_str(VERTEX_OUT_PREVIOUS_WGSL);
+            wgsl.push_str(
+                r"
 @vertex
 fn main(
     @location(0) position: vec3<f32>,
     @builtin(vertex_index) vertex_index: u32,
 ) -> VertexOut {
     var out: VertexOut;
-    let p = morph_position(position, vertex_index);
+    let p = morph_position(position, vertex_index, 0u);
+    out.clip_position = vec4<f32>(p, 1.0);
+    out.local_position = p;
+    out.previous_position = morph_previous_position(position, vertex_index, 0u);
+    return out;
+}
+",
+            );
+        } else {
+            wgsl.push_str(VERTEX_OUT_WGSL);
+            wgsl.push_str(
+                r"
+@vertex
+fn main(
+    @location(0) position: vec3<f32>,
+    @builtin(vertex_index) vertex_index: u32,
+) -> VertexOut {
+    var out: VertexOut;
+    let p = morph_position(position, vertex_index, 0u);
     out.clip_position = vec4<f32>(p, 1.0);
     out.local_position = p;
     return out;
 }
 ",
-        );
+            );
+        }
         wgsl
     }
 
@@ -1570,6 +1734,76 @@ impl MorphBuilder {
     /// Sets whether the geometry provides morph normals.
     pub fn has_normal(mut self, value: bool) -> Self {
         self.node.has_normal = value;
+        self
+    }
+
+    /// Sets whether the geometry provides morph colors (upstream
+    /// `hasMorphColors`).
+    pub fn has_color(mut self, value: bool) -> Self {
+        self.node.has_color = value;
+        self
+    }
+
+    /// Sets the per-target color deltas (RGBA; upstream `morphAttributes.color`).
+    pub fn morph_colors(mut self, colors: Vec<[f32; 4]>) -> Self {
+        self.node.morph_colors = colors;
+        self
+    }
+
+    /// Sets whether the color morph targets carry alpha (upstream
+    /// `hasColorAlpha`, `itemSize === 4`).
+    pub fn has_color_alpha(mut self, value: bool) -> Self {
+        self.node.has_color_alpha = value;
+        self
+    }
+
+    /// Sets whether the mesh is instanced (upstream `mesh.isInstancedMesh`).
+    ///
+    /// Instanced meshes read the per-instance influences from
+    /// [`MorphBuilder::instance_influences`] instead of
+    /// [`MorphBuilder::influences`].
+    pub fn is_instanced(mut self, value: bool) -> Self {
+        self.node.is_instanced = value;
+        self
+    }
+
+    /// Sets the instance index (upstream `instanceIndex`).
+    pub fn instance_index(mut self, index: u32) -> Self {
+        self.node.instance_index = index;
+        self
+    }
+
+    /// Sets the per-instance morph influences, laid out like the upstream
+    /// `mesh.morphTexture`: row 0 = base influence, rows `1..=count` =
+    /// per-target influences, column = instance index.
+    pub fn instance_influences(mut self, influences: Vec<f32>) -> Self {
+        self.node.instance_influences = influences;
+        self
+    }
+
+    /// Sets whether motion vectors need the previous-frame morphed position.
+    pub fn needs_previous_data(mut self, value: bool) -> Self {
+        self.node.needs_previous_data = value;
+        self
+    }
+
+    /// Sets the previous-frame morph influences (upstream
+    /// `getPreviousMorphInfluences`).
+    ///
+    /// An empty list (the default) lazily seeds itself from
+    /// [`MorphBuilder::influences`].
+    pub fn previous_influences(mut self, influences: Vec<f32>) -> Self {
+        self.node.previous_influences = influences;
+        self
+    }
+
+    /// Sets the previous-frame per-instance morph influences (upstream
+    /// `getPreviousMorphTexture`).
+    ///
+    /// An empty list (the default) lazily seeds itself from
+    /// [`MorphBuilder::instance_influences`].
+    pub fn previous_instance_influences(mut self, influences: Vec<f32>) -> Self {
+        self.node.previous_instance_influences = influences;
         self
     }
 

@@ -4336,6 +4336,27 @@ pub struct CsmShadowNode {
     pub custom_splits: Option<fn(cascades: u32, near: f32, far: f32, breaks: &mut Vec<f32>)>,
 }
 
+impl PartialEq for CsmShadowNode {
+    /// Compares every field; `custom_splits` uses [`std::ptr::fn_addr_eq`].
+    fn eq(&self, other: &Self) -> bool {
+        self.cascades == other.cascades
+            && self.max_far == other.max_far
+            && self.mode == other.mode
+            && self.light_margin == other.light_margin
+            && self.fade == other.fade
+            && self.intensity == other.intensity
+            && self.breaks == other.breaks
+            && self.cascade_bounds == other.cascade_bounds
+            && self.camera_near == other.camera_near
+            && self.camera_far == other.camera_far
+            && match (self.custom_splits, other.custom_splits) {
+                (Some(a), Some(b)) => std::ptr::fn_addr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 impl Default for CsmShadowNode {
     /// Returns the upstream defaults: 3 cascades, `maxFar 100000`, practical
     /// split, `lightMargin 200`, no fade, intensity `1`, `camera.near 0.1`,

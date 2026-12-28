@@ -129,6 +129,14 @@ pub const EXTENSION_KHR_MATERIALS_RETROREFLECTION: &str = "KHR_materials_retrore
 pub const EXTENSION_KHR_MATERIALS_SHEEN: &str = "KHR_materials_sheen";
 /// `KHR_materials_specular` Ã¢â‚¬â€ specular.
 pub const EXTENSION_KHR_MATERIALS_SPECULAR: &str = "KHR_materials_specular";
+/// `KHR_materials_pbrSpecularGlossiness` Ã¢â‚¬â€ legacy specular-glossiness PBR.
+///
+/// Deprecated by the glTF spec in favour of metallic-roughness +
+/// `KHR_materials_specular`, and removed from three.js after r125 (r188 has no
+/// support). three-rs keeps it as a legacy-compat extension: the loader maps it
+/// onto [`MeshPhysicalMaterial`] (see [`GltfLoader::parse`]).
+pub const EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS: &str =
+    "KHR_materials_pbrSpecularGlossiness";
 /// `KHR_materials_transmission` Ã¢â‚¬â€ transmission.
 pub const EXTENSION_KHR_MATERIALS_TRANSMISSION: &str = "KHR_materials_transmission";
 /// `KHR_materials_iridescence` Ã¢â‚¬â€ iridescence.
@@ -2697,6 +2705,15 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         let name = material.name.clone().unwrap_or_default();
         let extensions = json.get("extensions");
 
+        // Upstream r125 checks the legacy specular-glossiness extension before
+        // unlit; r188 dropped it entirely. Keep the historical precedence.
+        if extensions
+            .and_then(|ext| ext.get(EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS))
+            .is_some()
+        {
+            return self.create_specular_glossiness_material(json, flags);
+        }
+
         if extensions
             .and_then(|ext| ext.get(EXTENSION_KHR_MATERIALS_UNLIT))
             .is_some()
@@ -2717,6 +2734,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 EXTENSION_KHR_MATERIALS_DISPERSION,
                 EXTENSION_KHR_MATERIALS_DIFFUSE_ROUGHNESS,
                 EXTENSION_KHR_MATERIALS_RETROREFLECTION,
+                EXTENSION_EXT_MATERIALS_BUMP,
             ]
             .iter()
             .any(|name| ext.get(*name).is_some())
@@ -5172,7 +5190,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// Appends little-endian `f32` values to `bin`.
-    fn push_f32(bin: &mut Vec<u8>, values: &[f32]) {
+    fn push_f32_slice(bin: &mut Vec<u8>, values: &[f32]) {
         for value in values {
             bin.extend_from_slice(&value.to_le_bytes());
         }
@@ -5187,9 +5205,9 @@ mod tests {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let joints: [u8; 12] = [0; 12];
         let mut bin = Vec::new();
-        push_f32(&mut bin, &positions);
+        push_f32_slice(&mut bin, &positions);
         bin.extend_from_slice(&joints);
-        push_f32(&mut bin, &weights);
+        push_f32_slice(&mut bin, &weights);
         let ibm_start = bin.len();
         for i in 0..16 {
             let value = if i % 5 == 0 { 1.0f32 } else { 0.0 };
@@ -5235,7 +5253,7 @@ mod tests {
     ) -> Value {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let mut bin = Vec::new();
-        push_f32(&mut bin, &positions);
+        push_f32_slice(&mut bin, &positions);
         let mut accessors = vec![
             serde_json::json!({
                 "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
@@ -5245,7 +5263,7 @@ mod tests {
         let mut targets = Vec::new();
         for _ in 0..target_count {
             let start = bin.len();
-            push_f32(&mut bin, &positions);
+            push_f32_slice(&mut bin, &positions);
             accessors.push(serde_json::json!({
                 "bufferView": 0, "byteOffset": start, "componentType": 5126, "count": 3,
                 "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
@@ -5572,13 +5590,13 @@ mod tests {
             0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0,
         ];
         let mut bin = Vec::new();
-        push_f32(&mut bin, &positions);
+        push_f32_slice(&mut bin, &positions);
         let colors_start = bin.len();
-        push_f32(&mut bin, &colors);
+        push_f32_slice(&mut bin, &colors);
         let morph_positions_start = bin.len();
-        push_f32(&mut bin, &morph_positions);
+        push_f32_slice(&mut bin, &morph_positions);
         let morph_colors_start = bin.len();
-        push_f32(&mut bin, &morph_colors);
+        push_f32_slice(&mut bin, &morph_colors);
         let json = serde_json::json!({
             "asset": { "version": "2.0" },
             "scenes": [{ "nodes": [0] }],
@@ -5627,13 +5645,13 @@ mod tests {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let morph: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
         let mut bin = Vec::new();
-        push_f32(&mut bin, &positions);
+        push_f32_slice(&mut bin, &positions);
         let morph_start = bin.len();
-        push_f32(&mut bin, &morph);
+        push_f32_slice(&mut bin, &morph);
         let times_start = bin.len();
-        push_f32(&mut bin, &[0.0, 1.0]);
+        push_f32_slice(&mut bin, &[0.0, 1.0]);
         let weights_start = bin.len();
-        push_f32(&mut bin, &[0.0, 1.0]);
+        push_f32_slice(&mut bin, &[0.0, 1.0]);
         let json = serde_json::json!({
             "asset": { "version": "2.0" },
             "scenes": [{ "nodes": [0] }],
@@ -6824,22 +6842,13 @@ mod tests {
         }
     }
 
-    /// Extends `bin` with little-endian `f32` values, returning the start offset.
-    fn push_f32(bin: &mut Vec<u8>, values: &[f32]) -> usize {
-        let start = bin.len();
+    /// Extends `bin` with little-endian `u16` values.
+    ///
+    /// (`push_f32` lives with the morph-target helpers above.)
+    fn push_u16(bin: &mut Vec<u8>, values: &[u16]) {
         for value in values {
             bin.extend_from_slice(&value.to_le_bytes());
         }
-        start
-    }
-
-    /// Extends `bin` with little-endian `u16` values, returning the start offset.
-    fn push_u16(bin: &mut Vec<u8>, values: &[u16]) -> usize {
-        let start = bin.len();
-        for value in values {
-            bin.extend_from_slice(&value.to_le_bytes());
-        }
-        start
     }
 
     /// Percent-encodes every byte of `data` (RFC 2397 non-base64 data URI).
@@ -7070,7 +7079,7 @@ mod tests {
     #[test]
     fn gltf_external() {
         let dir = TestTempDir::new("external");
-        let (json, bin) = triangle_asset_json();
+        let (mut json, bin) = triangle_asset_json();
         json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
         std::fs::write(dir.path().join("model.gltf"), serde_json::to_vec(&json).unwrap())
             .unwrap();
@@ -7090,7 +7099,7 @@ mod tests {
     #[test]
     fn gltf_external_parse_with_base() {
         let dir = TestTempDir::new("parse_with_base");
-        let (json, bin) = triangle_asset_json();
+        let (mut json, bin) = triangle_asset_json();
         json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
         std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
         let document = GltfLoader::new()
@@ -7103,7 +7112,7 @@ mod tests {
     #[test]
     fn gltf_external_resource_path() {
         let dir = TestTempDir::new("resource_path");
-        let (json, bin) = triangle_asset_json();
+        let (mut json, bin) = triangle_asset_json();
         json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
         std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
         let mut loader = GltfLoader::new();
@@ -7118,7 +7127,7 @@ mod tests {
     #[test]
     fn gltf_external_set_path() {
         let dir = TestTempDir::new("set_path");
-        let (json, bin) = triangle_asset_json();
+        let (mut json, bin) = triangle_asset_json();
         json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
         std::fs::write(dir.path().join("model.gltf"), serde_json::to_vec(&json).unwrap())
             .unwrap();
