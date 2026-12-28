@@ -697,12 +697,12 @@ mod tests {
 
         // Each cascade matrix maps its own depth range. The Z column encodes
         // c = -2 / (far - near) and d = -(far + near) / (far - near), scaled by
-        // the 0.5 bias.
+        // the 0.5 bias; the bias also adds a +0.5 Z offset.
         let m = &config.matrices[0].elements;
         let near = config.splits[0];
         let far = config.splits[1];
         let expected_c = 0.5 * (-2.0 / (far - near));
-        let expected_d = 0.5 * (-(far + near) / (far - near));
+        let expected_d = 0.5 * (-(far + near) / (far - near)) + 0.5;
         assert_near(m[10], expected_c, 1e-5);
         assert_near(m[14], expected_d, 1e-5);
 

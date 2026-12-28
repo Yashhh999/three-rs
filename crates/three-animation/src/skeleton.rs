@@ -580,13 +580,14 @@ mod tests {
         root.position = Vector3::new(1.0, 0.0, 0.0);
         root.update_matrix();
         root.matrix_world = root.matrix;
+        let root_matrix_world = root.matrix_world;
         let root_handle = world.insert_object(root);
 
         let mut child = Object3D::with_kind(ObjectKind::Bone);
         child.position = Vector3::new(0.0, 2.0, 0.0);
         child.update_matrix();
         child.parent = Some(root_handle);
-        child.matrix_world.multiply_matrices(&root.matrix_world, &child.matrix);
+        child.matrix_world.multiply_matrices(&root_matrix_world, &child.matrix);
         let child_handle = world.insert_object(child);
 
         let mut skeleton = Skeleton::new(vec![root_handle, child_handle]);
@@ -606,7 +607,7 @@ mod tests {
             object.matrix_world = object.matrix;
         }
 
-        skeleton.pose(&world);
+        skeleton.pose(&mut world);
 
         // World matrices are restored to the bind pose.
         let root_world = world.object(root_handle).expect("root").matrix_world;
@@ -635,7 +636,7 @@ mod tests {
 
         let mut skeleton = Skeleton::new(vec![handle]);
         skeleton.init(&world);
-        skeleton.pose(&world);
+        skeleton.pose(&mut world);
 
         let object = world.object(handle).expect("bone");
         assert!((object.position.x - 4.0).abs() < 1e-5);
@@ -686,17 +687,16 @@ mod tests {
     #[test]
     fn skeleton_bone_texture_size() {
         // 0 bones -> 4 (minimum); 16 bones -> 8; 64 bones -> 16.
-        let (world, _) = world_with_bones(0);
         let skeleton = Skeleton::new(Vec::new());
-        let _ = world;
         assert_eq!(skeleton.bone_texture_size(), 4);
 
         let bones: Vec<ObjectHandle> = (0..16).map(|_| ObjectHandle::NULL).collect();
         assert_eq!(Skeleton::new(bones).bone_texture_size(), 8);
         let bones: Vec<ObjectHandle> = (0..64).map(|_| ObjectHandle::NULL).collect();
         assert_eq!(Skeleton::new(bones).bone_texture_size(), 16);
+        // 17 bones: ceil(sqrt(68) / 4) * 4 = ceil(2.06) * 4 = 12.
         let bones: Vec<ObjectHandle> = (0..17).map(|_| ObjectHandle::NULL).collect();
-        assert_eq!(Skeleton::new(bones).bone_texture_size(), 8);
+        assert_eq!(Skeleton::new(bones).bone_texture_size(), 12);
     }
 
     #[test]

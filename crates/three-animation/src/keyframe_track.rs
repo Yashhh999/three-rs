@@ -318,7 +318,7 @@ impl StringInterpolant {
 
     fn evaluate(&mut self, t: f32) -> &str {
         let index = discrete_index(&self.times, t, &mut self.cached_index);
-        self.values.get(index).map(String::as_str).unwrap_or("")
+        self.values.get(index).map_or("", String::as_str)
     }
 }
 
@@ -370,7 +370,9 @@ fn optimize_slice<T: PartialEq + Clone>(
 
         // Remove adjacent keyframes scheduled at the same time.
         if time != time_next && (i != 1 || time != times[0]) {
-            if !smooth {
+            if smooth {
+                keep = true;
+            } else {
                 // Remove unnecessary keyframes same as their neighbors.
                 let offset = i * stride;
                 for j in 0..stride {
@@ -380,8 +382,6 @@ fn optimize_slice<T: PartialEq + Clone>(
                         break;
                     }
                 }
-            } else {
-                keep = true;
             }
         }
 
@@ -1848,7 +1848,7 @@ const fn is_reserved_char(c: char) -> bool {
 
 /// A "word" character: anything except the reserved characters.
 const fn is_word_char(c: char) -> bool {
-    is_reserved_char(c) == false
+    !is_reserved_char(c)
 }
 
 /// A "word or dot" character: anything except `[ ] : /` (dots allowed).
@@ -2156,8 +2156,19 @@ mod tests {
             InterpolateMode::CubicCatmullRom,
         ];
         for mode in modes {
-            assert_eq!(InterpolateMode::from_upstream(mode.as_upstream()), Some(mode));
             assert_eq!(mode.to_string(), mode.as_str());
+        }
+        for mode in [InterpolateMode::Linear, InterpolateMode::Discrete, InterpolateMode::Cubic] {
+            assert_eq!(InterpolateMode::from_upstream(mode.as_upstream()), Some(mode));
+        }
+        // The cubic variants are many-to-one with the upstream Smooth constant.
+        for mode in [
+            InterpolateMode::CubicCentripetal,
+            InterpolateMode::CubicChordal,
+            InterpolateMode::CubicCatmullRom,
+        ] {
+            assert_eq!(mode.as_upstream(), 2302);
+            assert_eq!(InterpolateMode::from_upstream(mode.as_upstream()), Some(InterpolateMode::Cubic));
         }
         assert_eq!(InterpolateMode::Linear.as_upstream(), 2301);
         assert_eq!(InterpolateMode::Discrete.as_upstream(), 2300);
@@ -2194,30 +2205,36 @@ mod tests {
         let track = QuaternionKeyframeTrack::new(
             "q",
             vec![0.0, 1.0],
-            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678],
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.707_106_78, 0.707_106_78],
         )
         .expect("quaternion track");
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
         // slerp(identity, q, 0.5) == 45 degrees about Z.
         assert!(approx(result[0], 0.0));
         assert!(approx(result[1], 0.0));
-        assert!(approx(result[2], 0.38268343));
-        assert!(approx(result[3], 0.92387953));
+        assert!(approx(result[2], 0.382_683_43));
+        assert!(approx(result[3], 0.923_879_5));
     }
 
     #[test]
     fn quaternion_track_evaluate_slerp_shortest_path() {
-        // Opposite quaternions must take the short way around.
+        // q1 is the negation of a 90 degree rotation about Z: the dot product
+        // is negative, so slerpFlat must negate it and take the short way.
         let track = QuaternionKeyframeTrack::new(
             "q",
             vec![0.0, 1.0],
-            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0],
+            vec![
+                0.0, 0.0, 0.0, 1.0, //
+                0.0, 0.0, -0.707_106_78, -0.707_106_78,
+            ],
         )
         .expect("quaternion track");
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
-        // 180 degree rotation: the midpoint is a 90 degree rotation about Z.
-        assert!(approx(result[2].abs(), 0.70710678));
-        assert!(approx(result[3].abs(), 0.70710678));
+        // Same midpoint as the non-negated track: 45 degrees about Z.
+        assert!(approx(result[0], 0.0));
+        assert!(approx(result[1], 0.0));
+        assert!(approx(result[2], 0.382_683_43));
+        assert!(approx(result[3], 0.923_879_5));
     }
 
     #[test]
@@ -2249,13 +2266,13 @@ mod tests {
         let track = BooleanKeyframeTrack::new("b", vec![0.0, 1.0, 2.0], vec![true, false, true])
             .expect("boolean track");
         assert_eq!(track.value_size(), 1);
-        assert_eq!(track.evaluate(0.0), true);
-        assert_eq!(track.evaluate(0.5), true);
-        assert_eq!(track.evaluate(1.0), false);
-        assert_eq!(track.evaluate(1.5), false);
-        assert_eq!(track.evaluate(2.0), true);
-        assert_eq!(track.evaluate(3.0), true);
-        assert_eq!(track.evaluate(-1.0), true);
+        assert!(track.evaluate(0.0));
+        assert!(track.evaluate(0.5));
+        assert!(!track.evaluate(1.0));
+        assert!(!track.evaluate(1.5));
+        assert!(track.evaluate(2.0));
+        assert!(track.evaluate(3.0));
+        assert!(track.evaluate(-1.0));
     }
 
     #[test]
@@ -2368,13 +2385,13 @@ mod tests {
         let track = QuaternionKeyframeTrack::new(
             "q",
             vec![0.0, 1.0],
-            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678],
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.707_106_78, 0.707_106_78],
         )
         .expect("quaternion")
         .with_interpolation(InterpolateMode::Cubic);
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
-        assert!(approx(result[2], 0.38268343));
-        assert!(approx(result[3], 0.92387953));
+        assert!(approx(result[2], 0.382_683_43));
+        assert!(approx(result[3], 0.923_879_5));
     }
 
     #[test]
@@ -2438,7 +2455,7 @@ mod tests {
         let track = QuaternionKeyframeTrack::new(
             "q",
             vec![0.0, 1.0],
-            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678],
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.707_106_78, 0.707_106_78],
         )
         .expect("quaternion");
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.25);
@@ -2686,9 +2703,17 @@ mod tests {
             Err(PropertyBindingError::UnparsableTrackName(String::new()))
         );
         assert_eq!(
-            PropertyBinding::try_parse_track_name(".a.b.c.d.e"),
-            Err(PropertyBindingError::UnparsableTrackName(".a.b.c.d.e".to_string()))
+            PropertyBinding::try_parse_track_name("."),
+            Err(PropertyBindingError::UnparsableTrackName(".".to_string()))
         );
+        assert_eq!(
+            PropertyBinding::try_parse_track_name("a["),
+            Err(PropertyBindingError::UnparsableTrackName("a[".to_string()))
+        );
+        // A leading dot is a valid (root-node) node name upstream.
+        let parsed = PropertyBinding::parse_track_name(".a.b.c.d.e");
+        assert_eq!(parsed.node_name, Some(".a.b.c.d".to_string()));
+        assert_eq!(parsed.property_name, "e");
     }
 
     #[test]
@@ -2703,7 +2728,7 @@ mod tests {
         let root = ObjectHandle::NULL;
         binding = PropertyBinding::create(Some(root), "node.position").expect("binding");
         assert_eq!(binding.root_node, Some(root));
-        binding.bind(root);
+        let _ = binding.bind(root);
         assert!(binding.is_bound());
         binding.unbind();
         assert!(!binding.is_bound());

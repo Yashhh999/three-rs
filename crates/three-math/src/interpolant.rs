@@ -49,6 +49,10 @@
 //! `undefined`, which propagates as `NaN` through the arithmetic. This port
 //! mirrors that: out-of-range sample reads return `f32::NAN` instead of
 //! panicking.
+//!
+//! The test fixtures below quote the JavaScript reference values verbatim, so
+//! the `unreadable_literal` lint is allowed for this module.
+#![allow(clippy::unreadable_literal)]
 
 use std::fmt::Debug;
 
@@ -363,10 +367,12 @@ impl InterpolantBase {
             }
         }
 
-        // validate_interval tail
+        // validate_interval tail. Every `None` boundary case returned early,
+        // so `t0` and `t1` are always `Some` here; `unwrap_or` keeps the code
+        // panic-free without an `unwrap()`.
         let i1 = i1 as usize;
         self.cached_index = i1;
-        Seek::Interval { i1, t0: t0.unwrap(), t1: t1.unwrap() }
+        Seek::Interval { i1, t0: t0.unwrap_or(f32::NAN), t1: t1.unwrap_or(f32::NAN) }
     }
 }
 

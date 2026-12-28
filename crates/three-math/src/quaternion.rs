@@ -461,6 +461,8 @@ impl Quaternion {
     /// arrays (static version of [`Quaternion::slerp`]).
     ///
     /// Three.js parity: `Quaternion.slerpFlat(dst, dstOffset, src0, srcOffset0, src1, srcOffset1, t)`.
+    // The exact `!=` comparisons mirror JS `!==` on the four components.
+    #[allow(clippy::float_cmp)]
     pub fn slerp_flat(
         dst: &mut [f32],
         dst_offset: usize,
@@ -682,9 +684,7 @@ mod tests {
     fn assert_close(a: &Quaternion, b: &Quaternion) {
         assert!(
             close_quat(a, b),
-            "quaternions differ: {:?} vs {:?}",
-            a,
-            b
+            "quaternions differ: {a:?} vs {b:?}"
         );
     }
 
@@ -816,25 +816,29 @@ mod tests {
         q.slerp(&qb, 1.0);
         assert_close(&q, &qb);
 
-        // t = 0.5 is the halfway rotation (45deg about Z)
+        // t = 0.5 is the halfway rotation (45deg about Z, i.e. half-angle 22.5deg)
         let mut q = qa;
         q.slerp(&qb, 0.5);
-        let s = sqrt_half();
-        assert_close(&q, &Quaternion::new(0.0, 0.0, s, s));
+        let (s, c) = (std::f32::consts::FRAC_PI_8.sin(), std::f32::consts::FRAC_PI_8.cos());
+        assert_close(&q, &Quaternion::new(0.0, 0.0, s, c));
         // and it stays unit length
         assert!(close(q.length(), 1.0));
 
         // antipodal target (dot < 0) takes the shortest arc
-        let qb_neg = Quaternion::new(0.0, 0.0, -s, -s);
+        let qb_neg = Quaternion::new(0.0, 0.0, -sqrt_half(), -sqrt_half());
         let mut q = qa;
         q.slerp(&qb_neg, 0.5);
-        assert_close(&q, &Quaternion::new(0.0, 0.0, s, s));
+        assert_close(&q, &Quaternion::new(0.0, 0.0, s, c));
 
         // near-identical quaternions use the lerp+normalize fallback
-        let qb_small = Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), 1e-4);
+        // (dot = cos(0.025) ~ 0.99969 >= 0.9995). `angle_to` is ill-conditioned
+        // near zero in f32, so check a robust range around the halfway angle.
+        let qb_small = Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), 0.05);
         let mut q = qa;
         q.slerp(&qb_small, 0.5);
-        assert!(close(q.angle_to(&Quaternion::IDENTITY), 5e-5));
+        let angle = q.angle_to(&Quaternion::IDENTITY);
+        assert!(angle > 0.024 && angle < 0.026, "angle {angle}");
+        assert!(close(q.length(), 1.0));
 
         // slerp_quaternions(qa, qb, t) == copy(qa).slerp(qb, t)
         let mut q1 = Quaternion::default();
@@ -881,9 +885,7 @@ mod tests {
         let step2 = rotate_vector(&qx, &step1);
         assert!(
             close(direct.x, step2.x) && close(direct.y, step2.y) && close(direct.z, step2.z),
-            "composition mismatch: {:?} vs {:?}",
-            direct,
-            step2
+            "composition mismatch: {direct:?} vs {step2:?}"
         );
     }
 
@@ -1022,16 +1024,17 @@ mod tests {
     fn quaternion_slerp_flat() {
         let qa = [0.0f32, 0.0, 0.0, 1.0];
         let qb = [0.0f32, 0.0, sqrt_half(), sqrt_half()];
+        let (s, c) = (std::f32::consts::FRAC_PI_8.sin(), std::f32::consts::FRAC_PI_8.cos());
         let mut dst = [0.0f32; 4];
         Quaternion::slerp_flat(&mut dst, 0, &qa, 0, &qb, 0, 0.5);
-        assert_close(&Quaternion::from_array(&dst), &Quaternion::new(0.0, 0.0, sqrt_half(), sqrt_half()));
+        assert_close(&Quaternion::from_array(&dst), &Quaternion::new(0.0, 0.0, s, c));
 
         // with offsets
         let src0 = [9.0f32, 0.0, 0.0, 0.0, 1.0];
         let src1 = [9.0f32, 0.0, 0.0, sqrt_half(), sqrt_half()];
         let mut dst2 = [0.0f32; 6];
         Quaternion::slerp_flat(&mut dst2, 2, &src0, 1, &src1, 1, 0.5);
-        assert_close(&Quaternion::from_array(&dst2[2..]), &Quaternion::new(0.0, 0.0, sqrt_half(), sqrt_half()));
+        assert_close(&Quaternion::from_array(&dst2[2..]), &Quaternion::new(0.0, 0.0, s, c));
 
         // identical inputs are copied through unchanged
         let mut dst3 = [0.0f32; 4];
@@ -1081,7 +1084,7 @@ mod tests {
             // q1 and q2 may differ by sign (same rotation); accept either.
             let same = close_quat(&q1, &q2)
                 || close_quat(&q1, &Quaternion::new(-q2.x, -q2.y, -q2.z, -q2.w));
-            assert!(same, "order {order:?}: {:?} vs {:?}", q1, q2);
+            assert!(same, "order {order:?}: {q1:?} vs {q2:?}");
         }
     }
 

@@ -300,13 +300,13 @@ impl SkinnedMesh {
     ///
     /// Returns `target` for chaining. A missing skeleton, skin attribute or
     /// bone contributes zero (defensive; upstream would throw).
-    pub fn apply_bone_transform(
+    pub fn apply_bone_transform<'a>(
         &self,
         index: u32,
-        target: &mut Vector3,
+        target: &'a mut Vector3,
         world: &World,
         store: &SkeletonStore,
-    ) -> &mut Vector3 {
+    ) -> &'a mut Vector3 {
         let Some(skeleton) = self.mesh.skeleton.and_then(|handle| store.get(handle)) else {
             return target;
         };
@@ -344,7 +344,7 @@ impl SkinnedMesh {
                 {
                     vector = vector.apply_matrix4(&bone.matrix_world);
                 }
-                let _ = accumulated.add_scaled_vector(&vector, weight);
+                accumulated = accumulated.add_scaled_vector(&vector, weight);
             }
         }
 
@@ -365,13 +365,13 @@ impl SkinnedMesh {
     ///    `target` (a full `Vector4` sum).
     /// 3. `target.w = base.w` (preserve the homogeneous coordinate).
     /// 4. `target *= bindMatrixInverse` (a `Vector4` transform, no divide).
-    pub fn apply_bone_transform_vec4(
+    pub fn apply_bone_transform_vec4<'a>(
         &self,
         index: u32,
-        target: &mut Vector4,
+        target: &'a mut Vector4,
         world: &World,
         store: &SkeletonStore,
-    ) -> &mut Vector4 {
+    ) -> &'a mut Vector4 {
         let Some(skeleton) = self.mesh.skeleton.and_then(|handle| store.get(handle)) else {
             return target;
         };
@@ -389,9 +389,10 @@ impl SkinnedMesh {
 
         // _baseVector.copy(target); target.set(0, 0, 0, 0)
         let mut base = *target;
-        *target = Vector4::ZERO;
         base = base.apply_matrix4(&self.mesh.bind_matrix);
 
+        // Accumulate the weighted bone transforms into a zeroed vector.
+        let mut accumulated = Vector4::ZERO;
         for i in 0..4 {
             let weight = skin_weight.get_component(i);
             if weight != 0.0 {
@@ -407,13 +408,13 @@ impl SkinnedMesh {
                 {
                     vector = vector.apply_matrix4(&bone.matrix_world);
                 }
-                let _ = target.add_scaled_vector(&vector, weight);
+                accumulated = accumulated.add_scaled_vector(&vector, weight);
             }
         }
 
         // ensure the homogenous coordinate remains unchanged
-        target.w = base.w;
-        let transformed = (*target).apply_matrix4(&self.mesh.bind_matrix_inverse);
+        accumulated.w = base.w;
+        let transformed = accumulated.apply_matrix4(&self.mesh.bind_matrix_inverse);
         *target = transformed;
         target
     }
@@ -428,7 +429,8 @@ impl SkinnedMesh {
         for weight in &mut self.skin_weights {
             let scale = 1.0 / weight.manhattan_length();
             if scale != f32::INFINITY {
-                let _ = weight.multiply_scalar(scale);
+                let normalized = (*weight).multiply_scalar(scale);
+                *weight = normalized;
             } else {
                 *weight = Vector4::new(1.0, 0.0, 0.0, 0.0);
             }
@@ -580,7 +582,7 @@ impl InstancedMesh {
 
     /// Reads the local transformation matrix of instance `index`
     /// (upstream `getMatrixAt`) into `matrix`.
-    pub fn get_matrix_at(&self, index: u32, matrix: &mut Matrix4) -> &mut Matrix4 {
+    pub fn get_matrix_at<'a>(&self, index: u32, matrix: &'a mut Matrix4) -> &'a mut Matrix4 {
         let offset = index as usize * 16;
         if let Some(slice) = self.instance_matrix.get(offset..offset + 16) {
             *matrix = Matrix4::from_array(slice);
@@ -609,7 +611,7 @@ impl InstancedMesh {
 
     /// Reads the color of instance `index` (upstream `getColorAt`) into
     /// `color`. Returns white when `instance_color` is `None`.
-    pub fn get_color_at(&self, index: u32, color: &mut Color) -> &mut Color {
+    pub fn get_color_at<'a>(&self, index: u32, color: &'a mut Color) -> &'a mut Color {
         match &self.instance_color {
             None => *color = Color::new_rgb(1.0, 1.0, 1.0),
             Some(colors) => {
@@ -1114,7 +1116,7 @@ impl LOD {
                 i += 1;
             }
 
-            self.current_level = i - 1;
+            self.current_level = (i - 1) as u32;
             self.transition_progress = 0.0;
 
             // With transitions, the next level fades in over its hysteresis band.
@@ -1248,7 +1250,7 @@ impl BatchedMesh {
 
     /// Reads the local transformation matrix of instance `index`
     /// (upstream `getMatrixAt`) into `matrix`.
-    pub fn get_matrix_at(&mut self, index: u32, matrix: &mut Matrix4) -> &mut Matrix4 {
+    pub fn get_matrix_at<'a>(&self, index: u32, matrix: &'a mut Matrix4) -> &'a mut Matrix4 {
         let offset = index as usize * 16;
         if let Some(slice) = self.instance_matrix.get(offset..offset + 16) {
             *matrix = Matrix4::from_array(slice);
@@ -1275,7 +1277,7 @@ impl BatchedMesh {
 
     /// Reads the color of instance `index` (upstream `getColorAt`) into
     /// `color`. Returns white when `instance_color` is `None`.
-    pub fn get_color_at(&self, index: u32, color: &mut Color) -> &mut Color {
+    pub fn get_color_at<'a>(&self, index: u32, color: &'a mut Color) -> &'a mut Color {
         match &self.instance_color {
             None => *color = Color::new_rgb(1.0, 1.0, 1.0),
             Some(colors) => {
@@ -1528,11 +1530,10 @@ mod tests {
 
     #[test]
     fn skinned_mesh_apply_bone_transform_translates() {
-        // A bone translated by (10, 0, 0) with identity bind matrices moves the
-        // vertex by (10, 0, 0).
+        // Bind at the origin (boneInverse = identity), then translate the bone
+        // by (10, 0, 0): a fully-weighted vertex moves by (10, 0, 0).
         let mut world = World::new();
         let mut bone = Object3D::with_kind(ObjectKind::Bone);
-        bone.position = Vector3::new(10.0, 0.0, 0.0);
         bone.update_matrix();
         bone.matrix_world = bone.matrix;
         let bone_handle = world.insert_object(bone);
@@ -1540,7 +1541,15 @@ mod tests {
         let mut skeleton = Skeleton::new(vec![bone_handle]);
         skeleton.init(&world);
         let mut store = SkeletonStore::new();
-        let skeleton_handle = store.insert(skeleton);
+        let _skeleton_handle = store.insert(skeleton);
+
+        // Move the bone *after* binding.
+        {
+            let node = world.object_mut(bone_handle).expect("bone");
+            node.position = Vector3::new(10.0, 0.0, 0.0);
+            node.update_matrix();
+            node.matrix_world = node.matrix;
+        }
 
         let mut mesh = SkinnedMesh::new();
         mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
@@ -1555,8 +1564,8 @@ mod tests {
 
     #[test]
     fn skinned_mesh_apply_bone_transform_blends_weights() {
-        // Two bones: bone 0 at origin, bone 1 translated by (10, 0, 0).
-        // A vertex weighted 0.5 / 0.5 lands halfway.
+        // Bind both bones at the origin, then translate bone 1 by (10, 0, 0).
+        // A vertex weighted 0.5 / 0.5 lands halfway (x = 5).
         let mut world = World::new();
         let mut bone0 = Object3D::with_kind(ObjectKind::Bone);
         bone0.update_matrix();
@@ -1564,7 +1573,6 @@ mod tests {
         let bone0_handle = world.insert_object(bone0);
 
         let mut bone1 = Object3D::with_kind(ObjectKind::Bone);
-        bone1.position = Vector3::new(10.0, 0.0, 0.0);
         bone1.update_matrix();
         bone1.matrix_world = bone1.matrix;
         let bone1_handle = world.insert_object(bone1);
@@ -1573,6 +1581,14 @@ mod tests {
         skeleton.init(&world);
         let mut store = SkeletonStore::new();
         let _skeleton_handle = store.insert(skeleton);
+
+        // Move bone 1 *after* binding.
+        {
+            let node = world.object_mut(bone1_handle).expect("bone");
+            node.position = Vector3::new(10.0, 0.0, 0.0);
+            node.update_matrix();
+            node.matrix_world = node.matrix;
+        }
 
         let mut mesh = SkinnedMesh::new();
         mesh.skin_indices = vec![Vector4::new(0.0, 1.0, 0.0, 0.0)];
@@ -1752,7 +1768,7 @@ mod tests {
         assert!(mesh.instance_color.is_none());
         let color = Color::new_rgb(0.25, 0.5, 0.75);
         mesh.set_color_at(0, &color);
-        let colors = mesh.instance_color.expect("instance color");
+        let colors = mesh.instance_color.as_ref().expect("instance color");
         assert_eq!(colors.len(), 6);
         assert_eq!(&colors[0..3], &[0.25, 0.5, 0.75]);
         // The other instance is white (the lazy fill).

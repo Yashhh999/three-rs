@@ -48,6 +48,15 @@
 //! assert_eq!(uv, Vector2::new(1.0, 1.0)); // ClampToEdge + flipY
 //! ```
 
+// `Texture` is a 1:1 port of a JavaScript data class with nine boolean
+// flags; the workspace allow-list intends `struct_excessive_bools` (the
+// cargo 1.100 same-priority bug means the workspace-level allow does not
+// reach this module, so it is repeated here).
+#![allow(clippy::struct_excessive_bools)]
+// 1:1 JS parity: upstream `Math.abs(Math.floor(uv.x) % 2) === 1` compares
+// exact integer-valued floats; a margin would change the behaviour.
+#![allow(clippy::float_cmp, reason = "1:1 JS parity: Math.abs(Math.floor(uv.x) % 2) === 1")]
+
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Map, Value, json};
@@ -672,9 +681,9 @@ impl Texture {
     ///
     /// Returns `self` for chaining.
     pub fn copy(&mut self, source: &Texture) -> &mut Self {
-        self.name = source.name.clone();
+        self.name.clone_from(&source.name);
         self.source = source.source.clone();
-        self.mipmaps = source.mipmaps.clone();
+        self.mipmaps.clone_from(&source.mipmaps);
 
         self.mapping = source.mapping;
         self.channel = source.channel;
@@ -688,7 +697,7 @@ impl Texture {
         self.anisotropy = source.anisotropy;
 
         self.format = source.format;
-        self.internal_format = source.internal_format.clone();
+        self.internal_format.clone_from(&source.internal_format);
         self.type_ = source.type_;
         self.normalized = source.normalized;
 
@@ -711,7 +720,7 @@ impl Texture {
         self.is_pmrem_texture = source.is_pmrem_texture;
         self.is_array_texture = source.is_array_texture;
 
-        self.user_data = source.user_data.clone();
+        self.user_data.clone_from(&source.user_data);
 
         self.version += 1;
 
@@ -775,7 +784,9 @@ impl Texture {
             return uv;
         }
 
-        uv.apply_matrix3(&self.matrix);
+        // `Vector2::apply_matrix3` takes `self` by value (three-math style).
+        let transformed = (*uv).apply_matrix3(&self.matrix);
+        *uv = transformed;
 
         if uv.x < 0.0 || uv.x > 1.0 {
             match self.wrap_s {
@@ -988,6 +999,7 @@ impl PartialEq for Texture {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "the private `events` dispatcher is intentionally omitted")]
 impl std::fmt::Debug for Texture {
     /// Formats the texture without the private event dispatcher.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1048,8 +1060,8 @@ mod tests {
         assert_eq!(texture.version, 0);
         assert_eq!(texture.mapping, TextureMapping::Uv);
         assert_eq!(texture.mapping, Texture::DEFAULT_MAPPING);
-        assert_eq!(texture.flip_y, true);
-        assert_eq!(texture.premultiply_alpha, false);
+        assert!(texture.flip_y);
+        assert!(!texture.premultiply_alpha);
         assert_eq!(texture.unpack_alignment, 4);
         assert_eq!(texture.color_space, ColorSpace::NoColorSpace);
         assert_eq!(texture.min_filter, TextureFilter::LinearMipmapLinear);
@@ -1058,23 +1070,23 @@ mod tests {
         assert_eq!(texture.wrap_t, Wrapping::ClampToEdge);
         assert_eq!(texture.anisotropy, Texture::DEFAULT_ANISOTROPY);
         assert_eq!(texture.anisotropy, 1.0);
-        assert_eq!(texture.generate_mipmaps, true);
-        assert_eq!(texture.mipmaps_auto_update, true);
+        assert!(texture.generate_mipmaps);
+        assert!(texture.mipmaps_auto_update);
         assert_eq!(texture.internal_format, None);
-        assert!(texture.mipmaps.is_empty());
-        assert!(texture.update_ranges.is_empty());
+        assert_eq!(texture.mipmaps.len(), 0);
+        assert_eq!(texture.update_ranges.len(), 0);
         assert_eq!(texture.format, PixelFormat::Rgba);
         assert_eq!(texture.type_, PixelType::UnsignedByte);
         assert_eq!(texture.offset, Vector2::new(0.0, 0.0));
         assert_eq!(texture.repeat, Vector2::new(1.0, 1.0));
         assert_eq!(texture.center, Vector2::new(0.0, 0.0));
         assert_eq!(texture.rotation, 0.0);
-        assert_eq!(texture.matrix_auto_update, true);
-        assert_eq!(texture.normalized, false);
-        assert_eq!(texture.is_render_target_texture, false);
-        assert_eq!(texture.is_array_texture, false);
+        assert!(texture.matrix_auto_update);
+        assert!(!texture.normalized);
+        assert!(!texture.is_render_target_texture);
+        assert!(!texture.is_array_texture);
         assert_eq!(texture.pmrem_version, 0);
-        assert_eq!(texture.is_pmrem_texture, false);
+        assert!(!texture.is_pmrem_texture);
         assert!(texture.user_data.as_object().is_some_and(Map::is_empty));
         assert!(texture.source.data.is_empty());
         assert_eq!(texture.source.version, 0);
@@ -1199,7 +1211,7 @@ mod tests {
         let source_uuid = source.uuid.clone();
         let target_uuid = target.uuid.clone();
 
-        target.copy(&source);
+        let _ = target.copy(&source);
         assert_eq!(target.version, 1);
         assert_eq!(target.uuid, target_uuid);
         assert_ne!(target.uuid, source_uuid);
@@ -1210,12 +1222,12 @@ mod tests {
     fn texture_transform_uv_clamp_and_flip() {
         let texture = Texture::new(); // ClampToEdge + flipY
         let mut uv = Vector2::new(2.0, -1.0);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         // x > 1 clamps to 1; y < 0 clamps to 0; flipY: y = 1 - 0 = 1.
         assert_eq!(uv, Vector2::new(1.0, 1.0));
 
         let mut uv = Vector2::new(0.5, 0.5);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         // In range: no wrap; flipY still applies.
         assert_eq!(uv, Vector2::new(0.5, 0.5));
     }
@@ -1228,7 +1240,7 @@ mod tests {
         texture.flip_y = false;
 
         let mut uv = Vector2::new(2.25, -0.5);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         assert!((uv.x - 0.25).abs() < 1e-6);
         assert!((uv.y - 0.5).abs() < 1e-6);
     }
@@ -1242,19 +1254,19 @@ mod tests {
 
         // floor(1.25) % 2 == 1 -> ceil(1.25) - 1.25 == 0.75
         let mut uv = Vector2::new(1.25, 1.25);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         assert!((uv.x - 0.75).abs() < 1e-6);
         assert!((uv.y - 0.75).abs() < 1e-6);
 
         // floor(2.25) % 2 == 0 -> 2.25 - 2 == 0.25
         let mut uv = Vector2::new(2.25, 2.25);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         assert!((uv.x - 0.25).abs() < 1e-6);
         assert!((uv.y - 0.25).abs() < 1e-6);
 
         // Negative: floor(-0.5) % 2 == -1, abs == 1 -> ceil(-0.5) - (-0.5) == 0.5
         let mut uv = Vector2::new(-0.5, -0.5);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         assert!((uv.x - 0.5).abs() < 1e-6);
         assert!((uv.y - 0.5).abs() < 1e-6);
     }
@@ -1263,7 +1275,7 @@ mod tests {
     fn texture_transform_uv_non_uv_mapping_is_noop() {
         let texture = Texture::with_mapping(TextureMapping::CubeReflection);
         let mut uv = Vector2::new(2.0, -1.0);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         assert_eq!(uv, Vector2::new(2.0, -1.0));
     }
 
@@ -1277,7 +1289,7 @@ mod tests {
 
         // matrix = setUvTransform(0, 0, 2, 3, 0, 0, 0) scales UV by (2, 3).
         let mut uv = Vector2::new(0.5, 0.5);
-        texture.transform_uv(&mut uv);
+        let _ = texture.transform_uv(&mut uv);
         // x = 1.0 (not > 1, no wrap); y = 1.5 -> Repeat wraps to 0.5.
         assert!((uv.x - 1.0).abs() < 1e-6);
         assert!((uv.y - 0.5).abs() < 1e-6);
@@ -1314,7 +1326,7 @@ mod tests {
         assert_eq!(texture.update_ranges[1], UpdateRange { start: 16, count: 32 });
 
         texture.clear_update_ranges();
-        assert!(texture.update_ranges.is_empty());
+        assert_eq!(texture.update_ranges.len(), 0);
     }
 
     #[test]
@@ -1390,7 +1402,7 @@ mod tests {
         let c = Arc::clone(&count);
         let id = texture.add_event_listener("dispose", move |event| {
             assert_eq!(event.event_type(), "dispose");
-            c.fetch_add(1, Ordering::SeqCst);
+            let _ = c.fetch_add(1, Ordering::SeqCst);
         });
 
         assert!(texture.has_event_listener("dispose", id));
@@ -1411,8 +1423,8 @@ mod tests {
         let mut texture = Texture::new();
         let count = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&count);
-        texture.add_event_listener("change", move |_event| {
-            c.fetch_add(1, Ordering::SeqCst);
+        let _ = texture.add_event_listener("change", move |_event| {
+            let _ = c.fetch_add(1, Ordering::SeqCst);
         });
         let mut event = Event::new("change");
         texture.dispatch_event(&mut event);
@@ -1657,7 +1669,7 @@ mod tests {
     fn texture_get_size_into_vector3() {
         let texture = Texture::with_image(rgba(5, 7));
         let mut target = Vector3::new(-1.0, -1.0, -1.0);
-        texture.source.get_size_into(&mut target);
+        let _ = texture.source.get_size_into(&mut target);
         assert_eq!(target, Vector3::new(5.0, 7.0, 0.0));
     }
 }

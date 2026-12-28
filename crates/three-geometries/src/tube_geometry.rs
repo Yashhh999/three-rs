@@ -35,7 +35,8 @@ use std::sync::Arc;
 
 use three_math::{clamp, Vector3};
 
-use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
+use crate::shape::FrenetFrames;
+use crate::{Attribute, BufferGeometry, IndexArray};
 
 /// Number of scalar components per position / normal vertex.
 const COMPONENTS_3: u32 = 3;
@@ -244,18 +245,21 @@ pub trait Curve3: Debug + Send + Sync {
         FrenetFrames { tangents, normals, binormals }
     }}
 
-/// The tangents, normals and binormals of a curve at `segments + 1` samples.
-///
-/// Returned by [`Curve3::compute_frenet_frames`] and exposed by
-/// [`TubeGeometry`].
-#[derive(Clone, Debug, Default)]
-pub struct FrenetFrames {
-    /// Tangent vectors (unit length), length `segments + 1`.
-    pub tangents: Vec<Vector3>,
-    /// Normal vectors, length `segments + 1`.
-    pub normals: Vec<Vector3>,
-    /// Binormal vectors, length `segments + 1`.
-    pub binormals: Vec<Vector3>,
+/// Implements [`Curve3`] for the crate's [`crate::shape::Curve`] so any
+/// upstream curve (Catmull-Rom, Bézier, line, ...) can drive a [`TubeGeometry`]
+/// directly. 2D curves are lifted into the XY plane (`z = 0`), and Frenet
+/// frames delegate to [`crate::shape::Curve::compute_frenet_frames`].
+impl Curve3 for crate::shape::Curve {
+    fn get_point(&self, t: f32) -> Vector3 {
+        match self.get_point(t) {
+            crate::shape::CurvePoint::V3(v) => v,
+            crate::shape::CurvePoint::V2(v) => Vector3::new(v.x, v.y, 0.0),
+        }
+    }
+
+    fn compute_frenet_frames(&self, segments: u32, closed: bool) -> FrenetFrames {
+        crate::shape::Curve::compute_frenet_frames(self, segments, closed)
+    }
 }
 
 /// Parameters for [`TubeGeometry`].
@@ -398,19 +402,10 @@ impl TubeGeometry {
         generate_indices(tubular_segments, radial_segments, &mut indices);
 
         let mut geometry = BufferGeometry::new();
-        geometry.set_index(make_index_array(indices));
-        geometry.set_attribute(
-            "position",
-            Attribute::F32(BufferAttribute::new(vertices, COMPONENTS_3)),
-        );
-        geometry.set_attribute(
-            "normal",
-            Attribute::F32(BufferAttribute::new(normals_buffer, COMPONENTS_3)),
-        );
-        geometry.set_attribute(
-            "uv",
-            Attribute::F32(BufferAttribute::new(uvs, COMPONENTS_2)),
-        );
+        geometry.set_index(IndexArray::from_vec(indices));
+        geometry.set_attribute("position", Attribute::f32(vertices, COMPONENTS_3));
+        geometry.set_attribute("normal", Attribute::f32(normals_buffer, COMPONENTS_3));
+        geometry.set_attribute("uv", Attribute::f32(uvs, COMPONENTS_2));
 
         Self {
             parameters,
@@ -528,17 +523,6 @@ fn generate_indices(tubular_segments: u32, radial_segments: u32, indices: &mut V
             indices.push(c);
             indices.push(d);
         }
-    }
-}
-
-/// Builds an index buffer, choosing `Uint16` vs `Uint32` like upstream
-/// `setIndex` / `arrayNeedsUint32` (indices `>= 65535` require `Uint32`).
-fn make_index_array(indices: Vec<u32>) -> IndexArray {
-    if indices.iter().any(|&i| i >= 65535) {
-        IndexArray::Uint32(BufferAttribute::new(indices, 1))
-    } else {
-        let widened: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
-        IndexArray::Uint16(BufferAttribute::new(widened, 1))
     }
 }
 
@@ -819,8 +803,8 @@ mod tests {
     #[test]
     fn test_tube_geometry_index_uint16() {
         let geometry = TubeGeometry::default();
-        assert!(matches!(geometry.index(), Some(IndexArray::Uint16(_))));
-        assert!(matches!(make_index_array(vec![0, 1, 65535]), IndexArray::Uint32(_)));
+        assert!(matches!(geometry.index(), Some(IndexArray::U16(_))));
+        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
     }
 
     #[test]

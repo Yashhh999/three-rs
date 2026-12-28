@@ -28,7 +28,7 @@
 use three_core::{CoordinateSystem, PerspectiveCamera};
 use three_math::{Frustum, Matrix4, Vector3};
 
-use crate::shadow::{set_frustum_from_projection_matrix, LightShadow, ShadowCamera};
+use crate::shadow::{matrix_position, set_frustum_from_projection_matrix, LightShadow, ShadowCamera};
 
 /// The number of cube faces rendered for a point light shadow.
 pub const CUBE_FACE_COUNT: usize = 6;
@@ -173,8 +173,7 @@ impl PointLightShadow {
     /// the translation by `-lightPosition`. The per-face orientation and
     /// frustum are produced by [`PointLightShadow::update_face`].
     pub fn update_matrices(&mut self, light_matrix_world: &Matrix4, distance: f32) {
-        let mut light_position = Vector3::ZERO;
-        light_position.set_from_matrix_position(light_matrix_world);
+        let light_position = matrix_position(light_matrix_world);
 
         // far = light.distance || camera.far
         let far = if distance != 0.0 { distance } else { self.camera.far };
@@ -219,13 +218,16 @@ impl PointLightShadow {
         let face = face % CUBE_FACE_COUNT;
         self.update_matrices(light_matrix_world, distance);
 
-        let mut light_position = Vector3::ZERO;
-        light_position.set_from_matrix_position(light_matrix_world);
+        let light_position = matrix_position(light_matrix_world);
 
         let directions = self.cube_directions();
         let ups = self.cube_ups();
-        let mut look_target = light_position;
-        look_target.add(&directions[face]);
+        let direction = directions[face];
+        let look_target = Vector3::new(
+            light_position.x + direction.x,
+            light_position.y + direction.y,
+            light_position.z + direction.z,
+        );
 
         // camera.position = lightPosition; camera.up = cubeUp;
         // camera.lookAt(lightPosition + direction); camera.updateMatrixWorld();

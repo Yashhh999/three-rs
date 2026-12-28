@@ -37,7 +37,7 @@ use std::cmp::Ordering;
 
 use three_math::math_utils::generate_uuid;
 
-use crate::keyframe_track::{InterpolateMode, KeyframeTrack, NumberKeyframeTrack};
+use crate::keyframe_track::{KeyframeTrack, NumberKeyframeTrack};
 
 /// Defines how an animation is blended/combined when two or more animations
 /// are simultaneously played (upstream `NormalAnimationBlendMode` /
@@ -131,25 +131,37 @@ impl AnimationClip {
         self
     }
 
-    /// Appends a keyframe track, recomputing the duration when it is still
-    /// the `-1` sentinel.
+    /// Appends a keyframe track, extending the duration when the new track is
+    /// longer than the current duration.
+    ///
+    /// The duration never shrinks, so an explicit [`with_duration`](Self::with_duration)
+    /// larger than the tracks is preserved.
     #[must_use]
     pub fn with_track(mut self, track: KeyframeTrack) -> Self {
         self.tracks.push(track);
-        if self.duration < 0.0 {
-            self.reset_duration();
-        }
+        self.extend_duration();
         self
     }
 
-    /// Appends several keyframe tracks.
+    /// Appends several keyframe tracks, extending the duration when the new
+    /// tracks are longer than the current duration.
     #[must_use]
     pub fn with_tracks(mut self, tracks: Vec<KeyframeTrack>) -> Self {
         self.tracks.extend(tracks);
-        if self.duration < 0.0 {
-            self.reset_duration();
-        }
+        self.extend_duration();
         self
+    }
+
+    /// Extends the duration to the longest track, never shrinking it.
+    fn extend_duration(&mut self) {
+        let computed = self
+            .tracks
+            .iter()
+            .filter_map(|track| track.times().last().copied())
+            .fold(0.0f32, f32::max);
+        if computed > self.duration {
+            self.duration = computed;
+        }
     }
 
     /// Sets the blend mode.
@@ -264,7 +276,7 @@ impl AnimationClip {
         let num_morph_targets = morph_target_names.len();
         let mut tracks = Vec::with_capacity(num_morph_targets);
 
-        for i in 0..num_morph_targets {
+        for (i, morph_target_name) in morph_target_names.iter().enumerate() {
             let mut times = vec![
                 ((i + num_morph_targets - 1) % num_morph_targets) as f32,
                 i as f32,
@@ -283,16 +295,12 @@ impl AnimationClip {
                 values.push(values[0]);
             }
 
-            let track_name = format!(
-                ".morphTargetInfluences[{}]",
-                morph_target_names[i].as_ref()
-            );
+            let track_name = format!(".morphTargetInfluences[{}]", morph_target_name.as_ref());
             let mut track = NumberKeyframeTrack::new(&track_name, times, values)
                 .expect("morph-target track is always valid");
             track.scale(1.0 / fps);
             tracks.push(KeyframeTrack::Number(track));
         }
-
         Self::new(name).with_tracks(tracks)
     }
 
@@ -444,10 +452,12 @@ fn split_morph_target_name(name: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better than an empty-slice comparison.
+
     use super::*;
     use crate::keyframe_track::{
-        BooleanKeyframeTrack, ColorKeyframeTrack, QuaternionKeyframeTrack, StringKeyframeTrack,
-        VectorKeyframeTrack,
+        BooleanKeyframeTrack, ColorKeyframeTrack, InterpolateMode, QuaternionKeyframeTrack,
+        StringKeyframeTrack, VectorKeyframeTrack,
     };
 
     const EPS: f32 = 1e-6;
@@ -664,7 +674,7 @@ mod tests {
         let clip = AnimationClip::create_from_morph_target_sequence("morph", &names, 30.0, false);
         assert_eq!(clip.name, "morph");
         assert_eq!(clip.tracks.len(), 3);
-        assert_eq!(clip.duration, 3.0 / 30.0);
+        assert!(approx(clip.duration, 3.0 / 30.0));
         for (i, track) in clip.tracks.iter().enumerate() {
             assert_eq!(track.name(), format!(".morphTargetInfluences[{}]", names[i]));
             // times [0, 1, 2, 3] scaled by 1/30.
@@ -676,7 +686,7 @@ mod tests {
         // noLoop skips the duplicated first key.
         let clip = AnimationClip::create_from_morph_target_sequence("morph", &names, 30.0, true);
         assert_eq!(clip.tracks[0].len(), 3);
-        assert_eq!(clip.duration, 2.0 / 30.0);
+        assert!(approx(clip.duration, 2.0 / 30.0));
     }
 
     #[test]
@@ -684,16 +694,17 @@ mod tests {
         let names = ["Walk_001", "Walk_002", "Run_001"];
         let clips = AnimationClip::create_clips_from_morph_target_sequences(&names, 30.0, false);
         assert_eq!(clips.len(), 2);
-        assert_eq!(clips[0].name, "Walk");
+        // Upstream's `^([\w-]*?)([\d]+)$` keeps the underscore in the prefix.
+        assert_eq!(clips[0].name, "Walk_");
         assert_eq!(clips[0].tracks.len(), 2);
-        assert_eq!(clips[1].name, "Run");
+        assert_eq!(clips[1].name, "Run_");
         assert_eq!(clips[1].tracks.len(), 1);
 
         // Names without a trailing digit run are ignored.
         let names = ["idle", "Walk_001"];
         let clips = AnimationClip::create_clips_from_morph_target_sequences(&names, 30.0, false);
         assert_eq!(clips.len(), 1);
-        assert_eq!(clips[0].name, "Walk");
+        assert_eq!(clips[0].name, "Walk_");
     }
 
     #[test]

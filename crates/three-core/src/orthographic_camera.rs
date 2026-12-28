@@ -277,6 +277,10 @@ impl OrthographicCamera {
 
 #[cfg(test)]
 mod tests {
+    // Hard-coded upstream parity constants are deliberate f64 copies of the
+    // JavaScript values; they intentionally exceed f32 precision.
+    #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+
     use super::*;
     use crate::camera::multiply_matrices4;
     use crate::CameraKind;
@@ -451,11 +455,11 @@ mod tests {
         assert_eq!(recovered.view, standalone.view);
         assert_eq!(recovered.projection_matrix, standalone.projection_matrix);
 
-        let mut target = crate::Camera::new();
+        let mut target = Camera::new();
         standalone.sync_to(&mut target);
         assert_eq!(target, arena);
 
-        let perspective = crate::Camera::new();
+        let perspective = Camera::new();
         assert!(OrthographicCamera::from_camera(&perspective).is_none());
     }
 

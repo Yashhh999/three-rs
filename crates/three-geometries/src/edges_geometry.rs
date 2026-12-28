@@ -19,10 +19,11 @@
 #![allow(clippy::cast_precision_loss)]
 
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
 use three_math::{DEG2RAD, Vector3};
 
-use crate::{Attribute, BufferGeometry, IndexArray};
+use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
 
 /// Parameters for [`EdgesGeometry`].
 ///
@@ -241,7 +242,10 @@ fn build_edges_geometry(source: &BufferGeometry, threshold_angle: f32) -> Buffer
         }
     }
 
-    output.set_attribute("position", Attribute::V3(BufferAttribute::new(vertices, 3)));
+    output.set_attribute(
+        "position",
+        Attribute::F32(BufferAttribute::new(crate::shape::flatten_v3(&vertices), 3)),
+    );
     output
 }
 
@@ -299,19 +303,20 @@ fn attribute_count(attribute: &Attribute) -> u32 {
 /// Returns the number of indices of an index buffer.
 fn index_count(index: &IndexArray) -> u32 {
     match index {
-        IndexArray::Uint16(array) => array.len() as u32,
-        IndexArray::Uint32(array) => array.len() as u32,
+        IndexArray::U16(array) => array.array.len() as u32,
+        IndexArray::U32(array) => array.array.len() as u32,
     }
 }
 
 /// Returns the `i`-th index.
 fn index_get(index: &IndexArray, i: u32) -> u32 {
     match index {
-        IndexArray::Uint16(array) => array
+        IndexArray::U16(array) => array
+            .array
             .get(i as usize)
             .copied()
             .map_or(0, u32::from),
-        IndexArray::Uint32(array) => array.get(i as usize).copied().unwrap_or(0),
+        IndexArray::U32(array) => array.array.get(i as usize).copied().unwrap_or(0),
     }
 }
 
@@ -359,8 +364,12 @@ mod tests {
 
     fn positions(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
         match geometry.get_attribute("position") {
-            Some(Attribute::V3(attribute)) => attribute.array.clone(),
-            other => panic!("expected V3 position attribute, got {other:?}"),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(3)
+                .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+                .collect(),
+            other => panic!("expected F32 position attribute, got {other:?}"),
         }
     }
 

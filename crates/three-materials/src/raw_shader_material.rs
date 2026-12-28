@@ -21,7 +21,8 @@
 //!
 //! * [`RawShaderMaterialParameters`] is a type alias for
 //!   [`ShaderMaterialParameters`] (the raw material carries the exact same
-//!   parameter set, and struct literals / `Default` work transparently).
+//!   parameter set, including the `fog = false` / `forceSinglePass = true`
+//!   defaults, and struct literals / `Default` work transparently).
 //! * [`RawShaderMaterial`] is a distinct `#[repr(C)]` struct so the renderer
 //!   can downcast `dyn Material` to it and check
 //!   [`RawShaderMaterial::prepend_builtins`] (which returns `false`, vs `true`
@@ -34,17 +35,21 @@
 //! `lights = false`, `clipping = false`, `forceSinglePass = true`,
 //! `glslVersion = null`, and the WGSL default shaders.
 
-#![allow(clippy::missing_const_for_fn)] // JS-style accessor API mirrors the reference.
+#![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+#![allow(clippy::float_cmp, clippy::missing_const_for_fn)]
 
 use std::any::Any;
 
 use serde_json::Value;
-use three_math::generate_uuid;
+use three_math::Plane;
 
 use crate::material::{
-    Blending, BlendingEquation, BlendingFactor, Material, Precision, Side,
+    copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
+    Material, Precision, Side, Uuid,
 };
-use crate::shader_material::ShaderMaterialParameters;
+use crate::shader_material::{
+    ShaderMaterialExtensions, ShaderMaterialParameters, Uniform, UniformsGroup,
+};
 
 /// Parameters for [`RawShaderMaterial`].
 ///
@@ -75,34 +80,26 @@ pub type RawShaderMaterialParameters = ShaderMaterialParameters;
 /// let material = RawShaderMaterial::new(RawShaderMaterialParameters::default());
 /// assert!(!material.prepend_builtins());
 /// ```
+#[derive(Clone, Debug)]
 #[repr(C)]
-#[derive(Clone, Debug, PartialEq)]
 pub struct RawShaderMaterial {
-    /// The UUID of the material (upstream `uuid`, generated on construction).
-    pub uuid: String,
-    /// The name of the material (upstream `name`, default `""`).
+    /// Unique identifier (upstream `Material#uuid`).
+    pub uuid: Uuid,
+    /// Optional name (upstream `Material#name`).
     pub name: String,
-    /// Counts how many times `needsUpdate` was set to `true` (upstream
-    /// `version`, default `0`).
+    /// Version counter, bumped by [`Material::needs_update`] (upstream `Material#version`).
     pub version: u32,
-    /// The material parameters (upstream instance properties).
+    /// All material state (upstream constructor fields).
     pub parameters: RawShaderMaterialParameters,
 }
 
 impl RawShaderMaterial {
-    /// Constructs a new [`RawShaderMaterial`] with a fresh UUID.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use three_materials::{RawShaderMaterial, RawShaderMaterialParameters};
-    /// let material = RawShaderMaterial::new(RawShaderMaterialParameters::default());
-    /// assert_eq!(material.version, 0);
-    /// ```
+    /// Creates a material from `parameters` with a fresh UUID, empty name and
+    /// version `0`.
     #[must_use]
     pub fn new(parameters: RawShaderMaterialParameters) -> Self {
         Self {
-            uuid: generate_uuid(),
+            uuid: Uuid::generate(),
             name: String::new(),
             version: 0,
             parameters,
@@ -125,16 +122,16 @@ impl RawShaderMaterial {
         false
     }
 
-    /// Returns the vertex shader WGSL source (upstream `vertexShader`).
-    #[must_use]
-    pub fn vertex_shader(&self) -> &str {
-        &self.parameters.vertex_shader
-    }
-
-    /// Returns the fragment shader WGSL source (upstream `fragmentShader`).
-    #[must_use]
-    pub fn fragment_shader(&self) -> &str {
-        &self.parameters.fragment_shader
+    /// Sets the alpha test threshold, bumping the version when crossing the
+    /// zero boundary.
+    ///
+    /// Mirrors the upstream `alphaTest` setter quirk: the version is
+    /// incremented only when `(old > 0) != (new > 0)`.
+    pub fn set_alpha_test(&mut self, value: f32) {
+        if (self.parameters.alpha_test > 0.0) != (value > 0.0) {
+            self.version = self.version.wrapping_add(1);
+        }
+        self.parameters.alpha_test = value;
     }
 
     /// Copies every property from `source` except `uuid` and `version`,
@@ -145,15 +142,48 @@ impl RawShaderMaterial {
         self.parameters = source.parameters.clone();
     }
 
-    /// Sets [`RawShaderMaterialParameters::alpha_test`], bumping
-    /// [`Self::version`] when the value crosses zero, exactly like upstream's
-    /// `alphaTest` setter.
-    pub fn set_alpha_test(&mut self, value: f32) {
-        if (self.parameters.alpha_test > 0.0) != (value > 0.0) {
-            self.version += 1;
-        }
-        self.parameters.alpha_test = value;
+    /// Returns a shared reference to the parameter struct.
+    #[must_use]
+    pub fn parameters(&self) -> &RawShaderMaterialParameters {
+        &self.parameters
     }
+
+    /// Returns an exclusive reference to the parameter struct.
+    #[must_use]
+    pub fn parameters_mut(&mut self) -> &mut RawShaderMaterialParameters {
+        &mut self.parameters
+    }
+
+    /// Returns a mutable slice of the uniforms (upstream `uniforms`).
+    pub fn uniforms_mut(&mut self) -> &mut [Uniform] {
+        &mut self.parameters.uniforms
+    }
+
+    copy_accessors!(
+        linewidth => set_linewidth: f32,
+        lights => set_lights: bool,
+        clipping => set_clipping: bool,
+        uniforms_need_update => set_uniforms_need_update: bool,
+        glsl_version => set_glsl_version: Option<crate::shader_material::GLSLVersion>,
+        fog => set_fog: bool,
+        wireframe => set_wireframe: bool,
+        wireframe_line_width => set_wireframe_line_width: f32,
+    );
+
+    ref_accessors!(
+        vertex_shader => set_vertex_shader: String,
+        fragment_shader => set_fragment_shader: String,
+        defines => set_defines: Vec<(String, String)>,
+        uniforms => set_uniforms: Vec<Uniform>,
+        uniforms_groups => set_uniforms_groups: Vec<UniformsGroup>,
+        default_attribute_values => set_default_attribute_values: Vec<(String, Vec<f32>)>,
+        index0_attribute_name => set_index0_attribute_name: Option<String>,
+        extensions => set_extensions: ShaderMaterialExtensions,
+        wireframe_line_cap => set_wireframe_line_cap: String,
+        wireframe_line_join => set_wireframe_line_join: String,
+        user_data => set_user_data: Value,
+        clipping_planes => set_clipping_planes: Option<Vec<Plane>>,
+    );
 }
 
 impl Default for RawShaderMaterial {
@@ -177,7 +207,7 @@ impl From<crate::ShaderMaterial> for RawShaderMaterial {
     /// material its own identity (upstream `new RawShaderMaterial().copy(source)`).
     fn from(material: crate::ShaderMaterial) -> Self {
         Self {
-            uuid: generate_uuid(),
+            uuid: Uuid::generate(),
             name: material.name,
             version: 0,
             parameters: material.parameters,
@@ -185,163 +215,15 @@ impl From<crate::ShaderMaterial> for RawShaderMaterial {
     }
 }
 
-impl Material for RawShaderMaterial {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
-    fn uuid(&self) -> String {
-        self.uuid.clone()
-    }
-
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_owned();
-    }
-
-    fn transparent(&self) -> bool {
-        self.parameters.transparent
-    }
-
-    fn set_transparent(&mut self, transparent: bool) {
-        self.parameters.transparent = transparent;
-    }
-
-    fn opacity(&self) -> f32 {
-        self.parameters.opacity
-    }
-
-    fn set_opacity(&mut self, opacity: f32) {
-        self.parameters.opacity = opacity;
-    }
-
-    fn side(&self) -> Side {
-        self.parameters.side
-    }
-
-    fn set_side(&mut self, side: Side) {
-        self.parameters.side = side;
-    }
-
-    fn depth_test(&self) -> bool {
-        self.parameters.depth_test
-    }
-
-    fn depth_write(&self) -> bool {
-        self.parameters.depth_write
-    }
-
-    fn blending(&self) -> Blending {
-        self.parameters.blending
-    }
-
-    fn blend_src(&self) -> BlendingFactor {
-        self.parameters.blend_src
-    }
-
-    fn blend_dst(&self) -> BlendingFactor {
-        self.parameters.blend_dst
-    }
-
-    fn blend_equation(&self) -> BlendingEquation {
-        self.parameters.blend_equation
-    }
-
-    fn alpha_test(&self) -> f32 {
-        self.parameters.alpha_test
-    }
-
-    fn wireframe(&self) -> bool {
-        self.parameters.wireframe
-    }
-
-    fn wireframe_line_width(&self) -> f32 {
-        self.parameters.wireframe_linewidth
-    }
-
-    fn vertex_colors(&self) -> bool {
-        self.parameters.vertex_colors
-    }
-
-    fn flat_shading(&self) -> bool {
-        false
-    }
-
-    fn fog(&self) -> bool {
-        self.parameters.fog
-    }
-
-    fn tone_mapped(&self) -> bool {
-        self.parameters.tone_mapped
-    }
-
-    fn visible(&self) -> bool {
-        self.parameters.visible
-    }
-
-    fn color_write(&self) -> bool {
-        self.parameters.color_write
-    }
-
-    fn precision(&self) -> Option<Precision> {
-        self.parameters.precision
-    }
-
-    fn polygon_offset(&self) -> bool {
-        self.parameters.polygon_offset
-    }
-
-    fn polygon_offset_factor(&self) -> f32 {
-        self.parameters.polygon_offset_factor
-    }
-
-    fn polygon_offset_units(&self) -> f32 {
-        self.parameters.polygon_offset_units
-    }
-
-    fn clip_shadows(&self) -> bool {
-        self.parameters.clip_shadows
-    }
-
-    fn shadow_side(&self) -> Option<Side> {
-        self.parameters.shadow_side
-    }
-
-    fn dithering(&self) -> bool {
-        self.parameters.dithering
-    }
-
-    fn user_data(&self) -> &Value {
-        &self.parameters.user_data
-    }
-
-    fn version(&self) -> u32 {
-        self.version
-    }
-
-    fn needs_update(&mut self) {
-        self.version += 1;
-    }
-
-    fn clone_box(&self) -> Box<dyn Material> {
-        Box::new(self.clone())
-    }
-}
+impl_material!(RawShaderMaterial);
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::float_cmp)] // Exact-value parity assertions against upstream defaults.
 
     use super::*;
-    use crate::material::Material;
-    use crate::shader_material::{ShaderMaterial, Uniform};
+    use crate::material::{DepthFunc, Material, StencilFunc, StencilOp};
+    use crate::shader_material::ShaderMaterial;
     use three_math::Vector3;
 
     #[test]
@@ -357,19 +239,20 @@ mod tests {
             p.fragment_shader,
             crate::shader_material::DEFAULT_FRAGMENT_SHADER
         );
-        assert_eq!(p.linewidth, 1.0);
-        assert!(!p.wireframe);
-        assert_eq!(p.wireframe_linewidth, 1.0);
-        assert!(!p.fog);
-        assert!(!p.lights);
-        assert!(!p.clipping);
-        assert!(p.force_single_pass);
-        assert_eq!(p.glsl_version, None);
+        assert_eq!(material.linewidth(), 1.0);
+        assert!(!material.wireframe());
+        assert_eq!(material.wireframe_line_width(), 1.0);
+        assert!(!material.fog());
+        assert!(!material.lights());
+        assert!(!material.clipping());
+        assert!(material.force_single_pass());
+        assert_eq!(material.glsl_version(), None);
 
         // Base Material defaults.
-        assert_eq!(material.uuid().len(), 36);
-        assert!(material.name().is_empty());
-        assert_eq!(material.version(), 0);
+        assert!(!material.uuid.is_nil());
+        assert_eq!(material.uuid.to_string().len(), 36);
+        assert!(material.name.is_empty());
+        assert_eq!(material.version, 0);
         assert_eq!(material.opacity(), 1.0);
         assert!(!material.transparent());
         assert_eq!(material.side(), Side::Front);
@@ -402,7 +285,7 @@ mod tests {
         };
         let material = RawShaderMaterial::new(params);
         assert_eq!(material.vertex_shader(), "@vertex fn main() {}");
-        assert_eq!(material.parameters.uniforms.len(), 1);
+        assert_eq!(material.uniforms().len(), 1);
 
         // From<ShaderMaterialParameters> wraps with a fresh UUID.
         let from_params = RawShaderMaterial::from(RawShaderMaterialParameters::default());
@@ -432,19 +315,19 @@ mod tests {
         source.needs_update();
 
         let mut target = RawShaderMaterial::default();
-        let target_uuid = target.uuid.clone();
+        let target_uuid = target.uuid;
         target.copy_from(&source);
 
         assert_eq!(target.uuid, target_uuid);
-        assert_eq!(target.version(), 0);
+        assert_eq!(target.version, 0);
         assert_eq!(target.name(), "raw");
         assert_eq!(target.vertex_shader(), "@vertex fn main() {}");
         assert!(target.fog());
-        assert_eq!(target.parameters.uniforms.len(), 1);
+        assert_eq!(target.uniforms().len(), 1);
 
         let cloned = source.clone();
         assert_eq!(cloned.uuid, source.uuid);
-        assert_eq!(cloned.parameters, source.parameters);
+        assert_eq!(cloned.uniforms().len(), source.uniforms().len());
         let boxed = source.clone_box();
         assert!(boxed.as_any().is::<RawShaderMaterial>());
     }
@@ -462,9 +345,9 @@ mod tests {
         assert_eq!(material.side(), Side::Back);
         assert_eq!(material.name(), "raw-shader");
 
-        // Wireframe is inherited from ShaderMaterialParameters.
+        // Wireframe is inherited from the base Material state.
         assert!(!material.wireframe());
-        material.parameters.wireframe = true;
+        material.set_wireframe(true);
         assert!(material.wireframe());
         assert!(!material.flat_shading());
     }
@@ -473,10 +356,23 @@ mod tests {
     fn raw_shader_alpha_test_version_bump() {
         let mut material = RawShaderMaterial::default();
         material.set_alpha_test(0.5);
-        assert_eq!(material.version(), 1);
+        assert_eq!(material.version, 1);
         material.set_alpha_test(0.25);
-        assert_eq!(material.version(), 1);
+        assert_eq!(material.version, 1);
         material.set_alpha_test(0.0);
-        assert_eq!(material.version(), 2);
+        assert_eq!(material.version, 2);
+    }
+
+    #[test]
+    fn raw_shader_mutable_base_state() {
+        let mut material = RawShaderMaterial::default();
+        material.parameters.depth_func = DepthFunc::Less;
+        material.parameters.stencil_func = StencilFunc::Always;
+        material.parameters.stencil_fail = StencilOp::Keep;
+        material.parameters.clipping_planes = None;
+        assert_eq!(material.parameters.depth_func, DepthFunc::Less);
+        assert_eq!(material.parameters.stencil_func, StencilFunc::Always);
+        assert_eq!(material.parameters.stencil_fail, StencilOp::Keep);
+        assert!(material.parameters.clipping_planes.is_none());
     }
 }

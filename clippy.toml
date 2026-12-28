@@ -2,5 +2,5 @@
 too-many-lines-threshold = 800
 too-many-arguments-threshold = 12
 type-complexity-threshold = 400
-large-enum-variant-threshold = 512
+enum-variant-size-threshold = 512
 cognitive-complexity-threshold = 60

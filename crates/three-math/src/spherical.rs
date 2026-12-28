@@ -14,7 +14,8 @@
 //! let mut s = Spherical::new(1.0, 0.0, 0.0);
 //! let _ = s.set_from_vector3(&Vector3::new(0.0, 0.0, 1.0));
 //! assert!((s.radius - 1.0).abs() < 1e-6);
-//! assert!(s.phi.abs() < 1e-6);
+//! assert!((s.phi - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+//! assert!(s.theta.abs() < 1e-6);
 //! ```
 
 use bytemuck::{Pod, Zeroable};
@@ -60,11 +61,7 @@ impl Spherical {
     /// Constructs a new spherical with the given components.
     #[must_use]
     pub fn new(radius: f32, phi: f32, theta: f32) -> Self {
-        Self {
-            radius,
-            phi,
-            theta,
-        }
+        Self { radius, phi, theta }
     }
 
     /// Sets the spherical components by copying the given values.
@@ -136,16 +133,34 @@ mod tests {
         // Hard-coded values produced by three.js r188
         //   new THREE.Spherical().setFromVector3(new THREE.Vector3(x, y, z))
         let cases: [([f32; 3], [f32; 3]); 10] = [
-            ([1.0, 0.0, 0.0], [1.0, 1.5707963267948966, 1.5707963267948966]),
+            (
+                [1.0, 0.0, 0.0],
+                [1.0, 1.5707963267948966, 1.5707963267948966],
+            ),
             ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
             ([0.0, 0.0, 1.0], [1.0, 1.5707963267948966, 0.0]),
             ([0.0, -1.0, 0.0], [1.0, 3.141592653589793, 0.0]),
-            ([1.0, 1.0, 1.0], [1.7320508075688772, 0.9553166181245093, 0.7853981633974483]),
-            ([-1.0, -1.0, -1.0], [1.7320508075688772, 2.186276035465284, -2.356194490192345]),
+            (
+                [1.0, 1.0, 1.0],
+                [1.7320508075688772, 0.9553166181245093, 0.7853981633974483],
+            ),
+            (
+                [-1.0, -1.0, -1.0],
+                [1.7320508075688772, 2.186276035465284, -2.356194490192345],
+            ),
             ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
-            ([3.0, 4.0, 0.0], [5.0, 0.6435011087932844, 1.5707963267948966]),
-            ([0.0, 0.0, -5.0], [5.0, 1.5707963267948966, 3.141592653589793]),
-            ([0.3, 0.8, 0.52], [1.0001999800059994, 0.6437676482655185, 0.5232783222232023]),
+            (
+                [3.0, 4.0, 0.0],
+                [5.0, 0.6435011087932844, 1.5707963267948966],
+            ),
+            (
+                [0.0, 0.0, -5.0],
+                [5.0, 1.5707963267948966, 3.141592653589793],
+            ),
+            (
+                [0.3, 0.8, 0.52],
+                [1.0001999800059994, 0.6437676482655185, 0.5232783222232023],
+            ),
         ];
 
         for (input, expected) in cases {
@@ -183,7 +198,14 @@ mod tests {
     #[test]
     fn spherical_new_defaults_set_copy() {
         let s = Spherical::new(2.0, 0.5, 1.5);
-        assert_eq!(s, Spherical { radius: 2.0, phi: 0.5, theta: 1.5 });
+        assert_eq!(
+            s,
+            Spherical {
+                radius: 2.0,
+                phi: 0.5,
+                theta: 1.5
+            }
+        );
         assert_eq!(Spherical::default(), Spherical::new(1.0, 0.0, 0.0));
 
         let mut s = Spherical::default();
@@ -199,7 +221,12 @@ mod tests {
     fn spherical_set_from_cartesian_coords() {
         let mut s = Spherical::default();
         let _ = s.set_from_cartesian_coords(1.0, 0.0, 0.0);
-        assert_spherical(&s, 1.0, std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+        assert_spherical(
+            &s,
+            1.0,
+            std::f32::consts::FRAC_PI_2,
+            std::f32::consts::FRAC_PI_2,
+        );
 
         // The zero vector is a special case: theta and phi are both zero.
         let mut s = Spherical::default();

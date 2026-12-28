@@ -30,7 +30,7 @@ use std::ops::{Deref, DerefMut};
 
 use three_math::{Vector2, Vector3};
 
-use crate::{Attribute, BufferAttribute, BufferGeometry};
+use crate::{Attribute, BufferGeometry};
 
 /// Number of scalar components per position / normal vertex.
 const COMPONENTS_3: u32 = 3;
@@ -141,18 +141,9 @@ pub(crate) fn build_polyhedron(
 
     let mut geometry = BufferGeometry::new();
     let normals = vertex_buffer.clone();
-    geometry.set_attribute(
-        "position",
-        Attribute::F32(BufferAttribute::new(vertex_buffer, COMPONENTS_3)),
-    );
-    geometry.set_attribute(
-        "normal",
-        Attribute::F32(BufferAttribute::new(normals, COMPONENTS_3)),
-    );
-    geometry.set_attribute(
-        "uv",
-        Attribute::F32(BufferAttribute::new(uv_buffer, COMPONENTS_2)),
-    );
+    geometry.set_attribute("position", Attribute::f32(vertex_buffer, COMPONENTS_3));
+    geometry.set_attribute("normal", Attribute::f32(normals, COMPONENTS_3));
+    geometry.set_attribute("uv", Attribute::f32(uv_buffer, COMPONENTS_2));
 
     if detail == 0 {
         // Flat normals: each face's three vertices share the face normal.
@@ -567,15 +558,37 @@ mod tests {
             detail: 0,
         });
         let uvs = f32_array(&geometry, "uv");
+        // The pole vertex (0, 1, 0) has x == z == 0, so correctUV recomputes its
+        // u from the *face centroid* azimuth (3PI/4 -> 0.875), not its own
+        // atan2(0, 0) == 0. This is upstream issue #3269 behaviour.
         let expected = [
-            (0.75, 0.5), // (0,0,1): azimuth = PI/2 -> u = 0.75
-            (0.5, 1.0),  // (0,1,0): inclination = -PI/2 -> v = 0 -> uv.y = 1
-            (1.0, 0.5),  // (1,0,0): azimuth = PI -> u = 1
+            (0.75, 0.5),  // (0,0,1): azimuth = PI/2 -> u = 0.75
+            (0.875, 1.0), // (0,1,0): pole rule -> u = centroid azimuth -> 0.875
+            (1.0, 0.5),   // (1,0,0): azimuth = PI -> u = 1
         ];
         for (i, (u, v)) in expected.iter().enumerate() {
             assert!(approx(uvs[2 * i], *u), "u[{}]={} expected={u}", i, uvs[2 * i]);
             assert!(approx(uvs[2 * i + 1], *v), "v[{}]={} expected={v}", i, uvs[2 * i + 1]);
         }
+    }
+
+    #[test]
+    fn test_polyhedron_uv_south_pole() {
+        // The south pole (0, -1, 0) has inclination = +PI/2 -> v = 1 ->
+        // uv.y = 0, and the pole rule sets u from the centroid azimuth.
+        let vertices = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+        let indices = [0_u32, 1, 2];
+        let geometry = PolyhedronGeometry::new(PolyhedronParameters {
+            vertices: vertices.to_vec(),
+            indices: indices.to_vec(),
+            radius: 1.0,
+            detail: 0,
+        });
+        let uvs = f32_array(&geometry, "uv");
+        // Emitted (b, c, a) = (0,0,1), (0,-1,0), (1,0,0). The south pole is
+        // vertex 1: centroid azimuth 3PI/4 -> u = 0.875, uv.y = 0.
+        assert!(approx(uvs[2], 0.875), "south pole u={}", uvs[2]);
+        assert!(approx(uvs[3], 0.0), "south pole v={}", uvs[3]);
     }
 
     #[test]

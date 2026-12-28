@@ -556,4 +556,32 @@ mod tests {
         assert!(m.user_data().is_object());
         assert!(m.as_any().is::<MeshNormalMaterial>());
     }
+
+    /// Acceptance: `normal_flat_shading` — flat shading defaults to `false`
+    /// (upstream `MeshNormalMaterial.flatShading = false`) and is settable.
+    #[test]
+    fn normal_flat_shading() {
+        let m = MeshNormalMaterial::default();
+        assert!(!m.flat_shading());
+        let m = MeshNormalMaterial::new(MeshNormalMaterialParameters {
+            flat_shading: true,
+            ..Default::default()
+        });
+        assert!(m.flat_shading());
+    }
+
+    /// Acceptance: `normal_normal_map_type` — defaults to tangent space and
+    /// maps onto the upstream numeric constants (0 / 1).
+    #[test]
+    fn normal_normal_map_type() {
+        let m = MeshNormalMaterial::default();
+        assert_eq!(m.parameters.normal_map_type, NormalMapType::TangentSpace);
+        assert_eq!(m.parameters.normal_map_type.as_u32(), 0);
+        let m = MeshNormalMaterial::new(MeshNormalMaterialParameters {
+            normal_map_type: NormalMapType::ObjectSpace,
+            ..Default::default()
+        });
+        assert_eq!(m.parameters.normal_map_type, NormalMapType::ObjectSpace);
+        assert_eq!(m.parameters.normal_map_type.as_u32(), 1);
+    }
 }

@@ -39,7 +39,7 @@ use crate::material::{
     copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
     DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
 };
-use crate::points_material::{base_material_defaults, base_material_fields};
+use crate::points_material::material_parameters;
 
 /// Defines the appearance of line ends (upstream `linecap`).
 ///
@@ -147,60 +147,43 @@ impl fmt::Display for LineJoin {
     }
 }
 
-/// Parameters for [`LineBasicMaterial`].
-///
-/// Mirrors the upstream `LineBasicMaterial` constructor plus every inherited
-/// [`Material`](crate::material::Material) property, because upstream
-/// `setValues( parameters )` accepts inherited fields too.
-///
-/// ```
-/// use three_materials::LineBasicMaterialParameters;
-/// use three_math::Color;
-///
-/// let params = LineBasicMaterialParameters {
-///     color: Color::new_hex(0xff_0000),
-///     linewidth: 2.0,
-///     ..Default::default()
-/// };
-/// assert_eq!(params.linewidth, 2.0);
-/// ```
-#[derive(Clone, Debug)]
-#[repr(C)]
-pub struct LineBasicMaterialParameters {
-    /// Color of the material (upstream `color`, default `0xffffff`).
-    pub color: Color,
-    /// Sets the color of the lines using data from a texture (upstream `map`).
+material_parameters! {
+    /// Parameters for [`LineBasicMaterial`].
     ///
-    /// `map` represents color data and the texture must be assigned an sRGB
-    /// color space. The texture color is modulated by [`Self::color`].
-    pub map: Option<TextureHandle>,
-    /// Controls line thickness (upstream `linewidth`, default `1`).
+    /// Mirrors the upstream `LineBasicMaterial` constructor plus every inherited
+    /// [`Material`](crate::material::Material) property, because upstream
+    /// `setValues( parameters )` accepts inherited fields too.
     ///
-    /// Only used by `SVGRenderer`; WebGL and WebGPU always render one-pixel
-    /// lines.
-    pub linewidth: f32,
-    /// Defines the appearance of line ends (upstream `linecap`, default
-    /// `'round'`).
-    pub linecap: LineCap,
-    /// Defines the appearance of line joints (upstream `linejoin`, default
-    /// `'round'`).
-    pub linejoin: LineJoin,
-    base_material_fields!();
-}
-
-impl Default for LineBasicMaterialParameters {
-    /// Upstream defaults: `color = 0xffffff`, `linewidth = 1`,
-    /// `linecap = 'round'`, `linejoin = 'round'`, `fog = true`, plus the base
-    /// `Material` defaults.
-    fn default() -> Self {
-        Self {
-            color: Color::new_hex(0xff_ffff),
-            map: None,
-            linewidth: 1.0,
-            linecap: LineCap::Round,
-            linejoin: LineJoin::Round,
-            base_material_defaults!(),
-        }
+    /// ```
+    /// use three_materials::LineBasicMaterialParameters;
+    /// use three_math::Color;
+    ///
+    /// let params = LineBasicMaterialParameters {
+    ///     color: Color::new_hex(0xff_0000),
+    ///     linewidth: 2.0,
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(params.linewidth, 2.0);
+    /// ```
+    LineBasicMaterialParameters {
+        /// Color of the material (upstream `color`, default `0xffffff`).
+        color: Color = Color::new_hex(0xff_ffff),
+        /// Sets the color of the lines using data from a texture (upstream `map`).
+        ///
+        /// `map` represents color data and the texture must be assigned an sRGB
+        /// color space. The texture color is modulated by [`Self::color`].
+        map: Option<TextureHandle> = None,
+        /// Controls line thickness (upstream `linewidth`, default `1`).
+        ///
+        /// Only used by `SVGRenderer`; WebGL and WebGPU always render one-pixel
+        /// lines.
+        linewidth: f32 = 1.0,
+        /// Defines the appearance of line ends (upstream `linecap`, default
+        /// `'round'`).
+        linecap: LineCap = LineCap::Round,
+        /// Defines the appearance of line joints (upstream `linejoin`, default
+        /// `'round'`).
+        linejoin: LineJoin = LineJoin::Round,
     }
 }
 

@@ -151,7 +151,7 @@ impl CubeTexture {
     /// Copies the face images and every base texture parameter (upstream
     /// `Texture.copy`). The inner texture's `version` is incremented by one.
     pub fn copy(&mut self, source: &CubeTexture) -> &mut Self {
-        self.images = source.images.clone();
+        self.images.clone_from(&source.images);
         let _ = self.texture.copy(&source.texture);
         self
     }
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn cube_texture_defaults() {
         let texture = CubeTexture::new();
-        assert!(texture.images.is_empty());
+        assert_eq!(texture.images.len(), 0);
         assert_eq!(texture.texture.mapping, TextureMapping::CubeReflection);
         assert!(!texture.texture.flip_y);
         // Cube textures report zero 2D size (upstream `getSize` on an array).
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn cube_texture_set_images() {
         let mut texture = CubeTexture::new();
-        assert!(texture.images.is_empty());
+        assert_eq!(texture.images.len(), 0);
 
         texture.set_images(faces(8, 8));
         assert_eq!(texture.images.len(), 6);
@@ -307,7 +307,7 @@ mod tests {
         let mut target = CubeTexture::new();
         let source = CubeTexture::with_images(faces(4, 4));
 
-        target.copy(&source);
+        let _ = target.copy(&source);
         assert_eq!(target.images.len(), 6);
         assert_eq!(target.texture.mapping, TextureMapping::CubeReflection);
         assert_eq!(target.texture.version, 1);

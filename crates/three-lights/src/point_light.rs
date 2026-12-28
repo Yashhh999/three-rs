@@ -145,8 +145,7 @@ impl PointLight {
     ///
     /// Mirrors upstream `PointLight.copy(source, recursive)`: the shadow
     /// configuration is deep-cloned, so the two lights never share state.
-    /// Returns `&mut self` for chaining.
-    pub fn copy_from(&mut self, source: &Self) -> &mut Self {
+    pub fn copy_from(&mut self, source: &Self) {
         self.color = source.color;
         self.intensity = source.intensity;
         self.distance = source.distance;
@@ -154,13 +153,12 @@ impl PointLight {
         self.cast_shadow = source.cast_shadow;
         self.visible = source.visible;
         self.shadow = source.shadow.clone();
-        self
     }
 
     /// Alias of [`PointLight::copy_from`], mirroring the upstream method name
     /// `PointLight.copy(source, recursive)`.
-    pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.copy_from(source)
+    pub fn copy(&mut self, source: &Self) {
+        self.copy_from(source);
     }
 
     /// Frees the resources held by this light.

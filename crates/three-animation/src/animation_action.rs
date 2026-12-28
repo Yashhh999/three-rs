@@ -958,7 +958,7 @@ mod tests {
         clip
     }
 
-    fn action(duration: f32) -> AnimationAction {
+    fn make_action(duration: f32) -> AnimationAction {
         AnimationAction::from_clip(test_clip(duration), None)
     }
 
@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn action_defaults() {
-        let action = action(1.0);
+        let mut action = make_action(1.0);
         assert_eq!(action.blend_mode, AnimationBlendMode::Normal);
         assert_eq!(action.loop_mode, LoopMode::Repeat);
         assert_eq!(action.repetitions, f32::INFINITY);
@@ -992,7 +992,7 @@ mod tests {
 
     #[test]
     fn action_play_pause_stop_reset() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.play();
         assert!(action.is_scheduled());
         assert!(action.is_running());
@@ -1016,7 +1016,7 @@ mod tests {
 
     #[test]
     fn action_set_loop() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Once, 1.0);
         assert_eq!(action.loop_mode, LoopMode::Once);
         assert_eq!(action.repetitions, 1.0);
@@ -1034,7 +1034,7 @@ mod tests {
 
     #[test]
     fn action_set_effective_weight_time_scale() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_effective_weight(0.5);
         assert_eq!(action.weight, 0.5);
         assert_eq!(action.get_effective_weight(), 0.5);
@@ -1054,25 +1054,29 @@ mod tests {
         action.set_effective_time_scale(2.0);
         assert_eq!(action.get_effective_time_scale(), 0.0);
         action.set_paused(false);
+        action.update(0.0, 0.0, 1.0);
         assert_eq!(action.get_effective_time_scale(), 2.0);
     }
 
     #[test]
     fn action_set_duration() {
-        let mut action = action(2.0);
+        let mut action = make_action(2.0);
         action.set_duration(1.0);
         assert_eq!(action.time_scale, 2.0);
         action.set_duration(4.0);
         assert_eq!(action.time_scale, 0.5);
-        // set_duration also stops warping
+        // set_duration also stops warping; the effective time scale is
+        // recomputed on the next update (upstream parity)
         action.warp(1.0, 2.0, 1.0);
         action.set_duration(1.0);
+        assert_eq!(action.time_scale, 2.0);
+        action.update(0.0, 0.0, 1.0);
         assert_eq!(action.get_effective_time_scale(), 2.0);
     }
 
     #[test]
     fn action_clamp_when_finished() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Once, 1.0);
         action.set_clamp_when_finished(true);
         action.update(0.0, 2.0, 1.0);
@@ -1084,7 +1088,7 @@ mod tests {
             vec![AnimationActionEvent::Finished { direction: 1.0 }]
         );
 
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Once, 1.0);
         action.set_clamp_when_finished(false);
         action.update(0.0, 2.0, 1.0);
@@ -1095,23 +1099,26 @@ mod tests {
 
     #[test]
     fn action_sync_with() {
-        let mut a = action(1.0);
-        let mut b = action(2.0);
+        let mut a = make_action(1.0);
+        let mut b = make_action(2.0);
         b.time = 0.75;
         b.time_scale = 2.0;
         a.sync_with(&b);
         assert_eq!(a.time, 0.75);
         assert_eq!(a.time_scale, 2.0);
 
-        // sync_with stops warping
+        // sync_with stops warping; the effective time scale is recomputed on
+        // the next update (upstream parity)
         a.warp(1.0, 2.0, 1.0);
         a.sync_with(&b);
+        assert_eq!(a.time_scale, 2.0);
+        a.update(0.0, 0.0, 1.0);
         assert_eq!(a.get_effective_time_scale(), 2.0);
     }
 
     #[test]
     fn action_warp() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.update(0.0, 0.0, 1.0); // synchronize mixer_time = 0
         action.warp(1.0, 0.5, 1.0);
 
@@ -1125,7 +1132,7 @@ mod tests {
         assert!(near(action.time_scale, 0.5));
 
         // halt decelerates to zero and pauses
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.update(0.0, 0.0, 1.0);
         action.halt(1.0);
         action.update(2.0, 0.0, 1.0);
@@ -1135,8 +1142,8 @@ mod tests {
 
     #[test]
     fn action_cross_fade_from_to() {
-        let mut a = action(1.0);
-        let mut b = action(2.0);
+        let mut a = make_action(1.0);
+        let mut b = make_action(2.0);
 
         // a fades out, b fades in
         a.cross_fade_to(&mut b, 1.0, false);
@@ -1159,8 +1166,8 @@ mod tests {
         assert!(b.enabled);
 
         // cross_fade_from is the mirror image
-        let mut c = action(1.0);
-        let mut d = action(1.0);
+        let mut c = make_action(1.0);
+        let mut d = make_action(1.0);
         c.cross_fade_from(&mut d, 1.0, false);
         c.update(1.5, 0.0, 1.0);
         d.update(1.5, 0.0, 1.0);
@@ -1170,26 +1177,26 @@ mod tests {
 
     #[test]
     fn action_cross_fade_warp() {
-        let mut a = action(1.0);
-        let mut b = action(2.0);
+        let mut a = make_action(1.0);
+        let mut b = make_action(2.0);
         a.cross_fade_to(&mut b, 1.0, true);
 
-        // warping scales time by duration ratios: a (1s) speeds up x2, b (2s)
-        // slows down x0.5
+        // warping scales time by duration ratios: a (1s clip, fading out)
+        // slows to x0.5, b (2s clip, fading in) speeds up to x2
         a.update(0.0, 0.0, 1.0);
         b.update(0.0, 0.0, 1.0);
-        assert!(near(a.get_effective_time_scale(), 2.0));
-        assert!(near(b.get_effective_time_scale(), 0.5));
+        assert!(near(a.get_effective_time_scale(), 1.0));
+        assert!(near(b.get_effective_time_scale(), 2.0));
 
         a.update(1.5, 0.0, 1.0);
         b.update(1.5, 0.0, 1.0);
-        assert!(near(a.time_scale, 2.0));
-        assert!(near(b.time_scale, 0.5));
+        assert!(near(a.time_scale, 0.5));
+        assert!(near(b.time_scale, 1.0));
     }
 
     #[test]
     fn action_fade_in_out() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.fade_in(1.0);
         action.update(0.0, 0.0, 1.0);
         assert!(near(action.get_effective_weight(), 0.0));
@@ -1199,9 +1206,9 @@ mod tests {
         assert!(near(action.get_effective_weight(), 1.0));
         assert!(action.enabled);
 
-        action.fade_out(1.0);
+        action.fade_out(1.0); // scheduled at mixer_time = 1.5
         action.update(2.0, 0.0, 1.0);
-        assert!(near(action.get_effective_weight(), 1.0));
+        assert!(near(action.get_effective_weight(), 0.5));
         action.update(3.5, 0.0, 1.0);
         assert!(near(action.get_effective_weight(), 0.0));
         assert!(!action.enabled); // faded out
@@ -1214,7 +1221,7 @@ mod tests {
 
     #[test]
     fn action_enabled_paused() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_enabled(false);
         let weight = action.update(0.0, 1.0, 1.0);
         assert_eq!(weight, 0.0);
@@ -1235,7 +1242,7 @@ mod tests {
     #[test]
     fn loop_once_repeat_pingpong() {
         // LoopOnce: clamps at the end and disables.
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Once, 1.0);
         action.update(0.0, 0.5, 1.0);
         assert_eq!(action.time, 0.5);
@@ -1244,7 +1251,7 @@ mod tests {
         assert!(!action.enabled);
 
         // LoopRepeat: wraps around.
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Repeat, f32::INFINITY);
         action.update(0.0, 1.5, 1.0);
         assert_eq!(action.time, 0.5);
@@ -1253,18 +1260,20 @@ mod tests {
         assert_eq!(action.time, 0.5);
         assert_eq!(action.loop_count, 2);
 
-        // LoopPingPong: forward then backward.
-        let mut action = action(1.0);
+        // LoopPingPong: forward then backward. `action.time` stores the
+        // un-inverted ("forward") time; the inverted value is the clip time
+        // returned for interpolant evaluation (upstream parity).
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::PingPong, f32::INFINITY);
         action.update(0.0, 1.5, 1.0);
-        assert_eq!(action.time, 0.5); // 1.5 -> 0.5, odd loop -> 1 - 0.5
+        assert_eq!(action.time, 0.5); // 1.5 wraps to 0.5 (loop 1, odd)
         action.update(0.0, 0.25, 1.0);
-        assert_eq!(action.time, 0.25); // 0.75, odd loop -> 1 - 0.75
+        assert_eq!(action.time, 0.75); // 0.75 (loop 1, odd) -> clip time 0.25
         action.update(0.0, 0.5, 1.0);
-        assert_eq!(action.time, 0.25); // 0.75 again -> 0.25
+        assert_eq!(action.time, 0.25); // 1.25 wraps to 0.25 (loop 2, even)
 
         // finite repetitions stop at the boundary
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Repeat, 1.0);
         action.update(0.0, 2.5, 1.0);
         assert!(!action.enabled);
@@ -1273,7 +1282,7 @@ mod tests {
 
     #[test]
     fn loop_events() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Repeat, f32::INFINITY);
         action.update(0.0, 1.5, 1.0);
         assert_eq!(
@@ -1281,7 +1290,7 @@ mod tests {
             vec![AnimationActionEvent::Loop { loop_delta: 1.0 }]
         );
 
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.set_loop(LoopMode::Once, 1.0);
         action.update(0.0, 2.0, 1.0);
         assert_eq!(
@@ -1293,36 +1302,39 @@ mod tests {
 
     #[test]
     fn action_start_at() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         action.start_at(1.0);
         assert!(!action.is_running());
         action.update(0.5, 1.0, 1.0); // before start: delta clamped to 0
         assert_eq!(action.time, 0.0);
         action.update(1.5, 1.0, 1.0); // start time reached: unschedule
-        assert_eq!(action.time, 1.0);
+        assert_eq!(action.time, 0.5); // delta is the time running since start
         assert!(action.is_running());
     }
 
     #[test]
     fn action_update_local_and_advance() {
-        let mut action = action(1.0);
+        // default loop is Repeat: 10 * 0.1 = 1.0 wraps around to 0
+        let mut action = make_action(1.0);
+        action.play();
+        for _ in 0..10 {
+            action.update_local(0.1);
+        }
+        assert!(near(action.time, 0.0));
+        assert!(action.enabled);
+
+        // LoopOnce clamps at the end and disables
+        let mut action = make_action(1.0);
+        action.set_loop(LoopMode::Once, 1.0);
         action.play();
         for _ in 0..10 {
             action.update_local(0.1);
         }
         assert!(near(action.time, 1.0));
-        assert!(!action.enabled); // LoopOnce? no: default Repeat wraps
-        // default is Repeat, so the action keeps running
-        let mut action = action(1.0);
-        action.play();
-        for _ in 0..10 {
-            action.update_local(0.1);
-        }
-        assert!(near(action.time, 0.0)); // 1.0 / 1.0 wraps to 0
-        assert!(action.enabled);
+        assert!(!action.enabled);
 
         // advance returns (clip_time, weight) and does not evaluate
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         let (clip_time, weight) = action.advance(0.0, 0.5, 1.0);
         assert!(near(clip_time, 0.5));
         assert!(near(weight, 1.0));
@@ -1331,16 +1343,17 @@ mod tests {
 
     #[test]
     fn action_interpolant_evaluation() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
         let weight = action.update(0.0, 0.5, 1.0);
         assert!(near(weight, 1.0));
-        let result = action.interpolants()[0].evaluate(0.5).unwrap();
+        let result = action.interpolants_mut()[0].evaluate(0.5).unwrap();
         assert!(near(result[0], 0.5));
     }
 
     #[test]
     fn action_clone_is_independent() {
-        let mut action = action(1.0);
+        let mut action = make_action(1.0);
+        action.set_loop(LoopMode::Once, 1.0);
         action.play();
         action.update(0.0, 0.5, 1.0);
         let mut cloned = action.clone();
@@ -1355,7 +1368,7 @@ mod tests {
         // A zero-duration clip must not panic (division by zero in the wrap
         // path is guarded by the `time >= duration || time < 0` branch only
         // when delta != 0; with duration 0 every positive delta wraps).
-        let mut action = action(0.0);
+        let mut action = make_action(0.0);
         action.update(0.0, 0.0, 1.0);
         assert_eq!(action.time, 0.0);
     }
@@ -1388,7 +1401,7 @@ mod tests {
         clip.reset_duration();
         let mut action = AnimationAction::from_clip(clip, None);
         action.update(0.0, 0.5, 1.0);
-        let result = action.interpolants()[0].evaluate(0.5).unwrap();
+        let result = action.interpolants_mut()[0].evaluate(0.5).unwrap();
         assert!(near(result[0], 5.0));
     }
 }

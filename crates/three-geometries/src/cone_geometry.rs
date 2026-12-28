@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(default.height, 0.0);
         assert_eq!(default.radial_segments, 0);
         assert_eq!(default.height_segments, 0);
-        assert_eq!(default.open_ended, false);
+        assert!(!default.open_ended);
         assert_eq!(default.theta_start, 0.0);
         assert_eq!(default.theta_length, 0.0);
 
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(upstream.height, 1.0);
         assert_eq!(upstream.radial_segments, 32);
         assert_eq!(upstream.height_segments, 1);
-        assert_eq!(upstream.open_ended, false);
+        assert!(!upstream.open_ended);
         assert_eq!(upstream.theta_start, 0.0);
         assert_close(upstream.theta_length, PI * 2.0, "theta_length");
     }

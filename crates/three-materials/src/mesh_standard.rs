@@ -34,12 +34,13 @@
 #![allow(clippy::float_cmp)] // 1:1 parity with the JS `> 0` version-bump tests.
 #![allow(clippy::missing_const_for_fn)] // Accessors could be `const`; parity first.
 #![allow(clippy::trivially_copy_pass_by_ref)] // JS-style `&Color` / `&Vector2` params.
+#![allow(clippy::unreadable_literal, clippy::excessive_precision)] // hex color literals
 
 use std::any::Any;
 
 use serde_json::Value;
 
-use three_core::{ObjectSpaceNormalMap, TangentSpaceNormalMap, TextureHandle};
+use three_core::{TangentSpaceNormalMap, TextureHandle};
 use three_math::{Color, Euler, Plane, Vector2};
 
 use crate::material::{
@@ -296,7 +297,7 @@ impl MeshStandardMaterial {
     /// `Material.copy` + `MeshStandardMaterial.copy`.
     #[must_use]
     pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.name = source.name.clone();
+        self.name.clone_from(&source.name);
         self.parameters = source.parameters.clone();
         self
     }
@@ -320,8 +321,10 @@ impl_material!(MeshStandardMaterial);
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unnecessary_wraps, clippy::field_reassign_with_default)]
+
     use super::*;
-    use three_core::Handle;
+    use three_core::{Handle, ObjectSpaceNormalMap};
 
     /// Builds a texture handle with a known dense index.
     fn texture(index: u32) -> Option<TextureHandle> {
@@ -512,7 +515,7 @@ mod tests {
         a.set_color(Color::new_hex(0x123456));
 
         let mut b = MeshStandardMaterial::default();
-        b.copy(&a);
+        let _ = b.copy(&a);
         assert_eq!(b.name(), "a");
         assert_eq!(b.roughness(), 0.3);
         assert_eq!(b.color(), Color::new_hex(0x123456));

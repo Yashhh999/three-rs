@@ -48,17 +48,6 @@ fn build_chain(scene: &mut Scene, root: ObjectHandle, depth: usize) -> ObjectHan
     deepest
 }
 
-/// Transform a point by a column-major 4x4 matrix with a perspective divide.
-fn transform_point(m: &Matrix4, p: Vector3) -> Vector3 {
-    let e = &m.elements;
-    let w = e[3] * p.x + e[7] * p.y + e[11] * p.z + e[15];
-    Vector3::new(
-        (e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12]) / w,
-        (e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13]) / w,
-        (e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]) / w,
-    )
-}
-
 /// Multiply a column-major 4x4 matrix by a homogeneous 4-vector.
 fn mat4_mul_vec4(m: &Matrix4, v: [f32; 4]) -> [f32; 4] {
     let e = &m.elements;
@@ -197,6 +186,7 @@ fn prelude_reexports() {
     check::<Timer>();
     check::<Event>();
     check::<EventDispatcher>();
+    check::<Uuid>();
 }
 
 /// Adding 1000 objects and traversing them must visit every node exactly once.
@@ -393,7 +383,7 @@ fn integration_soa_arrays_consistent() {
 
     // SoA arrays are indexed by the dense `ObjectHandle::index()`.
     for (index, obj) in world.objects.iter() {
-        let index = usize::from(index);
+        let index = usize::try_from(index).expect("dense index fits in usize");
         assert_eq!(world.visible[index], obj.visible, "visible mismatch at {index}");
         assert!(
             world.dirty[index].contains(DirtyFlags::LOCAL),
@@ -507,8 +497,8 @@ fn integration_camera_projection_roundtrip() {
     let points = [
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(1.0, 2.0, -3.0),
-        Vector3::new(-4.0, 0.5, 10.0),
-        Vector3::new(0.25, -0.75, 5.0),
+        Vector3::new(-4.0, 0.5, -10.0),
+        Vector3::new(0.25, -0.75, 4.0),
     ];
 
     for point in points {
@@ -631,7 +621,7 @@ fn integration_raycaster_hits_mesh() {
 
     // Cast a ray from (0, 0, 5) toward -Z: it must hit the sphere at z = 1.
     let mut raycaster = Raycaster::new();
-    raycaster.set(Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, -1.0));
+    let _ = raycaster.set(Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, -1.0));
 
     let hits = raycast(&raycaster, &scene, mesh_object, true);
     assert!(!hits.is_empty(), "ray must hit the mesh bounding sphere");
@@ -641,7 +631,7 @@ fn integration_raycaster_hits_mesh() {
 
     // A ray pointing away must miss.
     let mut away = Raycaster::new();
-    away.set(Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 1.0));
+    let _ = away.set(Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 1.0));
     assert!(raycast(&away, &scene, mesh_object, true).is_empty());
 
     // Non-recursive intersection still finds the mesh itself.

@@ -28,7 +28,7 @@ use std::ops::{Deref, DerefMut};
 
 use three_math::Vector3;
 
-use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
+use crate::{Attribute, BufferGeometry, IndexArray};
 
 /// Number of scalar components per position / normal vertex.
 const COMPONENTS_3: u32 = 3;
@@ -171,19 +171,10 @@ impl TorusKnotGeometry {
         }
 
         let mut geometry = BufferGeometry::new();
-        geometry.set_index(make_index_array(indices));
-        geometry.set_attribute(
-            "position",
-            Attribute::F32(BufferAttribute::new(vertices, COMPONENTS_3)),
-        );
-        geometry.set_attribute(
-            "normal",
-            Attribute::F32(BufferAttribute::new(normals, COMPONENTS_3)),
-        );
-        geometry.set_attribute(
-            "uv",
-            Attribute::F32(BufferAttribute::new(uvs, COMPONENTS_2)),
-        );
+        geometry.set_index(IndexArray::from_vec(indices));
+        geometry.set_attribute("position", Attribute::f32(vertices, COMPONENTS_3));
+        geometry.set_attribute("normal", Attribute::f32(normals, COMPONENTS_3));
+        geometry.set_attribute("uv", Attribute::f32(uvs, COMPONENTS_2));
 
         Self { parameters, geometry }
     }
@@ -237,17 +228,6 @@ fn calculate_position_on_curve(u: f32, p: f32, q: f32, radius: f32) -> Vector3 {
         radius * (2.0 + cs) * su * 0.5,
         radius * qu_over_p.sin() * 0.5,
     )
-}
-
-/// Builds an index buffer, choosing `Uint16` vs `Uint32` like upstream
-/// `setIndex` / `arrayNeedsUint32` (indices `>= 65535` require `Uint32`).
-fn make_index_array(indices: Vec<u32>) -> IndexArray {
-    if indices.iter().any(|&i| i >= 65535) {
-        IndexArray::Uint32(BufferAttribute::new(indices, 1))
-    } else {
-        let widened: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
-        IndexArray::Uint16(BufferAttribute::new(widened, 1))
-    }
 }
 
 #[cfg(test)]
@@ -360,8 +340,8 @@ mod tests {
     #[test]
     fn test_torus_knot_index_uint16() {
         let geometry = TorusKnotGeometry::default();
-        assert!(matches!(geometry.index(), Some(IndexArray::Uint16(_))));
-        assert!(matches!(make_index_array(vec![0, 1, 65535]), IndexArray::Uint32(_)));
+        assert!(matches!(geometry.index(), Some(IndexArray::U16(_))));
+        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
     }
 
     #[test]

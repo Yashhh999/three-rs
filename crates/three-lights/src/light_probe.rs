@@ -112,19 +112,17 @@ impl LightProbe {
     /// Copies the values of `source` into this light probe.
     ///
     /// Mirrors upstream `LightProbe.copy(source, recursive)`: the spherical
-    /// harmonics are deep-copied, so the two probes never share state. Returns
-    /// `&mut self` for chaining.
-    pub fn copy_from(&mut self, source: &Self) -> &mut Self {
+    /// harmonics are deep-copied, so the two probes never share state.
+    pub fn copy_from(&mut self, source: &Self) {
         self.sh = source.sh.clone();
         self.intensity = source.intensity;
         self.visible = source.visible;
-        self
     }
 
     /// Alias of [`LightProbe::copy_from`], mirroring the upstream method name
     /// `LightProbe.copy(source, recursive)`.
-    pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.copy_from(source)
+    pub fn copy(&mut self, source: &Self) {
+        self.copy_from(source);
     }
 }
 

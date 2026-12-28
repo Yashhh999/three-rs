@@ -214,9 +214,8 @@ impl SpotLight {
     /// Copies the values of `source` into this light.
     ///
     /// Mirrors upstream `SpotLight.copy(source, recursive)`: the target handle
-    /// is copied and the shadow configuration is deep-cloned. Returns
-    /// `&mut self` for chaining.
-    pub fn copy_from(&mut self, source: &Self) -> &mut Self {
+    /// is copied and the shadow configuration is deep-cloned.
+    pub fn copy_from(&mut self, source: &Self) {
         self.color = source.color;
         self.intensity = source.intensity;
         self.distance = source.distance;
@@ -227,13 +226,12 @@ impl SpotLight {
         self.cast_shadow = source.cast_shadow;
         self.visible = source.visible;
         self.shadow = source.shadow.clone();
-        self
     }
 
     /// Alias of [`SpotLight::copy_from`], mirroring the upstream method name
     /// `SpotLight.copy(source, recursive)`.
-    pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.copy_from(source)
+    pub fn copy(&mut self, source: &Self) {
+        self.copy_from(source);
     }
 
     /// Frees the resources held by this light.

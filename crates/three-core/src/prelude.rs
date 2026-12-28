@@ -36,6 +36,7 @@
 //! * [`perspective_camera`] — `PerspectiveCamera`
 //! * [`raycaster`] — `Raycaster`, `Intersection`, `Face`, `GeometryRaycast`
 //! * [`scene`] — [`Scene`], [`Background`], [`Fog`], `FogExp2`
+//! * [`uuid`] — `Uuid`
 //! * [`world`] — [`World`], [`DirtyFlags`], [`Resource`], `Mesh`, `Light`
 
 // NOTE: `prelude` itself is intentionally NOT re-exported (that would be a
@@ -57,4 +58,5 @@ pub use crate::orthographic_camera::*;
 pub use crate::perspective_camera::*;
 pub use crate::raycaster::*;
 pub use crate::scene::*;
+pub use crate::uuid::*;
 pub use crate::world::*;

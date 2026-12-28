@@ -423,9 +423,8 @@ impl Raycaster {
     /// matrix: the origin is the matrix position and the direction is the
     /// matrix's `-Z` axis. Returns a mutable reference for chaining.
     pub fn set_from_xr_controller(&mut self, matrix_world: &Matrix4) -> &mut Self {
-        let _ = self.ray.origin.set_from_matrix_position(matrix_world);
-        let mut direction = Vector3::new(0.0, 0.0, -1.0);
-        let _ = direction.transform_direction(matrix_world);
+        self.ray.origin = self.ray.origin.set_from_matrix_position(matrix_world);
+        let direction = Vector3::new(0.0, 0.0, -1.0).transform_direction(matrix_world);
         self.ray.direction = direction;
         self
     }
@@ -634,7 +633,7 @@ fn raycast_mesh_broad_phase(
 
     // Transform the bounding sphere to world space.
     let mut world_sphere = sphere;
-    let _ = world_sphere.center.apply_matrix4(&obj.matrix_world);
+    world_sphere.center = world_sphere.center.apply_matrix4(&obj.matrix_world);
     world_sphere.radius *= max_scale_on_axis(&obj.matrix_world);
 
     let Some(point) = ray_sphere_intersection(&raycaster.ray, &world_sphere) else {
@@ -851,8 +850,7 @@ fn intersect_triangle_indices(
 
     // Transform the hit point to world space and measure the distance from the
     // original ray origin.
-    let mut world_point = local_hit;
-    let _ = world_point.apply_matrix4(matrix_world);
+    let world_point = local_hit.apply_matrix4(matrix_world);
     let distance = raycaster.ray.origin.distance_to(&world_point);
     if distance < raycaster.near || distance > raycaster.far {
         return;
@@ -879,7 +877,7 @@ fn intersect_triangle_indices(
                 let mut normal = interpolate_vec3(na, nb, nc, bary);
                 // Flip the normal so it faces against the ray direction.
                 if normal.dot(&local_ray.direction) > 0.0 {
-                    let _ = normal.negate();
+                    normal = normal.negate();
                 }
                 Some(normal)
             }
@@ -941,7 +939,7 @@ mod tests {
 
     impl TestScene {
         fn new() -> Self {
-            let mut scene = Scene::new();
+            let scene = Scene::new();
             let root = scene.root();
             Self { scene, root }
         }
@@ -1003,8 +1001,8 @@ mod tests {
         let origin = Vector3::new(1.0, 2.0, 3.0);
         let direction = Vector3::new(0.0, 1.0, 0.0);
         let result = raycaster.set(origin, direction);
-        assert_eq!(raycaster.ray.origin, origin);
-        assert_eq!(raycaster.ray.direction, direction);
+        assert_eq!(result.ray.origin, origin);
+        assert_eq!(result.ray.direction, direction);
         // Returns self for chaining.
         assert!(std::ptr::eq(result, &mut raycaster));
     }
@@ -1077,6 +1075,7 @@ mod tests {
         let mut scene = Scene::new();
         let camera = scene.create_camera();
         let camera_object: ObjectHandle = camera.into();
+        let _ = scene.add(camera_object);
 
         // Place the camera at (0, 0, 5) looking down -Z.
         scene.object_mut(camera_object).position = Vector3::new(0.0, 0.0, 5.0);
@@ -1130,6 +1129,7 @@ mod tests {
         let mut scene = Scene::new();
         let camera = scene.create_camera();
         let camera_object: ObjectHandle = camera.into();
+        let _ = scene.add(camera_object);
         scene.object_mut(camera_object).position = Vector3::new(0.0, 0.0, 5.0);
         scene.update_matrix_world(true);
 
@@ -1262,12 +1262,13 @@ mod tests {
         let mut ts = TestScene::new();
         let a = ts.add_mesh("a", unit_sphere([-2.0, 0.0, 0.0], 1.0));
         let b = ts.add_mesh("b", unit_sphere([2.0, 0.0, 0.0], 1.0));
-        let c = ts.add_mesh("c", unit_sphere([0.0, 5.0, 0.0], 1.0));
+        let c = ts.add_mesh("c", unit_sphere([0.0, 0.0, 0.0], 1.0));
 
         let mut raycaster = Raycaster::new();
         raycaster.set(Vector3::new(0.0, 0.0, 5.0), Vector3::NEG_UNIT_Z);
 
-        // Only `c` is on the ray (which travels along -Z at x=y=0).
+        // Only `c` is on the ray (which travels along -Z at x=y=0); `a` and
+        // `b` are offset by 2 units on the x axis.
         let hits = raycaster.intersect_objects(&ts.scene, &[a, b, c], true);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].object, c);
@@ -1357,23 +1358,24 @@ mod tests {
     #[test]
     fn intersection_sort_by_distance() {
         let mut ts = TestScene::new();
-        // Three concentric spheres along the same ray: distances 4, 3 and 2.
-        let far = ts.add_mesh("far", unit_sphere([0.0, 0.0, 0.0], 1.0));
+        // Three spheres along the same ray, at z = 0, -1 and -2. From the ray
+        // origin (0, 0, 5) the hit distances are 4, 5 and 6.
+        let near = ts.add_mesh("near", unit_sphere([0.0, 0.0, 0.0], 1.0));
         let mid = ts.add_mesh("mid", unit_sphere([0.0, 0.0, -1.0], 1.0));
-        let near = ts.add_mesh("near", unit_sphere([0.0, 0.0, -2.0], 1.0));
+        let far = ts.add_mesh("far", unit_sphere([0.0, 0.0, -2.0], 1.0));
 
         let mut raycaster = Raycaster::new();
         raycaster.set(Vector3::new(0.0, 0.0, 5.0), Vector3::NEG_UNIT_Z);
 
         // Insert in reverse order: the result must still be sorted.
-        let hits = raycaster.intersect_objects(&ts.scene, &[near, mid, far], true);
+        let hits = raycaster.intersect_objects(&ts.scene, &[far, mid, near], true);
         assert_eq!(hits.len(), 3);
         assert_eq!(hits[0].object, near);
         assert_eq!(hits[1].object, mid);
         assert_eq!(hits[2].object, far);
-        assert!((hits[0].distance - 2.0).abs() < 1e-4);
-        assert!((hits[1].distance - 3.0).abs() < 1e-4);
-        assert!((hits[2].distance - 4.0).abs() < 1e-4);
+        assert!((hits[0].distance - 4.0).abs() < 1e-4);
+        assert!((hits[1].distance - 5.0).abs() < 1e-4);
+        assert!((hits[2].distance - 6.0).abs() < 1e-4);
 
         // The _into variants sort the whole buffer, including pre-existing hits.
         let mut buffer = Vec::new();
@@ -1389,7 +1391,7 @@ mod tests {
         });
         raycaster.intersect_object_into(&ts.scene, near, true, &mut buffer);
         assert_eq!(buffer.len(), 2);
-        assert!((buffer[0].distance - 2.0).abs() < 1e-4);
+        assert!((buffer[0].distance - 4.0).abs() < 1e-4);
         assert_eq!(buffer[1].distance, 100.0);
     }
 
@@ -1461,8 +1463,9 @@ mod tests {
         let mut buffer = Vec::new();
         raycaster.intersect_objects_into(&ts.scene, &[a, b], true, &mut buffer);
         assert_eq!(buffer.len(), 2);
-        assert_eq!(buffer[0].object, b);
-        assert_eq!(buffer[1].object, a);
+        // `a` (z = 0, distance 4) sorts before `b` (z = -2, distance 6).
+        assert_eq!(buffer[0].object, a);
+        assert_eq!(buffer[1].object, b);
 
         // World variants produce identical results.
         let world_hits = raycaster.intersect_objects_world(&ts.scene.world, &[a, b], true);

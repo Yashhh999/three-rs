@@ -186,7 +186,7 @@ impl DataTexture {
     /// texture parameter (upstream `Texture.copy`). The inner texture's
     /// `version` is incremented by one.
     pub fn copy(&mut self, source: &DataTexture) -> &mut Self {
-        self.data = source.data.clone();
+        self.data.clone_from(&source.data);
         self.width = source.width;
         self.height = source.height;
         self.format = source.format;
@@ -305,7 +305,7 @@ mod tests {
     fn data_texture_default_is_1x1_empty() {
         // Upstream `new DataTexture()` -> data = null, width = 1, height = 1.
         let texture = DataTexture::default();
-        assert!(texture.data.is_empty());
+        assert_eq!(texture.data.len(), 0);
         assert_eq!(texture.width, 1);
         assert_eq!(texture.height, 1);
         assert_eq!(texture, DataTexture::new(Vec::new(), 1, 1));
@@ -388,7 +388,7 @@ mod tests {
         let mut target = DataTexture::new(vec![0u8; 4], 1, 1);
         let source = DataTexture::with_format(vec![7u8; 32], 4, 2, PixelFormat::Rgba, PixelType::UnsignedByte);
 
-        target.copy(&source);
+        let _ = target.copy(&source);
         assert_eq!(target.data, vec![7u8; 32]);
         assert_eq!(target.width, 4);
         assert_eq!(target.height, 2);

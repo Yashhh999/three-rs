@@ -153,7 +153,7 @@ impl VideoTexture {
     /// Replaces the video identifier, re-syncing `source.data` and flagging
     /// the texture for upload.
     pub fn set_video(&mut self, video: String) {
-        self.video = video.clone();
+        self.video.clone_from(&video);
         self.texture.source.data = TextureData::Video(video);
         self.texture.set_needs_update(true);
     }
@@ -260,7 +260,7 @@ impl VideoTexture {
     /// parameter (upstream `Texture.copy`). The inner texture's `version` is
     /// incremented by one.
     pub fn copy(&mut self, source: &VideoTexture) -> &mut Self {
-        self.video = source.video.clone();
+        self.video.clone_from(&source.video);
         self.ready_state = source.ready_state;
         self.video_width = source.video_width;
         self.video_height = source.video_height;
@@ -423,7 +423,7 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&count);
         let id = texture.texture.add_event_listener("dispose", move |_event| {
-            c.fetch_add(1, Ordering::SeqCst);
+            let _ = c.fetch_add(1, Ordering::SeqCst);
         });
 
         texture.dispose();
@@ -493,7 +493,7 @@ mod tests {
         let mut target = VideoTexture::new("target".to_string());
         let source = VideoTexture::new("source".to_string());
 
-        target.copy(&source);
+        let _ = target.copy(&source);
         assert_eq!(target.video, "source");
         assert_eq!(target.texture.version, 1);
     }
@@ -522,10 +522,12 @@ mod tests {
         assert_eq!(HAVE_CURRENT_DATA, 2);
         assert_eq!(HAVE_FUTURE_DATA, 3);
         assert_eq!(HAVE_ENOUGH_DATA, 4);
-        assert!(HAVE_NOTHING < HAVE_METADATA);
-        assert!(HAVE_METADATA < HAVE_CURRENT_DATA);
-        assert!(HAVE_CURRENT_DATA < HAVE_FUTURE_DATA);
-        assert!(HAVE_FUTURE_DATA < HAVE_ENOUGH_DATA);
+        const {
+            assert!(HAVE_NOTHING < HAVE_METADATA);
+            assert!(HAVE_METADATA < HAVE_CURRENT_DATA);
+            assert!(HAVE_CURRENT_DATA < HAVE_FUTURE_DATA);
+            assert!(HAVE_FUTURE_DATA < HAVE_ENOUGH_DATA);
+        }
     }
 
     #[test]

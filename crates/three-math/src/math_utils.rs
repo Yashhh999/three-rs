@@ -32,6 +32,29 @@
 //! acyclic), so vector deserialization is expressed through the
 //! [`BufferAttributeView`] trait.
 
+// Clippy allows for the 1:1 Three.js port. These idioms are intentional and
+// must not be "fixed":
+// * `self -> Self` methods mirror JS `return this` (no `#[must_use]`).
+// * Inherent `add`/`sub`/`mul`/`div` mirror the JS method names.
+// * `(a + c) / 2` mirrors JS exactly; `midpoint` would change the bits.
+// * Exact JS float literals, `== 0.0` comparisons and `!=` are required for
+//   numerical parity.
+#![allow(clippy::return_self_not_must_use)]
+#![allow(clippy::should_implement_trait)]
+#![allow(clippy::manual_midpoint)]
+#![allow(clippy::manual_range_contains)]
+#![allow(clippy::excessive_precision)]
+#![allow(clippy::unreadable_literal)]
+#![allow(clippy::similar_names)]
+#![allow(clippy::mixed_attributes_style)]
+#![allow(clippy::if_same_then_else)]
+#![allow(clippy::if_not_else)]
+#![allow(clippy::type_complexity)]
+#![allow(clippy::decimal_bitwise_operands)]
+#![allow(clippy::used_underscore_binding)]
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+#![allow(clippy::bool_assert_comparison)]
+
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicU32, Ordering};
 

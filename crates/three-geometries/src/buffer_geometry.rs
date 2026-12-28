@@ -44,10 +44,10 @@ use std::collections::{HashMap, HashSet};
 use bytemuck::Pod;
 use thiserror::Error;
 use three_math::{
-    Box3, Matrix3, Matrix4, Quaternion, Sphere, Vector3, generate_uuid,
+    Box3, Matrix4, Quaternion, Sphere, Vector3, generate_uuid,
 };
 
-use crate::attributes::{Attribute, InterleavedBuffer, InterleavedBufferAttribute};
+use crate::attributes::{Attribute, InterleavedBuffer};
 use crate::buffer_attribute::{
     BufferAttribute, Usage, normal_matrix_from_matrix4, normalize_vec,
 };
@@ -101,7 +101,7 @@ pub enum GeoError {
 }
 
 /// Convenience alias for geometry results.
-pub type GeoResult<T> = std::result::Result<T, GeoError>;
+pub type GeoResult<T> = Result<T, GeoError>;
 
 /// A draw group: a contiguous index/vertex range rendered with one material.
 ///
@@ -285,8 +285,12 @@ impl IndexArray {
     /// Sets the intended usage pattern.
     pub fn set_usage(&mut self, usage: Usage) {
         match self {
-            Self::U16(a) => a.set_usage(usage),
-            Self::U32(a) => a.set_usage(usage),
+            Self::U16(a) => {
+                a.set_usage(usage);
+            }
+            Self::U32(a) => {
+                a.set_usage(usage);
+            }
         }
     }
 
@@ -316,19 +320,19 @@ impl IndexArray {
                 let mut needs_u32 = false;
                 let mut out = Vec::with_capacity(a.array.len());
                 for &v in &a.array {
-                    let s = v.wrapping_add(offset);
-                    if s > u16::MAX {
+                    let s = (v as u32).wrapping_add(offset);
+                    if s > u16::MAX as u32 {
                         needs_u32 = true;
                     }
                     out.push(s);
                 }
                 if needs_u32 {
-                    Self::U32(BufferAttribute::new(
-                        out.into_iter().map(|v| v as u32).collect(),
+                    Self::U32(BufferAttribute::new(out, 1))
+                } else {
+                    Self::U16(BufferAttribute::new(
+                        out.into_iter().map(|v| v as u16).collect(),
                         1,
                     ))
-                } else {
-                    Self::U16(BufferAttribute::new(out, 1))
                 }
             }
             Self::U32(a) => Self::U32(BufferAttribute::new(
@@ -906,7 +910,7 @@ impl BufferGeometry {
                 t[1] - n_scaled[1],
                 t[2] - n_scaled[2],
             ];
-            normalize_vec(&mut tmp[0], &mut tmp[1], &mut tmp[2]);
+            normalize_vec3(&mut tmp);
             if tmp[0] * tmp[0] + tmp[1] * tmp[1] + tmp[2] * tmp[2] == 0.0 {
                 let fallback = if n2[0].abs() < 0.9 {
                     [1.0, 0.0, 0.0]
@@ -914,7 +918,7 @@ impl BufferGeometry {
                     [0.0, 1.0, 0.0]
                 };
                 tmp = cross(&n2, &fallback);
-                normalize_vec(&mut tmp[0], &mut tmp[1], &mut tmp[2]);
+                normalize_vec3(&mut tmp);
             }
             let tmp2 = cross(&n2, &t);
             let test = tmp2[0] * tan2[v as usize][0]
@@ -957,7 +961,7 @@ impl BufferGeometry {
 
         for (name, other_attr) in &other.attributes {
             match self.attributes.get_mut(name) {
-                Some(self_attr) => merge_attribute(self_attr, other_attr)?,
+                Some(self_attr) => merge_attribute(name, self_attr, other_attr)?,
                 None => {
                     self.attributes.insert(name.clone(), other_attr.clone());
                 }
@@ -966,7 +970,10 @@ impl BufferGeometry {
 
         let index_offset = if self.index.is_some() && other.index.is_some() {
             let before = self.index.as_ref().map_or(0, IndexArray::count);
-            let shifted = other.index.as_ref().map_or(IndexArray::U16(BufferAttribute::new(Vec::new(), 1)), IndexArray::shifted);
+            let shifted = other
+                .index
+                .as_ref()
+                .map_or_else(|| IndexArray::U16(BufferAttribute::new(Vec::new(), 1)), |i| i.shifted(offset));
             if let Some(self_index) = &mut self.index {
                 append_index(self_index, shifted);
             }
@@ -1348,6 +1355,16 @@ pub(crate) fn cross(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
     ]
 }
 
+/// Normalizes a 3-vector in place, mirroring `Vector3.normalize`.
+#[inline]
+fn normalize_vec3(v: &mut [f32; 3]) {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let divisor = if len > 0.0 { len } else { 1.0 };
+    v[0] /= divisor;
+    v[1] /= divisor;
+    v[2] /= divisor;
+}
+
 /// Returns `true` when any value is `>= 65535` (the JavaScript
 /// `arrayNeedsUint32`, which scans backwards for the common case).
 #[must_use]
@@ -1362,36 +1379,51 @@ pub fn array_needs_uint32(values: &[u32]) -> bool {
 
 /// Appends `shifted` to `self_index`, widening `U16` to `U32` when needed.
 fn append_index(self_index: &mut IndexArray, shifted: IndexArray) {
-    match (self_index, shifted) {
-        (IndexArray::U16(a), IndexArray::U16(b)) => a.array.extend_from_slice(&b.array),
-        (IndexArray::U32(a), IndexArray::U32(b)) => a.array.extend_from_slice(&b.array),
-        (IndexArray::U16(a), IndexArray::U32(b)) => {
-            let mut merged: Vec<u32> = a.array.iter().map(|&v| v as u32).collect();
-            merged.extend_from_slice(&b.array);
-            *self_index = IndexArray::U32(BufferAttribute::new(merged, 1));
+    match shifted {
+        IndexArray::U32(b) => {
+            if matches!(&*self_index, IndexArray::U16(_)) {
+                // Widen: take the old U16 buffer out, merge, put a U32 back.
+                let old = std::mem::replace(
+                    self_index,
+                    IndexArray::U16(BufferAttribute::new(Vec::new(), 1)),
+                );
+                if let IndexArray::U16(a) = old {
+                    let mut merged: Vec<u32> = a.array.iter().map(|&v| v as u32).collect();
+                    merged.extend_from_slice(&b.array);
+                    *self_index = IndexArray::U32(BufferAttribute::new(merged, 1));
+                }
+            } else if let IndexArray::U32(a) = self_index {
+                a.array.extend_from_slice(&b.array);
+            }
         }
-        (IndexArray::U32(a), IndexArray::U16(b)) => {
-            a.array.extend(b.array.iter().map(|&v| v as u32));
+        IndexArray::U16(b) => {
+            if let IndexArray::U16(a) = self_index {
+                a.array.extend_from_slice(&b.array);
+            } else if let IndexArray::U32(a) = self_index {
+                a.array.extend(b.array.iter().map(|&v| v as u32));
+            }
         }
     }
 }
 
 /// Merges `other` into `self` (attribute arrays are appended).
-fn merge_attribute(self_attr: &mut Attribute, other: &Attribute) -> GeoResult<()> {
+fn merge_attribute(name: &str, self_attr: &mut Attribute, other: &Attribute) -> GeoResult<()> {
     if self_attr.item_size() != other.item_size() {
         return Err(GeoError::ItemSizeMismatch {
-            name: String::new(),
+            name: name.to_owned(),
             found: other.item_size(),
             expected: self_attr.item_size(),
         });
     }
     if self_attr.normalized() != other.normalized() {
         return Err(GeoError::AttributeTypeMismatch {
-            name: String::new(),
+            name: name.to_owned(),
             found: variant_name(other),
             expected: variant_name(self_attr),
         });
     }
+    let found = variant_name(other);
+    let expected = variant_name(self_attr);
     match (self_attr, other) {
         (Attribute::F32(a), Attribute::F32(b)) => a.array.extend_from_slice(&b.array),
         (Attribute::V2(a), Attribute::V2(b)) => a.array.extend_from_slice(&b.array),
@@ -1414,9 +1446,9 @@ fn merge_attribute(self_attr: &mut Attribute, other: &Attribute) -> GeoResult<()
         }
         _ => {
             return Err(GeoError::AttributeTypeMismatch {
-                name: String::new(),
-                found: variant_name(other),
-                expected: variant_name(self_attr),
+                name: name.to_owned(),
+                found,
+                expected,
             });
         }
     }
@@ -1710,7 +1742,7 @@ mod tests {
     }
 
     #[test]
-    fn array_needs_uint32() {
+    fn array_needs_uint32_detection() {
         assert!(!array_needs_uint32(&[]));
         assert!(!array_needs_uint32(&[0, 1, 65_534]));
         assert!(array_needs_uint32(&[0, 1, 65_535]));
@@ -1759,7 +1791,7 @@ mod tests {
         );
         geometry.morph_attributes.insert(
             "position".to_owned(),
-            vec![Attribute::f32(vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 3)],
+            vec![Attribute::f32(vec![2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0], 3)],
         );
         geometry.compute_bounding_box();
         let box_ = geometry.bounding_box.as_ref().unwrap();
@@ -1768,9 +1800,11 @@ mod tests {
         geometry.morph_targets_relative = true;
         geometry.compute_bounding_box();
         let box_ = geometry.bounding_box.as_ref().unwrap();
-        // Relative: max = (1 + 1) = 2 as well, but min stays 0 + 1 = 1.
-        assert_eq!(box_.min.x, 1.0);
-        assert_eq!(box_.max.x, 2.0);
+        // Relative: _min = base.min + morph.min = (2,0,0), _max = base.max +
+        // morph.max = (3,1,0); expanding by both leaves min at 0 and raises
+        // max to 3.
+        assert_eq!(box_.min.x, 0.0);
+        assert_eq!(box_.max.x, 3.0);
     }
 
     #[test]
@@ -2033,13 +2067,13 @@ mod tests {
         let geometry = quad();
         let wireframe = geometry.to_wireframe();
         let position = wireframe.get_attribute("position").unwrap();
-        // 4 unique edges * 2 endpoints = 8 vertices.
-        assert_eq!(position.count(), 8);
+        // 4 boundary edges + 1 diagonal = 5 unique edges * 2 endpoints.
+        assert_eq!(position.count(), 10);
         assert!(wireframe.index.is_none());
 
         let non_indexed = quad().to_non_indexed();
         let wireframe2 = non_indexed.to_wireframe();
-        assert_eq!(wireframe2.get_attribute("position").unwrap().count(), 8);
+        assert_eq!(wireframe2.get_attribute("position").unwrap().count(), 10);
 
         let empty = BufferGeometry::new();
         assert!(empty.to_wireframe().attributes.is_empty());

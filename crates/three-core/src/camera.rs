@@ -45,18 +45,15 @@ pub(crate) const RAD2DEG: f32 = 180.0 / std::f32::consts::PI;
 
 /// The coordinate system used by projection matrices.
 ///
+/// Re-exported from `three-math` (the single source of truth for math types).
 /// Mirrors the upstream numeric constants `WebGLCoordinateSystem = 2000` and
-/// `WebGPUCoordinateSystem = 2001` (see `src/constants.js`). The numeric values
-/// are not needed at runtime - the enum carries the same information - but
+/// `WebGPUCoordinateSystem = 2001` (see `src/constants.js`); the numeric values
+/// are not needed at runtime — the enum carries the same information — but
 /// they are documented here for parity with the JavaScript source.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum CoordinateSystem {
-    /// OpenGL / WebGL-style depth range `[-1, 1]`. Upstream value `2000`.
-    #[default]
-    WebGl,
-    /// WebGPU-style depth range `[0, 1]`. Upstream value `2001`.
-    WebGpu,
-}
+///
+/// * [`CoordinateSystem::WebGl`] — OpenGL / WebGL-style depth range `[-1, 1]`.
+/// * [`CoordinateSystem::WebGpu`] — WebGPU-style depth range `[0, 1]`.
+pub use three_math::CoordinateSystem;
 
 /// The kind-specific projection parameters of a [`Camera`].
 ///
@@ -732,8 +729,7 @@ pub(crate) fn orthographic_projection(
         l += scale_w * view.offset_x;
         r = l + scale_w * view.width;
         t -= scale_h * view.offset_y;
-            b = t - scale_h * view.height;
-        }
+        b = t - scale_h * view.height;
     }
 
     let projection =
@@ -744,7 +740,9 @@ pub(crate) fn orthographic_projection(
 
 /// Builds a perspective projection matrix (upstream `Matrix4.makePerspective`).
 ///
-/// Element layout (column-major, Three.js order):
+/// Delegates to [`Matrix4::make_perspective_with`] (the canonical three-math
+/// implementation, including the `coordinateSystem` and `reversedDepth`
+/// branches). Element layout (column-major, Three.js order):
 /// `[x, 0, 0, 0, 0, y, 0, 0, a, b, c, -1, 0, 0, d, 0]`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn make_perspective_matrix(
@@ -757,33 +755,24 @@ pub(crate) fn make_perspective_matrix(
     coordinate_system: CoordinateSystem,
     reversed_depth: bool,
 ) -> Matrix4 {
-    let x = 2.0 * near / (right - left);
-    let y = 2.0 * near / (top - bottom);
-    let a = (right + left) / (right - left);
-    let b = (top + bottom) / (top - bottom);
-
-    let (c, d) = if reversed_depth {
-        (near / (far - near), (far * near) / (far - near))
-    } else if coordinate_system == CoordinateSystem::WebGl {
-        (
-            -(far + near) / (far - near),
-            (-2.0 * far * near) / (far - near),
-        )
-    } else {
-        (-far / (far - near), (-far * near) / (far - near))
-    };
-
-    let mut matrix = Matrix4::identity();
-    matrix.elements = [
-        x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, a, b, c, -1.0, 0.0, 0.0, d, 0.0,
-    ];
-    matrix
+    Matrix4::make_perspective_with(
+        left,
+        right,
+        top,
+        bottom,
+        near,
+        far,
+        coordinate_system,
+        reversed_depth,
+    )
 }
 
 /// Builds an orthographic projection matrix (upstream `Matrix4.makeOrthographic`).
 ///
-/// Element layout (column-major, Three.js order):
-/// `[x, 0, 0, 0, 0, y, 0, 0, 0, 0, c, 0, a, b, d, 1]` - note the `a`/`b`
+/// Delegates to [`Matrix4::make_orthographic_with`] (the canonical three-math
+/// implementation, including the `coordinateSystem` and `reversedDepth`
+/// branches). Element layout (column-major, Three.js order):
+/// `[x, 0, 0, 0, 0, y, 0, 0, 0, 0, c, 0, a, b, d, 1]` — note the `a`/`b`
 /// offsets live in the translation column (`elements[12]`/`[13]`), not in
 /// `elements[8]`/`[9]`.
 #[allow(clippy::too_many_arguments)]
@@ -797,24 +786,16 @@ pub(crate) fn make_orthographic_matrix(
     coordinate_system: CoordinateSystem,
     reversed_depth: bool,
 ) -> Matrix4 {
-    let x = 2.0 / (right - left);
-    let y = 2.0 / (top - bottom);
-    let a = -(right + left) / (right - left);
-    let b = -(top + bottom) / (top - bottom);
-
-    let (c, d) = if reversed_depth {
-        (1.0 / (far - near), far / (far - near))
-    } else if coordinate_system == CoordinateSystem::WebGl {
-        (-2.0 / (far - near), -(far + near) / (far - near))
-    } else {
-        (-1.0 / (far - near), -near / (far - near))
-    };
-
-    let mut matrix = Matrix4::identity();
-    matrix.elements = [
-        x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, c, 0.0, a, b, d, 1.0,
-    ];
-    matrix
+    Matrix4::make_orthographic_with(
+        left,
+        right,
+        top,
+        bottom,
+        near,
+        far,
+        coordinate_system,
+        reversed_depth,
+    )
 }
 
 /// Inverts a 4x4 matrix (upstream `Matrix4.invert()`, gl-matrix algorithm).
@@ -1207,6 +1188,10 @@ pub(crate) fn zero_matrix4() -> Matrix4 {
 
 #[cfg(test)]
 mod tests {
+    // Hard-coded upstream parity constants are deliberate f64 copies of the
+    // JavaScript values; they intentionally exceed f32 precision.
+    #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+
     use super::*;
     use crate::perspective_camera::PerspectiveCamera;
     use three_math::Vector2;
@@ -1496,9 +1481,10 @@ mod tests {
     #[test]
     fn view_offset_const_new() {
         const OFFSET: ViewOffset = ViewOffset::new(true, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0);
-        assert!(OFFSET.enabled);
-        assert_eq!(OFFSET.full_width, 2.0);
-        assert_eq!(OFFSET.height, 7.0);
+        let offset = OFFSET;
+        assert!(offset.enabled);
+        assert_eq!(offset.full_width, 2.0);
+        assert_eq!(offset.height, 7.0);
     }
 
     #[test]

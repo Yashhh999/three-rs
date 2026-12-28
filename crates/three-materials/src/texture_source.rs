@@ -254,7 +254,7 @@ impl TextureSource {
     /// Upstream `getSize(target)` (the `Vector3` overload).
     pub fn get_size_into<'a>(&self, target: &'a mut Vector3) -> &'a mut Vector3 {
         let (width, height, depth) = self.data.size();
-        target.set(width as f32, height as f32, depth as f32);
+        *target = Vector3::new(width as f32, height as f32, depth as f32);
         target
     }
 
@@ -337,9 +337,10 @@ mod tests {
         assert_eq!(source.get_size(), Vector3::new(4.0, 6.0, 0.0));
 
         let mut target = Vector3::new(-1.0, -1.0, -1.0);
-        let returned = source.get_size_into(&mut target);
-        assert_eq!(*returned, Vector3::new(4.0, 6.0, 0.0));
-        drop(returned);
+        {
+            let returned = source.get_size_into(&mut target);
+            assert_eq!(*returned, Vector3::new(4.0, 6.0, 0.0));
+        }
         assert_eq!(target, Vector3::new(4.0, 6.0, 0.0));
     }
 

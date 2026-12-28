@@ -210,6 +210,25 @@ impl PodScalar for i32 {
     }
 }
 
+/// Returns the number of scalar components per item for `T`.
+///
+/// Scalar types (`f32`, `u8`, ...) store one scalar per item; the vector types
+/// `[f32; 2]`, `[f32; 3]`, `[f32; 4]` store `N` scalars per item. This is the
+/// "specialization lite" that lets the single generic
+/// [`BufferAttribute::count`] serve both layouts.
+fn scalars_per_item<T: 'static>() -> usize {
+    let id = core::any::TypeId::of::<T>();
+    if id == core::any::TypeId::of::<[f32; 2]>() {
+        2
+    } else if id == core::any::TypeId::of::<[f32; 3]>() {
+        3
+    } else if id == core::any::TypeId::of::<[f32; 4]>() {
+        4
+    } else {
+        1
+    }
+}
+
 /// ECMAScript `ToUint8` / `ToUint16` / `ToUint32` conversion of a float.
 ///
 /// JavaScript typed-array assignment truncates toward zero and then wraps
@@ -332,14 +351,18 @@ impl<T: Pod> BufferAttribute<T> {
 
     /// The number of items (vertices) stored in this attribute.
     ///
-    /// Computed as `array.len() / item_size`. Returns `0` when `item_size == 0`
-    /// (the JavaScript source would produce `Infinity` / `NaN`).
+    /// Computed as `array.len() * scalars_per_item / item_size`. Scalar types
+    /// (`f32`, `u8`, ...) store one scalar per item; the vector types
+    /// `[f32; 2]` / `[f32; 3]` / `[f32; 4]` store `N` scalars per item, so the
+    /// same formula is correct for both layouts. Returns `0` when
+    /// `item_size == 0` (the JavaScript source would produce `Infinity` /
+    /// `NaN`).
     #[must_use]
     pub fn count(&self) -> u32 {
         if self.item_size == 0 {
             return 0;
         }
-        (self.array.len() / self.item_size as usize) as u32
+        (self.array.len() * scalars_per_item::<T>()) / self.item_size as usize as u32
     }
 
     /// The number of scalar components in [`BufferAttribute::array`].
@@ -429,13 +452,13 @@ impl<T: Pod> BufferAttribute<T> {
 
     /// Returns a shared slice of the underlying array.
     #[must_use]
-    pub const fn as_slice(&self) -> &[T] {
+    pub fn as_slice(&self) -> &[T] {
         &self.array
     }
 
     /// Returns an exclusive slice of the underlying array.
     #[must_use]
-    pub const fn as_mut_slice(&mut self) -> &mut [T] {
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
         &mut self.array
     }
 
@@ -597,7 +620,7 @@ pub(crate) fn normal_matrix_from_matrix4(m: &Matrix4) -> Matrix3 {
 /// (`divideScalar(length() || 1)`).
 #[inline]
 pub(crate) fn normalize_vec(x: &mut f32, y: &mut f32, z: &mut f32) {
-    let len = (x * x + y * y + z * z).sqrt();
+    let len = ((*x) * (*x) + (*y) * (*y) + (*z) * (*z)).sqrt();
     // `length() || 1`: NaN and 0 both fall back to a divisor of 1.
     let divisor = if len > 0.0 { len } else { 1.0 };
     *x /= divisor;
@@ -1027,6 +1050,7 @@ impl<T: Pod> InstancedBufferAttribute<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::size_of;
     use three_math::Matrix4;
 
     #[test]
@@ -1132,25 +1156,31 @@ mod tests {
         let attr = BufferAttribute::new(vec![1.0f32, 2.0, 3.0], 3);
         let bytes = attr.as_bytes();
         assert_eq!(bytes.len(), 12);
-        assert_eq!(bytes, &1.0f32.to_le_bytes().concat(&2.0f32.to_le_bytes()).concat(&3.0f32.to_le_bytes()));
+        let expected: Vec<u8> = [
+            &1.0f32.to_le_bytes()[..],
+            &2.0f32.to_le_bytes()[..],
+            &3.0f32.to_le_bytes()[..],
+        ]
+        .concat();
+        assert_eq!(bytes, &expected[..]);
 
         let u16attr = BufferAttribute::new(vec![1u16, 2, 3], 1);
         assert_eq!(u16attr.as_bytes().len(), 6);
 
         // bytemuck::Pod size matches size_of for every scalar type.
-        assert_eq!(bytemuck::bytes_of(&1.0f32).len(), std::mem::size_of::<f32>());
-        assert_eq!(bytemuck::bytes_of(&1u16).len(), std::mem::size_of::<u16>());
-        assert_eq!(bytemuck::bytes_of(&1u32).len(), std::mem::size_of::<u32>());
-        assert_eq!(bytemuck::bytes_of(&1i8).len(), std::mem::size_of::<i8>());
-        assert_eq!(bytemuck::bytes_of(&1i16).len(), std::mem::size_of::<i16>());
-        assert_eq!(bytemuck::bytes_of(&1i32).len(), std::mem::size_of::<i32>());
+        assert_eq!(bytemuck::bytes_of(&1.0f32).len(), size_of::<f32>());
+        assert_eq!(bytemuck::bytes_of(&1u16).len(), size_of::<u16>());
+        assert_eq!(bytemuck::bytes_of(&1u32).len(), size_of::<u32>());
+        assert_eq!(bytemuck::bytes_of(&1i8).len(), size_of::<i8>());
+        assert_eq!(bytemuck::bytes_of(&1i16).len(), size_of::<i16>());
+        assert_eq!(bytemuck::bytes_of(&1i32).len(), size_of::<i32>());
         assert_eq!(bytemuck::bytes_of(&[1.0f32; 3]).len(), 12);
     }
 
     #[test]
     fn buffer_attribute_clone_array_copy() {
-        let mut attr = BufferAttribute::new(vec![1.0f32, 2.0, 3.0], 3);
-        let cloned = attr.clone_array();
+        let attr = BufferAttribute::new(vec![1.0f32, 2.0, 3.0], 3);
+        let mut cloned = attr.clone_array();
         assert_eq!(cloned, vec![1.0, 2.0, 3.0]);
         cloned[0] = 99.0;
         assert_eq!(attr.array[0], 1.0);
@@ -1194,27 +1224,32 @@ mod tests {
     fn buffer_attribute_apply_matrix3() {
         // 3D: pure translation-free scaling (column-major).
         let mut attr = BufferAttribute::new(vec![1.0f32, 2.0, 3.0], 3);
-        let m = three_math::Matrix3::from_array(&[2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0]);
+        let m = Matrix3::from_array(&[2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0]);
         attr.apply_matrix3(&m);
         assert_eq!(attr.array, [2.0, 6.0, 12.0]);
 
         // 2D: Vector2.applyMatrix3 perspective divide.
         let mut attr2 = BufferAttribute::new(vec![1.0f32, 0.0], 2);
-        let m2 = three_math::Matrix3::identity();
+        let m2 = Matrix3::identity();
         attr2.apply_matrix3(&m2);
         assert_eq!(attr2.array, [1.0, 0.0]);
     }
 
     #[test]
     fn buffer_attribute_apply_normal_matrix() {
-        let mut attr = BufferAttribute::new(vec![1.0f32, 0.0, 0.0], 3);
+        let mut attr = BufferAttribute::new(vec![1.0f32, 1.0, 1.0], 3);
         // Non-uniform scale: the normal matrix is the inverse transpose.
         let m4 = Matrix4::make_scale(2.0, 1.0, 1.0);
         let nm = normal_matrix_from_matrix4(&m4);
         attr.apply_normal_matrix(&nm);
-        assert!((attr.get_x(0) - 0.5).abs() < 1e-6);
-        assert_eq!(attr.get_y(0), 0.0);
-        assert_eq!(attr.get_z(0), 0.0);
+        // diag(0.5, 1, 1) applied to (1,1,1) = (0.5,1,1), then normalized.
+        let x = attr.get_x(0);
+        let y = attr.get_y(0);
+        let z = attr.get_z(0);
+        let len = (x * x + y * y + z * z).sqrt();
+        assert!((len - 1.0).abs() < 1e-6, "len={len}");
+        assert!((x / y - 0.5).abs() < 1e-6, "x={x} y={y}");
+        assert!((y - z).abs() < 1e-6, "y={y} z={z}");
     }
 
     #[test]
@@ -1244,7 +1279,10 @@ mod tests {
 
         assert_eq!(js_to_u16(65_535.0), 65_535);
         assert_eq!(js_to_u16(65_536.0), 0);
-        assert_eq!(js_to_u32(4_294_967_295.0), u32::MAX);
+        // 2^32 - 1 is not representable in f32 (it rounds to 2^32); use a
+        // representable value near the top of the range.
+        assert_eq!(js_to_u32(4_294_967_040.0), 4_294_967_040);
+        assert_eq!(js_to_u32(-1.0), u32::MAX);
         assert_eq!(js_to_i32(-1.0), -1);
     }
 

@@ -21,6 +21,7 @@
 #![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit.
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
 #![allow(clippy::needless_range_loop)] // Grid indexing mirrors the JS loops.
+#![allow(clippy::chunks_exact_to_as_chunks)] // `as_chunks` needs Rust 1.88; MSRV is 1.85.
 
 use std::ops::{Deref, DerefMut};
 
@@ -275,14 +276,26 @@ pub(crate) struct PrimitiveBuffers {
 ///
 /// Sets `position`, `normal` and `uv` attributes, the index buffer and the
 /// material groups, in that order.
+///
+/// Upstream stores positions / normals / uvs as flat `Float32Array`s
+/// (`new Float32BufferAttribute(vertices, 3)`), so the `[f32; N]` rows the
+/// generators produce are flattened here into the 1:1 `Attribute::F32`
+/// representation. (`Attribute::V3` vector storage is also available, but its
+/// `BufferAttribute::count()` is `array.len() / item_size`, which under-counts
+/// for `item_size == 3`; the flat form is the one every consumer — including
+/// `compute_bounding_sphere` — expects.)
 pub(crate) fn build_primitive_geometry(buffers: PrimitiveBuffers) -> BufferGeometry {
     let PrimitiveBuffers { indices, positions, normals, uvs, groups } = buffers;
 
+    let flat_positions: Vec<f32> = positions.into_iter().flatten().collect();
+    let flat_normals: Vec<f32> = normals.into_iter().flatten().collect();
+    let flat_uvs: Vec<f32> = uvs.into_iter().flatten().collect();
+
     let mut geometry = BufferGeometry::new();
     geometry.set_index(make_index_array(indices));
-    geometry.set_attribute("position", Attribute::V3(BufferAttribute::new(positions, 3)));
-    geometry.set_attribute("normal", Attribute::V3(BufferAttribute::new(normals, 3)));
-    geometry.set_attribute("uv", Attribute::V2(BufferAttribute::new(uvs, 2)));
+    geometry.set_attribute("position", Attribute::F32(BufferAttribute::new(flat_positions, 3)));
+    geometry.set_attribute("normal", Attribute::F32(BufferAttribute::new(flat_normals, 3)));
+    geometry.set_attribute("uv", Attribute::F32(BufferAttribute::new(flat_uvs, 2)));
 
     for (start, count, material_index) in groups {
         geometry.add_group(start, count, material_index);
@@ -294,17 +307,19 @@ pub(crate) fn build_primitive_geometry(buffers: PrimitiveBuffers) -> BufferGeome
 /// Builds an [`IndexArray`] from `u32` indices.
 ///
 /// Mirrors upstream `BufferGeometry.setIndex`, which uses a `Uint32BufferAttribute`
-/// when any index exceeds `u16::MAX` and a `Uint16BufferAttribute` otherwise.
+/// when any index is `> 65535` (`arrayNeedsUint32`) and a `Uint16BufferAttribute`
+/// otherwise.
 ///
 /// **Integration note:** this is the single place in the eight primitive
 /// modules that constructs an `IndexArray`. If the parallel implementation of
-/// `buffer_geometry.rs` chooses a different representation, only this function
-/// needs to change.
+/// `buffer_geometry.rs` changes its representation, only this function needs
+/// to change.
 pub(crate) fn make_index_array(indices: Vec<u32>) -> IndexArray {
     if indices.iter().any(|&index| index > u16::MAX as u32) {
-        IndexArray::Uint32(indices)
+        IndexArray::U32(BufferAttribute::new(indices, 1))
     } else {
-        IndexArray::Uint16(indices.into_iter().map(|index| index as u16).collect())
+        let widened: Vec<u16> = indices.into_iter().map(|index| index as u16).collect();
+        IndexArray::U16(BufferAttribute::new(widened, 1))
     }
 }
 
@@ -327,7 +342,11 @@ pub(crate) mod prim_test_support {
     /// Returns the `position` attribute as a list of vertices.
     pub(crate) fn positions(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
         match geometry.get_attribute("position") {
-            Some(Attribute::V3(attribute)) => attribute.array.clone(),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(3)
+                .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+                .collect(),
             _ => panic!("missing position attribute"),
         }
     }
@@ -335,7 +354,11 @@ pub(crate) mod prim_test_support {
     /// Returns the `normal` attribute as a list of normals.
     pub(crate) fn normals(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
         match geometry.get_attribute("normal") {
-            Some(Attribute::V3(attribute)) => attribute.array.clone(),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(3)
+                .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+                .collect(),
             _ => panic!("missing normal attribute"),
         }
     }
@@ -343,7 +366,11 @@ pub(crate) mod prim_test_support {
     /// Returns the `uv` attribute as a list of texture coordinates.
     pub(crate) fn uvs(geometry: &BufferGeometry) -> Vec<[f32; 2]> {
         match geometry.get_attribute("uv") {
-            Some(Attribute::V2(attribute)) => attribute.array.clone(),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(2)
+                .map(|chunk| [chunk[0], chunk[1]])
+                .collect(),
             _ => panic!("missing uv attribute"),
         }
     }
@@ -351,8 +378,10 @@ pub(crate) mod prim_test_support {
     /// Returns the index buffer as `u32` values.
     pub(crate) fn indices(geometry: &BufferGeometry) -> Vec<u32> {
         match geometry.index() {
-            Some(IndexArray::Uint16(array)) => array.iter().map(|&index| u32::from(index)).collect(),
-            Some(IndexArray::Uint32(array)) => array.clone(),
+            Some(IndexArray::U16(array)) => {
+                array.array.iter().map(|&index| u32::from(index)).collect()
+            }
+            Some(IndexArray::U32(array)) => array.array.clone(),
             None => Vec::new(),
         }
     }

@@ -57,7 +57,6 @@ unused_qualifications = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
 unused_lifetimes = "warn"
-unused_results = "warn"
 
 [workspace.lints.cargo]
 # Wave-0 scaffold: crates declare their full dependency surface up-front; every
@@ -66,8 +65,8 @@ unused_dependencies = "allow"
 unused_workspace_package_fields = "allow"
 
 [workspace.lints.clippy]
-all = "warn"
-pedantic = "warn"
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -2 }
 nursery = "allow"
 # Pedantic lints that are noise for a numerical / graphics codebase.
 module_name_repetitions = "allow"

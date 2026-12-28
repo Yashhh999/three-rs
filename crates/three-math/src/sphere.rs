@@ -234,7 +234,7 @@ impl Sphere {
 
     /// Transforms this sphere with the given 4x4 transformation matrix.
     pub fn apply_matrix4(&mut self, matrix: &Matrix4) -> &mut Self {
-        self.center = self.center.apply_matrix4(matrix);
+        self.center = apply_matrix4_to_point(&self.center, matrix);
         self.radius = self.radius * max_scale_on_axis(matrix);
         self
     }
@@ -304,15 +304,29 @@ impl Sphere {
     }
 }
 
+/// Upstream `Vector3::applyMatrix4` (with the perspective divide).
+///
+/// The contract's [`Vector3::apply_matrix4`] deliberately omits the divide
+/// (see `vector3.rs`), so `Sphere::apply_matrix4` — which is 1:1 with upstream
+/// `Sphere.applyMatrix4` — inlines it here.
+fn apply_matrix4_to_point(v: &Vector3, m: &Matrix4) -> Vector3 {
+    let e = &m.elements;
+    let x = v.x;
+    let y = v.y;
+    let z = v.z;
+    let w = 1.0 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+    Vector3::new(
+        (e[0] * x + e[4] * y + e[8] * z + e[12]) * w,
+        (e[1] * x + e[5] * y + e[9] * z + e[13]) * w,
+        (e[2] * x + e[6] * y + e[10] * z + e[14]) * w,
+    )
+}
+
 /// `Matrix4::getMaxScaleOnAxis()` from three.js.
 fn max_scale_on_axis(matrix: &Matrix4) -> f32 {
     let te = &matrix.elements;
-
-    let scale_x_sq = te[0] * te[0] + te[1] * te[1] + te[2] * te[2];
-    let scale_y_sq = te[4] * te[4] + te[5] * te[5] + te[6] * te[6];
-    let scale_z_sq = te[8] * te[8] + te[9] * te[9] + te[10] * te[10];
-
-    scale_x_sq.max(scale_y_sq).max(scale_z_sq).sqrt()
+    let column_sq = |i: usize| te[i] * te[i] + te[i + 1] * te[i + 1] + te[i + 2] * te[i + 2];
+    column_sq(0).max(column_sq(4)).max(column_sq(8)).sqrt()
 }
 
 #[cfg(test)]
@@ -362,14 +376,17 @@ mod tests {
         assert!(s.contains_point(&Vector3::new(0.0, 0.0, -3.0)));
         assert!(!s.contains_point(&Vector3::new(0.0, 0.0, -4.0)));
 
-        assert_close(s.distance_to_point(&Vector3::new(0.0, 0.0, 0.0)), -0.25877717507683573);
-        assert_close(s.distance_to_point(&Vector3::new(0.0, 0.0, -10.0)), 6.497068571503014);
+        assert_close(
+            s.distance_to_point(&Vector3::new(0.0, 0.0, 0.0)),
+            -0.25877717507683573,
+        );
+        assert_close(
+            s.distance_to_point(&Vector3::new(0.0, 0.0, -10.0)),
+            6.497068571503014,
+        );
 
         assert!(s.intersects_sphere(&Sphere::new(Vector3::new(0.0, 0.0, 0.0), 2.0)));
-        assert!(!s.intersects_sphere(&Sphere::new(
-            Vector3::new(100.0, 0.0, 0.0),
-            2.0
-        )));
+        assert!(!s.intersects_sphere(&Sphere::new(Vector3::new(100.0, 0.0, 0.0), 2.0)));
     }
 
     #[test]
@@ -413,22 +430,13 @@ mod tests {
         let s = Sphere::new(Vector3::new(0.0, 0.0, 0.0), 1.0);
         let plane = Plane::new(Vector3::new(0.0, 1.0, 0.0), 0.0);
         assert!(s.intersects_plane(&plane));
-        assert!(!s.intersects_plane(&Plane::new(
-            Vector3::new(0.0, 1.0, 0.0),
-            100.0
-        )));
+        assert!(!s.intersects_plane(&Plane::new(Vector3::new(0.0, 1.0, 0.0), 100.0)));
 
         // Tangent plane.
-        assert!(s.intersects_plane(&Plane::new(
-            Vector3::new(0.0, 1.0, 0.0),
-            -1.0
-        )));
+        assert!(s.intersects_plane(&Plane::new(Vector3::new(0.0, 1.0, 0.0), -1.0)));
 
         // Plane just outside.
-        assert!(!s.intersects_plane(&Plane::new(
-            Vector3::new(0.0, 1.0, 0.0),
-            -1.0 - 1e-3
-        )));
+        assert!(!s.intersects_plane(&Plane::new(Vector3::new(0.0, 1.0, 0.0), -1.0 - 1e-3)));
     }
 
     #[test]
@@ -509,10 +517,7 @@ mod tests {
     #[test]
     fn sphere_intersects_box() {
         let s = Sphere::new(Vector3::new(0.0, 0.0, 0.0), 2.0);
-        let box_ = Box3::new(
-            Vector3::new(-1.0, -1.0, -1.0),
-            Vector3::new(1.0, 1.0, 1.0),
-        );
+        let box_ = Box3::new(Vector3::new(-1.0, -1.0, -1.0), Vector3::new(1.0, 1.0, 1.0));
         assert!(s.intersects_box(&box_));
         assert!(!s.intersects_box(&Box3::new(
             Vector3::new(100.0, 100.0, 100.0),

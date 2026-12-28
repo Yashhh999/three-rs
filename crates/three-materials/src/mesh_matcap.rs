@@ -580,4 +580,18 @@ mod tests {
         assert!(m.user_data().is_object());
         assert!(m.as_any().is::<MeshMatcapMaterial>());
     }
+
+    /// Acceptance: `matcap_matcap_map` — the matcap (lit-sphere) texture is
+    /// optional and replaceable; the material stays unlit.
+    #[test]
+    fn matcap_matcap_map() {
+        let mut m = MeshMatcapMaterial::default();
+        assert_eq!(m.parameters.matcap, None);
+        let cap = handle(21);
+        m.parameters.matcap = Some(cap);
+        assert_eq!(m.parameters.matcap, Some(cap));
+        m.parameters.matcap = Some(handle(22));
+        assert_eq!(m.parameters.matcap, Some(handle(22)));
+        assert_eq!(m.parameters.map, None);
+    }
 }

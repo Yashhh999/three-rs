@@ -165,6 +165,10 @@ impl DerefMut for ArrayCamera {
 
 #[cfg(test)]
 mod tests {
+    // Hard-coded upstream parity constants are deliberate f64 copies of the
+    // JavaScript values; they intentionally exceed f32 precision.
+    #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+
     use super::*;
     use crate::camera::multiply_matrices4;
     use three_math::Matrix4;
@@ -183,7 +187,7 @@ mod tests {
     #[test]
     fn array_camera_defaults() {
         let camera = ArrayCamera::new();
-        assert!(camera.cameras.is_empty());
+        assert_eq!(camera.cameras.len(), 0);
         assert!(!camera.is_multi_view_camera);
         assert!(!camera.per_camera_frustum_culled);
         // Inherited perspective defaults.
@@ -212,7 +216,7 @@ mod tests {
 
         // set_cameras replaces the list.
         let mut camera = ArrayCamera::new();
-        assert!(camera.cameras.is_empty());
+        assert_eq!(camera.cameras.len(), 0);
         let a = PerspectiveCamera::new(30.0, 1.0, 0.1, 2000.0);
         let b = PerspectiveCamera::new(40.0, 1.0, 0.1, 2000.0);
         let c = PerspectiveCamera::new(50.0, 1.0, 0.1, 2000.0);
@@ -224,7 +228,7 @@ mod tests {
 
         // set_cameras with an empty list clears it.
         camera.set_cameras(Vec::new());
-        assert!(camera.cameras.is_empty());
+        assert_eq!(camera.cameras.len(), 0);
     }
 
     #[test]
@@ -275,13 +279,13 @@ mod tests {
         assert_eq!(recovered.view, standalone.view);
         assert_eq!(recovered.projection_matrix, standalone.projection_matrix);
         // The sub-camera list is not stored on the arena record.
-        assert!(recovered.cameras.is_empty());
+        assert_eq!(recovered.cameras.len(), 0);
 
-        let mut target = crate::Camera::new();
+        let mut target = Camera::new();
         standalone.sync_to(&mut target);
         assert_eq!(target, arena);
 
-        let perspective = crate::Camera::new();
+        let perspective = Camera::new();
         assert!(ArrayCamera::from_camera(&perspective).is_none());
     }
 

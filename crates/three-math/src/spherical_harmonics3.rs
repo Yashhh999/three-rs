@@ -1,5 +1,6 @@
 //! Third-order spherical harmonics — 1:1 port of three.js r188
 //! [`SphericalHarmonics3.js`](https://github.com/mrdoob/three.js/blob/dev/src/math/SphericalHarmonics3.js).
+#![allow(clippy::unreadable_literal)] // upstream SH constants must be copied verbatim
 //!
 //! Represents a third-order spherical harmonics (SH). Light probes use this
 //! class to encode lighting information.
@@ -365,9 +366,7 @@ mod tests {
                 [0.0, 0.0, 1.0],
                 [0.6163392, 1.5129748, 2.6899068],
                 [0.742413, 1.9658204, 3.6702222],
-                [
-                    0.282095, 0.0, 0.488603, 0.0, 0.0, 0.0, 0.630784, 0.0, 0.0,
-                ],
+                [0.282095, 0.0, 0.488603, 0.0, 0.0, 0.0, 0.630784, 0.0, 0.0],
             ),
             (
                 [0.3, 0.8, 0.52],
@@ -498,7 +497,10 @@ mod tests {
 
         assert_eq!(size_of::<SphericalHarmonics3>(), 108);
         assert_eq!(align_of::<SphericalHarmonics3>(), 4);
-        assert_eq!(bytemuck::bytes_of(&SphericalHarmonics3::default()).len(), 108);
+        assert_eq!(
+            bytemuck::bytes_of(&SphericalHarmonics3::default()).len(),
+            108
+        );
         let zero = SphericalHarmonics3::zeroed();
         assert!(zero.coefficients.iter().all(|c| *c == Vector3::ZERO));
     }

@@ -80,6 +80,14 @@
     clippy::wildcard_imports,
     reason = "a prelude is by definition a glob re-export of every module"
 )]
+// `Uuid` is defined both as a 128-bit struct in `material.rs` and as a
+// `String` alias in `texture_source.rs`; the crate root (`lib.rs`) has the
+// same ambiguity. The prelude mirrors `lib.rs` faithfully, so the duplicate
+// is allowed here and flagged for the orchestrator to resolve at the root.
+#![allow(
+    ambiguous_glob_reexports,
+    reason = "Uuid is defined in both material.rs and texture_source.rs; lib.rs has the same ambiguity"
+)]
 
 pub use crate::canvas_texture::*;
 pub use crate::cube_texture::*;
@@ -109,9 +117,10 @@ pub use crate::video_texture::*;
 use image::DynamicImage;
 use image::imageops::{resize, FilterType};
 
-use crate::data_texture::DataTexture;
-use crate::texture::{Mipmap, PixelFormat, PixelType, Texture};
-use crate::texture_source::TextureData;
+// NOTE: `DataTexture`, `Mipmap`, `PixelFormat`, `PixelType`, `Texture` and
+// `TextureData` are already in scope through the `pub use crate::...::*;`
+// glob re-exports above. Do not add explicit private imports for them: a
+// private import shadows the public glob re-export (`hidden_glob_reexports`).
 
 /// Maps an [`image::ColorType`] onto the engine's [`PixelFormat`].
 ///
@@ -180,7 +189,7 @@ pub fn pixel_type_for_image(image: &DynamicImage) -> PixelType {
 /// for an image of the given color type.
 ///
 /// The names are the conventional OpenGL/wgpu spellings (`R8`, `RGBA8`,
-/// `RGBA16F`, ...). Unknown color types fall back to `RGBA8`.
+/// `RGBA16`, ...). Unknown color types fall back to `RGBA8`.
 ///
 /// ```rust
 /// use image::DynamicImage;

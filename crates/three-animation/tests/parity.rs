@@ -128,13 +128,14 @@ fn skeleton_pose() {
     root.position = Vector3::new(1.0, 0.0, 0.0);
     root.update_matrix();
     root.matrix_world = root.matrix;
+    let root_matrix_world = root.matrix_world;
     let root_handle = world.insert_object(root);
 
     let mut child = Object3D::with_kind(ObjectKind::Bone);
     child.position = Vector3::new(0.0, 2.0, 0.0);
     child.update_matrix();
     child.parent = Some(root_handle);
-    child.matrix_world.multiply_matrices(&root.matrix_world, &child.matrix);
+    child.matrix_world.multiply_matrices(&root_matrix_world, &child.matrix);
     let child_handle = world.insert_object(child);
 
     let mut skeleton = Skeleton::new(vec![root_handle, child_handle]);
@@ -148,7 +149,7 @@ fn skeleton_pose() {
         node.matrix_world = node.matrix;
     }
 
-    skeleton.pose(&world);
+    skeleton.pose(&mut world);
 
     // World matrices restored to the bind pose.
     let root_world = world.object(root_handle).expect("root").matrix_world;
@@ -311,10 +312,10 @@ fn skinned_mesh_apply_bone_transform() {
 
 #[test]
 fn skinned_mesh_apply_bone_transform_with_translation() {
-    // A bone translated by (10, 0, 0) moves a fully-weighted vertex by 10.
+    // Bind at the origin, then translate the bone by (10, 0, 0): a
+    // fully-weighted vertex moves by 10.
     let mut world = World::new();
     let mut bone = Object3D::with_kind(ObjectKind::Bone);
-    bone.position = Vector3::new(10.0, 0.0, 0.0);
     bone.update_matrix();
     bone.matrix_world = bone.matrix;
     let bone_handle = world.insert_object(bone);
@@ -322,7 +323,15 @@ fn skinned_mesh_apply_bone_transform_with_translation() {
     let mut skeleton = Skeleton::new(vec![bone_handle]);
     skeleton.init(&world);
     let mut store = SkeletonStore::new();
-    let skeleton_handle = store.insert(skeleton);
+    let _skeleton_handle = store.insert(skeleton);
+
+    // Move the bone *after* binding.
+    {
+        let node = world.object_mut(bone_handle).expect("bone");
+        node.position = Vector3::new(10.0, 0.0, 0.0);
+        node.update_matrix();
+        node.matrix_world = node.matrix;
+    }
 
     let mut mesh = SkinnedMesh::new();
     mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
@@ -336,10 +345,10 @@ fn skinned_mesh_apply_bone_transform_with_translation() {
 #[test]
 fn skinned_mesh_apply_bone_transform_bind_matrix() {
     // The bind matrix is applied before the bone transform and undone after.
-    // bind = T(5), bone = T(10): vertex 0 -> (0+5+10-5) = 10.
+    // Bind at the origin, then move the bone to T(10); bind = T(5):
+    // vertex 0 -> base T(5) -> bone T(10) -> T(15) -> undo T(5) -> 10.
     let mut world = World::new();
     let mut bone = Object3D::with_kind(ObjectKind::Bone);
-    bone.position = Vector3::new(10.0, 0.0, 0.0);
     bone.update_matrix();
     bone.matrix_world = bone.matrix;
     let bone_handle = world.insert_object(bone);
@@ -347,7 +356,15 @@ fn skinned_mesh_apply_bone_transform_bind_matrix() {
     let mut skeleton = Skeleton::new(vec![bone_handle]);
     skeleton.init(&world);
     let mut store = SkeletonStore::new();
-    let skeleton_handle = store.insert(skeleton);
+    let _skeleton_handle = store.insert(skeleton);
+
+    // Move the bone *after* binding.
+    {
+        let node = world.object_mut(bone_handle).expect("bone");
+        node.position = Vector3::new(10.0, 0.0, 0.0);
+        node.update_matrix();
+        node.matrix_world = node.matrix;
+    }
 
     let mut mesh = SkinnedMesh::new();
     mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
@@ -600,7 +617,7 @@ fn instanced_mesh_set_color_at_lazy_allocation() {
     let mut mesh = InstancedMesh::new(2);
     assert!(mesh.instance_color.is_none());
     mesh.set_color_at(0, &three_math::Color::new_rgb(0.5, 0.25, 0.75));
-    let colors = mesh.instance_color.expect("colors");
+    let colors = mesh.instance_color.as_ref().expect("colors");
     assert_eq!(colors.len(), 6);
     assert_eq!(&colors[0..3], &[0.5, 0.25, 0.75]);
     // Unset instance is white.

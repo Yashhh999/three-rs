@@ -35,7 +35,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use three_core::{CoordinateSystem, PerspectiveCamera};
+use three_core::PerspectiveCamera;
 use three_math::{Matrix4, RAD2DEG};
 
 use crate::shadow::{LightShadow, ShadowCamera};
@@ -181,6 +181,7 @@ impl DerefMut for SpotLightShadow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use three_core::CoordinateSystem;
     use three_math::Vector2;
 
     /// Asserts two floats are within `eps` (absolute).

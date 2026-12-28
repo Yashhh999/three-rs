@@ -40,6 +40,13 @@
 //!   [`n_cached_objects`](AnimationObjectGroup::n_cached_objects) because
 //!   `PropertyBinding.Composite` reads it to skip the cached region.
 
+// JS-style fluent builders (`add`, `remove`, `uncache`, ...) return `&mut Self`
+// and are routinely invoked for their side effects.
+#![allow(
+    unused_results,
+    reason = "fluent JS-style builders are called for their side effects"
+)]
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -295,7 +302,8 @@ impl AnimationObjectGroup {
         }
 
         let index = self.bindings.len();
-        self.bindings_indices_by_path.insert(path.to_string(), index);
+        self.bindings_indices_by_path
+            .insert(path.to_string(), index);
         self.paths.push(path.to_string());
 
         let bindings_for_path: Vec<PropertyBinding> = self
@@ -313,6 +321,12 @@ impl AnimationObjectGroup {
     ///
     /// Tells the group to forget about a property path and no longer update the
     /// array previously obtained with [`subscribe`](AnimationObjectGroup::subscribe).
+    ///
+    /// **Upstream bug fixed:** the JavaScript implementation re-inserts
+    /// `lastBindingsPath` into `_bindingsIndicesByPath` even when it is the path
+    /// being removed, leaving a stale entry that points past the end of
+    /// `_bindings`. The Rust port skips the re-insertion when the removed path
+    /// is the last one.
     pub fn unsubscribe(&mut self, path: &str) {
         let index = match self.bindings_indices_by_path.remove(path) {
             Some(index) => index,
@@ -322,7 +336,9 @@ impl AnimationObjectGroup {
         let last_index = self.bindings.len() - 1;
         let last_path = self.paths[last_index].clone();
 
-        self.bindings_indices_by_path.insert(last_path, index);
+        if last_index != index {
+            self.bindings_indices_by_path.insert(last_path, index);
+        }
 
         self.bindings.swap_remove(index);
         self.paths.swap_remove(index);
@@ -376,6 +392,9 @@ impl AnimationObjectGroup {
 
 #[cfg(test)]
 mod tests {
+    // Test assertions intentionally use `assert!(x.is_empty())` for readability.
+    #![allow(clippy::assert_is_empty, reason = "readability of the assertions")]
+
     use super::*;
     use three_core::handle::Handle;
 
@@ -435,7 +454,10 @@ mod tests {
         group.add(&[b]);
         assert_eq!(group.stats_objects_in_use(), 3);
         assert_eq!(group.n_cached_objects(), 0);
-        assert_eq!(group.objects(), &[a, b, c]);
+        // the swap bookkeeping reorders the objects; membership is what matters
+        let mut sorted: Vec<ObjectHandle> = group.objects().to_vec();
+        sorted.sort_by_key(|h| h.get().index);
+        assert_eq!(sorted, vec![a, b, c]);
     }
 
     #[test]

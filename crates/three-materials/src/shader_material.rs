@@ -43,7 +43,8 @@
 //! `glslVersion = null`, `uniformsNeedUpdate = false`, and
 //! `defaultAttributeValues = { color: [1,1,1], uv: [0,0], uv1: [0,0] }`.
 
-#![allow(clippy::missing_const_for_fn)] // JS-style accessor API mirrors the reference.
+#![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+#![allow(clippy::float_cmp, clippy::missing_const_for_fn)]
 
 use std::any::Any;
 use std::fmt;
@@ -52,12 +53,14 @@ use std::str::FromStr;
 use serde_json::Value;
 use three_core::TextureHandle;
 use three_math::{
-    generate_uuid, Color, Matrix2, Matrix3, Matrix4, Vector2, Vector3, Vector4,
+    Color, Matrix2, Matrix3, Matrix4, Plane, Vector2, Vector3, Vector4,
 };
 
 use crate::material::{
-    Blending, BlendingEquation, BlendingFactor, Material, Precision, Side,
+    copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
+    DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
 };
+use crate::points_material::material_parameters;
 
 /// The number of bytes in one WebGPU uniform-buffer chunk (upstream
 /// `GPU_CHUNK_BYTES`).
@@ -583,8 +586,8 @@ pub enum UniformsGroupError {
 /// use three_materials::{Uniform, UniformsGroup};
 ///
 /// let mut group = UniformsGroup::new("camera");
-/// group.add_uniform(Uniform::float("near", 0.1));
-/// group.add_uniform(Uniform::float("far", 2000.0));
+/// let _ = group.add_uniform(Uniform::float("near", 0.1));
+/// let _ = group.add_uniform(Uniform::float("far", 2000.0));
 /// let byte_length = group.update_layout();
 /// assert_eq!(byte_length, 256);
 /// assert_eq!(group.uniforms[0].offset, 0);
@@ -695,8 +698,8 @@ impl UniformsGroup {
     /// use three_math::Vector3;
     ///
     /// let mut group = UniformsGroup::new("object");
-    /// group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
-    /// group.add_uniform(Uniform::float("scale", 1.0));
+    /// let _ = group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
+    /// let _ = group.add_uniform(Uniform::float("scale", 1.0));
     /// let byte_length = group.update_layout();
     /// assert_eq!(byte_length, 256);
     /// assert_eq!(group.uniforms[0].offset, 0);
@@ -740,8 +743,8 @@ impl UniformsGroup {
     /// use three_math::Vector3;
     ///
     /// let mut group = UniformsGroup::new("object");
-    /// group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
-    /// group.add_uniform(Uniform::float("scale", 2.0));
+    /// let _ = group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
+    /// let _ = group.add_uniform(Uniform::float("scale", 2.0));
     /// let mut buffer = [0.0f32; 64];
     /// let written = group.write_to(&mut buffer).unwrap();
     /// assert_eq!(written, 64);
@@ -817,225 +820,75 @@ pub struct ShaderMaterialExtensions {
     pub multi_draw: bool,
 }
 
-/// Parameters for [`ShaderMaterial`].
-///
-/// Mirrors the upstream `ShaderMaterial` constructor plus every inherited
-/// [`Material`](crate::material::Material) property.
-///
-/// ```
-/// use three_materials::{ShaderMaterialParameters, Uniform};
-///
-/// let params = ShaderMaterialParameters {
-///     vertex_shader: "@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }".to_owned(),
-///     uniforms: vec![Uniform::float("time", 1.0)],
-///     ..Default::default()
-/// };
-/// assert_eq!(params.uniforms.len(), 1);
-/// ```
-#[repr(C)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct ShaderMaterialParameters {
-    /// Custom constants emitted as `#define` directives (upstream `defines`).
+material_parameters! {
+    /// Parameters for [`ShaderMaterial`].
     ///
-    /// Each `(name, value)` pair yields `#define name value`. Values are
-    /// pre-stringified (upstream `{ FOO: 15, BAR: true }` yields
-    /// `#define FOO 15` / `#define BAR true`). Insertion order is preserved.
-    pub defines: Vec<(String, String)>,
-    /// The uniforms passed to the shader (upstream `uniforms`).
+    /// Mirrors the upstream `ShaderMaterial` constructor plus every inherited
+    /// [`Material`](crate::material::Material) property.
     ///
-    /// In upstream this is an object `{ name: { value } }`; Rust stores an
-    /// ordered `Vec<Uniform>` so insertion order (and therefore bind-group
-    /// layout) is deterministic.
-    pub uniforms: Vec<Uniform>,
-    /// Uniform groups for configuring UBOs (upstream `uniformsGroups`).
-    pub uniforms_groups: Vec<UniformsGroup>,
-    /// Vertex shader WGSL source (upstream `vertexShader`, GLSL upstream).
-    pub vertex_shader: String,
-    /// Fragment shader WGSL source (upstream `fragmentShader`, GLSL upstream).
-    pub fragment_shader: String,
-    /// Controls line thickness (upstream `linewidth`, default `1`).
+    /// ```
+    /// use three_materials::{ShaderMaterialParameters, Uniform};
     ///
-    /// WebGL and WebGPU ignore this and always render one-pixel lines.
-    pub linewidth: f32,
-    /// Whether the geometry is rendered as a wireframe (upstream `wireframe`,
-    /// default `false`).
-    pub wireframe: bool,
-    /// Controls the wireframe thickness (upstream `wireframeLinewidth`,
-    /// default `1`). WebGL and WebGPU ignore this.
-    pub wireframe_linewidth: f32,
-    /// Whether fog uniforms are passed to the shader (upstream `fog`,
-    /// default `false`).
-    ///
-    /// Setting this to `true` requires the definition of fog uniforms;
-    /// combine custom uniforms with the predefined fog uniforms.
-    pub fog: bool,
-    /// Whether lighting uniform data is passed to the shader (upstream
-    /// `lights`, default `false`).
-    pub lights: bool,
-    /// Whether the renderer passes the `clippingPlanes` uniform (upstream
-    /// `clipping`, default `false`).
-    pub clipping: bool,
-    /// Overwritten to `true` by default (upstream `forceSinglePass`).
-    pub force_single_pass: bool,
-    /// WebGL 2 extension flags (upstream `extensions`).
-    pub extensions: ShaderMaterialExtensions,
-    /// Default attribute values used when the geometry lacks an attribute
-    /// (upstream `defaultAttributeValues`):
-    /// `color: [1,1,1]`, `uv: [0,0]`, `uv1: [0,0]`.
-    pub default_attribute_values: Vec<(String, Vec<f32>)>,
-    /// If set, binds a generic vertex index to an attribute variable
-    /// (upstream `index0AttributeName`, default `undefined`).
-    pub index0_attribute_name: Option<String>,
-    /// Force a uniform update while changing uniforms in
-    /// `Object3D::onBeforeRender` (upstream `uniformsNeedUpdate`, default
-    /// `false`).
-    pub uniforms_need_update: bool,
-    /// The GLSL version of the custom shader code (upstream `glslVersion`,
-    /// default `null`).
-    pub glsl_version: Option<GLSLVersion>,
-    /// Defines the blending type (upstream `blending`, default `NormalBlending`).
-    pub blending: Blending,
-    /// Defines which side of faces will be rendered (upstream `side`, default `FrontSide`).
-    pub side: Side,
-    /// Whether vertex colors should be used (upstream `vertexColors`, default `false`).
-    pub vertex_colors: bool,
-    /// Opacity: `0.0` is fully transparent, `1.0` fully opaque (upstream `opacity`,
-    /// default `1`).
-    pub opacity: f32,
-    /// Whether the material is transparent (upstream `transparent`, default `false`).
-    pub transparent: bool,
-    /// Enables alpha-hashed transparency (upstream `alphaHash`, default `false`).
-    pub alpha_hash: bool,
-    /// Blending source factor (upstream `blendSrc`, default `SrcAlphaFactor`).
-    pub blend_src: BlendingFactor,
-    /// Blending destination factor (upstream `blendDst`, default `OneMinusSrcAlphaFactor`).
-    pub blend_dst: BlendingFactor,
-    /// Blending equation (upstream `blendEquation`, default `AddEquation`).
-    pub blend_equation: BlendingEquation,
-    /// Blending source alpha factor (upstream `blendSrcAlpha`, default `null`).
-    pub blend_src_alpha: Option<BlendingFactor>,
-    /// Blending destination alpha factor (upstream `blendDstAlpha`, default `null`).
-    pub blend_dst_alpha: Option<BlendingFactor>,
-    /// Blending equation of the alpha channel (upstream `blendEquationAlpha`,
-    /// default `null`).
-    pub blend_equation_alpha: Option<BlendingEquation>,
-    /// Constant blend color, RGB (upstream `blendColor`, default `(0,0,0)`).
-    pub blend_color: Color,
-    /// Constant blend alpha (upstream `blendAlpha`, default `0`).
-    pub blend_alpha: f32,
-    /// Whether depth test is enabled (upstream `depthTest`, default `true`).
-    pub depth_test: bool,
-    /// Whether the material writes to the depth buffer (upstream `depthWrite`,
-    /// default `true`).
-    pub depth_write: bool,
-    /// Whether to clip shadows according to clipping planes (upstream `clipShadows`,
-    /// default `false`).
-    pub clip_shadows: bool,
-    /// Whether only the intersection of clipping planes is clipped (upstream
-    /// `clipIntersection`, default `false`).
-    pub clip_intersection: bool,
-    /// Which side of faces casts shadows; `None` means "opposite of
-    /// [`Self::side`]" (upstream `shadowSide`, default `null`).
-    pub shadow_side: Option<Side>,
-    /// Whether to render the material's color (upstream `colorWrite`, default `true`).
-    pub color_write: bool,
-    /// Override the renderer's default precision (upstream `precision`,
-    /// default `null`).
-    pub precision: Option<Precision>,
-    /// Whether polygon offset is enabled (upstream `polygonOffset`, default `false`).
-    pub polygon_offset: bool,
-    /// Scale factor for the variable depth offset (upstream `polygonOffsetFactor`,
-    /// default `0`).
-    pub polygon_offset_factor: f32,
-    /// Multiplier for the implementation-specific constant depth offset
-    /// (upstream `polygonOffsetUnits`, default `0`).
-    pub polygon_offset_units: f32,
-    /// Whether to apply dithering to remove banding (upstream `dithering`,
-    /// default `false`).
-    pub dithering: bool,
-    /// Whether alpha-to-coverage is enabled (MSAA only) (upstream
-    /// `alphaToCoverage`, default `false`).
-    pub alpha_to_coverage: bool,
-    /// Whether to premultiply the alpha value (upstream `premultipliedAlpha`,
-    /// default `false`).
-    pub premultiplied_alpha: bool,
-    /// Whether the material can be overridden by `Scene::override_material`
-    /// (upstream `allowOverride`, default `true`).
-    pub allow_override: bool,
-    /// Whether objects using this material are visible (upstream `visible`,
-    /// default `true`).
-    pub visible: bool,
-    /// Whether the material is tone mapped (upstream `toneMapped`, default `true`).
-    pub tone_mapped: bool,
-    /// Alpha-test threshold: fragments with opacity below this are discarded
-    /// (upstream `alphaTest`, default `0`).
-    pub alpha_test: f32,
-    /// User-defined data (upstream `userData`, default `{}`).
-    pub user_data: Value,
-}
-
-impl Default for ShaderMaterialParameters {
-    /// Upstream defaults: `linewidth = 1`, `wireframe = false`,
-    /// `wireframeLinewidth = 1`, `fog = false`, `lights = false`,
-    /// `clipping = false`, `forceSinglePass = true`, `glslVersion = null`,
-    /// `uniformsNeedUpdate = false`, and the WGSL default shaders.
-    fn default() -> Self {
-        Self {
-            defines: Vec::new(),
-            uniforms: Vec::new(),
-            uniforms_groups: Vec::new(),
-            vertex_shader: DEFAULT_VERTEX_SHADER.to_owned(),
-            fragment_shader: DEFAULT_FRAGMENT_SHADER.to_owned(),
-            linewidth: 1.0,
-            wireframe: false,
-            wireframe_linewidth: 1.0,
-            fog: false,
-            lights: false,
-            clipping: false,
-            force_single_pass: true,
-            extensions: ShaderMaterialExtensions::default(),
-            default_attribute_values: vec![
-                ("color".to_owned(), vec![1.0, 1.0, 1.0]),
-                ("uv".to_owned(), vec![0.0, 0.0]),
-                ("uv1".to_owned(), vec![0.0, 0.0]),
-            ],
-            index0_attribute_name: None,
-            uniforms_need_update: false,
-            glsl_version: None,
-            blending: Blending::Normal,
-            side: Side::Front,
-            vertex_colors: false,
-            opacity: 1.0,
-            transparent: false,
-            alpha_hash: false,
-            blend_src: BlendingFactor::SrcAlpha,
-            blend_dst: BlendingFactor::OneMinusSrcAlpha,
-            blend_equation: BlendingEquation::Add,
-            blend_src_alpha: None,
-            blend_dst_alpha: None,
-            blend_equation_alpha: None,
-            blend_color: Color::BLACK,
-            blend_alpha: 0.0,
-            depth_test: true,
-            depth_write: true,
-            clip_shadows: false,
-            clip_intersection: false,
-            shadow_side: None,
-            color_write: true,
-            precision: None,
-            polygon_offset: false,
-            polygon_offset_factor: 0.0,
-            polygon_offset_units: 0.0,
-            dithering: false,
-            alpha_to_coverage: false,
-            premultiplied_alpha: false,
-            allow_override: true,
-            visible: true,
-            tone_mapped: true,
-            alpha_test: 0.0,
-            user_data: Value::Object(serde_json::Map::new()),
-        }
+    /// let params = ShaderMaterialParameters {
+    ///     vertex_shader: "@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }".to_owned(),
+    ///     uniforms: vec![Uniform::float("time", 1.0)],
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(params.uniforms.len(), 1);
+    /// ```
+    ShaderMaterialParameters {
+        /// Custom constants emitted as `#define` directives (upstream `defines`).
+        ///
+        /// Each `(name, value)` pair yields `#define name value`. Values are
+        /// pre-stringified (upstream `{ FOO: 15, BAR: true }` yields
+        /// `#define FOO 15` / `#define BAR true`). Insertion order is preserved.
+        defines: Vec<(String, String)> = Vec::new(),
+        /// The uniforms passed to the shader (upstream `uniforms`).
+        ///
+        /// In upstream this is an object `{ name: { value } }`; Rust stores an
+        /// ordered `Vec<Uniform>` so insertion order (and therefore bind-group
+        /// layout) is deterministic.
+        uniforms: Vec<Uniform> = Vec::new(),
+        /// Uniform groups for configuring UBOs (upstream `uniformsGroups`).
+        uniforms_groups: Vec<UniformsGroup> = Vec::new(),
+        /// Vertex shader WGSL source (upstream `vertexShader`, GLSL upstream).
+        vertex_shader: String = DEFAULT_VERTEX_SHADER.to_owned(),
+        /// Fragment shader WGSL source (upstream `fragmentShader`, GLSL upstream).
+        fragment_shader: String = DEFAULT_FRAGMENT_SHADER.to_owned(),
+        /// Controls line thickness (upstream `linewidth`, default `1`).
+        ///
+        /// WebGL and WebGPU ignore this and always render one-pixel lines.
+        linewidth: f32 = 1.0,
+        /// Whether lighting uniform data is passed to the shader (upstream
+        /// `lights`, default `false`).
+        lights: bool = false,
+        /// Whether the renderer passes the `clippingPlanes` uniform (upstream
+        /// `clipping`, default `false`).
+        clipping: bool = false,
+        /// WebGL 2 extension flags (upstream `extensions`).
+        extensions: ShaderMaterialExtensions = ShaderMaterialExtensions::default(),
+        /// Default attribute values used when the geometry lacks an attribute
+        /// (upstream `defaultAttributeValues`):
+        /// `color: [1,1,1]`, `uv: [0,0]`, `uv1: [0,0]`.
+        default_attribute_values: Vec<(String, Vec<f32>)> = vec![
+            ("color".to_owned(), vec![1.0, 1.0, 1.0]),
+            ("uv".to_owned(), vec![0.0, 0.0]),
+            ("uv1".to_owned(), vec![0.0, 0.0]),
+        ],
+        /// If set, binds a generic vertex index to an attribute variable
+        /// (upstream `index0AttributeName`, default `undefined`).
+        index0_attribute_name: Option<String> = None,
+        /// Force a uniform update while changing uniforms in
+        /// `Object3D::onBeforeRender` (upstream `uniformsNeedUpdate`, default
+        /// `false`).
+        uniforms_need_update: bool = false,
+        /// The GLSL version of the custom shader code (upstream `glslVersion`,
+        /// default `null`).
+        glsl_version: Option<GLSLVersion> = None,
     }
+    // Upstream `ShaderMaterial` constructor overrides of the base defaults
+    // (base `fog = true`, `forceSinglePass = false`).
+    overrides { fog => false, force_single_pass => true }
 }
 
 /// A material rendered with custom shaders.
@@ -1051,34 +904,26 @@ impl Default for ShaderMaterialParameters {
 /// });
 /// assert_eq!(material.uniforms().len(), 1);
 /// ```
+#[derive(Clone, Debug)]
 #[repr(C)]
-#[derive(Clone, Debug, PartialEq)]
 pub struct ShaderMaterial {
-    /// The UUID of the material (upstream `uuid`, generated on construction).
-    pub uuid: String,
-    /// The name of the material (upstream `name`, default `""`).
+    /// Unique identifier (upstream `Material#uuid`).
+    pub uuid: Uuid,
+    /// Optional name (upstream `Material#name`).
     pub name: String,
-    /// Counts how many times `needsUpdate` was set to `true` (upstream
-    /// `version`, default `0`).
+    /// Version counter, bumped by [`Material::needs_update`] (upstream `Material#version`).
     pub version: u32,
-    /// The material parameters (upstream instance properties).
+    /// All material state (upstream constructor fields).
     pub parameters: ShaderMaterialParameters,
 }
 
 impl ShaderMaterial {
-    /// Constructs a new [`ShaderMaterial`] with a fresh UUID.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use three_materials::{ShaderMaterial, ShaderMaterialParameters};
-    /// let material = ShaderMaterial::new(ShaderMaterialParameters::default());
-    /// assert_eq!(material.version, 0);
-    /// ```
+    /// Creates a material from `parameters` with a fresh UUID, empty name and
+    /// version `0`.
     #[must_use]
     pub fn new(parameters: ShaderMaterialParameters) -> Self {
         Self {
-            uuid: generate_uuid(),
+            uuid: Uuid::generate(),
             name: String::new(),
             version: 0,
             parameters,
@@ -1091,44 +936,24 @@ impl ShaderMaterial {
         true
     }
 
-    /// Returns the vertex shader WGSL source (upstream `vertexShader`).
-    #[must_use]
-    pub fn vertex_shader(&self) -> &str {
-        &self.parameters.vertex_shader
-    }
-
-    /// Returns the fragment shader WGSL source (upstream `fragmentShader`).
-    #[must_use]
-    pub fn fragment_shader(&self) -> &str {
-        &self.parameters.fragment_shader
-    }
-
-    /// Returns the uniforms (upstream `uniforms`).
-    #[must_use]
-    pub fn uniforms(&self) -> &[Uniform] {
-        &self.parameters.uniforms
-    }
-
-    /// Returns a mutable slice of the uniforms (upstream `uniforms`).
-    ///
-    /// Updating a uniform's value through this slice is immediately visible to
-    /// the renderer on the next frame (uniforms are refreshed every frame).
-    pub fn uniforms_mut(&mut self) -> &mut [Uniform] {
-        &mut self.parameters.uniforms
-    }
-
-    /// Returns the uniform groups (upstream `uniformsGroups`).
-    #[must_use]
-    pub fn uniforms_groups(&self) -> &[UniformsGroup] {
-        &self.parameters.uniforms_groups
-    }
-
     /// Returns `true`: [`ShaderMaterial`] prepends built-in uniform and
     /// attribute declarations to the shader source. [`RawShaderMaterial`](crate::RawShaderMaterial)
     /// returns `false`.
     #[must_use]
     pub const fn prepend_builtins(&self) -> bool {
         true
+    }
+
+    /// Sets the alpha test threshold, bumping the version when crossing the
+    /// zero boundary.
+    ///
+    /// Mirrors the upstream `alphaTest` setter quirk: the version is
+    /// incremented only when `(old > 0) != (new > 0)`.
+    pub fn set_alpha_test(&mut self, value: f32) {
+        if (self.parameters.alpha_test > 0.0) != (value > 0.0) {
+            self.version = self.version.wrapping_add(1);
+        }
+        self.parameters.alpha_test = value;
     }
 
     /// Copies every property from `source` except `uuid` and `version`,
@@ -1144,13 +969,16 @@ impl ShaderMaterial {
         self.parameters = source.parameters.clone();
     }
 
-    /// Sets [`ShaderMaterialParameters::alpha_test`], bumping [`Self::version`]
-    /// when the value crosses zero, exactly like upstream's `alphaTest` setter.
-    pub fn set_alpha_test(&mut self, value: f32) {
-        if (self.parameters.alpha_test > 0.0) != (value > 0.0) {
-            self.version += 1;
-        }
-        self.parameters.alpha_test = value;
+    /// Returns a shared reference to the parameter struct.
+    #[must_use]
+    pub fn parameters(&self) -> &ShaderMaterialParameters {
+        &self.parameters
+    }
+
+    /// Returns an exclusive reference to the parameter struct.
+    #[must_use]
+    pub fn parameters_mut(&mut self) -> &mut ShaderMaterialParameters {
+        &mut self.parameters
     }
 
     /// Sets (or replaces) a `#define` directive (upstream `defines` object
@@ -1206,6 +1034,40 @@ impl ShaderMaterial {
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_slice())
     }
+
+    /// Returns a mutable slice of the uniforms (upstream `uniforms`).
+    ///
+    /// Updating a uniform's value through this slice is immediately visible to
+    /// the renderer on the next frame (uniforms are refreshed every frame).
+    pub fn uniforms_mut(&mut self) -> &mut [Uniform] {
+        &mut self.parameters.uniforms
+    }
+
+    copy_accessors!(
+        linewidth => set_linewidth: f32,
+        lights => set_lights: bool,
+        clipping => set_clipping: bool,
+        uniforms_need_update => set_uniforms_need_update: bool,
+        glsl_version => set_glsl_version: Option<GLSLVersion>,
+        fog => set_fog: bool,
+        wireframe => set_wireframe: bool,
+        wireframe_line_width => set_wireframe_line_width: f32,
+    );
+
+    ref_accessors!(
+        vertex_shader => set_vertex_shader: String,
+        fragment_shader => set_fragment_shader: String,
+        defines => set_defines: Vec<(String, String)>,
+        uniforms => set_uniforms: Vec<Uniform>,
+        uniforms_groups => set_uniforms_groups: Vec<UniformsGroup>,
+        default_attribute_values => set_default_attribute_values: Vec<(String, Vec<f32>)>,
+        index0_attribute_name => set_index0_attribute_name: Option<String>,
+        extensions => set_extensions: ShaderMaterialExtensions,
+        wireframe_line_cap => set_wireframe_line_cap: String,
+        wireframe_line_join => set_wireframe_line_join: String,
+        user_data => set_user_data: Value,
+        clipping_planes => set_clipping_planes: Option<Vec<Plane>>,
+    );
 }
 
 impl Default for ShaderMaterial {
@@ -1215,155 +1077,7 @@ impl Default for ShaderMaterial {
     }
 }
 
-impl Material for ShaderMaterial {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
-    fn uuid(&self) -> String {
-        self.uuid.clone()
-    }
-
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_owned();
-    }
-
-    fn transparent(&self) -> bool {
-        self.parameters.transparent
-    }
-
-    fn set_transparent(&mut self, transparent: bool) {
-        self.parameters.transparent = transparent;
-    }
-
-    fn opacity(&self) -> f32 {
-        self.parameters.opacity
-    }
-
-    fn set_opacity(&mut self, opacity: f32) {
-        self.parameters.opacity = opacity;
-    }
-
-    fn side(&self) -> Side {
-        self.parameters.side
-    }
-
-    fn set_side(&mut self, side: Side) {
-        self.parameters.side = side;
-    }
-
-    fn depth_test(&self) -> bool {
-        self.parameters.depth_test
-    }
-
-    fn depth_write(&self) -> bool {
-        self.parameters.depth_write
-    }
-
-    fn blending(&self) -> Blending {
-        self.parameters.blending
-    }
-
-    fn blend_src(&self) -> BlendingFactor {
-        self.parameters.blend_src
-    }
-
-    fn blend_dst(&self) -> BlendingFactor {
-        self.parameters.blend_dst
-    }
-
-    fn blend_equation(&self) -> BlendingEquation {
-        self.parameters.blend_equation
-    }
-
-    fn alpha_test(&self) -> f32 {
-        self.parameters.alpha_test
-    }
-
-    fn wireframe(&self) -> bool {
-        self.parameters.wireframe
-    }
-
-    fn wireframe_line_width(&self) -> f32 {
-        self.parameters.wireframe_linewidth
-    }
-
-    fn vertex_colors(&self) -> bool {
-        self.parameters.vertex_colors
-    }
-
-    fn flat_shading(&self) -> bool {
-        false
-    }
-
-    fn fog(&self) -> bool {
-        self.parameters.fog
-    }
-
-    fn tone_mapped(&self) -> bool {
-        self.parameters.tone_mapped
-    }
-
-    fn visible(&self) -> bool {
-        self.parameters.visible
-    }
-
-    fn color_write(&self) -> bool {
-        self.parameters.color_write
-    }
-
-    fn precision(&self) -> Option<Precision> {
-        self.parameters.precision
-    }
-
-    fn polygon_offset(&self) -> bool {
-        self.parameters.polygon_offset
-    }
-
-    fn polygon_offset_factor(&self) -> f32 {
-        self.parameters.polygon_offset_factor
-    }
-
-    fn polygon_offset_units(&self) -> f32 {
-        self.parameters.polygon_offset_units
-    }
-
-    fn clip_shadows(&self) -> bool {
-        self.parameters.clip_shadows
-    }
-
-    fn shadow_side(&self) -> Option<Side> {
-        self.parameters.shadow_side
-    }
-
-    fn dithering(&self) -> bool {
-        self.parameters.dithering
-    }
-
-    fn user_data(&self) -> &Value {
-        &self.parameters.user_data
-    }
-
-    fn version(&self) -> u32 {
-        self.version
-    }
-
-    fn needs_update(&mut self) {
-        self.version += 1;
-    }
-
-    fn clone_box(&self) -> Box<dyn Material> {
-        Box::new(self.clone())
-    }
-}
+impl_material!(ShaderMaterial);
 
 #[cfg(test)]
 mod tests {
@@ -1372,17 +1086,10 @@ mod tests {
 
     use super::*;
     use crate::material::Material;
-    use three_core::{Handle, TextureHandle};
+    use three_core::Handle;
 
-    fn texture_handle(index: u32) -> TextureHandle {
-        TextureHandle::new(Handle::new(index, 0))
-    }
-
-    fn wgsl_vertex(source: &str) -> ShaderMaterialParameters {
-        ShaderMaterialParameters {
-            vertex_shader: source.to_owned(),
-            ..Default::default()
-        }
+    fn texture(index: u32) -> TextureHandle {
+        TextureHandle::from_handle(Handle::new(index, 0))
     }
 
     #[test]
@@ -1396,18 +1103,18 @@ mod tests {
         assert!(p.uniforms_groups.is_empty());
         assert_eq!(p.vertex_shader, DEFAULT_VERTEX_SHADER);
         assert_eq!(p.fragment_shader, DEFAULT_FRAGMENT_SHADER);
-        assert_eq!(p.linewidth, 1.0);
-        assert!(!p.wireframe);
-        assert_eq!(p.wireframe_linewidth, 1.0);
-        assert!(!p.fog);
-        assert!(!p.lights);
-        assert!(!p.clipping);
-        assert!(p.force_single_pass);
-        assert!(!p.extensions.clip_cull_distance);
-        assert!(!p.extensions.multi_draw);
-        assert!(p.index0_attribute_name.is_none());
-        assert!(!p.uniforms_need_update);
-        assert_eq!(p.glsl_version, None);
+        assert_eq!(material.linewidth(), 1.0);
+        assert!(!material.wireframe());
+        assert_eq!(material.wireframe_line_width(), 1.0);
+        assert!(!material.fog());
+        assert!(!material.lights());
+        assert!(!material.clipping());
+        assert!(material.force_single_pass());
+        assert!(!material.extensions().clip_cull_distance);
+        assert!(!material.extensions().multi_draw);
+        assert_eq!(material.index0_attribute_name(), None);
+        assert!(!material.uniforms_need_update());
+        assert_eq!(material.glsl_version(), None);
 
         // Upstream defaultAttributeValues.
         assert_eq!(p.default_attribute_values.len(), 3);
@@ -1425,11 +1132,24 @@ mod tests {
         );
 
         // Base Material defaults.
-        assert_eq!(material.uuid().len(), 36);
-        assert_eq!(material.version(), 0);
+        assert!(!material.uuid.is_nil());
+        assert_eq!(material.uuid.to_string().len(), 36);
+        assert_eq!(material.version, 0);
         assert_eq!(material.opacity(), 1.0);
         assert!(!material.transparent());
         assert_eq!(material.side(), Side::Front);
+        assert!(!material.flat_shading());
+    }
+
+    #[test]
+    fn shader_parameters_default_overrides() {
+        // fog = false and forceSinglePass = true are ShaderMaterial overrides
+        // of the base Material defaults (true / false).
+        let p = ShaderMaterialParameters::default();
+        assert!(!p.fog);
+        assert!(p.force_single_pass);
+        assert!(!p.wireframe);
+        assert_eq!(p.wireframe_line_width, 1.0);
     }
 
     #[test]
@@ -1454,18 +1174,18 @@ mod tests {
         // set_define replaces in place, preserving order.
         material.set_define("FOO", "16");
         assert_eq!(material.get_define("FOO"), Some("16"));
-        assert_eq!(material.parameters.defines.len(), 2);
+        assert_eq!(material.defines().len(), 2);
 
         // set_define appends new keys at the end.
         material.set_define("BAZ", "false");
-        assert_eq!(material.parameters.defines.len(), 3);
+        assert_eq!(material.defines().len(), 3);
         assert_eq!(material.get_define("BAZ"), Some("false"));
 
         // remove_define / clear_defines.
         assert_eq!(material.remove_define("BAR"), Some("true".to_owned()));
         assert_eq!(material.remove_define("BAR"), None);
         material.clear_defines();
-        assert!(material.parameters.defines.is_empty());
+        assert!(material.defines().is_empty());
 
         // Uniforms are stored in insertion order.
         assert_eq!(material.uniforms().len(), 2);
@@ -1481,10 +1201,12 @@ mod tests {
     fn shader_glsl_version() {
         // Upstream default is null.
         let material = ShaderMaterial::default();
+        assert_eq!(material.glsl_version(), None);
         assert_eq!(material.parameters.glsl_version, None);
 
-        let mut material = ShaderMaterial::new(wgsl_vertex("@vertex fn main() {}"));
-        material.parameters.glsl_version = Some(GLSLVersion::Glsl3);
+        let mut material = ShaderMaterial::default();
+        material.set_glsl_version(Some(GLSLVersion::Glsl3));
+        assert_eq!(material.glsl_version(), Some(GLSLVersion::Glsl3));
         assert_eq!(material.parameters.glsl_version, Some(GLSLVersion::Glsl3));
 
         // String parity with three_core::GLSL1 / GLSL3.
@@ -1528,11 +1250,11 @@ mod tests {
         source.needs_update();
 
         let mut target = ShaderMaterial::default();
-        let target_uuid = target.uuid.clone();
+        let target_uuid = target.uuid;
         target.copy_from(&source);
 
         assert_eq!(target.uuid, target_uuid);
-        assert_eq!(target.version(), 0);
+        assert_eq!(target.version, 0);
         assert_eq!(target.name(), "shader");
         assert_eq!(target.vertex_shader(), "@vertex fn main() {}");
         assert_eq!(target.fragment_shader(), "@fragment fn main() {}");
@@ -1574,8 +1296,8 @@ mod tests {
         // ShaderMaterial exposes wireframe / wireframeLinewidth.
         assert!(!material.wireframe());
         assert_eq!(material.wireframe_line_width(), 1.0);
-        material.parameters.wireframe = true;
-        material.parameters.wireframe_linewidth = 2.0;
+        material.set_wireframe(true);
+        material.set_wireframe_line_width(2.0);
         assert!(material.wireframe());
         assert_eq!(material.wireframe_line_width(), 2.0);
         assert!(!material.flat_shading());
@@ -1603,11 +1325,11 @@ mod tests {
     fn shader_alpha_test_version_bump() {
         let mut material = ShaderMaterial::default();
         material.set_alpha_test(0.5);
-        assert_eq!(material.version(), 1);
+        assert_eq!(material.version, 1);
         material.set_alpha_test(0.25);
-        assert_eq!(material.version(), 1);
+        assert_eq!(material.version, 1);
         material.set_alpha_test(0.0);
-        assert_eq!(material.version(), 2);
+        assert_eq!(material.version, 2);
     }
 
     #[test]
@@ -1648,12 +1370,12 @@ mod tests {
             UniformValue::Vec4(Vector4::new(1.0, 2.0, 3.0, 4.0))
         );
         assert_eq!(
-            Uniform::color("g", Color::new_hex(0xff0000)).value,
-            UniformValue::Color(Color::new_hex(0xff0000))
+            Uniform::color("g", Color::new_hex(0xff_0000)).value,
+            UniformValue::Color(Color::new_hex(0xff_0000))
         );
         assert_eq!(
-            Uniform::texture("h", Some(texture_handle(1))).value,
-            UniformValue::Texture(Some(texture_handle(1)))
+            Uniform::texture("h", Some(texture(1))).value,
+            UniformValue::Texture(Some(texture(1)))
         );
 
         // From conversions.
@@ -1834,7 +1556,7 @@ mod tests {
 
         // Texture uniforms cannot be packed.
         let mut group = UniformsGroup::new("textured");
-        group.add_uniform(Uniform::texture("map", Some(texture_handle(1))));
+        group.add_uniform(Uniform::texture("map", Some(texture(1))));
         let mut buffer = [0.0f32; 64];
         let err = group.write_to(&mut buffer).unwrap_err();
         assert_eq!(
@@ -1886,5 +1608,18 @@ mod tests {
         let material = ShaderMaterial::default();
         assert_eq!(material.vertex_shader(), DEFAULT_VERTEX_SHADER);
         assert_eq!(material.fragment_shader(), DEFAULT_FRAGMENT_SHADER);
+    }
+
+    #[test]
+    fn shader_mutable_base_state() {
+        let mut material = ShaderMaterial::default();
+        material.parameters.depth_func = DepthFunc::Less;
+        material.parameters.stencil_func = StencilFunc::Always;
+        material.parameters.stencil_fail = StencilOp::Keep;
+        material.parameters.clipping_planes = None;
+        assert_eq!(material.parameters.depth_func, DepthFunc::Less);
+        assert_eq!(material.parameters.stencil_func, StencilFunc::Always);
+        assert_eq!(material.parameters.stencil_fail, StencilOp::Keep);
+        assert!(material.parameters.clipping_planes.is_none());
     }
 }

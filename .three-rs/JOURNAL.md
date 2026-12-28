@@ -170,6 +170,71 @@ against `CONTRACTS.md`. Gate 1 will be run once all agents report idle.
   `#[allow(unused_imports)]` to frozen re-exports (removed in Wave 4).
 * `examples/README.md` — 15 planned headless reference scenes.
 
+---
+
+## 2026-12-28 — WAVE 1 integration fixes (Orchestrator)
+
+### D-013 — `Uuid` centralized in `three-core`
+Agent 17 reported that `Uuid` was used by `Material`, `Texture` and
+`AnimationClip` but had no home crate (`three-animation` cannot depend on
+`three-materials`). Added `crates/three-core/src/uuid.rs`:
+* `#[repr(C)] Uuid { bytes: [u8; 16] }`, RFC 4122 v4 layout.
+* `Uuid::generate()` uses a xorshift32 PRNG seeded from system time + pid +
+  an atomic counter (no address-of cast, avoiding `trivial_casts`).
+* `Display`/`Debug` emit the canonical 8-4-4-4-12 lowercase hex string;
+  `FromStr`/`parse` accept optional dashes.
+* 7 unit tests. Re-exported from `three-core` and available to every
+  resource-bearing crate.
+
+### D-014 — Functional math style is the frozen convention
+Agents 01 and 04 implemented `three-math` in **functional style**
+(`&self`/`self` -> owned value), matching the frozen `lib.rs` doc example
+(`let out = v.apply_matrix4(&m);`). Agents porting JS sometimes wrote
+**mutating** calls (`x_axis.set(...)` on a `&mut Vector3`), which silently
+no-op because `Vector3` is `Copy`. This is a real bug class, not lint noise.
+
+**Decision:** keep functional style (agents 01/04's code is tested and working;
+refactoring ~6,700 lines risks regression). Fix mutating call sites explicitly:
+* `Matrix3::extract_basis` — `*x_axis = x_axis.set(...)` (3 sites).
+* `Matrix4::extract_basis` — `*x_axis = x_axis.set(...)` (6 sites).
+* `Matrix4::decompose` — `*scale = scale.set(1.0, 1.0, 1.0)`.
+
+**Rule for all remaining agents:** functional methods return a new value;
+always assign the result. `*dst = dst.method(...)` when writing through `&mut`.
+
+### D-015 — `unused_results` lint removed
+Rust 1.100's `unused_results` fires on *every* non-`()` return, which is
+overwhelmingly noisy for a JS-style API. Removed from `[workspace.lints.rust]`.
+The real bugs it would have caught are fixed by D-014. Re-evaluate in Wave 4.
+
+### D-016 — Clippy 1.100 infrastructure fixes
+* `clippy.toml`: `large-enum-variant-threshold` -> `enum-variant-size-threshold`
+  (renamed in Clippy 1.100; the old name blocked every clippy run).
+* `Cargo.toml`: `[workspace.lints.clippy]` groups now carry explicit
+  priorities (`all = { level = "warn", priority = -1 }`,
+  `pedantic = { level = "warn", priority = -2 }`) to fix the
+  `lint-groups-priority` conflict.
+
+### Gate 1 partial result (three-math + three-lights)
+```
+cargo check -p three-math -p three-core -p three-lights --lib
+  exit 0, warnings 0
+
+cargo test -p three-math --lib
+  test result: ok. 302 passed; 0 failed; 0 ignored
+
+cargo test -p three-lights --lib
+  test result: ok. 108 passed; 0 failed; 0 ignored
+```
+
+### Agent completion log
+| Agent | Crate | LoC | Tests | Status |
+| --- | --- | --- | --- | --- |
+| 04 | three-math | 4,284 | 80 | done |
+| 17 | three-materials | 1,664 | 40 | done |
+| 22 | three-lights | 1,004 | 31 + 9 doctests | done |
+| 23 | three-lights | 1,190 | 29 | done |
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace

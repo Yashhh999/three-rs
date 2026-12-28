@@ -48,6 +48,7 @@ pub mod perspective_camera;
 pub mod prelude;
 pub mod raycaster;
 pub mod scene;
+pub mod uuid;
 pub mod world;
 pub mod array_camera;
 
@@ -77,5 +78,7 @@ pub use perspective_camera::*;
 pub use raycaster::*;
 #[allow(unused_imports)]
 pub use scene::*;
+#[allow(unused_imports)]
+pub use uuid::*;
 #[allow(unused_imports)]
 pub use world::*;

@@ -114,7 +114,10 @@ impl Box2 {
         if self.is_empty() {
             *target = Vector2::new(0.0, 0.0);
         } else {
-            *target = self.min.add_vectors(&self.min, &self.max).multiply_scalar(0.5);
+            *target = self
+                .min
+                .add_vectors(&self.min, &self.max)
+                .multiply_scalar(0.5);
         }
         target
     }
@@ -336,7 +339,10 @@ mod tests {
         let _ = b.clamp_point(&Vector2::new(5.0, -5.0), &mut clamped);
         assert_vec2(&clamped, [3.0, -2.0]);
 
-        assert_close(b.distance_to_point(&Vector2::new(5.0, 5.0)), 2.23606797749979);
+        assert_close(
+            b.distance_to_point(&Vector2::new(5.0, 5.0)),
+            2.23606797749979,
+        );
         assert_close(b.distance_to_point(&Vector2::new(0.0, 0.0)), 0.0);
     }
 
@@ -345,7 +351,10 @@ mod tests {
         let b = test_box();
 
         let mut union = b;
-        let _ = union.union(&Box2::new(Vector2::new(-10.0, 0.0), Vector2::new(0.0, 10.0)));
+        let _ = union.union(&Box2::new(
+            Vector2::new(-10.0, 0.0),
+            Vector2::new(0.0, 10.0),
+        ));
         assert_vec2(&union.min, [-10.0, -2.0]);
         assert_vec2(&union.max, [3.0, 10.0]);
 
@@ -355,7 +364,10 @@ mod tests {
         assert_vec2(&intersection.max, [2.0, 2.0]);
 
         let mut empty = b;
-        let _ = empty.intersect(&Box2::new(Vector2::new(10.0, 10.0), Vector2::new(20.0, 20.0)));
+        let _ = empty.intersect(&Box2::new(
+            Vector2::new(10.0, 10.0),
+            Vector2::new(20.0, 20.0),
+        ));
         assert!(empty.is_empty());
 
         let mut translated = b;
@@ -380,7 +392,8 @@ mod tests {
         assert_vec2(&expanded_scalar.max, [5.0, 6.0]);
 
         let mut center_size = Box2::default();
-        let _ = center_size.set_from_center_and_size(&Vector2::new(1.0, 1.0), &Vector2::new(4.0, 6.0));
+        let _ =
+            center_size.set_from_center_and_size(&Vector2::new(1.0, 1.0), &Vector2::new(4.0, 6.0));
         assert_vec2(&center_size.min, [-1.0, -2.0]);
         assert_vec2(&center_size.max, [3.0, 4.0]);
     }

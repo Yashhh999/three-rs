@@ -216,13 +216,13 @@ impl EventDispatcher {
             let Some(position) = listeners.iter().position(|listener| listener.id == id) else {
                 return false;
             };
-            listeners.remove(position);
+            let _ = listeners.remove(position);
             listeners.is_empty()
         };
         if emptied {
             // Keep the map free of empty buckets, like upstream's `listeners[type]`
             // array that is left behind but never iterated.
-            self.listeners.remove(event_type);
+            let _ = self.listeners.remove(event_type);
         }
         true
     }
@@ -296,6 +296,7 @@ impl std::fmt::Debug for EventDispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Handle;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -304,7 +305,7 @@ mod tests {
     ) -> impl Fn(&Event) + Send + Sync + 'static {
         let counter = Arc::clone(counter);
         move |_event| {
-            counter.fetch_add(1, Ordering::SeqCst);
+            let _ = counter.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -367,7 +368,7 @@ mod tests {
     #[test]
     fn event_dispatcher_dispatch_unknown_type_is_noop() {
         let mut dispatcher = EventDispatcher::new();
-        dispatcher.add_event_listener("added", |_event| {});
+        let _ = dispatcher.add_event_listener("added", |_event| {});
         let mut event = Event::new("removed");
         event.target = Some(ObjectHandle::from_handle(Handle::new(3, 0)));
         dispatcher.dispatch_event(&mut event);
@@ -378,7 +379,7 @@ mod tests {
     #[test]
     fn event_dispatcher_dispatch_resets_target() {
         let mut dispatcher = EventDispatcher::new();
-        dispatcher.add_event_listener("added", |_event| {});
+        let _ = dispatcher.add_event_listener("added", |_event| {});
         let mut event = Event::new("added");
         event.target = Some(ObjectHandle::from_handle(Handle::new(7, 0)));
         dispatcher.dispatch_event(&mut event);
@@ -390,8 +391,8 @@ mod tests {
         let mut dispatcher = EventDispatcher::new();
         let added = Arc::new(AtomicUsize::new(0));
         let removed = Arc::new(AtomicUsize::new(0));
-        dispatcher.add_event_listener("added", counter_listener(&added));
-        dispatcher.add_event_listener("removed", counter_listener(&removed));
+        let _ = dispatcher.add_event_listener("added", counter_listener(&added));
+        let _ = dispatcher.add_event_listener("removed", counter_listener(&removed));
 
         let mut added_event = Event::new("added");
         dispatcher.dispatch_event(&mut added_event);
@@ -411,7 +412,7 @@ mod tests {
 
         for value in [1_u32, 2, 3] {
             let order = Arc::clone(&order);
-            dispatcher.add_event_listener("ordered", move |_event| {
+            let _ = dispatcher.add_event_listener("ordered", move |_event| {
                 order.lock().unwrap().push(value);
             });
         }
@@ -424,9 +425,9 @@ mod tests {
     #[test]
     fn event_dispatcher_remove_all_listeners() {
         let mut dispatcher = EventDispatcher::new();
-        dispatcher.add_event_listener("a", |_event| {});
-        dispatcher.add_event_listener("a", |_event| {});
-        dispatcher.add_event_listener("b", |_event| {});
+        let _ = dispatcher.add_event_listener("a", |_event| {});
+        let _ = dispatcher.add_event_listener("a", |_event| {});
+        let _ = dispatcher.add_event_listener("b", |_event| {});
 
         assert_eq!(dispatcher.remove_all_listeners("a"), 2);
         assert!(!dispatcher.has_listeners("a"));
@@ -464,7 +465,7 @@ mod tests {
         let seen = Arc::new(std::sync::Mutex::new(None::<ObjectHandle>));
 
         let seen_clone = Arc::clone(&seen);
-        dispatcher.add_event_listener("childadded", move |event| {
+        let _ = dispatcher.add_event_listener("childadded", move |event| {
             assert_eq!(event.event_type(), "childadded");
             assert_eq!(event.child, Some(child));
             *seen_clone.lock().unwrap() = event.child;
@@ -502,5 +503,15 @@ mod tests {
         let copied = id;
         assert_eq!(id, copied);
         assert_eq!(id.0, 123);
+    }
+
+    #[test]
+    fn event_dispatcher_is_send_sync() {
+        // `Box<dyn Fn(&Event) + Send + Sync>` keeps the dispatcher (and therefore
+        // `Object3D` / `World`) shareable across `rayon` workers.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<EventDispatcher>();
+        assert_send_sync::<Event>();
+        assert_send_sync::<ListenerId>();
     }
 }

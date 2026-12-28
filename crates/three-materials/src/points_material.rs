@@ -30,14 +30,16 @@
 //! Default values are copied verbatim from the upstream constructor:
 //! `color = 0xffffff`, `size = 1`, `sizeAttenuation = true`, `fog = true`.
 //!
-//! # Shared base-state macros
+//! # Shared parameters macro
 //!
-//! This module also defines [`base_material_fields`] and
-//! [`base_material_defaults`], the shared base `Material.js` state block used
-//! by every material in this crate that needs per-material base-default
-//! overrides (upstream `material_parameters!` hardcodes the base defaults and
-//! cannot express e.g. `SpriteMaterial`'s `transparent = true`). They are
-//! `pub(crate)` and re-exported for the sibling material modules.
+//! This module defines [`material_parameters`], an override-capable variant of
+//! the crate's `material_parameters!` macro. It generates a whole `*Parameters`
+//! struct (material-specific fields plus the shared base `Material.js` state)
+//! and its `Default` implementation, and accepts an optional `overrides { ... }`
+//! block for base defaults that a specific material changes after the base
+//! constructor (e.g. `SpriteMaterial`'s `transparent = true`,
+//! `ShadowMaterial`'s `opacity = 0.2`, `ShaderMaterial`'s `fog = false`).
+//! It is `pub(crate)` and re-exported for the sibling material modules.
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
 #![allow(clippy::float_cmp, clippy::missing_const_for_fn)]
@@ -53,239 +55,279 @@ use crate::material::{
     DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
 };
 
-/// Generates the shared base `Material.js` state fields (upstream
-/// `src/materials/Material.js` constructor) appended to a `*Parameters` struct.
+/// Generates a `*Parameters` struct (material-specific fields plus the shared
+/// base `Material.js` state) and its [`Default`] implementation.
 ///
-/// Invoked inside a `#[repr(C)]` struct definition after the material-specific
-/// fields. The following names must be in scope at the invocation site:
-/// `Color`, `Plane`, `Value`, `Side`, `Blending`, `BlendingFactor`,
-/// `BlendingEquation`, `DepthFunc`, `StencilFunc`, `StencilOp`, `Precision`,
-/// `Option`, `Vec`, `String`, `bool`, `f32`, `u32`.
+/// This is an override-capable variant of the crate's `material_parameters!`
+/// macro (see [`crate::material`]). It is used by the materials in this crate
+/// that change a base default after the base constructor — `SpriteMaterial`
+/// (`transparent = true`), `ShadowMaterial` (`transparent = true`,
+/// `opacity = 0.2`), `ShaderMaterial` / `RawShaderMaterial` (`fog = false`,
+/// `forceSinglePass = true`). Materials that keep every base default can use
+/// either macro; the generated struct shape is identical.
 ///
-/// Field names, types and docs match the crate-wide `material_parameters!`
-/// base block exactly, so every material has the same base state shape.
-macro_rules! base_material_fields {
-    () => {
-        /// Whether the material is transparent (upstream `Material#transparent`, default `false`).
-        pub transparent: bool,
-        /// The opacity of the material in `[0, 1]` (upstream `Material#opacity`, default `1`).
-        pub opacity: f32,
-        /// Which faces are rendered (upstream `Material#side`, default [`Side::Front`]).
-        pub side: Side,
-        /// The blending mode (upstream `Material#blending`, default [`Blending::Normal`]).
-        pub blending: Blending,
-        /// The source blending factor (upstream `Material#blendSrc`, default [`BlendingFactor::SrcAlpha`]).
-        pub blend_src: BlendingFactor,
-        /// The destination blending factor (upstream `Material#blendDst`, default [`BlendingFactor::OneMinusSrcAlpha`]).
-        pub blend_dst: BlendingFactor,
-        /// The blending equation (upstream `Material#blendEquation`, default [`BlendingEquation::Add`]).
-        pub blend_equation: BlendingEquation,
-        /// The source alpha blending factor, or `None` to use `blend_src`.
-        pub blend_src_alpha: Option<BlendingFactor>,
-        /// The destination alpha blending factor, or `None` to use `blend_dst`.
-        pub blend_dst_alpha: Option<BlendingFactor>,
-        /// The alpha blending equation, or `None` to use `blend_equation`.
-        pub blend_equation_alpha: Option<BlendingEquation>,
-        /// The constant blend color (upstream `Material#blendColor`, default black).
-        pub blend_color: Color,
-        /// The constant blend alpha (upstream `Material#blendAlpha`, default `0`).
-        pub blend_alpha: f32,
-        /// The depth comparison function (upstream `Material#depthFunc`, default [`DepthFunc::LessEqual`]).
-        pub depth_func: DepthFunc,
-        /// Whether the depth test is enabled (upstream `Material#depthTest`, default `true`).
-        pub depth_test: bool,
-        /// Whether the material writes to the depth buffer (upstream `Material#depthWrite`, default `true`).
-        pub depth_write: bool,
-        /// The stencil write mask (upstream `Material#stencilWriteMask`, default `0xff`).
-        pub stencil_write_mask: u32,
-        /// The stencil comparison function (upstream `Material#stencilFunc`, default [`StencilFunc::Always`]).
-        pub stencil_func: StencilFunc,
-        /// The stencil reference value (upstream `Material#stencilRef`, default `0`).
-        pub stencil_ref: u32,
-        /// The stencil comparison mask (upstream `Material#stencilFuncMask`, default `0xff`).
-        pub stencil_func_mask: u32,
-        /// The stencil operation when the comparison fails (upstream `Material#stencilFail`, default [`StencilOp::Keep`]).
-        pub stencil_fail: StencilOp,
-        /// The stencil operation when the depth test fails (upstream `Material#stencilZFail`, default [`StencilOp::Keep`]).
-        pub stencil_z_fail: StencilOp,
-        /// The stencil operation when both tests pass (upstream `Material#stencilZPass`, default [`StencilOp::Keep`]).
-        pub stencil_z_pass: StencilOp,
-        /// Whether stencil operations are performed (upstream `Material#stencilWrite`, default `false`).
-        pub stencil_write: bool,
-        /// User-defined clipping planes in world space (upstream `Material#clippingPlanes`).
-        pub clipping_planes: Option<Vec<Plane>>,
-        /// Whether only the intersection of clipping planes is clipped (upstream `Material#clipIntersection`, default `false`).
-        pub clip_intersection: bool,
-        /// Whether shadows are clipped by the clipping planes (upstream `Material#clipShadows`, default `false`).
-        pub clip_shadows: bool,
-        /// Which faces cast shadows, or `None` to derive it from `side` (upstream `Material#shadowSide`).
-        pub shadow_side: Option<Side>,
-        /// Whether the material's color is written (upstream `Material#colorWrite`, default `true`).
-        pub color_write: bool,
-        /// The shader precision override (upstream `Material#precision`).
-        pub precision: Option<Precision>,
-        /// Whether polygon offset is enabled (upstream `Material#polygonOffset`, default `false`).
-        pub polygon_offset: bool,
-        /// The polygon offset scale factor (upstream `Material#polygonOffsetFactor`, default `0`).
-        pub polygon_offset_factor: f32,
-        /// The polygon offset constant (upstream `Material#polygonOffsetUnits`, default `0`).
-        pub polygon_offset_units: f32,
-        /// Whether dithering is applied (upstream `Material#dithering`, default `false`).
-        pub dithering: bool,
-        /// Whether alpha hashed transparency is enabled (upstream `Material#alphaHash`, default `false`).
-        pub alpha_hash: bool,
-        /// The alpha test threshold (upstream `Material#alphaTest`, default `0`).
-        pub alpha_test: f32,
-        /// Whether alpha-to-coverage is enabled (upstream `Material#alphaToCoverage`, default `false`).
-        pub alpha_to_coverage: bool,
-        /// Whether alpha is premultiplied (upstream `Material#premultipliedAlpha`, default `false`).
-        pub premultiplied_alpha: bool,
-        /// Whether double-sided transparent objects render in a single pass (upstream `Material#forceSinglePass`, default `false`).
-        pub force_single_pass: bool,
-        /// Whether the material can be overridden by `Scene::override_material` (upstream `Material#allowOverride`, default `true`).
-        pub allow_override: bool,
-        /// Whether objects using this material are visible (upstream `Material#visible`, default `true`).
-        pub visible: bool,
-        /// Whether the material is tone mapped (upstream `Material#toneMapped`, default `true`).
-        pub tone_mapped: bool,
-        /// User-defined data (upstream `Material#userData`, default `{}`).
-        pub user_data: Value,
-        /// Whether the geometry is rendered as a wireframe (default `false`).
-        pub wireframe: bool,
-        /// The wireframe thickness (upstream `wireframeLinewidth`, default `1`).
-        pub wireframe_line_width: f32,
-        /// The wireframe end cap style (upstream `wireframeLinecap`, default `"round"`).
-        pub wireframe_line_cap: String,
-        /// The wireframe joint style (upstream `wireframeLinejoin`, default `"round"`).
-        pub wireframe_line_join: String,
-        /// Whether vertex colors are used (upstream `Material#vertexColors`, default `false`).
-        pub vertex_colors: bool,
-        /// Whether flat shading is used (default `false`).
-        pub flat_shading: bool,
-        /// Whether the material is affected by fog (default `true`).
-        pub fog: bool,
-    };
-}
-
-/// Generates the shared base `Material.js` state initializers (upstream
-/// defaults) for a `*Parameters` `Default` implementation.
+/// # Invocation
 ///
-/// Invoked inside the struct literal of a `Default` impl after the
-/// material-specific initializers. Materials that override a base default
-/// (e.g. `SpriteMaterial`'s `transparent = true`) mutate the constructed
-/// struct afterwards.
-macro_rules! base_material_defaults {
-    () => {
-        transparent: false,
-        opacity: 1.0,
-        side: Side::Front,
-        blending: Blending::Normal,
-        blend_src: BlendingFactor::SrcAlpha,
-        blend_dst: BlendingFactor::OneMinusSrcAlpha,
-        blend_equation: BlendingEquation::Add,
-        blend_src_alpha: None,
-        blend_dst_alpha: None,
-        blend_equation_alpha: None,
-        blend_color: Color::new_hex(0x000000),
-        blend_alpha: 0.0,
-        depth_func: DepthFunc::LessEqual,
-        depth_test: true,
-        depth_write: true,
-        stencil_write_mask: 0xff,
-        stencil_func: StencilFunc::Always,
-        stencil_ref: 0,
-        stencil_func_mask: 0xff,
-        stencil_fail: StencilOp::Keep,
-        stencil_z_fail: StencilOp::Keep,
-        stencil_z_pass: StencilOp::Keep,
-        stencil_write: false,
-        clipping_planes: None,
-        clip_intersection: false,
-        clip_shadows: false,
-        shadow_side: None,
-        color_write: true,
-        precision: None,
-        polygon_offset: false,
-        polygon_offset_factor: 0.0,
-        polygon_offset_units: 0.0,
-        dithering: false,
-        alpha_hash: false,
-        alpha_test: 0.0,
-        alpha_to_coverage: false,
-        premultiplied_alpha: false,
-        force_single_pass: false,
-        allow_override: true,
-        visible: true,
-        tone_mapped: true,
-        user_data: Value::Object(serde_json::Map::new()),
-        wireframe: false,
-        wireframe_line_width: 1.0,
-        wireframe_line_cap: String::from("round"),
-        wireframe_line_join: String::from("round"),
-        vertex_colors: false,
-        flat_shading: false,
-        fog: true,
-    };
-}
-
-pub(crate) use {base_material_defaults, base_material_fields};
-
-/// Parameters for [`PointsMaterial`].
-///
-/// Mirrors the upstream `PointsMaterial` constructor plus every inherited
-/// [`Material`](crate::material::Material) property, because upstream
-/// `setValues( parameters )` accepts inherited fields too.
-///
+/// ```ignore
+/// material_parameters! {
+///     /// Parameters for [`PointsMaterial`].
+///     PointsMaterialParameters {
+///         /// Color of the material (upstream `color`, default `0xffffff`).
+///         color: Color = Color::new_hex(0xff_ffff),
+///         /// The color map (upstream `map`).
+///         map: Option<TextureHandle> = None,
+///     }
+/// }
 /// ```
-/// use three_materials::PointsMaterialParameters;
-/// use three_math::Color;
 ///
-/// let params = PointsMaterialParameters {
-///     color: Color::new_hex(0x888888),
-///     size: 4.0,
-///     ..Default::default()
-/// };
-/// assert_eq!(params.size, 4.0);
+/// With base-default overrides:
+///
+/// ```ignore
+/// material_parameters! {
+///     /// Parameters for [`ShadowMaterial`].
+///     ShadowMaterialParameters {
+///         /// Color of the material (upstream `color`, default `0x000000`).
+///         color: Color = Color::new_hex(0x000000),
+///     }
+///     overrides { transparent => true, opacity => 0.2 }
+/// }
 /// ```
-#[derive(Clone, Debug)]
-#[repr(C)]
-pub struct PointsMaterialParameters {
-    /// Color of the material (upstream `color`, default `0xffffff`).
-    pub color: Color,
-    /// The color map, optionally with an alpha channel (upstream `map`).
-    ///
-    /// `map` represents color data and the texture must be assigned an sRGB
-    /// color space. The texture color is modulated by [`Self::color`].
-    pub map: Option<TextureHandle>,
-    /// The alpha map, a grayscale texture controlling opacity (upstream `alphaMap`).
-    ///
-    /// Only the color of the texture is used, ignoring the alpha channel. The
-    /// renderer samples the green channel for extra precision.
-    pub alpha_map: Option<TextureHandle>,
-    /// The size of the points in pixels (upstream `size`, default `1`).
-    ///
-    /// Might be capped by hardware-dependent parameters such as
-    /// `ALIASED_POINT_SIZE_RANGE`.
-    pub size: f32,
-    /// Whether point size is attenuated by camera depth (upstream `sizeAttenuation`,
-    /// default `true`, perspective camera only).
-    pub size_attenuation: bool,
-    base_material_fields!();
-}
-
-impl Default for PointsMaterialParameters {
-    /// Upstream defaults: `color = 0xffffff`, `size = 1`,
-    /// `sizeAttenuation = true`, `fog = true`, plus the base `Material`
-    /// defaults.
-    fn default() -> Self {
-        Self {
-            color: Color::new_hex(0xff_ffff),
-            map: None,
-            alpha_map: None,
-            size: 1.0,
-            size_attenuation: true,
-            base_material_defaults!(),
+///
+/// # Name requirements
+///
+/// The expansion references `Color`, `Plane`, `Value`, `Side`, `Blending`,
+/// `BlendingFactor`, `BlendingEquation`, `DepthFunc`, `StencilFunc`,
+/// `StencilOp`, `Precision`, `Option`, `Vec`, `String`, `bool`, `f32` and
+/// `u32`; they must be imported by the invoking module.
+macro_rules! material_parameters {
+    (
+        $(#[$struct_doc:meta])*
+        $name:ident {
+            $(
+                $(#[$field_doc:meta])*
+                $field:ident : $ty:ty = $default:expr
+            ),* $(,)?
         }
+        $(overrides { $($ov:ident => $ov_val:expr),* $(,)? })?
+    ) => {
+        $(#[$struct_doc])*
+        #[derive(Clone, Debug)]
+        #[repr(C)]
+        pub struct $name {
+            $(
+                $(#[$field_doc])*
+                pub $field: $ty,
+            )*
+
+            /// Whether the material is transparent (upstream `Material#transparent`, default `false`).
+            pub transparent: bool,
+            /// The opacity of the material in `[0, 1]` (upstream `Material#opacity`, default `1`).
+            pub opacity: f32,
+            /// Which faces are rendered (upstream `Material#side`, default [`Side::Front`]).
+            pub side: Side,
+            /// The blending mode (upstream `Material#blending`, default [`Blending::Normal`]).
+            pub blending: Blending,
+            /// The source blending factor (upstream `Material#blendSrc`, default [`BlendingFactor::SrcAlpha`]).
+            pub blend_src: BlendingFactor,
+            /// The destination blending factor (upstream `Material#blendDst`, default [`BlendingFactor::OneMinusSrcAlpha`]).
+            pub blend_dst: BlendingFactor,
+            /// The blending equation (upstream `Material#blendEquation`, default [`BlendingEquation::Add`]).
+            pub blend_equation: BlendingEquation,
+            /// The source alpha blending factor, or `None` to use `blend_src`.
+            pub blend_src_alpha: Option<BlendingFactor>,
+            /// The destination alpha blending factor, or `None` to use `blend_dst`.
+            pub blend_dst_alpha: Option<BlendingFactor>,
+            /// The alpha blending equation, or `None` to use `blend_equation`.
+            pub blend_equation_alpha: Option<BlendingEquation>,
+            /// The constant blend color (upstream `Material#blendColor`, default black).
+            pub blend_color: Color,
+            /// The constant blend alpha (upstream `Material#blendAlpha`, default `0`).
+            pub blend_alpha: f32,
+            /// The depth comparison function (upstream `Material#depthFunc`, default [`DepthFunc::LessEqual`]).
+            pub depth_func: DepthFunc,
+            /// Whether the depth test is enabled (upstream `Material#depthTest`, default `true`).
+            pub depth_test: bool,
+            /// Whether the material writes to the depth buffer (upstream `Material#depthWrite`, default `true`).
+            pub depth_write: bool,
+            /// The stencil write mask (upstream `Material#stencilWriteMask`, default `0xff`).
+            pub stencil_write_mask: u32,
+            /// The stencil comparison function (upstream `Material#stencilFunc`, default [`StencilFunc::Always`]).
+            pub stencil_func: StencilFunc,
+            /// The stencil reference value (upstream `Material#stencilRef`, default `0`).
+            pub stencil_ref: u32,
+            /// The stencil comparison mask (upstream `Material#stencilFuncMask`, default `0xff`).
+            pub stencil_func_mask: u32,
+            /// The stencil operation when the comparison fails (upstream `Material#stencilFail`, default [`StencilOp::Keep`]).
+            pub stencil_fail: StencilOp,
+            /// The stencil operation when the depth test fails (upstream `Material#stencilZFail`, default [`StencilOp::Keep`]).
+            pub stencil_z_fail: StencilOp,
+            /// The stencil operation when both tests pass (upstream `Material#stencilZPass`, default [`StencilOp::Keep`]).
+            pub stencil_z_pass: StencilOp,
+            /// Whether stencil operations are performed (upstream `Material#stencilWrite`, default `false`).
+            pub stencil_write: bool,
+            /// User-defined clipping planes in world space (upstream `Material#clippingPlanes`).
+            pub clipping_planes: Option<Vec<Plane>>,
+            /// Whether only the intersection of clipping planes is clipped (upstream `Material#clipIntersection`, default `false`).
+            pub clip_intersection: bool,
+            /// Whether shadows are clipped by the clipping planes (upstream `Material#clipShadows`, default `false`).
+            pub clip_shadows: bool,
+            /// Which faces cast shadows, or `None` to derive it from `side` (upstream `Material#shadowSide`).
+            pub shadow_side: Option<Side>,
+            /// Whether the material's color is written (upstream `Material#colorWrite`, default `true`).
+            pub color_write: bool,
+            /// The shader precision override (upstream `Material#precision`).
+            pub precision: Option<Precision>,
+            /// Whether polygon offset is enabled (upstream `Material#polygonOffset`, default `false`).
+            pub polygon_offset: bool,
+            /// The polygon offset scale factor (upstream `Material#polygonOffsetFactor`, default `0`).
+            pub polygon_offset_factor: f32,
+            /// The polygon offset constant (upstream `Material#polygonOffsetUnits`, default `0`).
+            pub polygon_offset_units: f32,
+            /// Whether dithering is applied (upstream `Material#dithering`, default `false`).
+            pub dithering: bool,
+            /// Whether alpha hashed transparency is enabled (upstream `Material#alphaHash`, default `false`).
+            pub alpha_hash: bool,
+            /// The alpha test threshold (upstream `Material#alphaTest`, default `0`).
+            pub alpha_test: f32,
+            /// Whether alpha-to-coverage is enabled (upstream `Material#alphaToCoverage`, default `false`).
+            pub alpha_to_coverage: bool,
+            /// Whether alpha is premultiplied (upstream `Material#premultipliedAlpha`, default `false`).
+            pub premultiplied_alpha: bool,
+            /// Whether double-sided transparent objects render in a single pass (upstream `Material#forceSinglePass`, default `false`).
+            pub force_single_pass: bool,
+            /// Whether the material can be overridden by `Scene::override_material` (upstream `Material#allowOverride`, default `true`).
+            pub allow_override: bool,
+            /// Whether objects using this material are visible (upstream `Material#visible`, default `true`).
+            pub visible: bool,
+            /// Whether the material is tone mapped (upstream `Material#toneMapped`, default `true`).
+            pub tone_mapped: bool,
+            /// User-defined data (upstream `Material#userData`, default `{}`).
+            pub user_data: Value,
+            /// Whether the geometry is rendered as a wireframe (default `false`).
+            pub wireframe: bool,
+            /// The wireframe thickness (upstream `wireframeLinewidth`, default `1`).
+            pub wireframe_line_width: f32,
+            /// The wireframe end cap style (upstream `wireframeLinecap`, default `"round"`).
+            pub wireframe_line_cap: String,
+            /// The wireframe joint style (upstream `wireframeLinejoin`, default `"round"`).
+            pub wireframe_line_join: String,
+            /// Whether vertex colors are used (upstream `Material#vertexColors`, default `false`).
+            pub vertex_colors: bool,
+            /// Whether flat shading is used (default `false`).
+            pub flat_shading: bool,
+            /// Whether the material is affected by fog (default `true`).
+            pub fog: bool,
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                // `mut` is only needed when the optional `overrides` block is
+                // present; the allow keeps override-free materials warning-free.
+                #[allow(unused_mut)]
+                let mut parameters = Self {
+                    $($field: $default,)*
+                    transparent: false,
+                    opacity: 1.0,
+                    side: Side::Front,
+                    blending: Blending::Normal,
+                    blend_src: BlendingFactor::SrcAlpha,
+                    blend_dst: BlendingFactor::OneMinusSrcAlpha,
+                    blend_equation: BlendingEquation::Add,
+                    blend_src_alpha: None,
+                    blend_dst_alpha: None,
+                    blend_equation_alpha: None,
+                    blend_color: Color::new_hex(0x000000),
+                    blend_alpha: 0.0,
+                    depth_func: DepthFunc::LessEqual,
+                    depth_test: true,
+                    depth_write: true,
+                    stencil_write_mask: 0xff,
+                    stencil_func: StencilFunc::Always,
+                    stencil_ref: 0,
+                    stencil_func_mask: 0xff,
+                    stencil_fail: StencilOp::Keep,
+                    stencil_z_fail: StencilOp::Keep,
+                    stencil_z_pass: StencilOp::Keep,
+                    stencil_write: false,
+                    clipping_planes: None,
+                    clip_intersection: false,
+                    clip_shadows: false,
+                    shadow_side: None,
+                    color_write: true,
+                    precision: None,
+                    polygon_offset: false,
+                    polygon_offset_factor: 0.0,
+                    polygon_offset_units: 0.0,
+                    dithering: false,
+                    alpha_hash: false,
+                    alpha_test: 0.0,
+                    alpha_to_coverage: false,
+                    premultiplied_alpha: false,
+                    force_single_pass: false,
+                    allow_override: true,
+                    visible: true,
+                    tone_mapped: true,
+                    user_data: Value::Object(serde_json::Map::new()),
+                    wireframe: false,
+                    wireframe_line_width: 1.0,
+                    wireframe_line_cap: String::from("round"),
+                    wireframe_line_join: String::from("round"),
+                    vertex_colors: false,
+                    flat_shading: false,
+                    fog: true,
+                };
+                $(
+                    $(
+                        parameters.$ov = $ov_val;
+                    )*
+                )?
+                parameters
+            }
+        }
+    };
+}
+
+pub(crate) use material_parameters;
+
+material_parameters! {
+    /// Parameters for [`PointsMaterial`].
+    ///
+    /// Mirrors the upstream `PointsMaterial` constructor plus every inherited
+    /// [`Material`](crate::material::Material) property, because upstream
+    /// `setValues( parameters )` accepts inherited fields too.
+    ///
+    /// ```
+    /// use three_materials::PointsMaterialParameters;
+    /// use three_math::Color;
+    ///
+    /// let params = PointsMaterialParameters {
+    ///     color: Color::new_hex(0x888888),
+    ///     size: 4.0,
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(params.size, 4.0);
+    /// ```
+    PointsMaterialParameters {
+        /// Color of the material (upstream `color`, default `0xffffff`).
+        color: Color = Color::new_hex(0xff_ffff),
+        /// The color map, optionally with an alpha channel (upstream `map`).
+        ///
+        /// `map` represents color data and the texture must be assigned an sRGB
+        /// color space. The texture color is modulated by [`Self::color`].
+        map: Option<TextureHandle> = None,
+        /// The alpha map, a grayscale texture controlling opacity (upstream `alphaMap`).
+        ///
+        /// Only the color of the texture is used, ignoring the alpha channel. The
+        /// renderer samples the green channel for extra precision.
+        alpha_map: Option<TextureHandle> = None,
+        /// The size of the points in pixels (upstream `size`, default `1`).
+        ///
+        /// Might be capped by hardware-dependent parameters such as
+        /// `ALIASED_POINT_SIZE_RANGE`.
+        size: f32 = 1.0,
+        /// Whether point size is attenuated by camera depth (upstream `sizeAttenuation`,
+        /// default `true`, perspective camera only).
+        size_attenuation: bool = true,
     }
 }
 

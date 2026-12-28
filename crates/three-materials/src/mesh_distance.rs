@@ -511,4 +511,31 @@ mod tests {
         let m = MeshDistanceMaterial::default();
         assert!(m.as_any().is::<MeshDistanceMaterial>());
     }
+
+    /// Acceptance: `distance_distance_field` — the point-light shadow distance
+    /// material carries its map / alpha / displacement state and implements
+    /// the base [`Material`] trait (usable as `customDistanceMaterial`).
+    #[test]
+    fn distance_distance_field() {
+        let mut m = MeshDistanceMaterial::default();
+        assert_eq!(m.parameters.map, None);
+        assert_eq!(m.parameters.alpha_map, None);
+        assert_eq!(m.parameters.displacement_map, None);
+        assert_eq!(m.parameters.displacement_scale, 1.0);
+        assert_eq!(m.parameters.displacement_bias, 0.0);
+
+        let tex = handle(31);
+        m.parameters.map = Some(tex);
+        m.parameters.alpha_map = Some(tex);
+        m.parameters.displacement_map = Some(tex);
+        assert_eq!(m.parameters.map, Some(tex));
+        assert_eq!(m.parameters.alpha_map, Some(tex));
+        assert_eq!(m.parameters.displacement_map, Some(tex));
+
+        // It is a full Material (assignable to Object3D.customDistanceMaterial).
+        let boxed: Box<dyn Material> = m.clone_box();
+        assert_eq!(boxed.uuid(), m.uuid());
+        assert!(boxed.depth_test());
+        assert_eq!(boxed.alpha_test(), 0.0);
+    }
 }

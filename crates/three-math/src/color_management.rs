@@ -592,6 +592,10 @@ impl ColorManagement {
 
     /// Returns `true` when two spaces share primaries and white point, ignoring
     /// the transfer function (upstream `equalsGamut`).
+    ///
+    /// Upstream compares the `primaries` / `whitePoint` arrays by reference;
+    /// this port compares them by value, which is equivalent for the built-in
+    /// spaces and more useful for user-defined ones.
     #[must_use]
     pub fn equals_gamut(a: ColorSpace, b: ColorSpace) -> bool {
         let (Some(a), Some(b)) = (Self::get_color_space(a), Self::get_color_space(b)) else {

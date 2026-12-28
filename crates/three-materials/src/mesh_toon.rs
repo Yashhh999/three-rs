@@ -632,4 +632,20 @@ mod tests {
         assert!(m.user_data().is_object());
         assert!(m.as_any().is::<MeshToonMaterial>());
     }
+
+    /// Acceptance: `toon_gradient_map` — the toon ramp texture is optional and
+    /// independent of the color map.
+    #[test]
+    fn toon_gradient_map() {
+        let mut m = MeshToonMaterial::default();
+        assert_eq!(m.parameters.gradient_map, None);
+        let grad = handle(21);
+        m.parameters.gradient_map = Some(grad);
+        assert_eq!(m.parameters.gradient_map, Some(grad));
+        // Independent from the color map.
+        assert_eq!(m.parameters.map, None);
+        m.parameters.map = Some(handle(22));
+        assert_eq!(m.parameters.map, Some(handle(22)));
+        assert_eq!(m.parameters.gradient_map, Some(grad));
+    }
 }

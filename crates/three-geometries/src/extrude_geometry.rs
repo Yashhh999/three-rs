@@ -29,6 +29,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use std::f32::consts::FRAC_PI_2;
+use std::fmt::Debug;
 use std::ops::{Deref, DerefMut};
 
 use three_math::{Vector2, Vector3};
@@ -877,11 +878,17 @@ impl ShapeExtruder {
     fn finish(mut self) -> BufferGeometry {
         self.geometry.set_attribute(
             "position",
-            Attribute::V3(BufferAttribute::new(self.vertices_array, 3)),
+            Attribute::F32(BufferAttribute::new(
+                crate::shape::flatten_v3(&self.vertices_array),
+                3,
+            )),
         );
         self.geometry.set_attribute(
             "uv",
-            Attribute::V2(BufferAttribute::new(self.uv_array, 2)),
+            Attribute::F32(BufferAttribute::new(
+                crate::shape::flatten_v2(&self.uv_array),
+                2,
+            )),
         );
         for (start, count, material_index) in self.groups {
             self.geometry.add_group(start, count, material_index);
@@ -926,31 +933,43 @@ mod tests {
 
     fn positions(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
         match geometry.get_attribute("position") {
-            Some(Attribute::V3(attribute)) => attribute.array.clone(),
-            other => panic!("expected V3 position attribute, got {other:?}"),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(3)
+                .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+                .collect(),
+            other => panic!("expected F32 position attribute, got {other:?}"),
         }
     }
 
     fn normals(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
         match geometry.get_attribute("normal") {
-            Some(Attribute::V3(attribute)) => attribute.array.clone(),
-            other => panic!("expected V3 normal attribute, got {other:?}"),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(3)
+                .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+                .collect(),
+            other => panic!("expected F32 normal attribute, got {other:?}"),
         }
     }
 
     fn uvs(geometry: &BufferGeometry) -> Vec<[f32; 2]> {
         match geometry.get_attribute("uv") {
-            Some(Attribute::V2(attribute)) => attribute.array.clone(),
-            other => panic!("expected V2 uv attribute, got {other:?}"),
+            Some(Attribute::F32(attribute)) => attribute
+                .array
+                .chunks_exact(2)
+                .map(|chunk| [chunk[0], chunk[1]])
+                .collect(),
+            other => panic!("expected F32 uv attribute, got {other:?}"),
         }
     }
 
     fn indices(geometry: &BufferGeometry) -> Vec<u32> {
         match geometry.index() {
-            Some(crate::IndexArray::Uint16(array)) => {
-                array.iter().map(|&index| u32::from(index)).collect()
+            Some(crate::IndexArray::U16(array)) => {
+                array.array.iter().map(|&index| u32::from(index)).collect()
             }
-            Some(crate::IndexArray::Uint32(array)) => array.clone(),
+            Some(crate::IndexArray::U32(array)) => array.array.clone(),
             None => Vec::new(),
         }
     }

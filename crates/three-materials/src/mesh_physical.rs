@@ -50,6 +50,7 @@
 #![allow(clippy::float_cmp)] // 1:1 parity with the JS `> 0` version-bump tests.
 #![allow(clippy::missing_const_for_fn)] // Accessors could be `const`; parity first.
 #![allow(clippy::trivially_copy_pass_by_ref)] // JS-style `&Color` / `&Vector2` params.
+#![allow(clippy::unreadable_literal, clippy::excessive_precision)] // hex color literals
 
 use std::any::Any;
 
@@ -366,8 +367,8 @@ impl MeshPhysicalMaterial {
 
     /// Returns the standard-material subset of the parameters.
     #[must_use]
-    pub fn to_standard_parameters(&self) -> crate::mesh_standard::MeshStandardMaterialParameters {
-        crate::mesh_standard::MeshStandardMaterialParameters::from(self.parameters.clone())
+    pub fn to_standard_parameters(&self) -> MeshStandardMaterialParameters {
+        MeshStandardMaterialParameters::from(self.parameters.clone())
     }
 
     /// Returns `true` — the three.js `isMeshPhysicalMaterial` type flag.
@@ -613,7 +614,7 @@ impl MeshPhysicalMaterial {
     /// `uuid` and `version` are deliberately **not** copied.
     #[must_use]
     pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.name = source.name.clone();
+        self.name.clone_from(&source.name);
         self.parameters = source.parameters.clone();
         self
     }
@@ -665,6 +666,8 @@ impl_material!(MeshPhysicalMaterial);
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unnecessary_wraps, clippy::field_reassign_with_default)]
+
     use super::*;
     use three_core::Handle;
 
@@ -835,7 +838,7 @@ mod tests {
 
     #[test]
     fn physical_from_standard_parameters() {
-        let standard = crate::mesh_standard::MeshStandardMaterialParameters {
+        let standard = MeshStandardMaterialParameters {
             roughness: 0.4,
             metalness: 0.6,
             color: Color::new_hex(0xabcdef),
@@ -847,7 +850,7 @@ mod tests {
         assert_eq!(physical.color, Color::new_hex(0xabcdef));
         assert_eq!(physical.clearcoat, 0.0);
 
-        let back = crate::mesh_standard::MeshStandardMaterialParameters::from(physical);
+        let back = MeshStandardMaterialParameters::from(physical);
         assert_eq!(back.roughness, 0.4);
         assert_eq!(back.metalness, 0.6);
         assert_eq!(back.color, Color::new_hex(0xabcdef));
@@ -916,7 +919,7 @@ mod tests {
         a.set_transmission(0.5);
 
         let mut b = MeshPhysicalMaterial::default();
-        b.copy(&a);
+        let _ = b.copy(&a);
         assert_eq!(b.name(), "a");
         assert_eq!(b.clearcoat(), 0.9);
         assert_eq!(b.transmission(), 0.5);

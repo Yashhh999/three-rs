@@ -53,70 +53,51 @@ use crate::material::{
     copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
     DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
 };
-use crate::points_material::{base_material_defaults, base_material_fields};
+use crate::points_material::material_parameters;
 
-/// Parameters for [`LineDashedMaterial`].
-///
-/// Mirrors the upstream `LineDashedMaterial` constructor (which extends
-/// `LineBasicMaterial`) plus every inherited
-/// [`Material`](crate::material::Material) property.
-///
-/// ```
-/// use three_materials::LineDashedMaterialParameters;
-///
-/// let params = LineDashedMaterialParameters {
-///     dash_size: 6.0,
-///     gap_size: 2.0,
-///     ..Default::default()
-/// };
-/// assert_eq!(params.dash_size, 6.0);
-/// assert_eq!(params.scale, 1.0);
-/// ```
-#[derive(Clone, Debug)]
-#[repr(C)]
-pub struct LineDashedMaterialParameters {
-    /// Scales the line distances before dashing (upstream `scale`, default `1`).
+material_parameters! {
+    /// Parameters for [`LineDashedMaterial`].
     ///
-    /// Values greater than `1` make dashes and gaps shorter.
-    pub scale: f32,
-    /// The length of each dash (upstream `dashSize`, default `3`).
-    pub dash_size: f32,
-    /// The size of the gap (upstream `gapSize`, default `1`).
-    pub gap_size: f32,
-    /// Color of the material (inherited, upstream `color`, default `0xffffff`).
-    pub color: Color,
-    /// Sets the color of the lines using data from a texture (inherited,
-    /// upstream `map`).
-    pub map: Option<TextureHandle>,
-    /// Controls line thickness (inherited, upstream `linewidth`, default `1`).
+    /// Mirrors the upstream `LineDashedMaterial` constructor (which extends
+    /// `LineBasicMaterial`) plus every inherited
+    /// [`Material`](crate::material::Material) property.
     ///
-    /// Only used by `SVGRenderer`; WebGL and WebGPU always render one-pixel
-    /// lines.
-    pub linewidth: f32,
-    /// Defines the appearance of line ends (inherited, upstream `linecap`,
-    /// default `'round'`).
-    pub linecap: LineCap,
-    /// Defines the appearance of line joints (inherited, upstream `linejoin`,
-    /// default `'round'`).
-    pub linejoin: LineJoin,
-    base_material_fields!();
-}
-
-impl Default for LineDashedMaterialParameters {
-    /// Upstream defaults: `scale = 1`, `dashSize = 3`, `gapSize = 1`, plus the
-    /// inherited `LineBasicMaterial` / base `Material` defaults.
-    fn default() -> Self {
-        Self {
-            scale: 1.0,
-            dash_size: 3.0,
-            gap_size: 1.0,
-            color: Color::new_hex(0xff_ffff),
-            map: None,
-            linewidth: 1.0,
-            linecap: LineCap::Round,
-            linejoin: LineJoin::Round,
-            base_material_defaults!(),
-        }
+    /// ```
+    /// use three_materials::LineDashedMaterialParameters;
+    ///
+    /// let params = LineDashedMaterialParameters {
+    ///     dash_size: 6.0,
+    ///     gap_size: 2.0,
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(params.dash_size, 6.0);
+    /// assert_eq!(params.scale, 1.0);
+    /// ```
+    LineDashedMaterialParameters {
+        /// Scales the line distances before dashing (upstream `scale`, default `1`).
+        ///
+        /// Values greater than `1` make dashes and gaps shorter.
+        scale: f32 = 1.0,
+        /// The length of each dash (upstream `dashSize`, default `3`).
+        dash_size: f32 = 3.0,
+        /// The size of the gap (upstream `gapSize`, default `1`).
+        gap_size: f32 = 1.0,
+        /// Color of the material (inherited, upstream `color`, default `0xffffff`).
+        color: Color = Color::new_hex(0xff_ffff),
+        /// Sets the color of the lines using data from a texture (inherited,
+        /// upstream `map`).
+        map: Option<TextureHandle> = None,
+        /// Controls line thickness (inherited, upstream `linewidth`, default `1`).
+        ///
+        /// Only used by `SVGRenderer`; WebGL and WebGPU always render one-pixel
+        /// lines.
+        linewidth: f32 = 1.0,
+        /// Defines the appearance of line ends (inherited, upstream `linecap`,
+        /// default `'round'`).
+        linecap: LineCap = LineCap::Round,
+        /// Defines the appearance of line joints (inherited, upstream `linejoin`,
+        /// default `'round'`).
+        linejoin: LineJoin = LineJoin::Round,
     }
 }
 

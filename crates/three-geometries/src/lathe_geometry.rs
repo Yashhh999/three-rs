@@ -22,7 +22,7 @@ use std::ops::{Deref, DerefMut};
 
 use three_math::{clamp, Vector2, Vector3};
 
-use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
+use crate::{Attribute, BufferGeometry, IndexArray};
 
 /// Number of scalar components per position / normal vertex.
 const COMPONENTS_3: u32 = 3;
@@ -219,19 +219,10 @@ fn build_lathe(
     }
 
     let mut geometry = BufferGeometry::new();
-    geometry.set_index(make_index_array(indices));
-    geometry.set_attribute(
-        "position",
-        Attribute::F32(BufferAttribute::new(vertices, COMPONENTS_3)),
-    );
-    geometry.set_attribute(
-        "uv",
-        Attribute::F32(BufferAttribute::new(uvs, COMPONENTS_2)),
-    );
-    geometry.set_attribute(
-        "normal",
-        Attribute::F32(BufferAttribute::new(normals, COMPONENTS_3)),
-    );
+    geometry.set_index(IndexArray::from_vec(indices));
+    geometry.set_attribute("position", Attribute::f32(vertices, COMPONENTS_3));
+    geometry.set_attribute("uv", Attribute::f32(uvs, COMPONENTS_2));
+    geometry.set_attribute("normal", Attribute::f32(normals, COMPONENTS_3));
 
     geometry
 }
@@ -247,17 +238,6 @@ fn segment_delta(points: &[Vector2], j: usize) -> (f32, f32) {
     (dx, dy)
 }
 
-/// Builds an index buffer, choosing `Uint16` vs `Uint32` like upstream
-/// `setIndex` / `arrayNeedsUint32` (indices `>= 65535` require `Uint32`).
-fn make_index_array(indices: Vec<u32>) -> IndexArray {
-    if indices.iter().any(|&i| i >= 65535) {
-        IndexArray::Uint32(BufferAttribute::new(indices, 1))
-    } else {
-        let widened: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
-        IndexArray::Uint16(BufferAttribute::new(widened, 1))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
@@ -269,10 +249,6 @@ mod tests {
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < EPS
-    }
-
-    fn approx_vec(a: Vector3, b: Vector3) -> bool {
-        approx(a.x, b.x) && approx(a.y, b.y) && approx(a.z, b.z)
     }
 
     /// Extracts the flat `f32` array of a named attribute.
@@ -478,8 +454,8 @@ mod tests {
     #[test]
     fn test_lathe_geometry_index_uint16() {
         let geometry = LatheGeometry::default();
-        assert!(matches!(geometry.index(), Some(IndexArray::Uint16(_))));
-        assert!(matches!(make_index_array(vec![0, 1, 65535]), IndexArray::Uint32(_)));
+        assert!(matches!(geometry.index(), Some(IndexArray::U16(_))));
+        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
     }
 
     #[test]

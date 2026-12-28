@@ -260,11 +260,11 @@ mod tests {
             theta_length: PI,
         });
         let p = positions(&half);
-        let width_segments = 32;
-        let height_segments = 16;
+        let width_segments = 32_usize;
+        let height_segments = 16_usize;
 
         // Equator row (iy = heightSegments / 2), ix = 0 -> phi = PI / 2.
-        let row = (height_segments / 2) as usize;
+        let row = height_segments / 2;
         let equator_start = row * (width_segments + 1);
         assert_vec_close(
             p[equator_start],
@@ -273,13 +273,13 @@ mod tests {
         );
 
         // Equator row, ix = widthSegments / 2 -> phi = PI.
-        let mid = equator_start + (width_segments / 2) as usize;
+        let mid = equator_start + width_segments / 2;
         assert_vec_close(p[mid], [1.0, 0.0, 0.0], "phi = PI equator");
 
         // Full sphere: equator row, ix = 0 -> phi = 0 -> (-1, 0, 0).
         let full = SphereGeometry::new(SphereGeometryParameters::new());
         let full_p = positions(&full);
-        let full_equator = (height_segments / 2) as usize * (width_segments + 1);
+        let full_equator = (height_segments / 2) * (width_segments + 1);
         assert_vec_close(full_p[full_equator], [-1.0, 0.0, 0.0], "phi = 0 equator");
     }
 

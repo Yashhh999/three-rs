@@ -37,6 +37,11 @@
     clippy::wildcard_imports,
     reason = "a prelude is by definition a glob re-export of every module"
 )]
+// `AnimationAction` is surfaced by both `animation_action` and
+// `animation_mixer` (the mixer owns the type, the action module re-exports
+// it), so the two globs overlap. The ambiguity is harmless: both paths name
+// the same type.
+#![allow(ambiguous_glob_reexports)]
 pub use crate::animation_action::*;
 pub use crate::animation_clip::*;
 pub use crate::animation_mixer::*;

@@ -234,7 +234,7 @@ mod tests {
             .bounding_sphere
             .as_ref()
             .expect("bounding sphere must be computed");
-        assert_close(sphere.radius, 0.707_106_8, "unit plane bounding radius");
+        assert_close(sphere.radius, std::f32::consts::FRAC_1_SQRT_2, "unit plane bounding radius");
         assert_close(sphere.center.x, 0.0, "center x");
         assert_close(sphere.center.y, 0.0, "center y");
         assert_close(sphere.center.z, 0.0, "center z");

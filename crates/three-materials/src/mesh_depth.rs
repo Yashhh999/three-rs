@@ -605,4 +605,53 @@ mod tests {
         let c = p.clone();
         assert_eq!(c.depth_packing, p.depth_packing);
     }
+
+    /// Acceptance: `depth_packing` — defaults to `RGBADepthPacking` per the
+    /// task contract and supports all four upstream packing modes.
+    #[test]
+    fn depth_packing() {
+        let m = MeshDepthMaterial::default();
+        assert_eq!(m.parameters.depth_packing, RGBADepthPacking);
+        for packing in [
+            BasicDepthPacking,
+            RGBADepthPacking,
+            RGBDepthPacking,
+            RGDepthPacking,
+        ] {
+            let m = MeshDepthMaterial::new(MeshDepthMaterialParameters {
+                depth_packing: packing,
+                ..Default::default()
+            });
+            assert_eq!(m.parameters.depth_packing, packing);
+        }
+    }
+
+    /// Acceptance: `depth_depth_test` — depth test and depth write default to
+    /// `true` and can be disabled.
+    #[test]
+    fn depth_depth_test() {
+        let m = MeshDepthMaterial::default();
+        assert!(m.depth_test());
+        assert!(m.depth_write());
+        let m = MeshDepthMaterial::new(MeshDepthMaterialParameters {
+            depth_test: false,
+            depth_write: false,
+            ..Default::default()
+        });
+        assert!(!m.depth_test());
+        assert!(!m.depth_write());
+    }
+
+    /// Acceptance: `depth_alpha_test` — alpha test defaults to `0`; the setter
+    /// bumps `version` only when crossing the zero boundary.
+    #[test]
+    fn depth_alpha_test() {
+        let mut m = MeshDepthMaterial::default();
+        assert_eq!(m.alpha_test(), 0.0);
+        m.set_alpha_test(0.5);
+        assert_eq!(m.alpha_test(), 0.5);
+        assert_eq!(m.version(), 1);
+        m.set_alpha_test(0.0);
+        assert_eq!(m.version(), 2);
+    }
 }

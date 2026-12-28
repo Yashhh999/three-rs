@@ -41,7 +41,7 @@
 #![allow(clippy::unreadable_literal)] // Hex color triplets (0xff0000) are the domain language.
 
 use std::any::Any;
-use std::f32::consts::{FRAC_1_SQRT_2, PI};
+use std::f32::consts::PI;
 
 use three_math::{Color, Matrix4, Quaternion, Vector3};
 
@@ -59,7 +59,7 @@ use crate::light::{DEFAULT_INTENSITY, Light};
 ///
 /// let mut light = RectAreaLight::new_with(Color::new_hex(0xffffff), 1.0, 10.0, 10.0);
 /// light.position = Vector3::new(5.0, 5.0, 0.0);
-/// let _ = light.look_at(Vector3::new(0.0, 0.0, 0.0));
+/// light.look_at(Vector3::new(0.0, 0.0, 0.0));
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectAreaLight {
@@ -146,19 +146,16 @@ impl RectAreaLight {
     ///
     /// Mirrors `Object3D::lookAt` for lights: the light looks down `-Z`, so the
     /// rotation is computed from `Matrix4::make_look_at(position, target, up)`
-    /// with `up = (0, 1, 0)`. Returns `&mut self` for chaining.
-    #[must_use]
-    pub fn look_at(&mut self, target: Vector3) -> &mut Self {
+    /// with `up = (0, 1, 0)`.
+    pub fn look_at(&mut self, target: Vector3) {
         let matrix = Matrix4::make_look_at(&self.position, &target, &Vector3::UNIT_Y);
         self.quaternion.set_from_rotation_matrix(&matrix);
-        self
     }
 
     /// Copies the values of `source` into this light.
     ///
-    /// Mirrors upstream `RectAreaLight.copy(source, recursive)`. Returns
-    /// `&mut self` for chaining.
-    pub fn copy_from(&mut self, source: &Self) -> &mut Self {
+    /// Mirrors upstream `RectAreaLight.copy(source, recursive)`.
+    pub fn copy_from(&mut self, source: &Self) {
         self.color = source.color;
         self.intensity = source.intensity;
         self.width = source.width;
@@ -166,13 +163,12 @@ impl RectAreaLight {
         self.visible = source.visible;
         self.position = source.position;
         self.quaternion = source.quaternion;
-        self
     }
 
     /// Alias of [`RectAreaLight::copy_from`], mirroring the upstream method name
     /// `RectAreaLight.copy(source, recursive)`.
-    pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.copy_from(source)
+    pub fn copy(&mut self, source: &Self) {
+        self.copy_from(source);
     }
 }
 
@@ -213,6 +209,7 @@ impl Light for RectAreaLight {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f32::consts::FRAC_1_SQRT_2;
 
     /// Absolute tolerance for floating-point parity assertions (1e-6).
     fn approx(a: f32, b: f32) -> bool {
@@ -242,14 +239,14 @@ mod tests {
         assert_eq!(light.intensity, 2.0);
 
         // Facing -Z from the origin is the identity orientation.
-        let _ = light.look_at(Vector3::new(0.0, 0.0, -1.0));
+        light.look_at(Vector3::new(0.0, 0.0, -1.0));
         assert!(approx(light.quaternion.x, 0.0));
         assert!(approx(light.quaternion.y, 0.0));
         assert!(approx(light.quaternion.z, 0.0));
         assert!(approx(light.quaternion.w, 1.0));
 
         // Facing +Z is a 180-degree rotation about Y.
-        let _ = light.look_at(Vector3::new(0.0, 0.0, 1.0));
+        light.look_at(Vector3::new(0.0, 0.0, 1.0));
         assert!(approx(light.quaternion.x, 0.0));
         assert!(approx(light.quaternion.y, 1.0));
         assert!(approx(light.quaternion.z, 0.0));
@@ -258,7 +255,7 @@ mod tests {
         // The eye position is honoured: looking from (1, 0, 0) at the origin
         // is a +90-degree rotation about Y.
         light.position = Vector3::new(1.0, 0.0, 0.0);
-        let _ = light.look_at(Vector3::new(0.0, 0.0, 0.0));
+        light.look_at(Vector3::new(0.0, 0.0, 0.0));
         assert!(approx(light.quaternion.x, 0.0));
         assert!(approx(light.quaternion.y, FRAC_1_SQRT_2));
         assert!(approx(light.quaternion.z, 0.0));
@@ -280,8 +277,8 @@ mod tests {
     fn rect_area_copy() {
         let mut source = RectAreaLight::new_with(Color::new_hex(0xff00ff), 3.0, 2.0, 7.0);
         source.visible = false;
-        source.position.set(1.0, 2.0, 3.0);
-        let _ = source.look_at(Vector3::new(0.0, 0.0, 0.0));
+        source.position = Vector3::new(1.0, 2.0, 3.0);
+        source.look_at(Vector3::new(0.0, 0.0, 0.0));
 
         let mut target = RectAreaLight::new();
         target.copy_from(&source);

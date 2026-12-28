@@ -4,13 +4,14 @@
 //! its various axes in specified amounts per axis, and a specified axis order.
 //!
 //! ```
-//! use three_math::{Euler, Quaternion, Vector3};
+//! use three_math::{Euler, Vector3};
 //!
-//! let euler = Euler::new(0.0, 1.0, 1.57, "XYZ");
-//! let v = Vector3::new(1.0, 0.0, 1.0).apply_quaternion(&euler.to_quaternion());
+//! let euler = Euler::new(0.0, 0.0, std::f32::consts::FRAC_PI_2, "XYZ");
+//! let v = Vector3::new(1.0, 0.0, 0.0).apply_quaternion(&euler.to_quaternion());
 //! assert!((v.x - 0.0).abs() < 1e-6);
+//! assert!((v.y - 1.0).abs() < 1e-6);
 //!
-//! let q = Quaternion::new(0.0, 0.0, 0.0, 1.0);
+//! let q = three_math::Quaternion::new(0.0, 0.0, 0.0, 1.0);
 //! let back = Euler::from_quaternion(&q);
 //! assert_eq!(back, Euler::default());
 //! ```
@@ -34,9 +35,7 @@ pub struct ParseEulerOrderError;
 
 impl fmt::Display for ParseEulerOrderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(
-            "invalid Euler order: expected one of 'XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY'",
-        )
+        f.write_str("invalid Euler order: expected one of 'XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY'")
     }
 }
 
@@ -222,7 +221,7 @@ impl Euler {
             EulerOrder::XYZ => {
                 self.y = m13.clamp(-1.0, 1.0).asin();
 
-                if m13.abs() < 0.9999999 {
+                if m13.abs() < 0.999_999_9 {
                     self.x = (-m23).atan2(m33);
                     self.z = (-m12).atan2(m11);
                 } else {
@@ -233,7 +232,7 @@ impl Euler {
             EulerOrder::YXZ => {
                 self.x = (-m23).clamp(-1.0, 1.0).asin();
 
-                if m23.abs() < 0.9999999 {
+                if m23.abs() < 0.999_999_9 {
                     self.y = m13.atan2(m33);
                     self.z = m21.atan2(m22);
                 } else {
@@ -244,7 +243,7 @@ impl Euler {
             EulerOrder::ZXY => {
                 self.x = m32.clamp(-1.0, 1.0).asin();
 
-                if m32.abs() < 0.9999999 {
+                if m32.abs() < 0.999_999_9 {
                     self.y = (-m31).atan2(m33);
                     self.z = (-m12).atan2(m22);
                 } else {
@@ -255,7 +254,7 @@ impl Euler {
             EulerOrder::ZYX => {
                 self.y = (-m31).clamp(-1.0, 1.0).asin();
 
-                if m31.abs() < 0.9999999 {
+                if m31.abs() < 0.999_999_9 {
                     self.x = m32.atan2(m33);
                     self.z = m21.atan2(m11);
                 } else {
@@ -266,7 +265,7 @@ impl Euler {
             EulerOrder::YZX => {
                 self.z = m21.clamp(-1.0, 1.0).asin();
 
-                if m21.abs() < 0.9999999 {
+                if m21.abs() < 0.999_999_9 {
                     self.x = (-m23).atan2(m22);
                     self.y = (-m31).atan2(m11);
                 } else {
@@ -277,7 +276,7 @@ impl Euler {
             EulerOrder::XZY => {
                 self.z = (-m12).clamp(-1.0, 1.0).asin();
 
-                if m12.abs() < 0.9999999 {
+                if m12.abs() < 0.999_999_9 {
                     self.x = m32.atan2(m22);
                     self.y = m13.atan2(m11);
                 } else {
@@ -319,11 +318,7 @@ impl Euler {
     }
 
     /// Sets the angles of this Euler instance from the given vector.
-    pub fn set_from_vector3(
-        &mut self,
-        v: &Vector3,
-        order: Option<EulerOrder>,
-    ) -> &mut Self {
+    pub fn set_from_vector3(&mut self, v: &Vector3, order: Option<EulerOrder>) -> &mut Self {
         self.set(v.x, v.y, v.z, order)
     }
 

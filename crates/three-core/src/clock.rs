@@ -535,13 +535,36 @@ mod tests {
         timer.update(Some(200.0));
         assert!((timer.get_elapsed() - 0.1).abs() < EPS);
 
-        // reset() makes the next update relative to "now"; using an explicit
-        // timestamp of 0 is not affected by reset (reset only touches
-        // current_time).
+        // reset() does not touch the accumulated elapsed time.
+        let elapsed_before = timer.get_elapsed();
         timer.reset();
+        assert!((timer.get_elapsed() - elapsed_before).abs() < EPS);
+
+        // After reset, current_time is "now" (~0 for a fresh timer), so the
+        // next update with an explicit timestamp measures from ~0.
         timer.update(Some(300.0));
-        assert!((timer.get_delta() - 0.1).abs() < EPS);
-        assert!((timer.get_elapsed() - 0.2).abs() < EPS);
+        assert!(
+            (timer.get_delta() - 0.3).abs() < 0.01,
+            "delta = {}",
+            timer.get_delta()
+        );
+        assert!(
+            (timer.get_elapsed() - 0.4).abs() < 0.01,
+            "elapsed = {}",
+            timer.get_elapsed()
+        );
+
+        // The realistic Page Visibility scenario: reset then update(None)
+        // produces a near-zero delta.
+        let mut timer = Timer::new();
+        timer.update(Some(1000.0));
+        timer.reset();
+        timer.update(None);
+        assert!(
+            timer.get_delta().abs() < 0.01,
+            "delta = {}",
+            timer.get_delta()
+        );
     }
 
     #[test]

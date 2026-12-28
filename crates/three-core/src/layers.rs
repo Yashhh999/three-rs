@@ -1,8 +1,8 @@
 //! Layer bitmask visibility, 1:1 with Three.js `src/core/Layers.js`.
 //!
 //! A [`Layers`] value assigns an object to one or more of 32 layers numbered
-//! `0`..=31`. Internally the membership is a `u32` bit mask where bit 0 is
-//! layer 0. By default every object belongs to layer 0.
+//! `0` through `31`. Internally the membership is a `u32` bit mask where bit 0
+//! is layer 0. By default every object belongs to layer 0.
 //!
 //! Layers control visibility: an object is rendered by a camera only when the
 //! object's layers and the camera's layers share at least one bit (see
@@ -243,6 +243,6 @@ mod tests {
         let mut c = a;
         c.enable(1);
         assert_ne!(a, c);
-        assert_eq!(format!("{:?}", a), "Layers { mask: 1 }");
+        assert_eq!(format!("{a:?}"), "Layers { mask: 1 }");
     }
 }

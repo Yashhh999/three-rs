@@ -34,6 +34,29 @@
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
 #![allow(clippy::op_ref)] // Reference operator overloads are intentional.
 
+// Clippy allows for the 1:1 Three.js port. These idioms are intentional and
+// must not be "fixed":
+// * `self -> Self` methods mirror JS `return this` (no `#[must_use]`).
+// * Inherent `add`/`sub`/`mul`/`div` mirror the JS method names.
+// * `(a + c) / 2` mirrors JS exactly; `midpoint` would change the bits.
+// * Exact JS float literals, `== 0.0` comparisons and `!=` are required for
+//   numerical parity.
+#![allow(clippy::return_self_not_must_use)]
+#![allow(clippy::should_implement_trait)]
+#![allow(clippy::manual_midpoint)]
+#![allow(clippy::manual_range_contains)]
+#![allow(clippy::excessive_precision)]
+#![allow(clippy::unreadable_literal)]
+#![allow(clippy::similar_names)]
+#![allow(clippy::mixed_attributes_style)]
+#![allow(clippy::if_same_then_else)]
+#![allow(clippy::if_not_else)]
+#![allow(clippy::type_complexity)]
+#![allow(clippy::decimal_bitwise_operands)]
+#![allow(clippy::used_underscore_binding)]
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+#![allow(clippy::bool_assert_comparison)]
+
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::ops::{
     Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign,
@@ -571,6 +594,40 @@ impl Vector3 {
         self.y = self.y.trunc();
         self.z = self.z.trunc();
         self
+    }
+
+    /// Returns a copy of this vector with all components set to their absolute
+    /// value.
+    ///
+    /// Extension: Three.js has no `Vector3.abs`.
+    pub fn abs(mut self) -> Self {
+        self.x = self.x.abs();
+        self.y = self.y.abs();
+        self.z = self.z.abs();
+        self
+    }
+
+    /// Returns the largest component of this vector.
+    ///
+    /// Extension: Three.js has no `Vector3.maxComponent`.
+    pub fn max_component(&self) -> f32 {
+        js_max(js_max(self.x, self.y), self.z)
+    }
+
+    /// Returns the smallest component of this vector.
+    ///
+    /// Extension: Three.js has no `Vector3.minComponent`.
+    pub fn min_component(&self) -> f32 {
+        js_min(js_min(self.x, self.y), self.z)
+    }
+
+    /// Normalizes every vector in `vectors` in place.
+    ///
+    /// Extension: Three.js has no `Vector3.normalizeVectors`.
+    pub fn normalize_vectors(vectors: &mut [Vector3]) {
+        for v in vectors {
+            *v = (*v).normalize();
+        }
     }
 
     /// Returns the dot product of this vector and `v`.
@@ -1516,5 +1573,22 @@ mod tests {
     #[should_panic(expected = "index is out of range")]
     fn vector3_component_out_of_range() {
         let _ = Vector3::ZERO.get_component(3);
+    }
+
+    #[test]
+    fn vector3_abs_max_min_normalize_vectors() {
+        assert_eq!(
+            Vector3::new(-1.0, 2.0, -3.0).abs(),
+            Vector3::new(1.0, 2.0, 3.0)
+        );
+        assert_eq!(Vector3::new(1.0, 5.0, 3.0).max_component(), 5.0);
+        assert_eq!(Vector3::new(1.0, 5.0, 3.0).min_component(), 1.0);
+        assert_eq!(Vector3::new(-1.0, -5.0, -3.0).max_component(), -1.0);
+        assert_eq!(Vector3::new(-1.0, -5.0, -3.0).min_component(), -5.0);
+
+        let mut vs = [Vector3::new(3.0, 4.0, 0.0), Vector3::ZERO];
+        Vector3::normalize_vectors(&mut vs);
+        assert!(approx(vs[0].length(), 1.0));
+        assert_eq!(vs[1], Vector3::ZERO);
     }
 }

@@ -239,7 +239,8 @@ fn parity_scene_root_add_remove_clear() {
 
     let _ = scene.remove(a);
     assert_eq!(scene.object(root).children.len(), 1);
-    assert_eq!(scene.world.objects.len(), 2);
+    // `remove` detaches but keeps the object allocated.
+    assert_eq!(scene.world.objects.len(), 3);
 
     // `clear` detaches every child but (like Three.js) keeps the objects
     // allocated in the arena.

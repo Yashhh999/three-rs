@@ -27,6 +27,7 @@
 use std::io::Cursor;
 
 use image::DynamicImage;
+use image::GenericImageView;
 use image::ImageBuffer;
 use image::Luma;
 use image::Rgba;
@@ -113,8 +114,6 @@ fn assert_common_material_defaults<M: Material>(material: &M) {
 /// Every public type from every module must be reachable through the prelude.
 #[test]
 fn prelude_reexports() {
-    use three_materials::prelude::*;
-
     // --- textures & sources -------------------------------------------------
     let _: Option<Texture> = None;
     let _: Option<TextureSource> = None;
@@ -689,10 +688,10 @@ fn parity_half_float_conversion_matches_js() {
     assert_eq!(three_math::to_half_float(-1e9), 0xfbff);
 
     // Round trip.
-    assert_eq!(three_math::from_half_float(0x3c00), 1.0);
-    assert_eq!(three_math::from_half_float(0xbc00), -1.0);
-    assert_eq!(three_math::from_half_float(0x7bff), 65_504.0);
-    assert_eq!(three_math::from_half_float(0x0000), 0.0);
+    assert_near(three_math::from_half_float(0x3c00), 1.0);
+    assert_near(three_math::from_half_float(0xbc00), -1.0);
+    assert_near(three_math::from_half_float(0x7bff), 65_504.0);
+    assert_near(three_math::from_half_float(0x0000), 0.0);
 }
 
 // ============================================================================

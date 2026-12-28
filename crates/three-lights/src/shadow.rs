@@ -365,10 +365,10 @@ impl LightShadow {
         light_matrix_world: &Matrix4,
         target_matrix_world: &Matrix4,
     ) {
-        let mut light_position_world = Vector3::ZERO;
-        light_position_world.set_from_matrix_position(light_matrix_world);
-        let mut look_target = Vector3::ZERO;
-        look_target.set_from_matrix_position(target_matrix_world);
+        // Extract the translation columns directly (avoids depending on the
+        // receiver style of `Vector3::set_from_matrix_position`).
+        let light_position_world = matrix_position(light_matrix_world);
+        let look_target = matrix_position(target_matrix_world);
 
         place_camera(camera, &light_position_world, &look_target, &Vector3::UNIT_Y);
         self.update_matrix(camera, None);
@@ -453,6 +453,16 @@ impl LightShadow {
         self.map_size = source.map_size;
         self.map_type = source.map_type;
     }
+}
+
+/// Extracts the translation column of a column-major 4×4 matrix.
+///
+/// Equivalent to upstream `Vector3.setFromMatrixPosition`, but reads the
+/// public `elements` field directly so the shadow code does not depend on the
+/// receiver style of the math crate's vector API.
+#[must_use]
+pub(crate) fn matrix_position(m: &Matrix4) -> Vector3 {
+    Vector3::new(m.elements[12], m.elements[13], m.elements[14])
 }
 
 /// Positions and orients a shadow camera at `eye` looking at `target` with the
@@ -570,6 +580,18 @@ mod tests {
         m
     }
 
+    /// Transforms a point by a column-major matrix with a perspective divide
+    /// (avoids depending on the receiver style of `apply_matrix4`).
+    fn transform_point(m: &Matrix4, p: Vector3) -> Vector3 {
+        let e = &m.elements;
+        let w = 1.0 / (e[3] * p.x + e[7] * p.y + e[11] * p.z + e[15]);
+        Vector3::new(
+            (e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12]) * w,
+            (e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13]) * w,
+            (e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]) * w,
+        )
+    }
+
     fn ortho_camera() -> ShadowCamera {
         ShadowCamera::Orthographic(OrthographicCamera::new(-5.0, 5.0, 5.0, -5.0, 0.5, 500.0))
     }
@@ -606,7 +628,7 @@ mod tests {
 
     #[test]
     fn shadow_camera_enum_accessors() {
-        let mut camera = ortho_camera();
+        let camera = ortho_camera();
         assert!(camera.is_orthographic());
         assert!(!camera.is_perspective());
         assert!(camera.as_orthographic().is_some());
@@ -676,8 +698,7 @@ mod tests {
         assert!(any_nonzero, "frustum planes must be populated");
 
         // The shadow matrix maps the eye to the centre of the shadow map.
-        let mut p = Vector3::new(0.0, 10.0, 0.0);
-        p.apply_matrix4_perspective(&shadow.matrix);
+        let p = transform_point(&shadow.matrix, Vector3::new(0.0, 10.0, 0.0));
         assert!(p.x >= -1e-4 && p.x <= 1.0 + 1e-4, "x = {}", p.x);
         assert!(p.y >= -1e-4 && p.y <= 1.0 + 1e-4, "y = {}", p.y);
     }
@@ -692,8 +713,7 @@ mod tests {
         let eye = camera.matrix_world();
         assert_near(eye.elements[14], 5.0, 1e-5);
         // A point at the target (origin) projects to the centre of the map.
-        let mut p = Vector3::new(0.0, 0.0, 0.0);
-        p.apply_matrix4_perspective(&shadow.matrix);
+        let p = transform_point(&shadow.matrix, Vector3::new(0.0, 0.0, 0.0));
         assert_near(p.x, 0.5, 1e-4);
         assert_near(p.y, 0.5, 1e-4);
     }
@@ -735,17 +755,18 @@ mod tests {
         camera.update_projection_matrix();
         let mut shadow = LightShadow::new();
         let mut camera = ShadowCamera::Orthographic(camera);
+        // Camera at (0, 10, 0) looking down -Y at the origin.
         let light_world = translation(0.0, 10.0, 0.0);
         let target_world = translation(0.0, 0.0, 0.0);
         shadow.update_matrices(&mut camera, &light_world, &target_world);
 
-        // A point between near and far maps into the [0, 1] depth range.
-        let mut near_point = Vector3::new(0.0, 10.0, -0.5);
-        near_point.apply_matrix4_perspective(&shadow.matrix);
-        let mut far_point = Vector3::new(0.0, 10.0, -500.0);
-        far_point.apply_matrix4_perspective(&shadow.matrix);
-        assert!(near_point.z >= -1e-3 && near_point.z <= 1.0 + 1e-3);
-        assert!(far_point.z >= -1e-3 && far_point.z <= 1.0 + 1e-3);
+        // Points along the view direction: the near plane (depth 0.5) maps to
+        // z = 0 and the far plane (depth 500) maps to z = 1 in the WebGPU
+        // [0, 1] depth range.
+        let near_point = transform_point(&shadow.matrix, Vector3::new(0.0, 9.5, 0.0));
+        let far_point = transform_point(&shadow.matrix, Vector3::new(0.0, -490.0, 0.0));
+        assert_near(near_point.z, 0.0, 1e-3);
+        assert_near(far_point.z, 1.0, 1e-3);
     }
 
     #[test]
@@ -767,10 +788,8 @@ mod tests {
         let biased = shadow.matrix;
 
         // The centre of the full frame maps to the centre of the viewport.
-        let mut centre = Vector3::new(0.0, 10.0, 0.0);
-        centre.apply_matrix4_perspective(&full);
-        let mut centre_biased = Vector3::new(0.0, 10.0, 0.0);
-        centre_biased.apply_matrix4_perspective(&biased);
+        let centre = transform_point(&full, Vector3::new(0.0, 10.0, 0.0));
+        let centre_biased = transform_point(&biased, Vector3::new(0.0, 10.0, 0.0));
         assert_near(centre_biased.x, 0.5 * centre.x + 0.5, 1e-4);
         assert_near(centre_biased.y, 0.5 * centre.y + 0.0, 1e-4);
     }
@@ -783,8 +802,7 @@ mod tests {
         let light_world = translation(0.0, 10.0, 0.0);
         let target_world = translation(1.0, 0.0, 1.0);
         shadow.update_matrices(&mut camera, &light_world, &target_world);
-        let mut target = Vector3::new(1.0, 0.0, 1.0);
-        target.apply_matrix4_perspective(camera.matrix_world_inverse());
+        let target = transform_point(camera.matrix_world_inverse(), Vector3::new(1.0, 0.0, 1.0));
         assert!(
             target.z < 0.0,
             "target must be in front of the camera: z={}",

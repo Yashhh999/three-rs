@@ -3489,9 +3489,9 @@ fn build_shape_geometry(parameters: &ShapeGeometryParameters, add_groups: bool) 
 
     let mut geometry = BufferGeometry::new();
     geometry.set_index(make_index_array(indices));
-    geometry.set_attribute("position", Attribute::V3(BufferAttribute::new(vertices, 3)));
-    geometry.set_attribute("normal", Attribute::V3(BufferAttribute::new(normals, 3)));
-    geometry.set_attribute("uv", Attribute::V2(BufferAttribute::new(uvs, 2)));
+    geometry.set_attribute("position", Attribute::F32(BufferAttribute::new(flatten_v3(&vertices), 3)));
+    geometry.set_attribute("normal", Attribute::F32(BufferAttribute::new(flatten_v3(&normals), 3)));
+    geometry.set_attribute("uv", Attribute::F32(BufferAttribute::new(flatten_v2(&uvs), 2)));
 
     if add_groups {
         let mut group_start = 0_u32;
@@ -3562,16 +3562,35 @@ fn add_shape(
     group_count
 }
 
-/// Creates an index buffer, choosing `Uint16` when possible.
+/// Creates an index buffer, choosing `U32` when any index exceeds `u16::MAX`.
 ///
 /// Mirrors upstream `BufferGeometry.setIndex`, which uses a `Uint32BufferAttribute`
 /// when any index exceeds `u16::MAX` and a `Uint16BufferAttribute` otherwise.
 pub(crate) fn make_index_array(indices: Vec<u32>) -> IndexArray {
     if indices.iter().any(|&index| index > u16::MAX as u32) {
-        IndexArray::Uint32(indices)
+        IndexArray::U32(BufferAttribute::new(indices, 1))
     } else {
-        IndexArray::Uint16(indices.into_iter().map(|index| index as u16).collect())
+        let widened: Vec<u16> = indices.into_iter().map(|index| index as u16).collect();
+        IndexArray::U16(BufferAttribute::new(widened, 1))
     }
+}
+
+/// Flattens a slice of 3D vectors into a flat `f32` array.
+///
+/// The crate stores position / normal attributes as flat `Attribute::F32`
+/// buffers (see `buffer_geometry.rs`), so vector data is flattened before
+/// upload.
+pub(crate) fn flatten_v3(data: &[[f32; 3]]) -> Vec<f32> {
+    data.iter()
+        .flat_map(|vertex| [vertex[0], vertex[1], vertex[2]])
+        .collect()
+}
+
+/// Flattens a slice of 2D vectors into a flat `f32` array.
+pub(crate) fn flatten_v2(data: &[[f32; 2]]) -> Vec<f32> {
+    data.iter()
+        .flat_map(|vertex| [vertex[0], vertex[1]])
+        .collect()
 }
 
 // ============================================================================
@@ -4222,12 +4241,12 @@ mod tests {
         ];
         let faces = ShapeUtils::triangulate_shape(&outer, &[hole]);
         assert!(!faces.is_empty());
-        // No triangle may contain the hole center (5, 5).
+        // Every face index must be within the concatenated vertex range.
+        let total = outer.len() + hole.len();
         for face in &faces {
-            let a = outer[face[0] as usize.min(3)];
-            let b = outer[face[1] as usize.min(3)];
-            let c = outer[face[2] as usize.min(3)];
-            let _ = (a, b, c);
+            assert!(face[0] < total as u32);
+            assert!(face[1] < total as u32);
+            assert!(face[2] < total as u32);
         }
     }
 
@@ -4345,19 +4364,19 @@ mod tests {
         assert_eq!(geometry.geometry.index_count(), 6);
         // Normals point along +Z.
         match geometry.geometry.get_attribute("normal") {
-            Some(Attribute::V3(normals)) => {
-                for normal in &normals.array {
-                    assert_eq!(*normal, [0.0, 0.0, 1.0]);
+            Some(Attribute::F32(normals)) => {
+                for normal in normals.array.chunks_exact(3) {
+                    assert_eq!(normal, &[0.0, 0.0, 1.0]);
                 }
             }
-            other => panic!("expected V3 normal attribute, got {other:?}"),
+            other => panic!("expected F32 normal attribute, got {other:?}"),
         }
         // UVs are world-space.
         match geometry.geometry.get_attribute("uv") {
-            Some(Attribute::V2(uvs)) => {
-                assert_eq!(uvs.array[0], [0.0, 0.0]);
+            Some(Attribute::F32(uvs)) => {
+                assert_eq!(&uvs.array[0..2], &[0.0, 0.0]);
             }
-            other => panic!("expected V2 uv attribute, got {other:?}"),
+            other => panic!("expected F32 uv attribute, got {other:?}"),
         }
     }
 

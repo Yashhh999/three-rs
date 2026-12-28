@@ -40,70 +40,48 @@ use crate::material::{
     copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
     DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
 };
-use crate::points_material::{base_material_defaults, base_material_fields};
+use crate::points_material::material_parameters;
 
-/// Parameters for [`SpriteMaterial`].
-///
-/// Mirrors the upstream `SpriteMaterial` constructor plus every inherited
-/// [`Material`](crate::material::Material) property, because upstream
-/// `setValues( parameters )` accepts inherited fields too.
-///
-/// ```
-/// use three_materials::SpriteMaterialParameters;
-/// use three_math::Color;
-///
-/// let params = SpriteMaterialParameters {
-///     color: Color::new_hex(0xff_0000),
-///     rotation: 0.5,
-///     ..Default::default()
-/// };
-/// assert_eq!(params.rotation, 0.5);
-/// ```
-#[derive(Clone, Debug)]
-#[repr(C)]
-pub struct SpriteMaterialParameters {
-    /// Color of the material (upstream `color`, default `0xffffff`).
-    pub color: Color,
-    /// The color map, optionally with an alpha channel (upstream `map`).
+material_parameters! {
+    /// Parameters for [`SpriteMaterial`].
     ///
-    /// `map` represents color data and the texture must be assigned an sRGB
-    /// color space. The texture color is modulated by [`Self::color`].
-    pub map: Option<TextureHandle>,
-    /// The alpha map, a grayscale texture controlling opacity (upstream
-    /// `alphaMap`).
+    /// Mirrors the upstream `SpriteMaterial` constructor plus every inherited
+    /// [`Material`](crate::material::Material) property, because upstream
+    /// `setValues( parameters )` accepts inherited fields too.
     ///
-    /// Only the color of the texture is used, ignoring the alpha channel. The
-    /// renderer samples the green channel for extra precision.
-    pub alpha_map: Option<TextureHandle>,
-    /// The rotation of the sprite in radians (upstream `rotation`, default `0`).
-    pub rotation: f32,
-    /// Whether sprite size is attenuated by camera depth (upstream
-    /// `sizeAttenuation`, default `true`, perspective camera only).
-    pub size_attenuation: bool,
-    base_material_fields!();
-}
-
-impl Default for SpriteMaterialParameters {
-    /// Upstream defaults: `color = 0xffffff`, `rotation = 0`,
-    /// `sizeAttenuation = true`, `transparent = true`, `fog = true`, plus the
-    /// base `Material` defaults.
+    /// ```
+    /// use three_materials::SpriteMaterialParameters;
+    /// use three_math::Color;
     ///
-    /// `transparent` is a base `Material` field whose upstream default is
-    /// `false`; `SpriteMaterial` overrides it to `true` after the base
-    /// constructor, so the override is applied after [`base_material_defaults`].
-    fn default() -> Self {
-        let mut parameters = Self {
-            color: Color::new_hex(0xff_ffff),
-            map: None,
-            alpha_map: None,
-            rotation: 0.0,
-            size_attenuation: true,
-            base_material_defaults!(),
-        };
-        // Upstream `SpriteMaterial` constructor: `this.transparent = true`.
-        parameters.transparent = true;
-        parameters
+    /// let params = SpriteMaterialParameters {
+    ///     color: Color::new_hex(0xff_0000),
+    ///     rotation: 0.5,
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(params.rotation, 0.5);
+    /// ```
+    SpriteMaterialParameters {
+        /// Color of the material (upstream `color`, default `0xffffff`).
+        color: Color = Color::new_hex(0xff_ffff),
+        /// The color map, optionally with an alpha channel (upstream `map`).
+        ///
+        /// `map` represents color data and the texture must be assigned an sRGB
+        /// color space. The texture color is modulated by [`Self::color`].
+        map: Option<TextureHandle> = None,
+        /// The alpha map, a grayscale texture controlling opacity (upstream
+        /// `alphaMap`).
+        ///
+        /// Only the color of the texture is used, ignoring the alpha channel. The
+        /// renderer samples the green channel for extra precision.
+        alpha_map: Option<TextureHandle> = None,
+        /// The rotation of the sprite in radians (upstream `rotation`, default `0`).
+        rotation: f32 = 0.0,
+        /// Whether sprite size is attenuated by camera depth (upstream
+        /// `sizeAttenuation`, default `true`, perspective camera only).
+        size_attenuation: bool = true,
     }
+    // Upstream `SpriteMaterial` constructor: `this.transparent = true`.
+    overrides { transparent => true }
 }
 
 /// A material for rendering instances of `Sprite`.

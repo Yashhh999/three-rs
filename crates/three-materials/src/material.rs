@@ -75,7 +75,13 @@ use serde_json::Value;
 /// renders the canonical 8-4-4-4-12 form used by Three.js serialization and
 /// [`FromStr`] parses it back (hyphens are optional).
 ///
+/// This is the crate-canonical UUID type (re-exported by [`crate::prelude`]);
+/// every material and texture should mint identifiers with [`Uuid::generate`]
+/// rather than aliasing `String`, so `uuid` fields stay `Copy` and
+/// allocation-free.
+///
 /// ```
+/// use std::str::FromStr;
 /// use three_materials::Uuid;
 ///
 /// let uuid = Uuid::generate();

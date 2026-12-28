@@ -389,6 +389,10 @@ impl PerspectiveCamera {
 
 #[cfg(test)]
 mod tests {
+    // Hard-coded upstream parity constants are deliberate f64 copies of the
+    // JavaScript values; they intentionally exceed f32 precision.
+    #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+
     use super::*;
     use crate::camera::multiply_matrices4;
     use crate::CameraKind;
@@ -600,7 +604,7 @@ mod tests {
 
         // clearViewOffset keeps the view fields (disabled) and the aspect.
         camera.clear_view_offset();
-        assert!(camera.view.expect("view must exist").enabled == false);
+        assert!(!camera.view.expect("view must exist").enabled);
         assert_near(camera.aspect, 1.7777777777777777, 1e-6);
         let expected = [
             1.2062851427866268, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
@@ -682,12 +686,12 @@ mod tests {
         assert_eq!(recovered.film_offset, 0.0);
 
         // sync_to writes the same data in place.
-        let mut target = crate::Camera::new();
+        let mut target = Camera::new();
         standalone.sync_to(&mut target);
         assert_eq!(target, arena);
 
         // from_camera rejects other kinds.
-        let ortho = crate::Camera::new_with_kind(CameraKind::Orthographic {
+        let ortho = Camera::new_with_kind(CameraKind::Orthographic {
             left: -1.0,
             right: 1.0,
             top: 1.0,

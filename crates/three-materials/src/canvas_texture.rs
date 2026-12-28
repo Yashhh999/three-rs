@@ -89,7 +89,7 @@ impl CanvasTexture {
     ///
     /// Upstream `set image(value)` followed by `needsUpdate = true`.
     pub fn set_canvas(&mut self, canvas: String) {
-        self.canvas = canvas.clone();
+        self.canvas.clone_from(&canvas);
         self.texture.source.data = TextureData::Canvas(canvas);
         self.texture.set_needs_update(true);
     }
@@ -117,7 +117,7 @@ impl CanvasTexture {
     /// Copies the canvas identifier and every base texture parameter (upstream
     /// `Texture.copy`). The inner texture's `version` is incremented by one.
     pub fn copy(&mut self, source: &CanvasTexture) -> &mut Self {
-        self.canvas = source.canvas.clone();
+        self.canvas.clone_from(&source.canvas);
         let _ = self.texture.copy(&source.texture);
         self
     }
@@ -264,7 +264,7 @@ mod tests {
         let mut target = CanvasTexture::new("target".to_string());
         let source = CanvasTexture::new("source".to_string());
 
-        target.copy(&source);
+        let _ = target.copy(&source);
         assert_eq!(target.canvas, "source");
         assert_eq!(target.texture.version, 2); // 1 (ctor) + 1 (copy)
     }

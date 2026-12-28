@@ -1,0 +1,503 @@
+﻿cargo :     Blocking waiting for file lock on build directory
+At line:1 char:1
++ cargo check -p three-animation --lib 2>&1 | Out-File -Encoding UTF8 c ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Blocking wa...build directory:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Checking three-core v0.1.0 (C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs\crates\three-core)
+warning: trivial cast: `&u64` as `*const u64`
+   --> crates\three-core\src\uuid.rs:143:16
+    |
+143 |     let addr = &now as *const u64 as u64;
+    |                ^^^^^^^^^^^^^^^^^^
+    |
+    = help: cast can be replaced by coercion; this might require a temporary variable
+    = note: requested on the command line with `-W trivial-casts`
+
+warning: `three-core` (lib) generated 1 warning
+    Checking three-animation v0.1.0 
+(C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs\crates\three-animation)
+warning: ambiguous glob re-exports
+  --> crates\three-animation\src\lib.rs:42:9
+   |
+42 | pub use animation_action::*;
+   |         ^^^^^^^^^^^^^^^^^^^ the name `AnimationAction` in the type namespace is first re-exported here
+...
+46 | pub use animation_mixer::*;
+   |         ------------------ but the name `AnimationAction` in the type namespace is also re-exported here
+   |
+   = note: `#[warn(ambiguous_glob_reexports)]` on by default
+
+error[E0599]: no method named `set_value` found for mutable reference `&mut keyframe_track::PropertyBinding` in the 
+current scope
+   --> crates\three-animation\src\animation_mixer.rs:401:25
+    |
+401 |                 binding.set_value(buffer, offset);
+    |                         ^^^^^^^^^ method not found in `&mut keyframe_track::PropertyBinding`
+
+error[E0599]: no method named `get_value` found for mutable reference `&mut keyframe_track::PropertyBinding` in the 
+current scope
+   --> crates\three-animation\src\animation_mixer.rs:423:21
+    |
+423 |             binding.get_value(buffer, original_value_offset);
+    |                     ^^^^^^^^^ method not found in `&mut keyframe_track::PropertyBinding`
+
+error[E0599]: no method named `set_value` found for mutable reference `&mut keyframe_track::PropertyBinding` in the 
+current scope
+   --> crates\three-animation\src\animation_mixer.rs:449:17
+    |
+449 |         binding.set_value(buffer, original_value_offset);
+    |                 ^^^^^^^^^ method not found in `&mut keyframe_track::PropertyBinding`
+
+error[E0599]: no method named `settings_mut` found for struct `KeyframeInterpolant` in the current scope
+   --> crates\three-animation\src\animation_mixer.rs:794:44
+    |
+794 |                 let settings = interpolant.settings_mut();
+    |                                            ^^^^^^^^^^^^ method not found in `KeyframeInterpolant`
+    |
+   ::: crates\three-animation\src\keyframe_track.rs:197:1
+    |
+197 | pub struct KeyframeInterpolant {
+    | ------------------------------ method `settings_mut` not found for this struct
+
+error[E0308]: mismatched types
+   --> crates\three-animation\src\animation_mixer.rs:798:31
+    |
+798 |             interpolants.push(interpolant);
+    |                          ---- ^^^^^^^^^^^ expected `Box<dyn Interpolant>`, found `KeyframeInterpolant`
+    |                          |
+    |                          arguments to this method are incorrect
+    |
+    = note: expected struct `Box<dyn three_math::Interpolant>`
+               found struct `KeyframeInterpolant`
+note: method defined here
+   --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/alloc\src\vec\mod.rs:962:11
+
+error[E0308]: mismatched types
+   --> crates\three-animation\src\animation_mixer.rs:828:31
+    |
+828 |                 ending_start: ZeroCurvatureEnding,
+    |                               ^^^^^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+   --> crates\three-animation\src\animation_mixer.rs:829:29
+    |
+829 |                 ending_end: ZeroCurvatureEnding,
+    |                             ^^^^^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1076:54
+     |
+1076 |             self.interpolant_settings.ending_start = ZeroSlopeEnding;
+     |             --------------------------------------   ^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+     |             |
+     |             expected due to the type of this binding
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1077:52
+     |
+1077 |             self.interpolant_settings.ending_end = ZeroSlopeEnding;
+     |             ------------------------------------   ^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+     |             |
+     |             expected due to the type of this binding
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1082:21
+     |
+1082 |                     ZeroSlopeEnding
+     |                     ^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1084:21
+     |
+1084 |                     ZeroCurvatureEnding
+     |                     ^^^^^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1087:17
+     |
+1087 |                 WrapAroundEnding
+     |                 ^^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1092:21
+     |
+1092 |                     ZeroSlopeEnding
+     |                     ^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1094:21
+     |
+1094 |                     ZeroCurvatureEnding
+     |                     ^^^^^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1097:17
+     |
+1097 |                 WrapAroundEnding
+     |                 ^^^^^^^^^^^^^^^^ expected `Ending`, found `u32`
+
+error[E0599]: no method named `settings_mut` found for mutable reference `&mut Box<(dyn three_math::Interpolant + 
+'static)>` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:1106:44
+     |
+1106 |                 let settings = interpolant.settings_mut();
+     |                                            ^^^^^^^^^^^^
+     |
+help: there is a method `as_mut` with a similar name
+     |
+1106 -                 let settings = interpolant.settings_mut();
+1106 +                 let settings = interpolant.as_mut();
+     |
+
+error[E0599]: no method named `reset_cache` found for mutable reference `&mut Box<(dyn three_math::Interpolant + 
+'static)>` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:1109:29
+     |
+1109 |                 interpolant.reset_cache();
+     |                             ^^^^^^^^^^^ method not found in `&mut Box<(dyn three_math::Interpolant + 'static)>`
+
+error[E0599]: no method named `get_value_size` found for reference `&keyframe_track::KeyframeTrack` in the current 
+scope
+    --> crates\three-animation\src\animation_mixer.rs:1849:31
+     |
+1849 |                         track.get_value_size(),
+     |                               ^^^^^^^^^^^^^^
+     |
+help: there is a method `value_size` with a similar name
+     |
+1849 -                         track.get_value_size(),
+1849 +                         track.value_size(),
+     |
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+    --> crates\three-animation\src\animation_mixer.rs:1859:14
+     |
+1859 |         for (track_name, value_size, type_name) in tracks {
+     |              ^^^^^^^^^^ doesn't have a size known at compile-time
+     |
+     = help: the trait `Sized` is not implemented for `str`
+     = note: all local variables must have a statically known size
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+    --> crates\three-animation\src\animation_mixer.rs:1859:52
+     |
+1859 |         for (track_name, value_size, type_name) in tracks {
+     |                                                    ^^^^^^ doesn't have a size known at compile-time
+     |
+     = help: the trait `Sized` is not implemented for `str`
+     = note: only the last element of a tuple may have a dynamically sized type
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+    --> crates\three-animation\src\animation_mixer.rs:1859:38
+     |
+1859 |         for (track_name, value_size, type_name) in tracks {
+     |                                      ^^^^^^^^^ doesn't have a size known at compile-time
+     |
+     = help: the trait `Sized` is not implemented for `str`
+     = note: all local variables must have a statically known size
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:1872:21
+     |
+1871 |                 let binding = Rc::new(RefCell::new(PropertyMixer::new(
+     |                                                    ------------------ arguments to this function are incorrect
+1872 |                     property_binding,
+     |                     ^^^^^^^^^^^^^^^^ expected `PropertyBinding`, found `Result<PropertyBinding, _>`
+     |
+     = note: expected struct `PropertyBinding`
+                  found enum `Result<PropertyBinding, PropertyBindingError>`
+note: associated function defined here
+    --> crates\three-animation\src\animation_mixer.rs:245:12
+     |
+ 245 |     pub fn new(
+     |            ^^^
+ 246 |         binding: PropertyBinding,
+     |         ------------------------
+help: consider using `Result::expect` to unwrap the `Result<keyframe_track::PropertyBinding, PropertyBindingError>` 
+value, panicking if the value is a `Result::Err`
+     |
+1872 |                     property_binding.expect("REASON"),
+     |                                     +++++++++++++++++
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:2546:55
+     |
+2546 |         inner.clip_action(clip, root_key, &clip_uuid, blend_mode)
+     |               -----------                             ^^^^^^^^^^ expected `u32`, found `AnimationBlendMode`
+     |               |
+     |               arguments to this method are incorrect
+     |
+note: method defined here
+    --> crates\three-animation\src\animation_mixer.rs:2216:8
+     |
+2216 |     fn clip_action(
+     |        ^^^^^^^^^^^
+...
+2221 |         blend_mode: u32,
+     |         ---------------
+
+error[E0599]: no method named `get_value_size` found for reference `&keyframe_track::KeyframeTrack` in the current 
+scope
+    --> crates\three-animation\src\animation_mixer.rs:2950:32
+     |
+2950 |         let value_size = track.get_value_size();
+     |                                ^^^^^^^^^^^^^^
+     |
+help: there is a method `value_size` with a similar name
+     |
+2950 -         let value_size = track.get_value_size();
+2950 +         let value_size = track.value_size();
+     |
+
+error[E0599]: no method named `values` found for reference `&keyframe_track::KeyframeTrack` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:2965:35
+     |
+2965 |                 values.push(track.values()[j * value_size + k]);
+     |                                   ^^^^^^
+     |
+help: there is a method `value_size` with a similar name
+     |
+2965 -                 values.push(track.values()[j * value_size + k]);
+2965 +                 values.push(track.value_size()[j * value_size + k]);
+     |
+
+error[E0599]: no method named `set_times` found for enum `keyframe_track::KeyframeTrack` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:2974:19
+     |
+2974 |         new_track.set_times(times);
+     |                   ^^^^^^^^^
+     |
+    ::: crates\three-animation\src\keyframe_track.rs:1242:1
+     |
+1242 | pub enum KeyframeTrack {
+     | ---------------------- method `set_times` not found for this enum
+     |
+help: there is a method `times` with a similar name, but with different arguments
+    --> crates\three-animation\src\keyframe_track.rs:1330:5
+     |
+1330 |     pub fn times(&self) -> &[f32] {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `set_values` found for enum `keyframe_track::KeyframeTrack` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:2975:19
+     |
+2975 |         new_track.set_values(values);
+     |                   ^^^^^^^^^^ method not found in `keyframe_track::KeyframeTrack`
+     |
+    ::: crates\three-animation\src\keyframe_track.rs:1242:1
+     |
+1242 | pub enum KeyframeTrack {
+     | ---------------------- method `set_values` not found for this enum
+
+error[E0599]: no method named `get_value_size` found for reference `&keyframe_track::KeyframeTrack` in the current 
+scope
+    --> crates\three-animation\src\animation_mixer.rs:3061:52
+     |
+3061 |         let reference_value_size = reference_track.get_value_size();
+     |                                                    ^^^^^^^^^^^^^^
+     |
+help: there is a method `value_size` with a similar name
+     |
+3061 -         let reference_value_size = reference_track.get_value_size();
+3061 +         let reference_value_size = reference_track.value_size();
+     |
+
+error[E0599]: no method named `get_value_size` found for enum `keyframe_track::KeyframeTrack` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:3068:66
+     |
+3068 |         let target_value_size = target_clip.tracks[target_index].get_value_size();
+     |                                                                  ^^^^^^^^^^^^^^
+     |
+    ::: crates\three-animation\src\keyframe_track.rs:1242:1
+     |
+1242 | pub enum KeyframeTrack {
+     | ---------------------- method `get_value_size` not found for this enum
+     |
+help: there is a method `value_size` with a similar name
+     |
+3068 -         let target_value_size = target_clip.tracks[target_index].get_value_size();
+3068 +         let target_value_size = target_clip.tracks[target_index].value_size();
+     |
+
+error[E0599]: no method named `values` found for reference `&keyframe_track::KeyframeTrack` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:3086:29
+     |
+3086 |             reference_track.values()[start_index..end_index].to_vec()
+     |                             ^^^^^^
+     |
+help: there is a method `value_size` with a similar name
+     |
+3086 -             reference_track.values()[start_index..end_index].to_vec()
+3086 +             reference_track.value_size()[start_index..end_index].to_vec()
+     |
+
+error[E0599]: no method named `values` found for reference `&keyframe_track::KeyframeTrack` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:3092:29
+     |
+3092 |             reference_track.values()[start_index..end_index].to_vec()
+     |                             ^^^^^^
+     |
+help: there is a method `value_size` with a similar name
+     |
+3092 -             reference_track.values()[start_index..end_index].to_vec()
+3092 +             reference_track.value_size()[start_index..end_index].to_vec()
+     |
+
+error[E0599]: no method named `to_vec` found for enum `Option<T>` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:3096:50
+     |
+3096 |             interpolant.evaluate(reference_time).to_vec()
+     |                                                  ^^^^^^ method not found in `Option<&[f32]>`
+     |
+note: the method `to_vec` exists on the type `&[f32]`
+    --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/alloc\src\slice.rs:372:4
+help: consider using `Option::expect` to unwrap the `&[f32]` value, panicking if the value is an `Option::None`
+     |
+3096 |             interpolant.evaluate(reference_time).expect("REASON").to_vec()
+     |                                                 +++++++++++++++++
+
+error[E0599]: no method named `conjugate` found for unit type `()` in the current scope
+    --> crates\three-animation\src\animation_mixer.rs:3103:18
+     |
+3101 |             let quaternion = Quaternion::from_array(&reference_value)
+     |                              ---------------------------------------- method `conjugate` is available on `&mut 
+Quaternion`
+3102 |                 .normalize()
+3103 |                 .conjugate();
+     |                  ^^^^^^^^^ method not found in `()`
+     |
+note: method `normalize` modifies its receiver in-place
+    --> crates\three-animation\src\animation_mixer.rs:3102:18
+     |
+3102 |                 .normalize()
+     |                  ^^^^^^^^^ this call modifies its receiver in-place
+
+error[E0599]: no method named `values_mut` found for mutable reference `&mut keyframe_track::KeyframeTrack` in the 
+current scope
+    --> crates\three-animation\src\animation_mixer.rs:3115:40
+     |
+3115 |                     let values = track.values_mut();
+     |                                        ^^^^^^^^^^
+     |
+help: there is a method `values_f32` with a similar name
+     |
+3115 -                     let values = track.values_mut();
+3115 +                     let values = track.values_f32();
+     |
+
+error[E0599]: no method named `values_mut` found for mutable reference `&mut keyframe_track::KeyframeTrack` in the 
+current scope
+    --> crates\three-animation\src\animation_mixer.rs:3125:36
+     |
+3125 |                 let values = track.values_mut();
+     |                                    ^^^^^^^^^^
+     |
+help: there is a method `values_f32` with a similar name
+     |
+3125 -                 let values = track.values_mut();
+3125 +                 let values = track.values_f32();
+     |
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_mixer.rs:3136:30
+     |
+3136 |     target_clip.blend_mode = AdditiveAnimationBlendMode;
+     |     ----------------------   ^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `AnimationBlendMode`, found `u32`
+     |     |
+     |     expected due to the type of this binding
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_object_group.rs:156:63
+     |
+ 156 |                         let binding = PropertyBinding::create(object, &path);
+     |                                       ----------------------- ^^^^^^ expected `Option<ObjectHandle>`, found 
+`ObjectHandle`
+     |                                       |
+     |                                       arguments to this function are incorrect
+     |
+     = note: expected enum `Option<ObjectHandle>`
+              found struct `ObjectHandle`
+note: associated function defined here
+    --> crates\three-animation\src\keyframe_track.rs:1775:12
+     |
+1775 |     pub fn create(root_node: Option<ObjectHandle>, path: &str) -> Result<Self, PropertyBindingError> {
+     |            ^^^^^^ -------------------------------
+help: try wrapping the expression in `Some`
+     |
+ 156 |                         let binding = PropertyBinding::create(Some(object), &path);
+     |                                                               +++++      +
+
+error[E0308]: mismatched types
+   --> crates\three-animation\src\animation_object_group.rs:157:60
+    |
+157 |                         self.bindings[j].borrow_mut().push(binding);
+    |                                                       ---- ^^^^^^^ expected `PropertyBinding`, found 
+`Result<PropertyBinding, _>`
+    |                                                       |
+    |                                                       arguments to this method are incorrect
+    |
+    = note: expected struct `PropertyBinding`
+                 found enum `Result<PropertyBinding, PropertyBindingError>`
+note: method defined here
+   --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/alloc\src\vec\mod.rs:962:11
+help: consider using `Result::expect` to unwrap the `Result<keyframe_track::PropertyBinding, PropertyBindingError>` 
+value, panicking if the value is a `Result::Err`
+    |
+157 |                         self.bindings[j].borrow_mut().push(binding.expect("REASON"));
+    |                                                                   +++++++++++++++++
+
+error[E0308]: mismatched types
+    --> crates\three-animation\src\animation_object_group.rs:312:52
+     |
+ 312 |             .map(|&object| PropertyBinding::create(object, path))
+     |                            ----------------------- ^^^^^^ expected `Option<ObjectHandle>`, found `ObjectHandle`
+     |                            |
+     |                            arguments to this function are incorrect
+     |
+     = note: expected enum `Option<ObjectHandle>`
+              found struct `ObjectHandle`
+note: associated function defined here
+    --> crates\three-animation\src\keyframe_track.rs:1775:12
+     |
+1775 |     pub fn create(root_node: Option<ObjectHandle>, path: &str) -> Result<Self, PropertyBindingError> {
+     |            ^^^^^^ -------------------------------
+help: try wrapping the expression in `Some`
+     |
+ 312 |             .map(|&object| PropertyBinding::create(Some(object), path))
+     |                                                    +++++      +
+
+error[E0277]: a value of type `Vec<keyframe_track::PropertyBinding>` cannot be built from an iterator over elements of 
+type `Result<keyframe_track::PropertyBinding, PropertyBindingError>`
+   --> crates\three-animation\src\animation_object_group.rs:313:14
+    |
+313 |             .collect();
+    |              ^^^^^^^ value of type `Vec<keyframe_track::PropertyBinding>` cannot be built from 
+`std::iter::Iterator<Item=Result<keyframe_track::PropertyBinding, PropertyBindingError>>`
+    |
+help: the trait `FromIterator<Result<PropertyBinding, PropertyBindingError>>` is not implemented for 
+`Vec<keyframe_track::PropertyBinding>`
+      but trait `FromIterator<PropertyBinding>` is implemented for it
+   --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/alloc\src\vec\mod.rs:3955:0
+    = help: for that trait implementation, expected `keyframe_track::PropertyBinding`, found 
+`Result<keyframe_track::PropertyBinding, PropertyBindingError>`
+note: the method call chain might not have had the expected associated types
+   --> crates\three-animation\src\animation_object_group.rs:312:14
+    |
+309 |           let bindings_for_path: Vec<PropertyBinding> = self
+    |  _______________________________________________________-
+310 | |             .objects
+    | |____________________- this expression has type `Vec<ObjectHandle>`
+311 |               .iter()
+    |                ------ `Iterator::Item` is `&ObjectHandle` here
+312 |               .map(|&object| PropertyBinding::create(object, path))
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Iterator::Item` changed to 
+`Result<PropertyBinding, PropertyBindingError>` here
+note: required by a bound in `collect`
+   --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2073:4
+
+Some errors have detailed explanations: E0277, E0308, E0599.
+For more information about an error, try `rustc --explain E0277`.
+warning: `three-animation` (lib) generated 1 warning
+error: could not compile `three-animation` (lib) due to 40 previous errors; 1 warning emitted

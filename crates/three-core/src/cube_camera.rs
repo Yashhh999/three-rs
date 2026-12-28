@@ -234,6 +234,10 @@ impl CubeCamera {
 
 #[cfg(test)]
 mod tests {
+    // Hard-coded upstream parity constants are deliberate f64 copies of the
+    // JavaScript values; they intentionally exceed f32 precision.
+    #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+
     use super::*;
     use crate::camera::{multiply_matrices4, CameraKind};
     use crate::handle::Handle;

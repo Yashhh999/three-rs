@@ -37,8 +37,8 @@
 //! exactly like upstream.
 
 use crate::{
-    Arena, CameraHandle, Event, EventDispatcher, Handle, Layers, LightHandle, ListenerId,
-    MeshHandle, ObjectHandle, SkeletonHandle,
+    Arena, CameraHandle, Event, EventDispatcher, Layers, LightHandle, ListenerId, MeshHandle,
+    ObjectHandle, SkeletonHandle,
 };
 use three_math::{Euler, Matrix4, Quaternion, Vector3};
 
@@ -581,7 +581,7 @@ pub fn add(arena: &mut Arena<Object3D>, parent: ObjectHandle, object: ObjectHand
     }
 
     // Upstream calls `object.removeFromParent()` first.
-    remove_from_parent(arena, object);
+    let _ = remove_from_parent(arena, object);
 
     {
         let Some(child) = arena.get_mut(index_of(object)) else {
@@ -627,7 +627,7 @@ pub fn remove(arena: &mut Arena<Object3D>, parent: ObjectHandle, object: ObjectH
         else {
             return false;
         };
-        parent_object.children.remove(position);
+        let _ = parent_object.children.remove(position);
     }
 
     {
@@ -693,7 +693,7 @@ pub fn attach(arena: &mut Arena<Object3D>, parent: ObjectHandle, object: ObjectH
         return false;
     }
 
-    update_world_matrix(arena, parent, true, false, false);
+    let _ = update_world_matrix(arena, parent, true, false, false);
     let mut m = {
         let Some(parent_object) = arena.get(index_of(parent)) else {
             return false;
@@ -705,7 +705,7 @@ pub fn attach(arena: &mut Arena<Object3D>, parent: ObjectHandle, object: ObjectH
 
     let object_parent = arena.get(index_of(object)).and_then(|object| object.parent);
     if let Some(object_parent) = object_parent {
-        update_world_matrix(arena, object_parent, true, false, false);
+        let _ = update_world_matrix(arena, object_parent, true, false, false);
         if let Some(old_parent) = arena.get(index_of(object_parent)) {
             m.multiply(&old_parent.matrix_world);
         }
@@ -715,7 +715,7 @@ pub fn attach(arena: &mut Arena<Object3D>, parent: ObjectHandle, object: ObjectH
         object.apply_matrix4(&m);
     }
 
-    remove_from_parent(arena, object);
+    let _ = remove_from_parent(arena, object);
     {
         let Some(child) = arena.get_mut(index_of(object)) else {
             return false;
@@ -729,7 +729,7 @@ pub fn attach(arena: &mut Arena<Object3D>, parent: ObjectHandle, object: ObjectH
         parent_object.children.push(object);
     }
 
-    update_world_matrix(arena, object, false, true, false);
+    let _ = update_world_matrix(arena, object, false, true, false);
 
     let mut added = Event::new("added");
     added.target = Some(object);
@@ -1020,9 +1020,9 @@ pub fn get_world_position(
     object: ObjectHandle,
     target: &mut Vector3,
 ) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
-        target.set_from_matrix_position(&object.matrix_world);
+        *target = target.set_from_matrix_position(&object.matrix_world);
     }
 }
 
@@ -1033,7 +1033,7 @@ pub fn get_world_quaternion(
     object: ObjectHandle,
     target: &mut Quaternion,
 ) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         object.get_world_quaternion(target);
     }
@@ -1046,7 +1046,7 @@ pub fn get_world_scale(
     object: ObjectHandle,
     target: &mut Vector3,
 ) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         object.get_world_scale(target);
     }
@@ -1059,7 +1059,7 @@ pub fn get_world_direction(
     object: ObjectHandle,
     target: &mut Vector3,
 ) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         object.get_world_direction(target);
     }
@@ -1071,9 +1071,9 @@ pub fn local_to_world(
     object: ObjectHandle,
     vector: &mut Vector3,
 ) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
-        vector.apply_matrix4(&object.matrix_world);
+        *vector = vector.apply_matrix4(&object.matrix_world);
     }
 }
 
@@ -1083,18 +1083,18 @@ pub fn world_to_local(
     object: ObjectHandle,
     vector: &mut Vector3,
 ) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         let mut m = object.matrix_world;
         m.invert();
-        vector.apply_matrix4(&m);
+        *vector = vector.apply_matrix4(&m);
     }
 }
 
 /// Rotates `object` to face `target` in world space, updating the world matrix
 /// first. Cameras and lights look down `-Z`.
 pub fn look_at(arena: &mut Arena<Object3D>, object: ObjectHandle, target: Vector3) {
-    update_world_matrix(arena, object, true, false, false);
+    let _ = update_world_matrix(arena, object, true, false, false);
 
     let parent_world = arena
         .get(index_of(object))
@@ -1104,8 +1104,8 @@ pub fn look_at(arena: &mut Arena<Object3D>, object: ObjectHandle, target: Vector
         let Some(object) = arena.get(index_of(object)) else {
             return;
         };
-        let mut position = Vector3::new(0.0, 0.0, 0.0);
-        position.set_from_matrix_position(&object.matrix_world);
+        let position = Vector3::new(0.0, 0.0, 0.0)
+            .set_from_matrix_position(&object.matrix_world);
         (
             position,
             object.up,
@@ -1159,7 +1159,9 @@ pub fn clone_subtree(
         let mut stack: Vec<(ObjectHandle, ObjectHandle)> = Vec::new();
         {
             let source = arena.get(index_of(root))?;
-            for &child in &source.children {
+            // Push in reverse so the LIFO stack pops children in insertion
+            // order, preserving `children` ordering in the clone.
+            for &child in source.children.iter().rev() {
                 stack.push((child, clone_handle));
             }
         }
@@ -1178,7 +1180,7 @@ pub fn clone_subtree(
             }
             {
                 let source = arena.get(index_of(source_handle))?;
-                for &child in &source.children {
+                for &child in source.children.iter().rev() {
                     stack.push((child, child_clone_handle));
                 }
             }
@@ -1191,6 +1193,7 @@ pub fn clone_subtree(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Handle;
     use three_math::EulerOrder;
 
     fn insert(arena: &mut Arena<Object3D>, object: Object3D) -> ObjectHandle {
@@ -1260,10 +1263,10 @@ mod tests {
         }
         {
             let child_object = arena.get_mut(index_of(child)).unwrap();
-            child_object.add_event_listener("added", |event| {
+            let _ = child_object.add_event_listener("added", |event| {
                 assert!(event.is("added"));
             });
-            child_object.add_event_listener("removed", |event| {
+            let _ = child_object.add_event_listener("removed", |event| {
                 assert!(event.is("removed"));
             });
         }
@@ -1337,17 +1340,17 @@ mod tests {
             let removed = std::sync::Arc::clone(&removed);
             let child_removed = std::sync::Arc::clone(&child_removed);
             let parent_object = arena.get_mut(index_of(parent)).unwrap();
-            parent_object.add_event_listener("childadded", move |event| {
+            let _ = parent_object.add_event_listener("childadded", move |event| {
                 child_added.lock().unwrap().push(event.child.unwrap());
             });
-            parent_object.add_event_listener("childremoved", move |event| {
+            let _ = parent_object.add_event_listener("childremoved", move |event| {
                 child_removed.lock().unwrap().push(event.child.unwrap());
             });
             let child_object = arena.get_mut(index_of(child)).unwrap();
-            child_object.add_event_listener("added", move |event| {
+            let _ = child_object.add_event_listener("added", move |event| {
                 added.lock().unwrap().push(event.target.unwrap());
             });
-            child_object.add_event_listener("removed", move |event| {
+            let _ = child_object.add_event_listener("removed", move |event| {
                 removed.lock().unwrap().push(event.target.unwrap());
             });
         }
@@ -1368,19 +1371,19 @@ mod tests {
         let a = insert(&mut arena, Object3D::with_name("a"));
         let b = insert(&mut arena, Object3D::with_name("b"));
         let a1 = insert(&mut arena, Object3D::with_name("a1"));
-        add(&mut arena, root, a);
-        add(&mut arena, root, b);
-        add(&mut arena, a, a1);
+        let _ = add(&mut arena, root, a);
+        let _ = add(&mut arena, root, b);
+        let _ = add(&mut arena, a, a1);
 
         let mut visited = Vec::new();
-        traverse(&arena, root, &mut |object| {
+        traverse(&arena, root, |object| {
             visited.push(object.name.clone());
         });
         assert_eq!(visited, vec!["root", "a", "a1", "b"]);
 
         // traverse_ancestors: nearest parent first.
         let mut ancestors = Vec::new();
-        traverse_ancestors(&arena, a1, &mut |object| {
+        traverse_ancestors(&arena, a1, |object| {
             ancestors.push(object.name.clone());
         });
         assert_eq!(ancestors, vec!["a", "root"]);
@@ -1408,14 +1411,14 @@ mod tests {
         let a = insert(&mut arena, Object3D::with_name("a"));
         let b = insert(&mut arena, Object3D::with_name("b"));
         let a1 = insert(&mut arena, Object3D::with_name("a1"));
-        add(&mut arena, root, a);
-        add(&mut arena, root, b);
-        add(&mut arena, a, a1);
+        let _ = add(&mut arena, root, a);
+        let _ = add(&mut arena, root, b);
+        let _ = add(&mut arena, a, a1);
 
         arena.get_mut(index_of(a)).unwrap().visible = false;
 
         let mut visited = Vec::new();
-        traverse_visible(&arena, root, &mut |object| {
+        traverse_visible(&arena, root, |object| {
             visited.push(object.name.clone());
         });
         assert_eq!(visited, vec!["root", "b"]);
@@ -1423,7 +1426,7 @@ mod tests {
         // An invisible root visits nothing.
         arena.get_mut(index_of(root)).unwrap().visible = false;
         let mut visited = Vec::new();
-        traverse_visible(&arena, root, &mut |object| {
+        traverse_visible(&arena, root, |object| {
             visited.push(object.name.clone());
         });
         assert!(visited.is_empty());
@@ -1481,8 +1484,8 @@ mod tests {
             .get_mut(index_of(grandchild))
             .unwrap()
             .position = Vector3::new(0.0, 0.0, 3.0);
-        add(&mut arena, root, child);
-        add(&mut arena, child, grandchild);
+        let _ = add(&mut arena, root, child);
+        let _ = add(&mut arena, child, grandchild);
 
         update_matrix_world(&mut arena, root, false);
 
@@ -1528,8 +1531,8 @@ mod tests {
             .get_mut(index_of(grandchild))
             .unwrap()
             .position = Vector3::new(0.0, 0.0, 3.0);
-        add(&mut arena, root, child);
-        add(&mut arena, child, grandchild);
+        let _ = add(&mut arena, root, child);
+        let _ = add(&mut arena, child, grandchild);
 
         // update_parents = true, update_children = false: only ancestors + self.
         assert!(update_world_matrix(&mut arena, grandchild, true, false, false));
@@ -1590,7 +1593,7 @@ mod tests {
         let root = insert(&mut arena, Object3D::new());
         let child = insert(&mut arena, Object3D::new());
         arena.get_mut(index_of(root)).unwrap().position = Vector3::new(0.0, 0.0, 5.0);
-        add(&mut arena, root, child);
+        let _ = add(&mut arena, root, child);
         update_matrix_world(&mut arena, root, false);
 
         look_at(&mut arena, child, Vector3::new(0.0, 0.0, 0.0));
@@ -1636,12 +1639,13 @@ mod tests {
         qx.set_from_axis_angle(&Vector3::UNIT_X, std::f32::consts::FRAC_PI_2);
         let mut qy = Quaternion::identity();
         qy.set_from_axis_angle(&Vector3::UNIT_Y, std::f32::consts::FRAC_PI_2);
-        // rotateX then rotateY then rotateZ == qz * qy * qx (local rotations).
-        let mut qzy = Quaternion::identity();
-        qzy.multiply_quaternions(&expected, &qy);
-        let mut qzyx = Quaternion::identity();
-        qzyx.multiply_quaternions(&qzy, &qx);
-        assert!(quaternion_approx_eq(object.quaternion, qzyx));
+        // rotateX then rotateY then rotateZ == qx * qy * qz (local rotations
+        // post-multiply, mirroring `quaternion.multiply(q)`).
+        let mut qxy = Quaternion::identity();
+        qxy.multiply_quaternions(&qx, &qy);
+        let mut qxyz = Quaternion::identity();
+        qxyz.multiply_quaternions(&qxy, &expected);
+        assert!(quaternion_approx_eq(object.quaternion, qxyz));
 
         // Scale helpers.
         object.set_scale(2.0, 3.0, 4.0);
@@ -1658,7 +1662,7 @@ mod tests {
         arena.get_mut(index_of(root)).unwrap().position = Vector3::new(1.0, 2.0, 3.0);
         arena.get_mut(index_of(root)).unwrap().scale = Vector3::new(2.0, 2.0, 2.0);
         arena.get_mut(index_of(child)).unwrap().position = Vector3::new(0.0, 1.0, 0.0);
-        add(&mut arena, root, child);
+        let _ = add(&mut arena, root, child);
 
         update_matrix_world(&mut arena, root, false);
 
@@ -1785,7 +1789,7 @@ mod tests {
 
         // Event listeners are not copied.
         let mut source_with_listener = Object3D::new();
-        source_with_listener.add_event_listener("dispose", |_event| {});
+        let _ = source_with_listener.add_event_listener("dispose", |_event| {});
         let clone = source_with_listener.clone();
         assert!(!clone.has_event_listener("dispose", ListenerId(0)));
     }
@@ -1797,9 +1801,9 @@ mod tests {
         let a = insert(&mut arena, Object3D::with_name("a"));
         let b = insert(&mut arena, Object3D::with_name("b"));
         let a1 = insert(&mut arena, Object3D::with_name("a1"));
-        add(&mut arena, root, a);
-        add(&mut arena, root, b);
-        add(&mut arena, a, a1);
+        let _ = add(&mut arena, root, a);
+        let _ = add(&mut arena, root, b);
+        let _ = add(&mut arena, a, a1);
         arena.get_mut(index_of(a)).unwrap().position = Vector3::new(5.0, 0.0, 0.0);
 
         let clone = clone_subtree(&mut arena, root, true).unwrap();
@@ -1836,7 +1840,7 @@ mod tests {
         let child = insert(&mut arena, Object3D::new());
         arena.get_mut(index_of(other)).unwrap().position = Vector3::new(10.0, 0.0, 0.0);
         arena.get_mut(index_of(child)).unwrap().position = Vector3::new(1.0, 0.0, 0.0);
-        add(&mut arena, other, child);
+        let _ = add(&mut arena, other, child);
         update_matrix_world(&mut arena, root, false);
 
         let mut world_position = Vector3::new(0.0, 0.0, 0.0);
@@ -1864,9 +1868,9 @@ mod tests {
         let mut object = Object3D::new();
         let disposed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = std::sync::Arc::clone(&disposed);
-        object.add_event_listener("dispose", move |event| {
+        let _ = object.add_event_listener("dispose", move |event| {
             assert!(event.is("dispose"));
-            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
         object.dispose();
         assert_eq!(disposed.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -1898,7 +1902,7 @@ mod tests {
         expected.set_from_axis_angle(&Vector3::UNIT_X, 0.5);
         assert!(quaternion_approx_eq(object.quaternion, expected));
 
-        let euler = three_math::Euler::new(0.0, 0.0, std::f32::consts::FRAC_PI_2, EulerOrder::XYZ);
+        let euler = Euler::new(0.0, 0.0, std::f32::consts::FRAC_PI_2, EulerOrder::XYZ);
         object.set_rotation_from_euler(&euler);
         let mut expected = Quaternion::identity();
         expected.set_from_axis_angle(&Vector3::UNIT_Z, std::f32::consts::FRAC_PI_2);
@@ -1938,5 +1942,14 @@ mod tests {
         q.set_from_axis_angle(&Vector3::UNIT_Y, std::f32::consts::FRAC_PI_2);
         object.apply_quaternion(&q);
         assert!(quaternion_approx_eq(object.quaternion, q));
+    }
+
+    #[test]
+    fn object3d_is_send_sync() {
+        // The `EventDispatcher` mixin stores `Box<dyn Fn + Send + Sync>`, so
+        // `Object3D` (and therefore `World`) stays `Send + Sync` for `rayon`.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Object3D>();
+        assert_send_sync::<ObjectKind>();
     }
 }

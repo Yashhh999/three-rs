@@ -70,11 +70,7 @@ impl Default for Box3 {
     fn default() -> Self {
         Self {
             min: Vector3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY),
-            max: Vector3::new(
-                f32::NEG_INFINITY,
-                f32::NEG_INFINITY,
-                f32::NEG_INFINITY,
-            ),
+            max: Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
         }
     }
 }
@@ -196,11 +192,7 @@ impl Box3 {
     /// Makes this box empty, i.e. it encloses zero space in 3D.
     pub fn make_empty(&mut self) -> &mut Self {
         self.min = Vector3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
-        self.max = Vector3::new(
-            f32::NEG_INFINITY,
-            f32::NEG_INFINITY,
-            f32::NEG_INFINITY,
-        );
+        self.max = Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         self
     }
 
@@ -220,7 +212,10 @@ impl Box3 {
         if self.is_empty() {
             *target = Vector3::new(0.0, 0.0, 0.0);
         } else {
-            *target = self.min.add_vectors(&self.min, &self.max).multiply_scalar(0.5);
+            *target = self
+                .min
+                .add_vectors(&self.min, &self.max)
+                .multiply_scalar(0.5);
         }
         target
     }
@@ -485,14 +480,22 @@ impl Box3 {
         // NOTE: I am using a binary pattern to specify all 2^3 combinations
         // below.
         let mut points = [Vector3::ZERO; 8];
-        points[0] = Vector3::new(self.min.x, self.min.y, self.min.z).apply_matrix4(matrix); // 000
-        points[1] = Vector3::new(self.min.x, self.min.y, self.max.z).apply_matrix4(matrix); // 001
-        points[2] = Vector3::new(self.min.x, self.max.y, self.min.z).apply_matrix4(matrix); // 010
-        points[3] = Vector3::new(self.min.x, self.max.y, self.max.z).apply_matrix4(matrix); // 011
-        points[4] = Vector3::new(self.max.x, self.min.y, self.min.z).apply_matrix4(matrix); // 100
-        points[5] = Vector3::new(self.max.x, self.min.y, self.max.z).apply_matrix4(matrix); // 101
-        points[6] = Vector3::new(self.max.x, self.max.y, self.min.z).apply_matrix4(matrix); // 110
-        points[7] = Vector3::new(self.max.x, self.max.y, self.max.z).apply_matrix4(matrix); // 111
+        points[0] =
+            apply_matrix4_to_point(&Vector3::new(self.min.x, self.min.y, self.min.z), matrix); // 000
+        points[1] =
+            apply_matrix4_to_point(&Vector3::new(self.min.x, self.min.y, self.max.z), matrix); // 001
+        points[2] =
+            apply_matrix4_to_point(&Vector3::new(self.min.x, self.max.y, self.min.z), matrix); // 010
+        points[3] =
+            apply_matrix4_to_point(&Vector3::new(self.min.x, self.max.y, self.max.z), matrix); // 011
+        points[4] =
+            apply_matrix4_to_point(&Vector3::new(self.max.x, self.min.y, self.min.z), matrix); // 100
+        points[5] =
+            apply_matrix4_to_point(&Vector3::new(self.max.x, self.min.y, self.max.z), matrix); // 101
+        points[6] =
+            apply_matrix4_to_point(&Vector3::new(self.max.x, self.max.y, self.min.z), matrix); // 110
+        points[7] =
+            apply_matrix4_to_point(&Vector3::new(self.max.x, self.max.y, self.max.z), matrix); // 111
 
         let _ = self.set_from_points(&points);
 
@@ -511,6 +514,24 @@ impl Box3 {
     pub fn equals(&self, box_: &Box3) -> bool {
         box_.min.equals(&self.min) && box_.max.equals(&self.max)
     }
+}
+
+/// Upstream `Vector3::applyMatrix4` (with the perspective divide).
+///
+/// The contract's [`Vector3::apply_matrix4`] deliberately omits the divide
+/// (see `vector3.rs`), so `Box3::apply_matrix4` — which is 1:1 with upstream
+/// `Box3.applyMatrix4` — inlines it here.
+fn apply_matrix4_to_point(v: &Vector3, m: &Matrix4) -> Vector3 {
+    let e = &m.elements;
+    let x = v.x;
+    let y = v.y;
+    let z = v.z;
+    let w = 1.0 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+    Vector3::new(
+        (e[0] * x + e[4] * y + e[8] * z + e[12]) * w,
+        (e[1] * x + e[5] * y + e[9] * z + e[13]) * w,
+        (e[2] * x + e[6] * y + e[10] * z + e[14]) * w,
+    )
 }
 
 /// The SAT inner loop from three.js `Box3.intersectsTriangle`.
@@ -564,10 +585,7 @@ mod tests {
     }
 
     fn test_box() -> Box3 {
-        Box3::new(
-            Vector3::new(-1.0, -2.0, -3.0),
-            Vector3::new(3.0, 4.0, 5.0),
-        )
+        Box3::new(Vector3::new(-1.0, -2.0, -3.0), Vector3::new(3.0, 4.0, 5.0))
     }
 
     fn test_points() -> [Vector3; 4] {
@@ -631,24 +649,12 @@ mod tests {
         )));
 
         assert!(b.intersects_sphere(&sphere));
-        assert!(!b.intersects_sphere(&Sphere::new(
-            Vector3::new(100.0, 0.0, 0.0),
-            2.0
-        )));
+        assert!(!b.intersects_sphere(&Sphere::new(Vector3::new(100.0, 0.0, 0.0), 2.0)));
 
         // contains_sphere is the exact dual of intersects_sphere.
-        assert!(b.contains_sphere(&Sphere::new(
-            Vector3::new(0.0, 0.0, 0.0),
-            1.0
-        )));
-        assert!(!b.contains_sphere(&Sphere::new(
-            Vector3::new(0.0, 0.0, 0.0),
-            100.0
-        )));
-        assert!(!b.contains_sphere(&Sphere::new(
-            Vector3::new(100.0, 0.0, 0.0),
-            1.0
-        )));
+        assert!(b.contains_sphere(&Sphere::new(Vector3::new(0.0, 0.0, 0.0), 1.0)));
+        assert!(!b.contains_sphere(&Sphere::new(Vector3::new(0.0, 0.0, 0.0), 100.0)));
+        assert!(!b.contains_sphere(&Sphere::new(Vector3::new(100.0, 0.0, 0.0), 1.0)));
     }
 
     #[test]
@@ -659,25 +665,16 @@ mod tests {
         assert!(b.intersects_sphere(&Sphere::new(Vector3::new(0.0, 0.0, 0.0), 0.5)));
 
         // Sphere outside but touching the box.
-        assert!(b.intersects_sphere(&Sphere::new(
-            Vector3::new(3.0, 4.0, 5.0),
-            0.0
-        )));
+        assert!(b.intersects_sphere(&Sphere::new(Vector3::new(3.0, 4.0, 5.0), 0.0)));
 
         // Sphere just outside the box.
-        assert!(!b.intersects_sphere(&Sphere::new(
-            Vector3::new(3.0 + 1e-3, 4.0, 5.0),
-            0.0
-        )));
+        assert!(!b.intersects_sphere(&Sphere::new(Vector3::new(3.0 + 1e-3, 4.0, 5.0), 0.0)));
 
         // Empty spheres never intersect.
         assert!(!b.intersects_sphere(&Sphere::new(Vector3::new(0.0, 0.0, 0.0), -1.0)));
 
         // A sphere that contains the whole box intersects it.
-        assert!(b.intersects_sphere(&Sphere::new(
-            Vector3::new(0.0, 0.0, 0.0),
-            100.0
-        )));
+        assert!(b.intersects_sphere(&Sphere::new(Vector3::new(0.0, 0.0, 0.0), 100.0)));
     }
 
     #[test]
@@ -742,7 +739,10 @@ mod tests {
         let _ = b.clamp_point(&Vector3::new(5.0, -5.0, 0.0), &mut clamped);
         assert_vec3(&clamped, [3.0, -2.0, 0.0]);
 
-        assert_close(b.distance_to_point(&Vector3::new(5.0, 5.0, 5.0)), 2.23606797749979);
+        assert_close(
+            b.distance_to_point(&Vector3::new(5.0, 5.0, 5.0)),
+            2.23606797749979,
+        );
         assert_close(b.distance_to_point(&Vector3::new(0.0, 0.0, 0.0)), 0.0);
 
         let mut center = Vector3::ZERO;
@@ -805,10 +805,8 @@ mod tests {
         assert_vec3(&expanded_scalar.max, [5.0, 6.0, 7.0]);
 
         let mut center_size = Box3::default();
-        let _ = center_size.set_from_center_and_size(
-            &Vector3::new(1.0, 1.0, 1.0),
-            &Vector3::new(4.0, 6.0, 8.0),
-        );
+        let _ = center_size
+            .set_from_center_and_size(&Vector3::new(1.0, 1.0, 1.0), &Vector3::new(4.0, 6.0, 8.0));
         assert_vec3(&center_size.min, [-1.0, -2.0, -3.0]);
         assert_vec3(&center_size.max, [3.0, 4.0, 5.0]);
     }
@@ -819,10 +817,7 @@ mod tests {
 
         let plane = Plane::new(Vector3::new(0.0, 1.0, 0.0), 0.0);
         assert!(b.intersects_plane(&plane));
-        assert!(!b.intersects_plane(&Plane::new(
-            Vector3::new(0.0, 1.0, 0.0),
-            100.0
-        )));
+        assert!(!b.intersects_plane(&Plane::new(Vector3::new(0.0, 1.0, 0.0), 100.0)));
 
         // A triangle straddling the box.
         let triangle = Triangle::new(

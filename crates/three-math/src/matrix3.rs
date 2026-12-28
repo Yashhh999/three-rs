@@ -111,9 +111,9 @@ impl Matrix3 {
     /// Three.js parity: `m.extractBasis(xAxis, yAxis, zAxis)`.
     pub fn extract_basis(&self, x_axis: &mut Vector3, y_axis: &mut Vector3, z_axis: &mut Vector3) {
         let e = &self.elements;
-        x_axis.set(e[0], e[1], e[2]);
-        y_axis.set(e[3], e[4], e[5]);
-        z_axis.set(e[6], e[7], e[8]);
+        *x_axis = x_axis.set(e[0], e[1], e[2]);
+        *y_axis = y_axis.set(e[3], e[4], e[5]);
+        *z_axis = z_axis.set(e[6], e[7], e[8]);
     }
 
     /// Sets this matrix to the upper 3x3 matrix of the given 4x4 matrix.
@@ -545,9 +545,7 @@ mod tests {
         for i in 0..9 {
             assert!(
                 close(a.elements[i], b.elements[i]),
-                "element {i} differs: {:?} vs {:?}",
-                a,
-                b
+                "element {i} differs: {a:?} vs {b:?}"
             );
         }
     }
@@ -604,12 +602,10 @@ mod tests {
         let mut ab = Matrix3::new();
         ab.multiply_matrices(&a, &b);
 
-        // manual a * b (row-major thinking):
-        // a = [1,2,3; 4,5,6; 7,8,9], b = [9,8,7; 6,5,4; 3,2,1]
-        // a*b row0 = [1*9+2*6+3*3, 1*8+2*5+3*2, 1*7+2*4+3*1] = [30, 24, 18]
-        // a*b row1 = [4*9+5*6+6*3, 4*8+5*5+6*2, 4*7+5*4+6*1] = [84, 69, 54]
-        // a*b row2 = [7*9+8*6+9*3, 7*8+8*5+9*2, 7*7+8*4+9*1] = [138, 114, 90]
-        let expected = Matrix3::from_array(&[30.0, 84.0, 138.0, 24.0, 69.0, 114.0, 18.0, 54.0, 90.0]);
+        // from_array is column-major, so a has rows [1,4,7; 2,5,8; 3,6,9]
+        // and b has rows [9,6,3; 8,5,2; 7,4,1]. a*b (row-major) is:
+        // row0 = [90, 54, 18], row1 = [114, 69, 24], row2 = [138, 84, 30]
+        let expected = Matrix3::from_array(&[90.0, 114.0, 138.0, 54.0, 69.0, 84.0, 18.0, 24.0, 30.0]);
         assert_eq!(ab, expected);
 
         // b * a is different (non-commutative)
@@ -772,11 +768,12 @@ mod tests {
         ]);
         assert_close(&m, &expected);
 
-        // 90deg rotation about the origin with unit repeat: maps (1,0) -> (0,1)
+        // 90deg rotation about the origin with unit repeat: the UV transform
+        // matrix is [c,s; -s,c] (transpose of makeRotation), so (1,0) -> (0,-1)
         let mut m = Matrix3::new();
         m.set_uv_transform(0.0, 0.0, 1.0, 1.0, std::f32::consts::FRAC_PI_2, 0.0, 0.0);
         let v = m.apply_to_vector3(&Vector3::new(1.0, 0.0, 0.0));
-        assert!(close(v.x, 0.0) && close(v.y, 1.0));
+        assert!(close(v.x, 0.0) && close(v.y, -1.0));
     }
 
     #[test]
@@ -846,11 +843,11 @@ mod tests {
         m.translate(1.0, 2.0);
         assert_eq!(m, Matrix3::make_translation(1.0, 2.0));
 
-        // scale after rotate composes in premultiply order
+        // scale() premultiplies by makeScale: m = S * R
         let mut m = Matrix3::make_rotation(std::f32::consts::FRAC_PI_2);
         m.scale(2.0, 1.0);
-        let mut expected = Matrix3::make_scale(2.0, 1.0);
-        expected.premultiply(&Matrix3::make_rotation(std::f32::consts::FRAC_PI_2));
+        let mut expected = Matrix3::make_rotation(std::f32::consts::FRAC_PI_2);
+        expected.premultiply(&Matrix3::make_scale(2.0, 1.0));
         assert_close(&m, &expected);
     }
 

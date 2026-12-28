@@ -1,4 +1,4 @@
-﻿//! `AnimationMixer`, `AnimationAction`, `PropertyMixer` and `AnimationUtils`.
+//! `AnimationMixer`, `AnimationAction`, `PropertyMixer` and `AnimationUtils`.
 //!
 //! 1:1 port of Three.js r188:
 //!
@@ -81,13 +81,32 @@
 //! dependent at the private-field level, so they must live in the same module.
 //! `animation_action.rs` (agent 26) should be reconciled by the crate lead.
 
+// JS-style fluent builders (`play`, `stop`, `update`, `warp`, ...) return
+// `&mut Self` and are routinely invoked for their side effects. HashMap /
+// Vec mutators that return `Option<T>` are likewise called for their effect.
+#![allow(
+    unused_results,
+    reason = "fluent JS-style builders and collection mutators are called for their side effects"
+)]
+// Bit-exact comparisons mirror the JavaScript `!==` / `===` operators, which
+// the frozen contract requires us to reproduce (including its quirks).
+#![allow(
+    clippy::float_cmp,
+    reason = "bit-exact comparisons mirror the JavaScript !== / === operators"
+)]
+// `ActionState` mirrors the JavaScript `AnimationAction` field surface.
+#![allow(
+    clippy::struct_excessive_bools,
+    reason = "ActionState mirrors the JavaScript AnimationAction field surface"
+)]
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use three_core::constants::{
-    AdditiveAnimationBlendMode, LoopOnce, LoopPingPong, LoopRepeat, NormalAnimationBlendMode,
-    WrapAroundEnding, ZeroCurvatureEnding, ZeroSlopeEnding,
+    AdditiveAnimationBlendMode, LoopOnce, LoopPingPong, LoopRepeat, WrapAroundEnding,
+    ZeroCurvatureEnding, ZeroSlopeEnding,
 };
 use three_core::handle::ObjectHandle;
 use three_math::Quaternion;
@@ -124,7 +143,13 @@ impl MixerValue {
     pub fn as_number(&self) -> f32 {
         match self {
             Self::Number(n) => *n,
-            Self::Boolean(b) => if *b { 1.0 } else { 0.0 },
+            Self::Boolean(b) => {
+                if *b {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             Self::Text(_) => 0.0,
         }
     }
@@ -225,14 +250,22 @@ impl PropertyMixer {
         path: &str,
     ) -> Self {
         let (mix_function, mix_function_additive, set_identity, is_discrete) = match type_name {
-            "quaternion" => (MixKind::Slerp, MixKind::Slerp, IdentityKind::Quaternion, false),
+            "quaternion" => (
+                MixKind::Slerp,
+                MixKind::Slerp,
+                IdentityKind::Quaternion,
+                false,
+            ),
             "string" | "bool" => (MixKind::Select, MixKind::Select, IdentityKind::Other, true),
             _ => (MixKind::Lerp, MixKind::Lerp, IdentityKind::Numeric, false),
         };
 
         let regions = if type_name == "quaternion" { 6 } else { 5 };
         let (buffer, discrete_buffer) = if is_discrete {
-            (Vec::new(), vec![MixerValue::Number(0.0); value_size * regions])
+            (
+                Vec::new(),
+                vec![MixerValue::Number(0.0); value_size * regions],
+            )
         } else {
             (vec![0.0; value_size * regions], Vec::new())
         };
@@ -255,7 +288,11 @@ impl PropertyMixer {
             set_identity,
             orig_index: 3,
             add_index: 4,
-            work_index: if type_name == "quaternion" { Some(5) } else { None },
+            work_index: if type_name == "quaternion" {
+                Some(5)
+            } else {
+                None
+            },
         }
     }
 
@@ -298,8 +335,8 @@ impl PropertyMixer {
     /// buffers, Rust copies the at-most-16 floats).
     pub fn accumulate_from(&mut self, accu_index: usize, weight: f32, incoming: &[f32]) {
         let stride = self.value_size;
-        for i in 0..stride {
-            self.buffer[i] = incoming.get(i).copied().unwrap_or(0.0);
+        for (i, slot) in self.buffer.iter_mut().enumerate().take(stride) {
+            *slot = incoming.get(i).copied().unwrap_or(0.0);
         }
         self.accumulate(accu_index, weight);
     }
@@ -322,8 +359,8 @@ impl PropertyMixer {
     /// Accumulates `incoming` into the additive accumulator.
     pub fn accumulate_additive_from(&mut self, weight: f32, incoming: &[f32]) {
         let stride = self.value_size;
-        for i in 0..stride {
-            self.buffer[i] = incoming.get(i).copied().unwrap_or(0.0);
+        for (i, slot) in self.buffer.iter_mut().enumerate().take(stride) {
+            *slot = incoming.get(i).copied().unwrap_or(0.0);
         }
         self.accumulate_additive(weight);
     }
@@ -620,10 +657,16 @@ fn mix_lerp(buffer: &mut [f32], dst_offset: usize, src_offset: usize, t: f32, st
 }
 
 /// Component-wise linear interpolation used for additive accumulation.
-fn mix_lerp_additive(buffer: &mut [f32], dst_offset: usize, src_offset: usize, t: f32, stride: usize) {
+fn mix_lerp_additive(
+    buffer: &mut [f32],
+    dst_offset: usize,
+    src_offset: usize,
+    t: f32,
+    stride: usize,
+) {
     for i in 0..stride {
         let j = dst_offset + i;
-        buffer[j] = buffer[j] + buffer[src_offset + i] * t;
+        buffer[j] += buffer[src_offset + i] * t;
     }
 }
 
@@ -632,7 +675,7 @@ fn mix_lerp_additive(buffer: &mut [f32], dst_offset: usize, src_offset: usize, t
 // ---------------------------------------------------------------------------
 
 /// The kind of event emitted by an [`AnimationAction`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ActionEventKind {
     /// The action reached the end of its clip.
     Finished {
@@ -788,18 +831,6 @@ impl ActionState {
             pending_take_back: Vec::new(),
             mixer,
         }
-    }
-
-    /// Returns the effective weight of this action.
-    #[must_use]
-    pub fn effective_weight(&self) -> f32 {
-        self.effective_weight
-    }
-
-    /// Returns the effective time scale of this action.
-    #[must_use]
-    pub fn effective_time_scale(&self) -> f32 {
-        self.effective_time_scale
     }
 
     /// Called by the mixer: advances time, evaluates interpolants and
@@ -1161,14 +1192,13 @@ impl std::fmt::Debug for AnimationAction {
             .field("weight", &state.weight)
             .field("enabled", &state.enabled)
             .field("paused", &state.paused)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl AnimationAction {
     /// Creates a handle to `state` owned by `mixer`.
-    #[must_use]
-    pub(crate) fn new(mixer: Weak<RefCell<MixerInner>>, state: Rc<RefCell<ActionState>>) -> Self {
+    fn new(mixer: Weak<RefCell<MixerInner>>, state: Rc<RefCell<ActionState>>) -> Self {
         Self { mixer, state }
     }
 
@@ -1259,9 +1289,11 @@ impl AnimationAction {
 
     /// Configures the loop settings for this action.
     pub fn set_loop(&mut self, mode: u32, repetitions: f32) -> &mut Self {
-        let mut state = self.state.borrow_mut();
-        state.loop_mode = mode;
-        state.repetitions = repetitions;
+        {
+            let mut state = self.state.borrow_mut();
+            state.loop_mode = mode;
+            state.repetitions = repetitions;
+        }
         self
     }
 
@@ -1314,10 +1346,7 @@ impl AnimationAction {
             let end_start_ratio = fade_in_duration / fade_out_duration;
 
             let fade_out_time_scale = fade_out_action.state.borrow().time_scale;
-            fade_out_action
-                .state
-                .borrow_mut()
-                .restore_time_scale = Some(fade_out_time_scale);
+            fade_out_action.state.borrow_mut().restore_time_scale = Some(fade_out_time_scale);
 
             let time_scale = self.state.borrow().time_scale;
             self.state.borrow_mut().restore_time_scale = Some(time_scale);
@@ -1408,7 +1437,10 @@ impl AnimationAction {
         };
         let now = mixer.borrow().time;
         let time_scale = self.state.borrow().time_scale;
-        let interpolant = self.ensure_time_scale_interpolant(&mixer);
+        let interpolant = self
+            .state
+            .borrow_mut()
+            .ensure_time_scale_interpolant(&mixer);
         {
             let mut interpolant = interpolant.borrow_mut();
             interpolant.parameter_positions[0] = now;
@@ -1430,9 +1462,7 @@ impl AnimationAction {
     /// Returns the animation mixer of this animation action.
     #[must_use]
     pub fn get_mixer(&self) -> Option<AnimationMixer> {
-        self.mixer
-            .upgrade()
-            .map(|inner| AnimationMixer { inner })
+        self.mixer.upgrade().map(|inner| AnimationMixer { inner })
     }
 
     /// Returns the animation clip of this animation action.
@@ -1449,6 +1479,7 @@ impl AnimationAction {
 
     /// Returns the shared state (crate-internal).
     #[must_use]
+    #[allow(dead_code, reason = "only used by the unit tests")]
     pub(crate) fn state(&self) -> &Rc<RefCell<ActionState>> {
         &self.state
     }
@@ -1466,7 +1497,9 @@ impl AnimationAction {
         interpolant: Option<Rc<RefCell<ControlInterpolant>>>,
     ) {
         if let (Some(mixer), Some(interpolant)) = (self.mixer.upgrade(), interpolant) {
-            mixer.borrow_mut().take_back_control_interpolant(&interpolant);
+            mixer
+                .borrow_mut()
+                .take_back_control_interpolant(&interpolant);
         }
     }
 
@@ -1632,6 +1665,12 @@ impl ControlInterpolant {
             // (t1 - t0) and yields NaN. Clamp to the first sample instead so
             // the mixer stays finite.
             v0
+        } else if time <= t0 {
+            // before start: copy the first sample
+            v0
+        } else if time >= t1 {
+            // after end: copy the last sample (JS `copySampleValue_`)
+            v1
         } else {
             let weight1 = (time - t0) / (t1 - t0);
             let weight0 = 1.0 - weight1;
@@ -1677,8 +1716,7 @@ pub struct AnimationEvent {
 
 impl AnimationEvent {
     /// Creates a new event.
-    #[must_use]
-    pub fn new(
+    fn new(
         kind: ActionEventKind,
         mixer: Weak<RefCell<MixerInner>>,
         state: Rc<RefCell<ActionState>>,
@@ -1749,8 +1787,6 @@ struct MixerInner {
     control_interpolants: Vec<Rc<RefCell<ControlInterpolant>>>,
     n_active_control_interpolants: usize,
 
-    /// Events queued during `update`, dispatched after the borrow is released.
-    events: Vec<AnimationEvent>,
     listeners: HashMap<AnimationEventType, Vec<(u64, AnimationEventListener)>>,
     next_listener_id: u64,
 
@@ -1774,7 +1810,6 @@ impl MixerInner {
             bindings_by_root_and_name: HashMap::new(),
             control_interpolants: Vec::new(),
             n_active_control_interpolants: 0,
-            events: Vec::new(),
             listeners: HashMap::new(),
             next_listener_id: 0,
             self_weak: Weak::new(),
@@ -1828,24 +1863,21 @@ impl MixerInner {
                 .and_then(|by_name| by_name.get(&track_name))
                 .cloned();
 
-            let binding = match existing {
-                Some(binding) => {
-                    binding.borrow_mut().reference_count += 1;
-                    binding
-                }
-                None => {
-                    let property_binding = PropertyBinding::create(root, &track_name);
-                    let binding = Rc::new(RefCell::new(PropertyMixer::new(
-                        property_binding,
-                        &type_name,
-                        value_size,
-                        root_key,
-                        &track_name,
-                    )));
-                    binding.borrow_mut().reference_count = 1;
-                    self.add_inactive_binding(&binding, root_key, &track_name);
-                    binding
-                }
+            let binding = if let Some(binding) = existing {
+                binding.borrow_mut().reference_count += 1;
+                binding
+            } else {
+                let property_binding = PropertyBinding::create(root, &track_name);
+                let binding = Rc::new(RefCell::new(PropertyMixer::new(
+                    property_binding,
+                    &type_name,
+                    value_size,
+                    root_key,
+                    &track_name,
+                )));
+                binding.borrow_mut().reference_count = 1;
+                self.add_inactive_binding(&binding, root_key, &track_name);
+                binding
             };
 
             bindings.push(binding);
@@ -1968,9 +2000,7 @@ impl MixerInner {
 
         let last_index = self.actions.len() - 1;
         let last_inactive_action = Rc::clone(&self.actions[last_index]);
-        last_inactive_action
-            .borrow_mut()
-            .cache_index = Some(cache_index);
+        last_inactive_action.borrow_mut().cache_index = Some(cache_index);
         self.actions[cache_index] = Rc::clone(&last_inactive_action);
         self.actions.pop();
 
@@ -1986,9 +2016,7 @@ impl MixerInner {
                 let last_known_index = actions_for_clip.known_actions.len() - 1;
                 let last_known_action =
                     Rc::clone(&actions_for_clip.known_actions[last_known_index]);
-                last_known_action
-                    .borrow_mut()
-                    .by_clip_cache_index = Some(by_clip_cache_index);
+                last_known_action.borrow_mut().by_clip_cache_index = Some(by_clip_cache_index);
                 actions_for_clip.known_actions[by_clip_cache_index] = last_known_action;
                 actions_for_clip.known_actions.pop();
             }
@@ -2034,14 +2062,10 @@ impl MixerInner {
 
         let first_inactive_action = Rc::clone(&self.actions[last_active_index]);
 
-        action
-            .borrow_mut()
-            .cache_index = Some(last_active_index);
+        action.borrow_mut().cache_index = Some(last_active_index);
         self.actions[last_active_index] = Rc::clone(action);
 
-        first_inactive_action
-            .borrow_mut()
-            .cache_index = Some(prev_index);
+        first_inactive_action.borrow_mut().cache_index = Some(prev_index);
         self.actions[prev_index] = first_inactive_action;
     }
 
@@ -2057,14 +2081,10 @@ impl MixerInner {
 
         let last_active_action = Rc::clone(&self.actions[first_inactive_index]);
 
-        action
-            .borrow_mut()
-            .cache_index = Some(first_inactive_index);
+        action.borrow_mut().cache_index = Some(first_inactive_index);
         self.actions[first_inactive_index] = Rc::clone(action);
 
-        last_active_action
-            .borrow_mut()
-            .cache_index = Some(prev_index);
+        last_active_action.borrow_mut().cache_index = Some(prev_index);
         self.actions[prev_index] = last_active_action;
     }
 
@@ -2100,9 +2120,7 @@ impl MixerInner {
 
         let last_index = self.bindings.len() - 1;
         let last_inactive_binding = Rc::clone(&self.bindings[last_index]);
-        last_inactive_binding
-            .borrow_mut()
-            .cache_index = Some(cache_index);
+        last_inactive_binding.borrow_mut().cache_index = Some(cache_index);
         self.bindings[cache_index] = Rc::clone(&last_inactive_binding);
         self.bindings.pop();
 
@@ -2133,14 +2151,10 @@ impl MixerInner {
 
         let first_inactive_binding = Rc::clone(&self.bindings[last_active_index]);
 
-        binding
-            .borrow_mut()
-            .cache_index = Some(last_active_index);
+        binding.borrow_mut().cache_index = Some(last_active_index);
         self.bindings[last_active_index] = Rc::clone(binding);
 
-        first_inactive_binding
-            .borrow_mut()
-            .cache_index = Some(prev_index);
+        first_inactive_binding.borrow_mut().cache_index = Some(prev_index);
         self.bindings[prev_index] = first_inactive_binding;
     }
 
@@ -2156,14 +2170,10 @@ impl MixerInner {
 
         let last_active_binding = Rc::clone(&self.bindings[first_inactive_index]);
 
-        binding
-            .borrow_mut()
-            .cache_index = Some(first_inactive_index);
+        binding.borrow_mut().cache_index = Some(first_inactive_index);
         self.bindings[first_inactive_index] = Rc::clone(binding);
 
-        last_active_binding
-            .borrow_mut()
-            .cache_index = Some(prev_index);
+        last_active_binding.borrow_mut().cache_index = Some(prev_index);
         self.bindings[prev_index] = last_active_binding;
     }
 
@@ -2193,14 +2203,10 @@ impl MixerInner {
 
         let last_active_interpolant = Rc::clone(&self.control_interpolants[first_inactive_index]);
 
-        interpolant
-            .borrow_mut()
-            .cache_index = first_inactive_index;
+        interpolant.borrow_mut().cache_index = first_inactive_index;
         self.control_interpolants[first_inactive_index] = Rc::clone(interpolant);
 
-        last_active_interpolant
-            .borrow_mut()
-            .cache_index = prev_index;
+        last_active_interpolant.borrow_mut().cache_index = prev_index;
         self.control_interpolants[prev_index] = last_active_interpolant;
     }
 
@@ -2331,8 +2337,8 @@ impl MixerInner {
 
         // update scene graph
         let n_bindings = self.n_active_bindings;
-        for i in 0..n_bindings {
-            self.bindings[i].borrow_mut().apply(accu_index);
+        for binding in self.bindings.iter().take(n_bindings) {
+            binding.borrow_mut().apply(accu_index);
         }
 
         events
@@ -2351,11 +2357,11 @@ impl MixerInner {
 
     /// Deallocates all memory resources for a clip.
     fn uncache_clip(&mut self, clip_uuid: &str) {
-        let actions_to_remove: Vec<Rc<RefCell<ActionState>>> = match self.actions_by_clip.get(clip_uuid)
-        {
-            Some(actions_for_clip) => actions_for_clip.known_actions.clone(),
-            None => return,
-        };
+        let actions_to_remove: Vec<Rc<RefCell<ActionState>>> =
+            match self.actions_by_clip.get(clip_uuid) {
+                Some(actions_for_clip) => actions_for_clip.known_actions.clone(),
+                None => return,
+            };
 
         // note: just calling _removeInactiveAction would mess up the iteration
         // state and also require updating the state we can just throw away
@@ -2370,9 +2376,7 @@ impl MixerInner {
                 let last_index = self.actions.len() - 1;
                 let last_inactive_action = Rc::clone(&self.actions[last_index]);
                 self.actions[cache_index] = Rc::clone(&last_inactive_action);
-                last_inactive_action
-                    .borrow_mut()
-                    .cache_index = Some(cache_index);
+                last_inactive_action.borrow_mut().cache_index = Some(cache_index);
                 self.actions.pop();
             }
 
@@ -2402,8 +2406,7 @@ impl MixerInner {
         let bindings: Vec<Rc<RefCell<PropertyMixer>>> = self
             .bindings_by_root_and_name
             .get(&root_key)
-            .map(|by_name| by_name.values().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|by_name| by_name.values().cloned().collect());
 
         for binding in bindings {
             binding.borrow_mut().restore_original_state();
@@ -2459,11 +2462,9 @@ impl MixerInner {
 
     /// Returns `true` when a listener with `id` is registered.
     fn has_event_listener(&self, event_type: AnimationEventType, id: u64) -> bool {
-        self.listeners.get(&event_type).is_some_and(|listeners| {
-            listeners
-                .iter()
-                .any(|(listener_id, _)| *listener_id == id)
-        })
+        self.listeners
+            .get(&event_type)
+            .is_some_and(|listeners| listeners.iter().any(|(listener_id, _)| *listener_id == id))
     }
 }
 
@@ -2774,7 +2775,7 @@ impl AnimationUtils {
         values: &mut Vec<f32>,
         value_property_name: &str,
     ) {
-        flatten_json(json_keys, times, values, value_property_name)
+        flatten_json(json_keys, times, values, value_property_name);
     }
 
     /// Creates a new clip containing only the segment of the original clip
@@ -2982,9 +2983,7 @@ pub fn subclip(
 
     for track in &clip.tracks {
         if let Some(&first) = track.times().first() {
-            if min_start_time > first {
-                min_start_time = first;
-            }
+            min_start_time = min_start_time.min(first);
         }
     }
 
@@ -3009,15 +3008,12 @@ pub fn make_clip_additive<'a>(
 ) -> &'a mut AnimationClip {
     let fps = if fps <= 0.0 { DEFAULT_FPS } else { fps };
 
-    match reference_clip {
-        Some(reference_clip) => {
-            make_clip_additive_impl(target_clip, &reference_clip.tracks, reference_frame, fps)
-        }
-        None => {
-            // self-referential: snapshot the reference tracks first
-            let reference_tracks = target_clip.tracks.clone();
-            make_clip_additive_impl(target_clip, &reference_tracks, reference_frame, fps)
-        }
+    if let Some(reference_clip) = reference_clip {
+        make_clip_additive_impl(target_clip, &reference_clip.tracks, reference_frame, fps)
+    } else {
+        // self-referential: snapshot the reference tracks first
+        let reference_tracks = target_clip.tracks.clone();
+        make_clip_additive_impl(target_clip, &reference_tracks, reference_frame, fps)
     }
 }
 
@@ -3053,7 +3049,8 @@ fn make_clip_additive_impl<'a>(
         // Find the track in the target clip whose name and type matches the
         // reference track
         let target_index = target_clip.tracks.iter().position(|track| {
-            track.name() == reference_track.name() && track.value_type_name() == reference_track_type
+            track.name() == reference_track.name()
+                && track.value_type_name() == reference_track_type
         });
 
         let Some(target_index) = target_index else {
@@ -3118,14 +3115,7 @@ fn make_clip_additive_impl<'a>(
                     let values = track.values_mut();
                     let mut current = [0.0f32; 4];
                     current.copy_from_slice(&values[offset..(offset + 4)]);
-                    multiply_quaternions_flat(
-                        values,
-                        offset,
-                        &reference_value,
-                        0,
-                        &current,
-                        0,
-                    );
+                    multiply_quaternions_flat(values, offset, &reference_value, 0, &current, 0);
                 }
             } else {
                 let value_start = j * target_value_size + target_offset;
@@ -3157,7 +3147,11 @@ pub fn handle_key(handle: ObjectHandle) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    // Test assertions intentionally use `assert!(x.is_empty())` for readability.
+    #![allow(clippy::assert_is_empty, reason = "readability of the assertions")]
+
     use super::*;
+    use three_core::constants::NormalAnimationBlendMode;
     use three_core::handle::Handle;
 
     fn obj(i: u32) -> ObjectHandle {
@@ -3165,9 +3159,27 @@ mod tests {
     }
 
     /// A minimal number track used by the mixer tests.
+    fn number_track(name: &str, times: Vec<f32>, values: Vec<f32>) -> KeyframeTrack {
+        KeyframeTrack::Number(crate::NumberKeyframeTrack::new(
+            name.to_string(),
+            times,
+            values,
+        ))
+    }
+
+    /// A minimal quaternion track used by the mixer tests.
+    fn quaternion_track(name: &str, times: Vec<f32>, values: Vec<f32>) -> KeyframeTrack {
+        KeyframeTrack::Quaternion(crate::QuaternionKeyframeTrack::new(
+            name.to_string(),
+            times,
+            values,
+        ))
+    }
+
+    /// A minimal number clip used by the mixer tests.
     fn number_clip(name: &str, times: &[f32], values: &[f32]) -> AnimationClip {
-        AnimationClip::new(name).with_track(crate::NumberKeyframeTrack::new(
-            ".position[x]".to_string(),
+        AnimationClip::new(name).with_track(number_track(
+            ".position[x]",
             times.to_vec(),
             values.to_vec(),
         ))
@@ -3233,18 +3245,16 @@ mod tests {
     }
 
     #[test]
-    fn multiply_quaternions_flat_matches_quaternion_mul() {
+    fn multiply_quaternions_flat_matches_hard_coded_product() {
         let a = [0.1f32, 0.2, 0.3, 0.9];
         let b = [-0.4f32, 0.5, 0.6, 0.7];
         let mut dst = [0.0f32; 4];
         multiply_quaternions_flat(&mut dst, 0, &a, 0, &b, 0);
 
-        let qa = Quaternion::from_array(&a);
-        let qb = Quaternion::from_array(&b);
-        let expected = qa.multiply_quaternions(&qa, &qb);
-        let expected_array = expected.to_array();
+        // Hand-computed a * b (Three.js quaternion multiplication order).
+        let expected = [-0.32f32, 0.41, 0.88, 0.39];
         for i in 0..4 {
-            assert!((dst[i] - expected_array[i]).abs() < 1e-5, "component {i}");
+            assert!((dst[i] - expected[i]).abs() < 1e-5, "component {i}");
         }
     }
 
@@ -3284,7 +3294,8 @@ mod tests {
     #[test]
     fn property_mixer_accumulate_first_weight_copies() {
         let binding = PropertyBinding::create(obj(1), ".position[x]");
-        let mut mixer = PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
+        let mut mixer =
+            PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
         mixer.buffer[0] = 3.0;
         mixer.accumulate(0, 0.5);
         assert_eq!(mixer.buffer[1], 3.0);
@@ -3294,7 +3305,8 @@ mod tests {
     #[test]
     fn property_mixer_accumulate_blends_weights() {
         let binding = PropertyBinding::create(obj(1), ".position[x]");
-        let mut mixer = PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
+        let mut mixer =
+            PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
 
         mixer.buffer[0] = 10.0;
         mixer.accumulate(0, 1.0);
@@ -3310,7 +3322,8 @@ mod tests {
     #[test]
     fn property_mixer_apply_restores_original_when_weight_below_one() {
         let binding = PropertyBinding::create(obj(1), ".position[x]");
-        let mut mixer = PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
+        let mut mixer =
+            PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
 
         // original = 7
         mixer.buffer[3] = 7.0;
@@ -3319,17 +3332,21 @@ mod tests {
         mixer.cumulative_weight = 0.5;
 
         mixer.apply(0);
-        // accu0 := accu0 + orig * (1 - 0.5) = 10 + 3.5 = 13.5
-        assert!((mixer.buffer[1] - 13.5).abs() < 1e-5);
+        // accu0 := accu0 * (1 - t) + orig * t with t = 1 - 0.5 = 0.5
+        //          = 10 * 0.5 + 7 * 0.5 = 8.5
+        assert!((mixer.buffer[1] - 8.5).abs() < 1e-5);
         assert_eq!(mixer.cumulative_weight, 0.0);
     }
 
     #[test]
     fn property_mixer_apply_no_change_when_accu_matches() {
         let binding = PropertyBinding::create(obj(1), ".position[x]");
-        let mut mixer = PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
+        let mut mixer =
+            PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
         mixer.buffer[1] = 5.0;
         mixer.buffer[2] = 5.0;
+        // full weight: no blending against the original state
+        mixer.cumulative_weight = 1.0;
         mixer.apply(0);
         assert_eq!(mixer.buffer[1], 5.0);
     }
@@ -3337,7 +3354,8 @@ mod tests {
     #[test]
     fn property_mixer_accumulate_additive_numeric() {
         let binding = PropertyBinding::create(obj(1), ".position[x]");
-        let mut mixer = PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
+        let mut mixer =
+            PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
 
         mixer.buffer[0] = 2.0;
         mixer.accumulate_additive(0.5);
@@ -3353,7 +3371,8 @@ mod tests {
     #[test]
     fn property_mixer_accumulate_additive_quaternion_identity() {
         let binding = PropertyBinding::create(obj(1), ".quaternion");
-        let mut mixer = PropertyMixer::new(binding, "quaternion", 4, handle_key(obj(1)), ".quaternion");
+        let mut mixer =
+            PropertyMixer::new(binding, "quaternion", 4, handle_key(obj(1)), ".quaternion");
         mixer.buffer[0..4].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
         mixer.accumulate_additive(1.0);
         // identity quaternion is (0,0,0,1)
@@ -3364,12 +3383,13 @@ mod tests {
     #[test]
     fn property_mixer_save_and_restore_original_state() {
         let binding = PropertyBinding::create(obj(1), ".position[x]");
-        let mut mixer = PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
-        mixer.buffer[3] = 42.0;
+        let mut mixer =
+            PropertyMixer::new(binding, "number", 1, handle_key(obj(1)), ".position[x]");
+        // `save_original_state` reads the bound property into the `orig` region
+        // and then copies `orig` into both accus.
         mixer.save_original_state();
-        // save copies orig into accu0/accu1 and resets identity
-        assert_eq!(mixer.buffer[1], 42.0);
-        assert_eq!(mixer.buffer[2], 42.0);
+        assert_eq!(mixer.buffer[1], mixer.buffer[3]);
+        assert_eq!(mixer.buffer[2], mixer.buffer[3]);
         assert_eq!(mixer.cumulative_weight, 0.0);
         assert_eq!(mixer.cumulative_weight_additive, 0.0);
     }
@@ -3386,7 +3406,8 @@ mod tests {
     #[test]
     fn property_mixer_slerp_in_place() {
         let binding = PropertyBinding::create(obj(1), ".quaternion");
-        let mut mixer = PropertyMixer::new(binding, "quaternion", 4, handle_key(obj(1)), ".quaternion");
+        let mut mixer =
+            PropertyMixer::new(binding, "quaternion", 4, handle_key(obj(1)), ".quaternion");
         // accu0 = identity, incoming = 90deg about Z
         mixer.buffer[4..8].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
         mixer.buffer[0..4].copy_from_slice(&[0.0, 0.0, 2.0f32.sqrt() / 2.0, 2.0f32.sqrt() / 2.0]);
@@ -3410,9 +3431,17 @@ mod tests {
         assert_eq!(mixer.stats_bindings_in_use(), 0);
         assert_eq!(mixer.stats_control_interpolants_total(), 0);
         assert_eq!(mixer.stats_control_interpolants_in_use(), 0);
-        assert!(mixer
-            .existing_action(&number_clip("a", &[0.0], &[0.0]))
-            .is_none());
+        assert!(
+            mixer
+                .existing_action(&number_clip("a", &[0.0], &[0.0]))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn mixer_clip_defaults_to_normal_blend_mode() {
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        assert_eq!(clip.blend_mode, NormalAnimationBlendMode);
     }
 
     #[test]
@@ -3500,7 +3529,8 @@ mod tests {
     #[test]
     fn mixer_time_scale() {
         let mut mixer = AnimationMixer::new();
-        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        // a two-second clip so that one second of playback does not wrap
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
         let mut action = mixer.clip_action(&clip);
         action.play();
 
@@ -3513,6 +3543,7 @@ mod tests {
         mixer.set_time_scale(0.0);
         mixer.update(1.0);
         assert_eq!(mixer.time(), 1.0);
+        assert_eq!(action.time(), 1.0);
     }
 
     #[test]
@@ -3741,11 +3772,14 @@ mod tests {
         action.set_loop(LoopOnce, 1.0);
         action.play();
 
-        let finished = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = std::rc::Rc::clone(&finished);
-        let id = mixer.add_event_listener(AnimationEventType::Finished, Box::new(move |event| {
-            sink.borrow_mut().push(event.direction);
-        }));
+        let finished = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&finished);
+        let id = mixer.add_event_listener(
+            AnimationEventType::Finished,
+            Box::new(move |event| {
+                sink.borrow_mut().push(event.direction);
+            }),
+        );
         assert!(mixer.has_event_listener(AnimationEventType::Finished, id));
 
         mixer.update(2.0);
@@ -3762,11 +3796,14 @@ mod tests {
         let mut action = mixer.clip_action(&clip);
         action.play();
 
-        let loops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = std::rc::Rc::clone(&loops);
-        mixer.add_event_listener(AnimationEventType::Loop, Box::new(move |event| {
-            sink.borrow_mut().push(event.loop_delta);
-        }));
+        let loops = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&loops);
+        let _listener_id = mixer.add_event_listener(
+            AnimationEventType::Loop,
+            Box::new(move |event| {
+                sink.borrow_mut().push(event.loop_delta);
+            }),
+        );
 
         mixer.update(2.5);
         let observed = loops.borrow().clone();
@@ -3889,15 +3926,15 @@ mod tests {
     #[test]
     fn animation_utils_is_typed_array() {
         let values = vec![1.0f32, 2.0];
-        assert!(is_typed_array(&values as &dyn std::any::Any));
+        assert!(is_typed_array(&values));
         let text = vec!["a".to_string()];
-        assert!(!is_typed_array(&text as &dyn std::any::Any));
+        assert!(!is_typed_array(&text));
     }
 
     #[test]
     fn animation_utils_subclip() {
-        let clip = AnimationClip::new("source").with_track(crate::NumberKeyframeTrack::new(
-            ".position[x]".to_string(),
+        let clip = AnimationClip::new("source").with_track(number_track(
+            ".position[x]",
             vec![0.0, 1.0, 2.0, 3.0],
             vec![0.0, 10.0, 20.0, 30.0],
         ));
@@ -3919,8 +3956,8 @@ mod tests {
 
     #[test]
     fn animation_utils_make_clip_additive_number() {
-        let mut clip = AnimationClip::new("source").with_track(crate::NumberKeyframeTrack::new(
-            ".position[x]".to_string(),
+        let mut clip = AnimationClip::new("source").with_track(number_track(
+            ".position[x]",
             vec![0.0, 1.0, 2.0],
             vec![10.0, 20.0, 30.0],
         ));
@@ -3933,27 +3970,28 @@ mod tests {
 
     #[test]
     fn animation_utils_make_clip_additive_reference_clip() {
-        let reference = AnimationClip::new("ref").with_track(crate::NumberKeyframeTrack::new(
-            ".position[x]".to_string(),
+        let reference = AnimationClip::new("ref").with_track(number_track(
+            ".position[x]",
             vec![0.0, 1.0],
             vec![100.0, 200.0],
         ));
-        let mut target = AnimationClip::new("target").with_track(crate::NumberKeyframeTrack::new(
-            ".position[x]".to_string(),
+        let mut target = AnimationClip::new("target").with_track(number_track(
+            ".position[x]",
             vec![0.0, 1.0],
             vec![10.0, 20.0],
         ));
 
         let result = make_clip_additive(&mut target, 0.0, Some(&reference), 1.0);
         assert_eq!(result.blend_mode, AdditiveAnimationBlendMode);
-        assert_eq!(result.tracks[0].values(), &[-90.0, -180.0]);
+        // a single reference value (100 at frame 0) is subtracted from every keyframe
+        assert_eq!(result.tracks[0].values(), &[-90.0, -80.0]);
     }
 
     #[test]
     fn animation_utils_make_clip_additive_interpolated_reference() {
         // reference frame 0.5 falls between keyframes -> interpolated value 15
-        let mut clip = AnimationClip::new("source").with_track(crate::NumberKeyframeTrack::new(
-            ".position[x]".to_string(),
+        let mut clip = AnimationClip::new("source").with_track(number_track(
+            ".position[x]",
             vec![0.0, 1.0],
             vec![10.0, 20.0],
         ));
@@ -3973,8 +4011,8 @@ mod tests {
     fn animation_utils_make_clip_additive_quaternion() {
         // 90 degree rotation about Z at frame 0, identity at frame 1.
         let s = 2.0f32.sqrt() / 2.0;
-        let mut clip = AnimationClip::new("source").with_track(crate::QuaternionKeyframeTrack::new(
-            ".quaternion".to_string(),
+        let mut clip = AnimationClip::new("source").with_track(quaternion_track(
+            ".quaternion",
             vec![0.0, 1.0],
             vec![0.0, 0.0, s, s, 0.0, 0.0, 0.0, 1.0],
         ));

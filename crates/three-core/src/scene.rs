@@ -11,8 +11,8 @@
 //! The scene graph is stored as an arena of [`Object3D`] nodes. All mutation is
 //! explicit through `&mut Scene`; there is no `Rc<RefCell<_>>` anywhere. Graph
 //! operations (`add`, `remove`, `traverse`, `update_matrix_world`, `look_at`)
-//! delegate to the arena-level functions on [`Object3D`] so the behaviour is
-//! identical to the upstream JavaScript, including event dispatch.
+//! delegate to the arena-level free functions in the `object3d` module so the
+//! behaviour is identical to the upstream JavaScript, including event dispatch.
 //!
 //! ## Handle index compatibility
 //!
@@ -31,7 +31,8 @@
 //! `MeshHandle` ↔ `ObjectHandle` transmute.
 //!
 //! ```
-//! use three_core::{Scene, Vector3};
+//! use three_core::Scene;
+//! use three_math::Vector3;
 //!
 //! let mut scene = Scene::new();
 //! let group = scene.create_group();
@@ -40,6 +41,7 @@
 //!
 //! let mut names = Vec::new();
 //! scene.traverse(scene.root(), &mut |object| names.push(object.name.clone()));
+//! assert_eq!(names, vec!["".to_string()]);
 //! ```
 
 use three_math::{Color, Vector3};
@@ -156,6 +158,9 @@ impl FogExp2 {
     /// mirroring `scene.fog = new THREE.FogExp2(color, density)`. To build a
     /// bare [`FogExp2`] value use the struct literal or
     /// [`Fog::exp2`].
+    // Deliberately returns the `Fog` enum so the constructor can be assigned
+    // straight to `Scene::fog`, mirroring `scene.fog = new THREE.FogExp2(...)`.
+    #[allow(clippy::new_ret_no_self)]
     #[must_use]
     pub fn new(color: impl IntoColor, density: f32) -> Fog {
         Fog::Exp2(Self {
@@ -266,15 +271,16 @@ impl From<FogExp2> for Fog {
 /// `Scene`.
 ///
 /// ```
-/// use three_core::{Scene, Vector3};
+/// use three_core::{ObjectKind, Scene};
 ///
 /// let mut scene = Scene::new();
 /// let root = scene.root();
-/// assert_eq!(scene.object(root).kind, three_core::ObjectKind::Other);
+/// assert_eq!(scene.object(root).kind, ObjectKind::Other);
 ///
 /// let group = scene.create_group();
 /// scene.set_position(group, 0.0, 1.0, 0.0);
-/// scene.add(group);
+/// let _ = scene.add(group);
+/// assert_eq!(scene.object(root).children.len(), 1);
 /// ```
 #[derive(Debug)]
 pub struct Scene {
@@ -682,6 +688,9 @@ impl Default for Scene {
 }
 
 #[cfg(test)]
+// Hex literals are clearer without digit separators in parity tests, and
+// `assert!(x.is_empty())` is the idiomatic emptiness check.
+#[allow(clippy::unreadable_literal, clippy::assert_is_empty)]
 mod tests {
     use super::*;
     use crate::handle::{MaterialHandle, SkeletonHandle};
@@ -733,7 +742,7 @@ mod tests {
         let mut scene = Scene::new();
         let root = scene.root();
         let group = scene.create_group();
-        scene.add(group);
+        let _ = scene.add(group);
         // Adding objects must not move the root.
         assert_eq!(scene.root(), root);
         assert_eq!(scene.object(root).children, vec![group]);
@@ -787,8 +796,8 @@ mod tests {
         let root = scene.root();
         let a = scene.create_group();
         let b = scene.create_group();
-        scene.add(a);
-        scene.add(b);
+        let _ = scene.add(a);
+        let _ = scene.add(b);
         assert_eq!(scene.object(root).children, vec![a, b]);
 
         // b moves from the root to a.
@@ -808,8 +817,8 @@ mod tests {
         let root = scene.root();
         let parent = scene.create_group();
         let child = scene.create_group();
-        scene.add(parent);
-        scene.add_child(parent, child);
+        let _ = scene.add(parent);
+        let _ = scene.add_child(parent, child);
         assert_eq!(scene.object(parent).children, vec![child]);
 
         // remove works at any depth (removeFromParent semantics).
@@ -861,9 +870,9 @@ mod tests {
         named(&mut scene, child, "child");
         let target = scene.create_group();
         named(&mut scene, target, "target");
-        scene.add(parent);
-        scene.add(child);
-        scene.add_child(parent, target);
+        let _ = scene.add(parent);
+        let _ = scene.add(child);
+        let _ = scene.add_child(parent, target);
 
         assert_eq!(scene.get_object_by_name("root"), Some(root));
         assert_eq!(scene.get_object_by_name("parent"), Some(parent));
@@ -880,8 +889,8 @@ mod tests {
         let b = scene.create_group();
         named(&mut scene, a, "dup");
         named(&mut scene, b, "dup");
-        scene.add(a);
-        scene.add(b);
+        let _ = scene.add(a);
+        let _ = scene.add(b);
         // Depth-first pre-order visits a before b.
         assert_eq!(scene.get_object_by_name("dup"), Some(a));
         assert_eq!(scene.get_objects_by_name("dup"), vec![a, b]);
@@ -904,10 +913,10 @@ mod tests {
         named(&mut scene, c, "c");
         let d = scene.create_group();
         named(&mut scene, d, "d");
-        scene.add(a);
-        scene.add(b);
-        scene.add_child(a, c);
-        scene.add_child(a, d);
+        let _ = scene.add(a);
+        let _ = scene.add(b);
+        let _ = scene.add_child(a, c);
+        let _ = scene.add_child(a, d);
 
         let mut visited = Vec::new();
         scene.traverse(root, &mut |object| visited.push(object.name.clone()));
@@ -919,8 +928,8 @@ mod tests {
         let mut scene = Scene::new();
         let a = scene.create_group();
         let b = scene.create_group();
-        scene.add(a);
-        scene.add_child(a, b);
+        let _ = scene.add(a);
+        let _ = scene.add_child(a, b);
         let mut visited = Vec::new();
         scene.traverse(a, &mut |object| visited.push(object.name.clone()));
         assert_eq!(visited.len(), 2);
@@ -935,9 +944,9 @@ mod tests {
         let a = scene.create_group();
         let b = scene.create_group();
         let c = scene.create_group();
-        scene.add(a);
-        scene.add_child(a, b);
-        scene.add(c);
+        let _ = scene.add(a);
+        let _ = scene.add_child(a, b);
+        let _ = scene.add(c);
         scene.object_mut(b).visible = false;
         let mut visited = Vec::new();
         scene.traverse_visible(root, &mut |object| {
@@ -953,8 +962,8 @@ mod tests {
         let root = scene.root();
         let a = scene.create_group();
         let b = scene.create_group();
-        scene.add(a);
-        scene.add_child(a, b);
+        let _ = scene.add(a);
+        let _ = scene.add_child(a, b);
         let mut counter = 0;
         scene.traverse_mut(root, &mut |object| {
             object.render_order = counter;
@@ -972,7 +981,7 @@ mod tests {
         let mut current = root;
         for _ in 0..2000 {
             let child = scene.create_group();
-            scene.add_child(current, child);
+            let _ = scene.add_child(current, child);
             current = child;
         }
         let mut count = 0;
@@ -990,8 +999,8 @@ mod tests {
         let root = scene.root();
         let parent = scene.create_group();
         let child = scene.create_group();
-        scene.add(parent);
-        scene.add_child(parent, child);
+        let _ = scene.add(parent);
+        let _ = scene.add_child(parent, child);
         scene.set_position(parent, 1.0, 2.0, 3.0);
         scene.set_position(child, 0.0, 1.0, 0.0);
 
@@ -1017,8 +1026,8 @@ mod tests {
         let mut scene = Scene::new();
         let parent = scene.create_group();
         let child = scene.create_group();
-        scene.add(parent);
-        scene.add_child(parent, child);
+        let _ = scene.add(parent);
+        let _ = scene.add_child(parent, child);
         scene.set_scale(parent, 2.0, 2.0, 2.0);
         scene.set_position(child, 1.0, 0.0, 0.0);
         scene.update_matrix_world(false);
@@ -1031,7 +1040,7 @@ mod tests {
     fn scene_update_matrix_world_auto_update_gate() {
         let mut scene = Scene::new();
         let group = scene.create_group();
-        scene.add(group);
+        let _ = scene.add(group);
         scene.set_position(group, 5.0, 0.0, 0.0);
         scene.update_matrix_world(false);
         assert!((scene.object(group).matrix_world.elements[12] - 5.0).abs() < 1e-6);
@@ -1051,7 +1060,7 @@ mod tests {
     fn scene_update_matrix_world_matrix_auto_update_flag() {
         let mut scene = Scene::new();
         let group = scene.create_group();
-        scene.add(group);
+        let _ = scene.add(group);
         scene.object_mut(group).matrix_auto_update = false;
         scene.set_position(group, 5.0, 0.0, 0.0);
         scene.update_matrix_world(true);
@@ -1114,7 +1123,7 @@ mod tests {
         let geometry = GeometryHandle::NULL;
         let material = MaterialHandle::NULL;
         let mesh = scene.create_mesh(geometry, material);
-        scene.add(mesh);
+        let _ = scene.add(mesh);
         assert_eq!(scene.object(root).children, vec![mesh.into()]);
         assert_eq!(scene.object(mesh.into()).parent, Some(root));
     }
@@ -1191,8 +1200,8 @@ mod tests {
         let mut scene = Scene::new();
         let parent = scene.create_group();
         let child = scene.create_group();
-        scene.add(parent);
-        scene.add_child(parent, child);
+        let _ = scene.add(parent);
+        let _ = scene.add_child(parent, child);
         // Parent rotated 90 degrees about Y; child looks at +Z in world space.
         scene.object_mut(parent).quaternion =
             three_math::Quaternion::from_axis_angle(&Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
@@ -1223,8 +1232,8 @@ mod tests {
         let child = scene.create_group();
         scene.set_position(parent, 10.0, 0.0, 0.0);
         scene.set_position(child, 1.0, 0.0, 0.0);
-        scene.add(parent);
-        scene.add(child);
+        let _ = scene.add(parent);
+        let _ = scene.add(child);
         scene.update_matrix_world(false);
         assert!(scene.attach(parent, child));
         // Child's local position becomes 1 - 10 = -9.
@@ -1376,7 +1385,7 @@ mod tests {
         let mut scene = Scene::new();
         for _ in 0..10 {
             let group = scene.create_group();
-            scene.add(group);
+            let _ = scene.add(group);
         }
         let len = scene.world.objects.len();
         assert_eq!(len, 11);
