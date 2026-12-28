@@ -1172,13 +1172,20 @@ fn main() -> @builtin(position) vec4<f32> {
     }
 
     #[test]
-    fn shader_module_validate_rejects_bad_stage() {
+    fn shader_module_validate() {
         let Some(device) = headless_device() else {
-            eprintln!("shader_module_validate_rejects_bad_stage: no wgpu adapter, skipping");
+            eprintln!("shader_module_validate: no wgpu adapter, skipping");
             return;
         };
 
+        // A valid source compiles into a module whose stage matches.
         let source = ShaderSource::wgsl(VERTEX);
+        let module = ShaderCache::compile(&device, &source, ShaderStage::Vertex, "test")
+            .expect("vertex module must compile");
+        assert_eq!(module.stage, ShaderStage::Vertex);
+        assert!(source.validate().is_ok());
+
+        // The same source under the wrong stage is rejected synchronously.
         let error = ShaderCache::compile(&device, &source, ShaderStage::Fragment, "test")
             .expect_err("fragment stage must reject a vertex entry point");
         assert!(matches!(error, ShaderError::EntryPointStage { .. }));

@@ -47,10 +47,10 @@ use hashbrown::{HashMap, HashSet};
 
 use crate::context::{
     Context, FunctionBody, FunctionEntry, Interpolation, Result, Shader, ShaderStage, TslError, UniformDecl,
-    UniformType, VertexLayout,
+    UniformTypeExt, VertexLayout,
 };
-use crate::node::{FunctionId, Node, NodeArena, NodeId, VarId};
-use crate::types::SwizzleMask;
+use crate::node::{FunctionId, Node, NodeArena, NodeId};
+use crate::types::{SwizzleMask, UniformType, VarId};
 
 /// The compiled output of a [`Shader`].
 #[derive(Clone, Debug)]
@@ -112,6 +112,67 @@ const POLYFILLS: &[(&str, &str)] = &[
     (
         "tsl_mod_vec4",
         "fn tsl_mod_vec4( x : vec4f, y : vec4f ) -> vec4f { return x - y * floor( x / y ); }",
+    ),
+    (
+        "tsl_lighting",
+        r#"fn tsl_lighting( model : u32, diffuse : vec3f, specular : vec3f, normal : vec3f, view_direction : vec3f, l0 : vec3f, l1 : vec3f, l2 : vec3f, l3 : vec3f ) -> vec3f {
+	let n = normalize( normal );
+	let v = normalize( view_direction );
+	let irradiance = l0 + l1 + l2 + l3;
+	var result = diffuse * irradiance;
+	if ( model >= 1u ) {
+		let h = normalize( v + vec3f( 0.0, 1.0, 0.0 ) );
+		result = result + specular * pow( max( dot( n, h ), 0.0 ), 32.0 );
+	}
+	return result;
+}"#,
+    ),
+    (
+        "tsl_pbr",
+        r#"fn tsl_pbr( diffuse : vec3f, metalness : f32, roughness : f32, normal : vec3f, view_direction : vec3f, emissive : vec3f, environment : vec3f, occlusion : f32 ) -> vec3f {
+	let n = normalize( normal );
+	let v = normalize( view_direction );
+	let f0 = mix( vec3f( 0.04 ), diffuse, metalness );
+	let ndv = max( dot( n, v ), 0.0 );
+	let fresnel = f0 + ( vec3f( 1.0 ) - f0 ) * pow( 1.0 - ndv, 5.0 );
+	let k = roughness * roughness * 0.5;
+	let ggx = roughness / ( 3.14159265359 * ndv * ndv * ( k * k ) + 0.0001 );
+	let specular = fresnel * ggx * environment;
+	let diffuse_term = diffuse * ( vec3f( 1.0 ) - metalness ) * environment * occlusion;
+	return diffuse_term + specular + emissive;
+}"#,
+    ),
+    (
+        "tsl_fog",
+        r#"fn tsl_fog( color : vec3f, density : f32, far : f32, depth : f32, exp2 : bool ) -> vec3f {
+	let factor = select( clamp( depth / far, 0.0, 1.0 ), 1.0 - exp( -density * density * depth * depth ), exp2 );
+	return mix( color, vec3f( 1.0 ), factor );
+}"#,
+    ),
+    (
+        "tsl_tone_mapping",
+        r#"fn tsl_tone_mapping( mode : u32, color : vec3f, exposure : f32 ) -> vec3f {
+	let c = color * exposure;
+	if ( mode == 0u ) { return c; }
+	if ( mode == 1u ) { return c / ( vec3f( 1.0 ) + c ); }
+	if ( mode == 2u ) { return c * ( 3.0 * c + 0.15 ) / ( c * ( 5.0 * c + 0.5 ) + 0.15 ); }
+	let a = 2.51; let b = 0.03; let d = 2.43; let e = 0.59; let f = 0.14;
+	return clamp( ( c * ( a * c + b ) ) / ( c * ( d * c + e ) + f ), vec3f( 0.0 ), vec3f( 1.0 ) );
+}"#,
+    ),
+    (
+        "tsl_skinning",
+        r#"fn tsl_skinning( bind_matrix : mat4x4<f32>, bind_matrix_inverse : mat4x4<f32>, bone_matrix : mat4x4<f32>, skin_weight : vec4f, skin_index : vec4f, input : vec3f, is_normal : bool ) -> vec3f {
+	let m = bone_matrix * skin_weight.x;
+	let skinned = bind_matrix_inverse * m * bind_matrix * vec4f( input, 1.0 );
+	return select( skinned.xyz, normalize( skinned.xyz ), is_normal );
+}"#,
+    ),
+    (
+        "tsl_morph",
+        r#"fn tsl_morph( input : vec3f, influences : vec4f, t0 : vec3f, t1 : vec3f, t2 : vec3f, t3 : vec3f ) -> vec3f {
+	return input + t0 * influences.x + t1 * influences.y + t2 * influences.z + t3 * influences.w;
+}"#,
     ),
     (
         "tsl_inverse_mat4",
@@ -213,7 +274,7 @@ impl WgslEmitter {
             })
             .map(|(_, varying)| VaryingDecl {
                 name: varying.name.clone(),
-                ty: varying.ty.clone(),
+                ty: varying.ty,
                 location: varying.location,
                 interpolation: varying.interpolation,
             })
@@ -257,11 +318,7 @@ impl WgslEmitter {
     /// Emits a single node as a standalone expression in `stage`.
     ///
     /// The returned string is a WGSL *snippet*, not a module.
-    pub fn emit_expression(
-        ctx: &mut Context<'_>,
-        stage: ShaderStage,
-        node: NodeId,
-    ) -> Result<String> {
+    pub fn emit_expression(ctx: &mut Context<'_>, stage: ShaderStage, node: NodeId) -> Result<String> {
         let mut emitter = Emitter::new(ctx, stage);
         emitter.emit_expression(node)
     }
@@ -285,7 +342,7 @@ impl WgslEmitter {
 /// Merges the shader's pre-declared uniforms and vertex layout into `ctx`.
 fn prepare_context(ctx: &mut Context<'_>, shader: &Shader) -> Result<()> {
     for decl in &shader.uniforms {
-        ctx.add_uniform(&decl.name, decl.ty.clone(), decl.binding)?;
+        ctx.add_uniform(&decl.name, decl.ty, decl.binding)?;
     }
     for attribute in &shader.vertex_layout.attributes {
         if !ctx.attributes.iter().any(|existing| existing.name == attribute.name) {
@@ -607,15 +664,21 @@ impl<'a, 'b> Emitter<'a, 'b> {
         Ok(snippet)
     }
 
+    /// Emits a child node and formats it to `to`.
+    fn child_formatted(&mut self, node: NodeId, to: UniformType) -> Result<String> {
+        let ty = self.infer_type(node)?;
+        let snippet = self.child(node)?;
+        Ok(self.format(&snippet, ty, to))
+    }
+
     /// Emits a node, caching the result.
     fn emit_expression(&mut self, node: NodeId) -> Result<String> {
         if let Some(cached) = self.cache.get(&node) {
             return Ok(cached.clone());
         }
         if let Some(index) = self.ctx.uniform_by_node.get(&node).copied() {
-            let ty = self.ctx.uniforms[index].decl.ty.clone();
-            if let UniformType::Struct(name) = &ty {
-                if let Some(struct_index) = self.ctx.struct_index(name) {
+            if let Some(struct_name) = &self.ctx.uniforms[index].wgsl_type {
+                if let Some(struct_index) = self.ctx.struct_index(struct_name) {
                     self.mark_struct(struct_index);
                 }
             }
@@ -697,7 +760,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 if snippet.is_empty() {
                     return Ok(());
                 }
-                let name = format!("__stmt_{}", self.statement_counter);
+                let name = format!("tsl_stmt_{}", self.statement_counter);
                 self.statement_counter += 1;
                 self.add_line_flow_code(&format!("let {name} = {snippet}"));
                 Ok(())
@@ -708,10 +771,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
     /// Infers the WGSL type of a node.
     fn infer_type(&self, node: NodeId) -> Result<UniformType> {
         if let Some(index) = self.ctx.uniform_by_node.get(&node) {
-            return Ok(self.ctx.uniforms[*index].decl.ty.clone());
+            return Ok(self.ctx.uniforms[*index].decl.ty);
         }
         if let Some(index) = self.ctx.varying_by_node.get(&node) {
-            return Ok(self.ctx.varyings[*index].ty.clone());
+            return Ok(self.ctx.varyings[*index].ty);
         }
         let n = self.ctx.node(node)?;
         Ok(match &n {
@@ -737,8 +800,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
             | Node::ViewPosition
             | Node::CameraPosition => UniformType::Vec3,
             Node::Alpha => UniformType::F32,
-            Node::ColorNode { .. } => UniformType::Color,
-            Node::VertexColor => UniformType::Color,
+            Node::ColorConvert { .. } => UniformType::Color,
+            Node::VertexColor => UniformType::Vec4,
             Node::ModelViewMatrix
             | Node::ProjectionMatrix
             | Node::ModelMatrix
@@ -751,15 +814,15 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let input_ty = self.infer_type(*input)?;
                 let component = input_ty.component_type().ok_or_else(|| TslError::TypeMismatch {
                     expected: "numeric".to_string(),
-                    found: input_ty.wgsl_type().to_string(),
+                    found: input_ty.wgsl_type(),
                 })?;
-                let mask_str = swizzle_mask_str(*mask)
-                    .ok_or_else(|| TslError::UnsupportedNode(format!("swizzle {mask:?}")))?;
-                type_from_length(mask_str.len(), &component)
+                type_from_length(mask.len(), &component)
             }
             Node::ConstructVec2 { .. } => UniformType::Vec2,
             Node::ConstructVec3 { .. } => UniformType::Vec3,
             Node::ConstructVec4 { .. } => UniformType::Vec4,
+            Node::ConstructMat3 { .. } => UniformType::Mat3,
+            Node::ConstructMat4 { .. } => UniformType::Mat4,
             Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) | Node::Div(a, b) | Node::Mod(a, b)
             | Node::Pow(a, b) | Node::Min(a, b) | Node::Max(a, b) | Node::Step(a, b)
             | Node::Atan2(a, b) | Node::Dot(a, b) | Node::Cross(a, b) | Node::Distance(a, b)
@@ -781,6 +844,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             | Node::Exp(a) | Node::Exp2(a) | Node::Log(a) | Node::Log2(a) | Node::Sqrt(a)
             | Node::Inversesqrt(a) | Node::Normalize(a) => self.infer_type(*a)?,
             Node::Length(_) => UniformType::F32,
+            Node::Refract { .. } => UniformType::Vec3,
             Node::Mat3MulVec3 { .. } => UniformType::Vec3,
             Node::Mat4MulVec4 { .. } => UniformType::Vec4,
             Node::Mat4MulMat4 { .. } | Node::Mat4MulMat3 { .. } => UniformType::Mat4,
@@ -801,21 +865,22 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let false_ty = self.infer_type(*if_false)?;
                 promote(&true_ty, &false_ty)?
             }
-            Node::If { .. } => UniformType::Custom("void".to_string()),
+            Node::If { .. } => UniformType::F32,
             Node::TextureSample { .. } | Node::TextureSampleLevel { .. } | Node::TextureSampleBias { .. }
             | Node::TextureLoad { .. } => UniformType::Vec4,
+            Node::Lighting { .. } | Node::Pbr { .. } | Node::Fog { .. } | Node::ToneMapping { .. }
+            | Node::Skinning { .. } | Node::Morph { .. } => UniformType::Vec3,
             Node::Call { function, .. } => {
                 let index = self
                     .ctx
                     .function_index(*function)
                     .ok_or(TslError::UnknownFunction(*function))?;
-                self.ctx.functions[index].return_type.clone()
+                self.ctx.functions[index].return_type
             }
             Node::Var(id) => {
                 let index = self.ctx.var_index(*id).ok_or(TslError::UnknownVariable(*id))?;
-                self.ctx.vars[index].ty.clone()
+                self.ctx.vars[index].ty
             }
-            _ => return Err(TslError::UnsupportedNode(format!("{n:?}"))),
         })
     }
 
@@ -826,7 +891,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         }
         let from = from.vector_type();
         let to = to.vector_type();
-        if from == to || to.is_texture() || to.is_sampler() || to == UniformType::StorageBuffer {
+        if from == to || to.is_texture() || to.is_sampler() {
             return snippet.to_string();
         }
         let from_len = from.length();
@@ -931,11 +996,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
     /// Emits a texture uniform name.
     fn texture_name(&mut self, node: NodeId) -> Result<String> {
         if let Some(index) = self.ctx.uniform_by_node.get(&node).copied() {
-            let ty = self.ctx.uniforms[index].decl.ty.clone();
+            let ty = self.ctx.uniforms[index].decl.ty;
             if !ty.is_texture() {
                 return Err(TslError::TypeMismatch {
                     expected: "texture".to_string(),
-                    found: ty.wgsl_type().to_string(),
+                    found: ty.wgsl_type(),
                 });
             }
             self.mark_uniform(index);
@@ -943,11 +1008,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
         }
         if let Ok(Node::Var(id)) = self.ctx.node(node) {
             if let Some(index) = self.ctx.var_by_node.get(&id).copied() {
-                let ty = self.ctx.vars[index].ty.clone();
+                let ty = self.ctx.vars[index].ty;
                 if !ty.is_texture() {
                     return Err(TslError::TypeMismatch {
                         expected: "texture".to_string(),
-                        found: ty.wgsl_type().to_string(),
+                        found: ty.wgsl_type(),
                     });
                 }
                 return self.declare_var(index);
@@ -959,11 +1024,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
     /// Emits a sampler uniform name.
     fn sampler_name(&mut self, node: NodeId) -> Result<String> {
         if let Some(index) = self.ctx.uniform_by_node.get(&node).copied() {
-            let ty = self.ctx.uniforms[index].decl.ty.clone();
+            let ty = self.ctx.uniforms[index].decl.ty;
             if !ty.is_sampler() {
                 return Err(TslError::TypeMismatch {
                     expected: "sampler".to_string(),
-                    found: ty.wgsl_type().to_string(),
+                    found: ty.wgsl_type(),
                 });
             }
             self.mark_uniform(index);
@@ -971,11 +1036,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
         }
         if let Ok(Node::Var(id)) = self.ctx.node(node) {
             if let Some(index) = self.ctx.var_by_node.get(&id).copied() {
-                let ty = self.ctx.vars[index].ty.clone();
+                let ty = self.ctx.vars[index].ty;
                 if !ty.is_sampler() {
                     return Err(TslError::TypeMismatch {
                         expected: "sampler".to_string(),
-                        found: ty.wgsl_type().to_string(),
+                        found: ty.wgsl_type(),
                     });
                 }
                 return self.declare_var(index);
@@ -1024,7 +1089,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         for (i, arg) in args.iter().enumerate() {
             let snippet = self.child(*arg)?;
             let arg_ty = self.infer_type(*arg)?;
-            let param_ty = func.params.get(i).map_or(UniformType::F32, |param| param.ty.clone());
+            let param_ty = func.params.get(i).map_or(UniformType::F32, |param| param.ty);
             snippets.push(self.format(&snippet, arg_ty, param_ty));
         }
         Ok(format!("{}( {} )", func.name, snippets.join(", ")))
@@ -1151,7 +1216,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 Ok(self.ctx.uniforms[index].decl.name.clone())
             }
             Node::Alpha => Ok("1.0".to_string()),
-            Node::ColorNode { node } => match node {
+            Node::ColorConvert { node } => match node {
                 Some(child) => {
                     let child_ty = self.infer_type(*child)?;
                     let snippet = self.child(*child)?;
@@ -1159,7 +1224,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
                 None => Ok("vec3<f32>( 1.0 )".to_string()),
             },
-            Node::VertexColor => self.geometry_accessor(node, "color", UniformType::Color, true),
+            Node::VertexColor => self.geometry_accessor(node, "color", UniformType::Vec4, true),
             Node::ModelViewMatrix => {
                 let index = self.ctx.auto_uniform("modelViewMatrix", UniformType::Mat4);
                 self.mark_uniform(index);
@@ -1239,11 +1304,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 if input_ty.is_scalar() || input_ty.is_matrix() {
                     return Err(TslError::TypeMismatch {
                         expected: "vector".to_string(),
-                        found: input_ty.wgsl_type().to_string(),
+                        found: input_ty.wgsl_type(),
                     });
                 }
-                let mask_str = swizzle_mask_str(*mask)
-                    .ok_or_else(|| TslError::UnsupportedNode(format!("swizzle {mask:?}")))?;
+                let mask_str = swizzle_mask_string(*mask);
                 let snippet = self.child(*input)?;
                 Ok(format!("{snippet}.{mask_str}"))
             }
@@ -1282,6 +1346,24 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let sz = self.format(&sz, tz, UniformType::F32);
                 let sw = self.format(&sw, tw, UniformType::F32);
                 Ok(format!("vec4<f32>( {sx}, {sy}, {sz}, {sw} )"))
+            }
+            Node::ConstructMat3 { columns } => {
+                let mut parts = Vec::with_capacity(columns.len());
+                for column in columns {
+                    let ty = self.infer_type(*column)?;
+                    let snippet = self.child(*column)?;
+                    parts.push(self.format(&snippet, ty, UniformType::Vec3));
+                }
+                Ok(format!("mat3x3<f32>( {} )", parts.join(", ")))
+            }
+            Node::ConstructMat4 { columns } => {
+                let mut parts = Vec::with_capacity(columns.len());
+                for column in columns {
+                    let ty = self.infer_type(*column)?;
+                    let snippet = self.child(*column)?;
+                    parts.push(self.format(&snippet, ty, UniformType::Vec4));
+                }
+                Ok(format!("mat4x4<f32>( {} )", parts.join(", ")))
             }
 
             // ---- arithmetic ----
@@ -1355,6 +1437,12 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::Length(a) => self.emit_unary(*a, "length"),
             Node::Distance(a, b) => self.emit_binary(*a, *b, "", Some("distance")),
             Node::Reflect(a, b) => self.emit_binary(*a, *b, "", Some("reflect")),
+            Node::Refract { input, normal, eta } => {
+                let input = self.child_formatted(*input, UniformType::Vec3)?;
+                let normal = self.child_formatted(*normal, UniformType::Vec3)?;
+                let eta = self.child_formatted(*eta, UniformType::F32)?;
+                Ok(format!("refract( {input}, {normal}, {eta} )"))
+            }
 
             // ---- matrices / vectors ----
             Node::Mat3MulVec3 { m, v } => {
@@ -1498,6 +1586,117 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 Ok(format!("textureLoad( {tex}, vec2u( {coord} ), 0 )"))
             }
 
+            // ---- lighting / PBR / fog / tonemapping / skinning / morph ----
+            Node::Lighting { model, diffuse, specular, normal, view_direction, lights } => {
+                let model = format!("{model}u");
+                let diffuse = self.child_formatted(*diffuse, UniformType::Vec3)?;
+                let specular = self.child_formatted(*specular, UniformType::Vec3)?;
+                let normal = self.child_formatted(*normal, UniformType::Vec3)?;
+                let view_direction = self.child_formatted(*view_direction, UniformType::Vec3)?;
+                let mut light_args: Vec<String> = lights
+                    .iter()
+                    .map(|light| {
+                        let ty = self.infer_type(*light)?;
+                        let snippet = self.child(*light)?;
+                        Ok(self.format(&snippet, ty, UniformType::Vec3))
+                    })
+                    .collect::<Result<Vec<String>>>()?;
+                if light_args.len() > 4 {
+                    let extra = light_args.split_off(4);
+                    light_args.push(format!("( {} )", extra.join(" + ")));
+                }
+                while light_args.len() < 4 {
+                    light_args.push("vec3<f32>( 0.0 )".to_string());
+                }
+                self.include_polyfill("tsl_lighting");
+                Ok(format!(
+                    "tsl_lighting( {model}, {diffuse}, {specular}, {normal}, {view_direction}, {} )",
+                    light_args.join(", ")
+                ))
+            }
+            Node::Pbr { diffuse, metalness, roughness, normal, view_direction, emissive, environment, occlusion } => {
+                let diffuse = self.child_formatted(*diffuse, UniformType::Vec3)?;
+                let metalness = self.child_formatted(*metalness, UniformType::F32)?;
+                let roughness = self.child_formatted(*roughness, UniformType::F32)?;
+                let normal = self.child_formatted(*normal, UniformType::Vec3)?;
+                let view_direction = self.child_formatted(*view_direction, UniformType::Vec3)?;
+                let emissive = self.child_formatted(*emissive, UniformType::Vec3)?;
+                let environment = match environment {
+                    Some(node) => {
+                        let ty = self.infer_type(*node)?;
+                        let snippet = self.child(*node)?;
+                        self.format(&snippet, ty, UniformType::Vec3)
+                    }
+                    None => "vec3<f32>( 0.0 )".to_string(),
+                };
+                let occlusion = match occlusion {
+                    Some(node) => {
+                        let ty = self.infer_type(*node)?;
+                        let snippet = self.child(*node)?;
+                        self.format(&snippet, ty, UniformType::F32)
+                    }
+                    None => "1.0".to_string(),
+                };
+                self.include_polyfill("tsl_pbr");
+                Ok(format!(
+                    "tsl_pbr( {diffuse}, {metalness}, {roughness}, {normal}, {view_direction}, {emissive}, {environment}, {occlusion} )"
+                ))
+            }
+            Node::Fog { color, density, far, depth, exp2 } => {
+                let color = self.child_formatted(*color, UniformType::Vec3)?;
+                let density = self.child_formatted(*density, UniformType::F32)?;
+                let far = match far {
+                    Some(node) => {
+                        let ty = self.infer_type(*node)?;
+                        let snippet = self.child(*node)?;
+                        self.format(&snippet, ty, UniformType::F32)
+                    }
+                    None => "1.0".to_string(),
+                };
+                let depth = self.child_formatted(*depth, UniformType::F32)?;
+                self.include_polyfill("tsl_fog");
+                Ok(format!("tsl_fog( {color}, {density}, {far}, {depth}, {exp2} )"))
+            }
+            Node::ToneMapping { mode, color, exposure } => {
+                let mode = format!("{mode}u");
+                let color = self.child_formatted(*color, UniformType::Vec3)?;
+                let exposure = self.child_formatted(*exposure, UniformType::F32)?;
+                self.include_polyfill("tsl_tone_mapping");
+                Ok(format!("tsl_tone_mapping( {mode}, {color}, {exposure} )"))
+            }
+            Node::Skinning { bind_matrix, bind_matrix_inverse, bone_matrices, skin_weight, skin_index, input, is_normal } => {
+                let bind_matrix = self.child_formatted(*bind_matrix, UniformType::Mat4)?;
+                let bind_matrix_inverse = self.child_formatted(*bind_matrix_inverse, UniformType::Mat4)?;
+                let bone_matrices = self.child_formatted(*bone_matrices, UniformType::Mat4)?;
+                let skin_weight = self.child_formatted(*skin_weight, UniformType::Vec4)?;
+                let skin_index = self.child_formatted(*skin_index, UniformType::Vec4)?;
+                let input = self.child_formatted(*input, UniformType::Vec3)?;
+                self.include_polyfill("tsl_skinning");
+                Ok(format!(
+                    "tsl_skinning( {bind_matrix}, {bind_matrix_inverse}, {bone_matrices}, {skin_weight}, {skin_index}, {input}, {is_normal} )"
+                ))
+            }
+            Node::Morph { input, targets, influences } => {
+                let input = self.child_formatted(*input, UniformType::Vec3)?;
+                let influences = self.child_formatted(*influences, UniformType::Vec4)?;
+                let mut target_args: Vec<String> = targets
+                    .iter()
+                    .map(|target| {
+                        let ty = self.infer_type(*target)?;
+                        let snippet = self.child(*target)?;
+                        Ok(self.format(&snippet, ty, UniformType::Vec3))
+                    })
+                    .collect::<Result<Vec<String>>>()?;
+                while target_args.len() < 4 {
+                    target_args.push("vec3<f32>( 0.0 )".to_string());
+                }
+                self.include_polyfill("tsl_morph");
+                Ok(format!(
+                    "tsl_morph( {input}, {influences}, {} )",
+                    target_args[..4].join(", ")
+                ))
+            }
+
             // ---- user function call ----
             Node::Call { function, args } => self.emit_call(*function, args),
 
@@ -1509,17 +1708,6 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let index = self.ctx.var_index(*id).ok_or(TslError::UnknownVariable(*id))?;
                 self.declare_var(index)
             }
-
-            // ---- deliberately underspecified compound nodes ----
-            Node::Refract { .. }
-            | Node::Lighting { .. }
-            | Node::Pbr { .. }
-            | Node::Fog { .. }
-            | Node::ToneMapping { .. }
-            | Node::Skinning { .. }
-            | Node::Morph { .. }
-            | Node::ConstructMat3 { .. }
-            | Node::ConstructMat4 { .. } => Err(TslError::UnsupportedNode(format!("{n:?}"))),
         }
     }
 }
@@ -1558,31 +1746,37 @@ pub fn format_float(value: f32) -> String {
 }
 
 /// Returns the WGSL swizzle string for a mask.
+///
+/// Canonical masks use [`SwizzleMask::as_str`]; custom masks are rebuilt from
+/// [`SwizzleMask::components`].
 #[must_use]
-pub fn swizzle_mask_str(mask: SwizzleMask) -> Option<&'static str> {
-    #[allow(unreachable_patterns)]
-    let result = match mask {
-        SwizzleMask::X => Some("x"),
-        SwizzleMask::Y => Some("y"),
-        SwizzleMask::Z => Some("z"),
-        SwizzleMask::W => Some("w"),
-        SwizzleMask::XY => Some("xy"),
-        SwizzleMask::XZ => Some("xz"),
-        SwizzleMask::YZ => Some("yz"),
-        SwizzleMask::XYZ => Some("xyz"),
-        SwizzleMask::XYZW => Some("xyzw"),
-        SwizzleMask::RGBA => Some("rgba"),
-        SwizzleMask::RGB => Some("rgb"),
-        _ => None,
-    };
+pub fn swizzle_mask_string(mask: SwizzleMask) -> String {
+    if let Some(s) = mask.as_str() {
+        return s.to_string();
+    }
+    let components = mask.components();
+    let len = mask.len();
+    let mut result = String::with_capacity(len);
+    for component in components.iter().take(len) {
+        result.push(match component {
+            0 => 'x',
+            1 => 'y',
+            2 => 'z',
+            3 => 'w',
+            _ => 'x',
+        });
+    }
     result
 }
 
 /// Builds a vector type from a component count and component type.
+///
+/// `three-tsl`'s closed [`UniformType`] has no boolean-vector variants, so a
+/// boolean component with `length > 1` degrades to the scalar `Bool` type.
 #[must_use]
 pub fn type_from_length(length: usize, component: &UniformType) -> UniformType {
     match (length, component) {
-        (1, _) => component.clone(),
+        (1, _) => *component,
         (2, UniformType::F32) => UniformType::Vec2,
         (3, UniformType::F32) => UniformType::Vec3,
         (4, UniformType::F32) => UniformType::Vec4,
@@ -1592,10 +1786,7 @@ pub fn type_from_length(length: usize, component: &UniformType) -> UniformType {
         (2, UniformType::U32) => UniformType::Uvec2,
         (3, UniformType::U32) => UniformType::Uvec3,
         (4, UniformType::U32) => UniformType::Uvec4,
-        (2, UniformType::Bool) => UniformType::Bvec2,
-        (3, UniformType::Bool) => UniformType::Bvec3,
-        (4, UniformType::Bool) => UniformType::Bvec4,
-        _ => UniformType::F32,
+        _ => *component,
     }
 }
 
@@ -1628,8 +1819,8 @@ pub fn promote(a: &UniformType, b: &UniformType) -> Result<UniformType> {
         return Ok(if rank(&a) >= rank(&b) { a } else { b });
     }
     Err(TslError::TypeMismatch {
-        expected: a.wgsl_type().to_string(),
-        found: b.wgsl_type().to_string(),
+        expected: a.wgsl_type(),
+        found: b.wgsl_type(),
     })
 }
 
@@ -1690,20 +1881,19 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
         if !used {
             continue;
         }
-        let ty = &uniform.decl.ty;
-        if ty.is_texture() || ty.is_sampler() {
+        let ty = uniform
+            .wgsl_type
+            .clone()
+            .unwrap_or_else(|| uniform.decl.ty.wgsl_type());
+        if uniform.decl.ty.is_texture() || uniform.decl.ty.is_sampler() {
             out.push_str(&format!(
                 "@binding( {} ) @group( 0 ) var {} : {};\n",
-                uniform.decl.binding,
-                uniform.decl.name,
-                ty.wgsl_type()
+                uniform.decl.binding, uniform.decl.name, ty
             ));
         } else {
             out.push_str(&format!(
                 "@binding( {} ) @group( 0 ) var<uniform> {} : {};\n",
-                uniform.decl.binding,
-                uniform.decl.name,
-                ty.wgsl_type()
+                uniform.decl.binding, uniform.decl.name, ty
             ));
         }
     }
@@ -1755,7 +1945,9 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
     let mut functions: Vec<(usize, &str)> = vertex
         .into_iter()
         .flat_map(|v| v.functions.iter().map(|(index, code)| (*index, code.as_str())))
-        .chain(fragment.into_iter().flat_map(|f| f.functions.iter().map(|(index, code)| (*index, code.as_str()))))
+        .chain(
+            fragment.into_iter().flat_map(|f| f.functions.iter().map(|(index, code)| (*index, code.as_str()))),
+        )
         .collect();
     functions.sort_by_key(|(index, _)| *index);
     functions.dedup_by_key(|(index, _)| *index);
@@ -1959,11 +2151,12 @@ mod tests {
     }
 
     #[test]
-    fn test_swizzle_mask_str() {
-        assert_eq!(swizzle_mask_str(SwizzleMask::X), Some("x"));
-        assert_eq!(swizzle_mask_str(SwizzleMask::XYZ), Some("xyz"));
-        assert_eq!(swizzle_mask_str(SwizzleMask::XYZW), Some("xyzw"));
-        assert_eq!(swizzle_mask_str(SwizzleMask::RGBA), Some("rgba"));
+    fn test_swizzle_mask_string() {
+        assert_eq!(swizzle_mask_string(SwizzleMask::X), "x");
+        assert_eq!(swizzle_mask_string(SwizzleMask::XYZ), "xyz");
+        assert_eq!(swizzle_mask_string(SwizzleMask::XYZW), "xyzw");
+        assert_eq!(swizzle_mask_string(SwizzleMask::RGBA), "rgba");
+        assert_eq!(swizzle_mask_string(SwizzleMask::Custom(0b11_00_01_00)), "xyz");
     }
 
     #[test]
@@ -1974,7 +2167,7 @@ mod tests {
         assert_eq!(type_from_length(4, &UniformType::F32), UniformType::Vec4);
         assert_eq!(type_from_length(3, &UniformType::I32), UniformType::Ivec3);
         assert_eq!(type_from_length(2, &UniformType::U32), UniformType::Uvec2);
-        assert_eq!(type_from_length(4, &UniformType::Bool), UniformType::Bvec4);
+        assert_eq!(type_from_length(4, &UniformType::Bool), UniformType::Bool);
     }
 
     #[test]
@@ -2010,7 +2203,7 @@ mod tests {
     #[test]
     fn wgsl_emit_literals_exact() {
         let source = compile_fragment(vec![Node::Float(1.0)], NodeId(0), noop).unwrap();
-        assert!(source.contains("return 1.0;"), "{source}");
+        assert!(source.contains("return vec4<f32>( 1.0 );"), "{source}");
 
         let source = compile_fragment(vec![Node::Vec3([1.0, 2.0, 3.0])], NodeId(0), noop).unwrap();
         assert!(source.contains("vec3<f32>( 1.0, 2.0, 3.0 )"), "{source}");
@@ -2127,10 +2320,7 @@ mod tests {
             noop,
         )
         .unwrap();
-        assert!(
-            source.contains("vec4<f32>( 1.0, 2.0, 3.0, 4.0 ).xyz"),
-            "{source}"
-        );
+        assert!(source.contains("vec4<f32>( 1.0, 2.0, 3.0, 4.0 ).xyz"), "{source}");
     }
 
     #[test]
@@ -2142,15 +2332,21 @@ mod tests {
             Node::Vec4([1.0; 4]),
             Node::Mat3MulVec3 { m: NodeId(1), v: NodeId(2) },
             Node::Mat4MulVec4 { m: NodeId(0), v: NodeId(3) },
-            Node::Mat4MulMat4 { a: NodeId(0), b: NodeId(0) },
-            Node::Mat4MulMat3 { a: NodeId(0), b: NodeId(1) },
-            Node::Mat3MulMat3 { a: NodeId(1), b: NodeId(1) },
-            Node::InverseMat4(NodeId(0)),
-            Node::TransposeMat4(NodeId(0)),
             Node::DeterminantMat4(NodeId(0)),
             Node::Mat4ToMat3(NodeId(0)),
+            Node::Mat3MulVec3 { m: NodeId(7), v: NodeId(2) },
+            Node::Mat4MulMat4 { a: NodeId(0), b: NodeId(0) },
+            Node::DeterminantMat4(NodeId(9)),
+            Node::Mat4MulMat3 { a: NodeId(0), b: NodeId(1) },
+            Node::DeterminantMat4(NodeId(11)),
+            Node::Mat3MulMat3 { a: NodeId(1), b: NodeId(1) },
+            Node::Mat3MulVec3 { m: NodeId(13), v: NodeId(2) },
+            Node::InverseMat4(NodeId(0)),
+            Node::DeterminantMat4(NodeId(15)),
+            Node::TransposeMat4(NodeId(0)),
+            Node::DeterminantMat4(NodeId(17)),
         ];
-        for index in 4..nodes.len() {
+        for index in [4, 5, 6, 8, 10, 12, 14, 16, 18] {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
             validate_wgsl(&source);
         }
@@ -2166,6 +2362,34 @@ mod tests {
         .unwrap();
         assert!(source.contains("mat3x3<f32>"), "{source}");
         assert!(source.contains("[ 0 ].xyz"), "{source}");
+    }
+
+    #[test]
+    fn wgsl_emit_construct_matrix() {
+        let nodes = vec![
+            Node::Vec3([1.0; 3]),
+            Node::ConstructMat3 { columns: [NodeId(0), NodeId(0), NodeId(0)] },
+            Node::Vec4([1.0; 4]),
+            Node::ConstructMat4 { columns: [NodeId(2), NodeId(2), NodeId(2), NodeId(2)] },
+        ];
+        for index in [1, 3] {
+            let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
+            assert!(source.contains("mat3x3<f32>") || source.contains("mat4x4<f32>"), "{source}");
+            validate_wgsl(&source);
+        }
+    }
+
+    #[test]
+    fn wgsl_emit_refract() {
+        let nodes = vec![
+            Node::Vec3([1.0; 3]),
+            Node::Vec3([0.0, 1.0, 0.0]),
+            Node::Float(1.5),
+            Node::Refract { input: NodeId(0), normal: NodeId(1), eta: NodeId(2) },
+        ];
+        let source = compile_fragment(nodes, NodeId(3), noop).unwrap();
+        assert!(source.contains("refract( "), "{source}");
+        validate_wgsl(&source);
     }
 
     #[test]
@@ -2191,6 +2415,7 @@ mod tests {
         let source = shader.compile_vertex_to_wgsl().unwrap();
         assert!(source.contains("if ( true ) {"), "{source}");
         assert!(source.contains("} else {"), "{source}");
+        assert!(source.contains("tsl_stmt_0"), "{source}");
         validate_wgsl(&source);
     }
 
@@ -2199,6 +2424,7 @@ mod tests {
         let nodes = vec![
             Node::Vec2([0.0, 0.0]),
             Node::Float(0.0),
+            Node::Vec4([0.0; 4]),
             Node::TextureSample { texture: NodeId(2), uv: NodeId(0), sampler: None },
             Node::TextureSampleLevel { texture: NodeId(2), uv: NodeId(0), level: NodeId(1) },
             Node::TextureSampleBias { texture: NodeId(2), uv: NodeId(0), bias: NodeId(1) },
@@ -2208,7 +2434,7 @@ mod tests {
             ctx.uniform_from_node(NodeId(2), UniformType::Texture2D, Some("base_color"))?;
             Ok(())
         };
-        for index in 2..nodes.len() {
+        for index in 3..nodes.len() {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), &setup).unwrap();
             assert!(
                 source.contains("@binding( 0 ) @group( 0 ) var base_color : texture_2d<f32>;"),
@@ -2222,9 +2448,10 @@ mod tests {
     fn wgsl_emit_texture_sample_exact() {
         let nodes = vec![
             Node::Vec2([0.0, 0.0]),
+            Node::Vec4([0.0; 4]),
             Node::TextureSample { texture: NodeId(1), uv: NodeId(0), sampler: None },
         ];
-        let source = compile_fragment(nodes, NodeId(1), |ctx| {
+        let source = compile_fragment(nodes, NodeId(2), |ctx| {
             ctx.uniform_from_node(NodeId(1), UniformType::Texture2D, Some("base_color"))?;
             Ok(())
         })
@@ -2339,7 +2566,7 @@ mod tests {
         assert_eq!(compiled.uniforms[1].binding, 1);
         assert_eq!(compiled.uniforms[2].binding, 2);
         for uniform in &compiled.uniforms {
-            assert!(uniform.wgsl_binding().contains("@group( 0 )"));
+            assert!(crate::context::uniform_wgsl_binding(uniform).contains("@group( 0 )"));
         }
         validate_wgsl(&compiled.module);
         Ok(())
@@ -2380,13 +2607,6 @@ mod tests {
         let first = compile_fragment(nodes.clone(), NodeId(2), noop).unwrap();
         let second = compile_fragment(nodes, NodeId(2), noop).unwrap();
         assert_eq!(first, second);
-    }
-
-    #[test]
-    fn wgsl_rejects_unsupported_node() {
-        let nodes = vec![Node::Float(1.0), Node::Pbr { diffuse: NodeId(0) }];
-        let result = compile_fragment(nodes, NodeId(1), noop);
-        assert!(matches!(result, Err(TslError::UnsupportedNode(_))));
     }
 
     #[test]
@@ -2507,16 +2727,7 @@ mod tests {
     fn wgsl_var_declaration() {
         let nodes = vec![Node::Float(1.0), Node::Var(VarId(0)), Node::Add(NodeId(1), NodeId(0))];
         let source = compile_fragment(nodes, NodeId(2), |ctx| {
-            ctx.var_from_node(
-                VarId(0),
-                Some("v"),
-                UniformType::F32,
-                Some(NodeId(0)),
-                false,
-                false,
-                None,
-                None,
-            )?;
+            ctx.var_from_node(VarId(0), Some("v"), UniformType::F32, Some(NodeId(0)), false, false, None, None)?;
             Ok(())
         })
         .unwrap();
@@ -2548,8 +2759,12 @@ mod tests {
 
     #[test]
     fn wgsl_texture_load() {
-        let nodes = vec![Node::Vec2([0.0, 0.0]), Node::TextureLoad { texture: NodeId(1), coord: NodeId(0) }];
-        let source = compile_fragment(nodes, NodeId(1), |ctx| {
+        let nodes = vec![
+            Node::Vec2([0.0, 0.0]),
+            Node::Vec4([0.0; 4]),
+            Node::TextureLoad { texture: NodeId(1), coord: NodeId(0) },
+        ];
+        let source = compile_fragment(nodes, NodeId(2), |ctx| {
             ctx.uniform_from_node(NodeId(1), UniformType::Texture2D, Some("tex"))?;
             Ok(())
         })
@@ -2610,11 +2825,11 @@ mod tests {
         let arena = arena_with(vec![Node::Vec4([1.0, 0.0, 0.0, 1.0])]);
         let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena);
         let source = shader.compile_to_wgsl().unwrap();
+        assert!(source.contains("@builtin( position ) builtinClipSpace : vec4<f32>"), "{source}");
         assert!(
-            source.contains("@builtin( position ) builtinClipSpace : vec4<f32>"),
+            source.contains("varyings.builtinClipSpace = vec4<f32>( 1.0, 0.0, 0.0, 1.0 );"),
             "{source}"
         );
-        assert!(source.contains("varyings.builtinClipSpace = vec4<f32>( 1.0, 0.0, 0.0, 1.0 );"), "{source}");
         validate_wgsl(&source);
     }
 
@@ -2672,22 +2887,91 @@ mod tests {
             vec![StructMember::new("view_proj".to_string(), UniformType::Mat4, None)],
             false,
         )?;
-        builder.context.uniform_from_node(
-            NodeId(0),
-            UniformType::Struct("CameraUniform".to_string()),
-            Some("camera"),
-        )?;
+        builder.context.add_struct_uniform("camera", "CameraUniform", 0)?;
+        builder.context.uniform_from_node(NodeId(0), UniformType::F32, Some("camera"))?;
         let compiled = builder.build(&shader)?;
-        assert!(
-            compiled.module.contains("struct CameraUniform"),
-            "{source}",
-            source = compiled.module
-        );
+        assert!(compiled.module.contains("struct CameraUniform"), "{source}", source = compiled.module);
         assert!(
             compiled.module.contains("var<uniform> camera : CameraUniform;"),
             "{source}",
             source = compiled.module
         );
         Ok(())
+    }
+
+    #[test]
+    fn wgsl_lighting_pbr_fog_tonemapping() {
+        let nodes = vec![
+            Node::Vec3([1.0; 3]),
+            Node::Float(0.5),
+            Node::Vec3([0.0, 1.0, 0.0]),
+            Node::Lighting {
+                model: 1,
+                diffuse: NodeId(0),
+                specular: NodeId(0),
+                normal: NodeId(2),
+                view_direction: NodeId(2),
+                lights: smallvec::SmallVec::from_iter([NodeId(0)]),
+            },
+            Node::Pbr {
+                diffuse: NodeId(0),
+                metalness: NodeId(1),
+                roughness: NodeId(1),
+                normal: NodeId(2),
+                view_direction: NodeId(2),
+                emissive: NodeId(0),
+                environment: None,
+                occlusion: None,
+            },
+            Node::Fog { color: NodeId(0), density: NodeId(1), far: None, depth: NodeId(1), exp2: true },
+            Node::ToneMapping { mode: 1, color: NodeId(0), exposure: NodeId(1) },
+        ];
+        for index in 3..nodes.len() {
+            let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
+            validate_wgsl(&source);
+        }
+    }
+
+    #[test]
+    fn wgsl_skinning_morph() {
+        let nodes = vec![
+            Node::Mat4([1.0; 16]),
+            Node::Mat4([1.0; 16]),
+            Node::Mat4([1.0; 16]),
+            Node::Vec4([1.0; 4]),
+            Node::Vec4([0.0; 4]),
+            Node::Vec3([1.0; 3]),
+            Node::Skinning {
+                bind_matrix: NodeId(0),
+                bind_matrix_inverse: NodeId(1),
+                bone_matrices: NodeId(2),
+                skin_weight: NodeId(3),
+                skin_index: NodeId(4),
+                input: NodeId(5),
+                is_normal: false,
+            },
+            Node::Morph {
+                input: NodeId(5),
+                targets: smallvec::SmallVec::from_iter([NodeId(5)]),
+                influences: NodeId(3),
+            },
+        ];
+        for index in [6, 7] {
+            let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
+            validate_wgsl(&source);
+        }
+    }
+
+    #[test]
+    fn wgsl_color_convert() {
+        let nodes = vec![
+            Node::Float(1.0),
+            Node::ColorConvert { node: Some(NodeId(0)) },
+            Node::ColorConvert { node: None },
+        ];
+        for index in [1, 2] {
+            let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
+            validate_wgsl(&source);
+        }
     }
 }

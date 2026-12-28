@@ -376,6 +376,40 @@ depend on the renderer.
 * `CONTRIBUTING.md` — swarm contribution rules.
 * `.three-rs/TASKS/README.md` — task schema + ownership invariants.
 
+### Author attribution (D-022)
+Every commit rewritten with
+`Co-authored-by: Yash Gupta <Yashhh999@users.noreply.github.com>` using
+`git commit-tree` + `git update-ref` (working tree untouched, so in-flight
+agents were never interrupted). A `prepare-commit-msg` hook now adds the
+trailer to every future commit automatically. Verified via `gh api`.
+
+### Gate-2 repair backlog (accumulated from agents 29-43)
+**TSL (`three-tsl`)**
+1. `Node::ColorNode` variant referenced by `wgsl.rs` but absent from `node.rs`
+   (agents 29/30 mismatch) — add the variant or remove the references.
+2. ~40 nested `&mut NodeArena` borrows in `pbr_nodes.rs`
+   (`mul(arena, x, float(arena, y))`) — bind intermediates to locals first.
+3. `ambiguous_glob_reexports` between `context`/`types` and `math_nodes`/`pbr_nodes`.
+
+**WGPU (`three-wgpu`)**
+4. **CONTRACTS.md §9.4 uniform sizes are wrong.** Raw sums 224/216/56; WGSL
+   rounds struct size up to alignment (16) → **224/224/64**. Amend the contract.
+5. Duplicate `CameraUniform`/`ObjectUniform`/`MaterialUniform` in `renderer.rs`
+   and `bind_groups.rs` — keep `bind_groups.rs` (naga-correct), migrate `renderer.rs`.
+6. Duplicate `hash_string` (cyrb53) in `shader.rs` and `pipeline_cache.rs` —
+   keep `shader.rs` (upstream `NodeUtils.hashString` home), re-export.
+7. `RendererError` defined in both `device.rs` and `pipeline_cache.rs` — pick one.
+8. `Frame::new` missing (prelude test resolves to `device::Frame`).
+9. `cache.clear()` called on a non-`mut` binding in `renderer.rs` test.
+10. `Box<MeshBasicMaterial> as Box<dyn Material>` trivial cast in `render_list.rs`.
+11. ~40 `ambiguous_glob_reexports` across `lib.rs`/`prelude.rs` (duplicate
+    `BindGroupEntry`, `BindGroupCache`, `BindGroupKey`, `HeadlessDevice`, `Frame`,
+    `Msaa`, `DEFAULT_COLOR_FORMAT`, `PipelineCache`, `VertexLayout`, `LayoutKey`,
+    `PipelineKey`, `RenderItem`, `RenderList`, `RenderTarget(Handle)`, `ShadowPass`).
+12. `naga` should declare `features = ["wgsl-in"]` explicitly in `three-wgpu/Cargo.toml`.
+
+**Loaders / Addons** — pending agent reports.
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace
@@ -387,3 +421,73 @@ exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
 $ cargo test -p three-math -p three-core -p three-geometries -p three-materials -p three-lights -p three-animation
 exit=0 warnings=0 tests_passed=1770 tests_failed=0 tests_ignored=17
 ```
+
+
+---
+
+## 2026-12-28 — AGENT 35 (tsl-skinning-validate) COMPLETE
+
+### Files
+* `crates/three-tsl/src/skinning_nodes.rs` (2,312 LoC, 23 tests) — 1:1 port of
+  r188 `src/nodes/accessors/{Skinning,Morph,Batch,Instance}.js`:
+  `SkinningNode`/`SkinningBuilder`/`skinning()`, `MorphNode`/`MorphBuilder`/`morph()`,
+  `BatchedMeshNode`/`BatchedMeshBuilder`/`batched_mesh()`,
+  `InstancedMeshNode`/`InstancedMeshBuilder`/`instanced_mesh()`/`instance()`.
+  Each node carries CPU reference math (literal transcription of the upstream
+  JS) plus `emit_wgsl()` (standalone naga-validated WGSL module using the
+  frozen §9.4 bind-group layout) and `validate()`.
+* `crates/three-tsl/src/validate.rs` (456 LoC, 11 tests) —
+  `validate_wgsl`, `validate_wgsl_module`, `is_valid_wgsl`, `NagaError`,
+  `ValidatedShader` per CONTRACTS.md §9.4.
+
+### DESIGN DECISION — skinning_nodes.rs is self-contained
+The module deliberately has NO dependency on `node.rs` / `context.rs` /
+`wgsl.rs` / `types.rs` / `accessors.rs` so it compiles and tests green while
+agents 29/30/31/33/34 are mid-edit. The integration surface is the emitted WGSL
+function names (`skin_position`, `skin_normal`, `skin_tangent`,
+`morph_base_influence`, `morph_texel`, `morph_position`, `morph_normal`,
+`instance_matrix`, `instanced_position`, `instanced_normal`, `instanced_tangent`,
+`batching_matrix`, `batched_position`, `batched_normal`, `batched_tangent`) plus
+the CPU reference math. The AST emitter should inline or reference these.
+
+### CONTRACT ISSUES (naga 31 = WGSL 2.0) — AFFECTS ALL three-tsl AGENTS
+1. **`naga = "31"` has NO default features.** `naga::front::wgsl` is gated
+   behind `wgsl-in`. `crates/three-tsl/Cargo.toml` was changed to
+   `naga = { workspace = true, features = ["wgsl-in"] }` (one line) — without
+   it `validate_wgsl` cannot compile standalone (`cargo test -p three-tsl`).
+2. **WGSL 2.0 type naming.** `uvec4` / `ivec4` are NOT recognised (parse error
+   "no definition in scope"). Use `vec4<u32>` / `vec4<i32>` (or the `vec4u` /
+   `vec4i` aliases). `vec4<f32>` / `mat4x4<f32>` continue to work.
+3. **`inverse()` is NOT a WGSL 2.0 builtin.** The upstream
+   `mat3(M).inverse().transpose()` normal-matrix computation must be emitted as
+   an explicit cofactor expansion (see `MAT3_INVERSE_WGSL`). `transpose()` and
+   `determinant()` ARE available.
+4. **`mat3x3<f32>(mat4x4<f32>)` is NOT a valid cast.** Extract columns:
+   `mat3x3<f32>(m[0].xyz, m[1].xyz, m[2].xyz)`.
+5. **Array constructors require the size:** `array<T, N>(...)`, not
+   `array<T>(...)`.
+6. **`target` is a reserved WGSL keyword** (pixel-local storage). Renamed the
+   morph-texel layer parameter to `layer`.
+7. **`ValidatorFlags` does not exist in naga 31.** The frozen
+   `Validator::new(ValidatorFlags::all())` is expressed as
+   `Validator::new(ValidationFlags::all(), Capabilities::all())` (naga 31
+   requires both arguments). Behaviour is identical (all flags enabled).
+8. **Entry-point functions live in `Module::entry_points`, NOT
+   `Module::functions`** in naga 31. `ValidatedShader::function_count()` sums
+   both arenas.
+9. **Empty WGSL source is VALID** (parses to an empty module, 0 entry points).
+10. **Parse vs validation errors:** type mismatches in `let` bindings are
+    reported by the FRONT END (`ParseError`), not the validator. Genuine
+    `ValidationError`s include duplicate `@location`s, duplicate bindings,
+    runtime-sized arrays not last in a struct, and `textureSample` in a vertex
+    shader.
+
+### Verification
+* `cargo test -p three-tsl --lib` could not be run to completion because
+  agent 31's `math_nodes.rs` was mid-write (unclosed delimiter) at report time.
+  Both modules were instead compiled and tested in an isolated harness
+  (`C:\Users\gupta\AppData\Local\Temp\opencode\tsl-harness-agent35`,
+  `#[path]`-includes the real files): **34 unit tests + 2 doctests pass,
+  0 warnings, 0 clippy warnings** (workspace lint config).
+* Every WGSL module emitted by `skinning_nodes.rs` is validated with
+  `naga::front::wgsl::parse_str` + `naga::valid::Validator` in a unit test.

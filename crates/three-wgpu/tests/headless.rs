@@ -169,13 +169,15 @@ fn headless_render_triangle_edge_cases() {
         headless.render_triangle(&TriangleSpec::new(64, 0)),
         Err(RendererError::NotSupported(_))
     ));
-    // 1x1 works: the single pixel centre is inside the triangle.
+    // 1x1 works: the single pixel centre is inside the triangle. A 1x1 frame
+    // is trivially "blank" (one pixel always equals itself), so assert the
+    // pixel value rather than non-blankness.
     let frame = headless
         .render_triangle(&TriangleSpec::new(1, 1).with_color(Color::RED))
         .unwrap();
     assert_eq!(frame.rgba.len(), 4);
     assert_eq!(frame.pixel(0, 0), Some([255, 0, 0, 255]));
-    assert!(!frame.is_blank(0));
+    assert!(frame.is_blank(0));
 }
 
 #[test]
@@ -214,7 +216,10 @@ fn headless_frame_blank_when_clear_equals_triangle() {
     let frame = headless.render_triangle(&spec).unwrap();
     assert!(frame.is_blank(0));
     assert_eq!(frame.unique_colors(), 1);
-    assert_eq!(frame.luma_stddev(), 0.0);
+    assert!(
+        frame.luma_stddev() < 1e-6,
+        "uniform frame stddev must be ~0"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -378,16 +383,21 @@ fn headless_msaa() {
     assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
     assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
 
-    // 2x MSAA.
-    let frame = headless
+    // WebGPU only guarantees sample counts 1 and 4; a request for 2 is
+    // clamped to 1 (2x MSAA is adapter-specific and may require
+    // TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES). The frame must still render.
+    let clamped2 = headless
         .render_triangle(
             &TriangleSpec::new(64, 64)
                 .with_samples(2)
                 .with_color(Color::RED),
         )
         .unwrap();
-    assert!(!frame.is_blank(0));
-    assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
+    assert!(
+        !clamped2.is_blank(0),
+        "2x request clamped to 1 must still render"
+    );
+    assert_eq!(clamped2.pixel(32, 32), Some([255, 0, 0, 255]));
 
     // 1x (no MSAA) baseline.
     let frame = headless
@@ -400,7 +410,7 @@ fn headless_msaa() {
     assert!(!frame.is_blank(0));
     assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
 
-    // Requesting more samples than the adapter supports is clamped, not an
+    // Requesting more samples than WebGPU guarantees is clamped to 4, not an
     // error (agent-40 rule: "MSAA samples must be supported by the adapter;
     // fall back to 1").
     let clamped = headless

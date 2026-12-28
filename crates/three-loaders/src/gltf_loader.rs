@@ -571,7 +571,6 @@ impl GltfLoader {
             json,
             buffers,
             images,
-            base: base.to_path_buf(),
             draco_decoder: self.draco_decoder.clone(),
             ktx2_decoder: self.ktx2_decoder.clone(),
             meshopt_decoder: self.meshopt_decoder.clone(),
@@ -940,7 +939,6 @@ struct GltfParser {
     json: Value,
     buffers: Vec<gltf::buffer::Data>,
     images: Vec<GltfImage>,
-    base: PathBuf,
     draco_decoder: Option<DracoDecoder>,
     ktx2_decoder: Option<Ktx2Decoder>,
     meshopt_decoder: Option<MeshoptDecoder>,
@@ -4866,7 +4864,7 @@ mod tests {
 
         // With a decoder registered, the hook is invoked.
         let mut loader = GltfLoader::new();
-        loader.set_draco_decoder(Some(
+        let _ = loader.set_draco_decoder(Some(
             DracoDecoder::new().with_decode_fn(|_| {
                 let mut geometry = BufferGeometry::new();
                 geometry.set_attribute(
@@ -4918,7 +4916,7 @@ mod tests {
         assert!(matches!(error, LoaderError::UnsupportedFeature(_)));
 
         let mut loader = GltfLoader::new();
-        loader.set_ktx2_decoder(Some(
+        let _ = loader.set_ktx2_decoder(Some(
             Ktx2Decoder::new().with_decode_fn(|_| {
                 let mut texture = Texture::new();
                 texture.source.data = TextureData::Data(vec![0u8; 16]);
@@ -4962,7 +4960,7 @@ mod tests {
         assert!(matches!(error, LoaderError::UnsupportedFeature(_)));
 
         let mut loader = GltfLoader::new();
-        loader.set_meshopt_decoder(Some(
+        let _ = loader.set_meshopt_decoder(Some(
             MeshoptDecoder::new()
                 .with_supported(true)
                 .with_decode_fn(|count, stride, _source, _mode, _filter| {
@@ -5052,8 +5050,6 @@ mod tests {
     #[test]
     fn loader_trait_load_async() {
         let loader = GltfLoader::new();
-        let (json, _) = triangle_json();
-        let bytes = serde_json::to_vec(&json).unwrap();
         let future = loader.load_async("dummy");
         let _ = future; // the URL does not exist; we only check the type compiles
     }
@@ -5135,8 +5131,8 @@ mod tests {
     fn test_extract_cubic_spline_vertices() {
         // 2 keyframes, value_size 3: [in0, vertex0, out0, in1, vertex1, out1]
         let values = vec![
-            0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0,
-            6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0,
+            6.0, 0.0, 0.0, 0.0,
         ];
         let vertices = extract_cubic_spline_vertices(&values, 3);
         assert_eq!(vertices, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
@@ -5245,7 +5241,7 @@ mod tests {
     #[test]
     fn test_sampler_params_defaults() {
         let parser = {
-            let (json, bin) = triangle_json();
+            let (json, _) = triangle_json();
             let gltf = gltf::Gltf::from_slice_without_validation(&serde_json::to_vec(&json).unwrap()).unwrap();
             let gltf::Gltf { document, blob } = gltf;
             let buffers = gltf::import_buffers(&document, None, blob).unwrap();
@@ -5354,7 +5350,7 @@ mod tests {
     #[test]
     fn test_gltf_loader_builder() {
         let mut loader = GltfLoader::new();
-        loader
+        let _ = loader
             .set_path("a")
             .set_resource_path("b")
             .set_draco_decoder(Some(DracoDecoder::new()))

@@ -73,8 +73,8 @@
 
 pub use crate::cache::*;
 pub use crate::exr_loader::*;
-pub use crate::file_loader::*;
 pub use crate::fbx_loader::*;
+pub use crate::file_loader::*;
 pub use crate::hdr_loader::*;
 pub use crate::image_loader::*;
 pub use crate::loader::*;

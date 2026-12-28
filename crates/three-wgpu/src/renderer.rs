@@ -505,6 +505,7 @@ impl PipelineCache {
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
+            multiview_mask: None,
             cache: None,
         });
 
@@ -693,9 +694,7 @@ impl BindGroupCache {
             .map(|entry| WgpuBindGroupEntry {
                 binding: entry.binding,
                 resource: match &entry.resource {
-                    BindGroupEntryResource::Buffer(buffer) => {
-                        wgpu::BindingResource::Buffer(buffer.as_entire_binding())
-                    }
+                    BindGroupEntryResource::Buffer(buffer) => buffer.as_entire_binding(),
                     BindGroupEntryResource::TextureView(view) => {
                         wgpu::BindingResource::TextureView(view)
                     }
@@ -1561,7 +1560,9 @@ impl WebGpuRenderer {
                 .get_mapped_range()
                 .map_err(|error| RendererError::Gpu(format!("buffer map failed: {error}")))?;
             let mut bytes = vec![0u8; (width * height * 4) as usize];
-            bytes.copy_from_slice(&view.as_ref()[..bytes.len()]);
+            let source = view.as_ref();
+            let len = bytes.len().min(source.len());
+            bytes[..len].copy_from_slice(&source[..len]);
             drop(view);
             bytes
         };
@@ -1793,7 +1794,7 @@ impl WebGpuRenderer {
         // Material uniform.
         let colour = material_color(&scene.world, mesh.material);
         let material_uniform = MaterialUniform {
-            color: [colour.r, colour.g, colour.b, colour.a],
+            color: [colour.r, colour.g, colour.b, 1.0],
             emissive: [0.0, 0.0, 0.0, 1.0],
             roughness_metalness: [1.0, 0.0],
             opacity_alpha_test: [1.0, 0.0],
@@ -1878,12 +1879,12 @@ impl WebGpuRenderer {
                 let indices = index.to_vec();
                 let buffer = self.device.create_buffer(&BufferDescriptor {
                     label: Some("three-rs index buffer"),
-                    size: bytemuck::cast_slice(&indices).len() as u64,
+                    size: bytemuck::cast_slice::<u32, u8>(&indices).len() as u64,
                     usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
                 self.queue
-                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&indices));
+                    .write_buffer(&buffer, 0, bytemuck::cast_slice::<u32, u8>(&indices));
                 (Some(buffer), IndexFormat::Uint32, indices.len() as u32)
             }
             None => (None, IndexFormat::Uint32, 0),
@@ -2273,7 +2274,7 @@ mod tests {
 
     #[test]
     fn test_bind_group_cache_new() {
-        let cache = BindGroupCache::new();
+        let mut cache = BindGroupCache::new();
         assert_eq!(cache.len(), 0);
         cache.clear();
         assert_eq!(cache.len(), 0);

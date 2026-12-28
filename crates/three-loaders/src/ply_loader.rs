@@ -55,6 +55,8 @@ use thiserror::Error;
 use three_geometries::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
 use three_math::{Color, ColorSpace};
 
+use crate::loader::Loader;
+
 /// Errors produced by the PLY loader.
 #[derive(Debug, Error)]
 pub enum PlyError {
@@ -337,6 +339,31 @@ impl PlyLoader {
     /// Same as [`PlyLoader::load`].
     pub fn load_async(&self, url: &str) -> impl Future<Output = Result<PlyDocument, PlyError>> {
         std::future::ready(self.load(url))
+    }
+}
+
+impl Loader<PlyDocument> for PlyLoader {
+    /// The error type returned by every method.
+    type Error = PlyError;
+
+    /// Constructs a new PLY loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses a PLY file from `url`.
+    fn load(&self, url: &str) -> Result<PlyDocument, Self::Error> {
+        PlyLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses a PLY file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = Result<PlyDocument, Self::Error>> {
+        PlyLoader::load_async(self, url)
+    }
+
+    /// Parses PLY `data` (ASCII or binary).
+    fn parse(&self, data: &[u8]) -> Result<PlyDocument, Self::Error> {
+        PlyLoader::parse(self, data)
     }
 }
 

@@ -67,6 +67,7 @@
 //! bindings use `min_binding_size: None`.
 
 use std::fmt;
+use std::hash::Hash;
 
 use three_math::{Matrix4, Vector2, Vector4};
 use thiserror::Error;
@@ -139,7 +140,7 @@ pub const fn all_stages() -> ShaderStages {
 /// Entries are sorted by binding index on construction so that two layouts
 /// with the same bindings always compare and hash equal regardless of the
 /// order the caller supplied them in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BindGroupLayout {
     /// The bind group index (`@group(N)`).
     pub group: u32,
@@ -147,6 +148,14 @@ pub struct BindGroupLayout {
     pub label: String,
     /// The layout entries, sorted by binding index.
     pub entries: Vec<wgpu::BindGroupLayoutEntry>,
+}
+
+impl Hash for BindGroupLayout {
+    /// Hashes with [`BindGroupLayout::hash`] (cyrb53) so `Hash` and the cache
+    /// key agree.
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash());
+    }
 }
 
 impl BindGroupLayout {
@@ -416,7 +425,7 @@ impl fmt::Display for BindGroupLayout {
 /// ```
 ///
 /// [`BindGroupLayouts::default`] is identical to [`BindGroupLayouts::new`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BindGroupLayouts {
     /// Bind group 0: `camera`, `object`, `material`, `lights`, `fog`, `shadow`.
     pub uniforms: BindGroupLayout,
@@ -424,6 +433,14 @@ pub struct BindGroupLayouts {
     pub textures: BindGroupLayout,
     /// Bind group 2: vertex / index / instance / skinning / morph storage.
     pub storage: BindGroupLayout,
+}
+
+impl Hash for BindGroupLayouts {
+    /// Hashes with [`BindGroupLayouts::hash`] (cyrb53) so `Hash` and the
+    /// cache key agree.
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash());
+    }
 }
 
 impl BindGroupLayouts {

@@ -639,7 +639,10 @@ impl GpuBuffer {
             .buffer
             .get_mapped_range(0..mapped_len)
             .map_err(|error| BufferError::MapFailed(error.to_string()))?;
+        // Copy the bytes out and drop the view *before* unmapping: wgpu
+        // refuses to unmap a buffer that still has accessible mapped views.
         let bytes = view.to_vec();
+        drop(view);
         self.buffer.unmap();
         Ok(bytes)
     }
@@ -808,11 +811,15 @@ mod tests {
 
     #[test]
     fn get_vector_length_parity() {
+        // Upstream quirk: getVectorLength treats the float count as a byte
+        // count (getFloatLength(stride * count)), so getVectorLength(4, 4) is
+        // 16, not 64. 1:1 parity is required.
         assert_eq!(get_vector_length(0, 4), 0);
         assert_eq!(get_vector_length(1, 4), 16);
         assert_eq!(get_vector_length(3, 3), 16);
-        assert_eq!(get_vector_length(4, 4), 64);
+        assert_eq!(get_vector_length(4, 4), 16);
         assert_eq!(get_vector_length(2, 2), 16);
+        assert_eq!(get_vector_length(5, 4), 32);
     }
 
     #[test]

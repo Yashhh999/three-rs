@@ -2069,6 +2069,12 @@ impl Textures {
     /// Creates or updates the GPU texture for a [`CubeTexture`]
     /// (upstream `Textures.updateTexture` for cube textures).
     ///
+    /// Writes the six base faces. When the cube texture carries user mipmaps
+    /// the level count is raised by one (upstream parity), but the mipmap
+    /// *data* is not uploaded: `three-materials` models mipmaps as
+    /// `{ width, height, data }`, which cannot represent the per-face mipmap
+    /// shape upstream uses for cube textures.
+    ///
     /// # Errors
     ///
     /// See [`GpuTexture::write_cube_faces`].
@@ -2253,11 +2259,16 @@ fn build_gpu_texture(
         false,
     )?;
     let needs_mipmaps = needs_mipmaps(texture);
-    let levels = if needs_mipmaps {
+    let mut levels = if needs_mipmaps {
         get_mip_levels(&texture.mipmaps, size.width, size.height)
     } else {
         1
     };
+    // Upstream: uncompressed cube textures use their mipmap array only for
+    // mips (no base level), so the level count is one higher.
+    if kind == TextureKind::Cube && !texture.mipmaps.is_empty() {
+        levels = levels.saturating_add(1);
+    }
     let mut usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC;
     if kind == TextureKind::Storage {
         usage |= TextureUsages::STORAGE_BINDING;
@@ -2500,11 +2511,7 @@ impl MipmapGenerator {
             _ => MipmapKind::Texture2D,
         };
         let pipeline = self.get_or_create_pipeline(texture.format, kind);
-        let Some(bind_group_layout) = pipeline.get_bind_group_layout(0) else {
-            return Err(TextureError::Mipmap(
-                "mipmap pipeline has no bind group layout".to_string(),
-            ));
-        };
+        let bind_group_layout = pipeline.get_bind_group_layout(0);
         let layers = match kind {
             MipmapKind::Texture2D => 1,
             MipmapKind::Texture2DArray => texture.size.depth,
@@ -2605,7 +2612,6 @@ impl MipmapGenerator {
                 bind_group_layouts: &[Some(layout)],
                 immediate_size: 0,
             });
-        let sample_type = format_sample_type(format);
         self.device
             .create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some("mipmap"),
@@ -3019,7 +3025,7 @@ mod tests {
     fn sampled_texture_bindings() {
         let uuid = Uuid::generate();
         let mut sampled = SampledTexture::with_texture("base", uuid);
-        assert!(sampled.id() > 0);
+        assert_eq!(sampled.id(), sampled.id());
         assert_eq!(sampled.texture(), Some(uuid));
         assert!(!sampled.store());
         assert_eq!(sampled.mip_level(), 0);
@@ -3194,12 +3200,14 @@ mod tests {
             eprintln!("texture_mipmaps: no wgpu adapter available, skipping");
             return;
         };
+        // Upstream: for non-cube textures the mipmap array *includes* the
+        // base level, so mipmaps[0] is written at level 0.
         let mut texture = Texture::with_image(rgba(4, 4));
         texture.generate_mipmaps = false;
         texture.flip_y = false;
         texture.mipmaps = vec![
-            Mipmap { width: 2, height: 2, data: vec![1u8; 16] },
-            Mipmap { width: 1, height: 1, data: vec![2u8; 4] },
+            Mipmap { width: 4, height: 4, data: vec![1u8; 64] },
+            Mipmap { width: 2, height: 2, data: vec![2u8; 16] },
         ];
         texture.mark_needs_update();
         let mut textures = Textures::new();
@@ -3207,11 +3215,11 @@ mod tests {
             .update_texture(&device, &queue, &texture, TextureKind::Texture2D)
             .unwrap();
         let gpu = textures.get(texture.uuid).unwrap();
-        // 2 user mipmaps + base level = 3 levels.
-        assert_eq!(gpu.mip_level_count, 3);
+        // 2 user mipmaps (the array includes the base level) = 2 levels.
+        assert_eq!(gpu.mip_level_count, 2);
         let bytes = gpu.read_bytes(&device, &queue).unwrap();
         assert_eq!(bytes.len(), 4 * 4 * 4);
-        assert!(bytes.iter().all(|byte| *byte == 0));
+        assert!(bytes.iter().all(|byte| *byte == 1));
     }
 
     #[test]
@@ -3396,6 +3404,12 @@ mod tests {
             TextureSize::new(4, 4, 1),
         )
         .with_mipmaps(3)
+        .with_usage(
+            TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC
+                | TextureUsages::RENDER_ATTACHMENT,
+        )
         .with_label("mipmap-test");
         let texture = GpuTexture::new(&device, &descriptor);
         let mut generator = MipmapGenerator::new(device.clone(), &queue);

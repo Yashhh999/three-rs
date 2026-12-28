@@ -888,32 +888,6 @@ impl std::fmt::Debug for UniformBufferCache {
 }
 
 #[cfg(test)]
-pub(crate) mod test_utils {
-    //! Shared helpers for the `three-wgpu` unit tests.
-
-    /// Creates a headless wgpu device and queue.
-    ///
-    /// Returns `None` when no adapter is available (e.g. a CI machine without
-    /// a GPU or software rasterizer). GPU tests call this first and skip
-    /// themselves when it returns `None`.
-    pub(crate) fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions::default(),
-        ))
-        .ok()?;
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("three-wgpu-test"),
-                ..Default::default()
-            },
-        ))
-        .ok()?;
-        Some((device, queue))
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::buffer::test_utils::test_device;
@@ -938,7 +912,7 @@ mod tests {
         // Acceptance test: uniform_buffer_write_pod
         let mut buffer = UniformBuffer::new("object");
         buffer.write_pod(&1.0f32).unwrap();
-        buffer.write_pod(&[2.0f32, 3.0, 4.0]).unwrap();
+        buffer.write_pod_at(4, &[2.0f32, 3.0, 4.0]).unwrap();
         let bytes = buffer.data();
         assert_eq!(bytes.len(), 256); // padded to UNIFORM_BUFFER_ALIGNMENT
         let mut expected = Vec::new();
@@ -1112,8 +1086,9 @@ mod tests {
 
     #[test]
     fn std140_offsets_parity() {
-        // float, vec3, float -> 0, 16, 32
-        assert_eq!(std140_offsets(&[4, 12, 4]), vec![0, 16, 32]);
+        // float, vec3, float -> 0, 16, 28 (vec3 forces 16-byte alignment but
+        // only consumes 12 bytes; the trailing float is 4-aligned at 28).
+        assert_eq!(std140_offsets(&[4, 12, 4]), vec![0, 16, 28]);
         // vec2, vec2 -> 0, 8
         assert_eq!(std140_offsets(&[8, 8]), vec![0, 8]);
         // mat4 (64 bytes) -> 0

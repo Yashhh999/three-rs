@@ -1534,6 +1534,7 @@ mod tests {
         scene.light_mut(light).cast_shadow = true;
         scene.light_mut(light).shadow = Some(test_config());
         scene.set_position(light, 0.0, 5.0, 0.0);
+        scene.add(light);
 
         let camera = scene.create_camera();
         scene.camera_mut(camera).kind = CameraKind::Perspective {
@@ -1544,6 +1545,7 @@ mod tests {
         scene.camera_mut(camera).far = 100.0;
         scene.camera_mut(camera).update_projection_matrix();
         scene.set_position(camera, 0.0, 0.0, 5.0);
+        scene.add(camera);
 
         scene.update_matrix_world(true);
         (scene, light, camera)
@@ -1907,8 +1909,11 @@ mod tests {
         assert!(plan.view_proj.elements.iter().all(|value| value.is_finite()));
         assert!(plan.shadow_matrix.elements.iter().all(|value| value.is_finite()));
 
-        // The light position projects to the centre of the shadow map.
-        let center = transform_point(&plan.shadow_matrix, Vector3::new(0.0, 10.0, 0.0));
+        // A point 5 units in front of the light (which looks down -Y from
+        // (0, 10, 0)) projects to the centre of the shadow map. The light
+        // position itself is the perspective camera eye and divides by w = 0
+        // (NaN), so it must not be used.
+        let center = transform_point(&plan.shadow_matrix, Vector3::new(0.0, 5.0, 0.0));
         assert_near(center.x, 0.5, 1e-4);
         assert_near(center.y, 0.5, 1e-4);
 
@@ -2459,8 +2464,22 @@ mod tests {
     #[test]
     fn test_scene_helper_sanity() {
         let (scene, light, camera) = test_scene();
-        assert_eq!(scene.world.lights.len(), 1);
-        assert_eq!(scene.world.meshes.len(), 1);
+        // The payload arenas are padded to the object dense index (see
+        // `Scene::create_mesh` / `create_light`), so count by kind instead of
+        // by arena length.
+        let root = scene.root();
+        let mut mesh_count = 0;
+        let mut light_count = 0;
+        scene.traverse(root, &mut |object| {
+            if matches!(object.kind, ObjectKind::Mesh(_)) {
+                mesh_count += 1;
+            }
+            if matches!(object.kind, ObjectKind::Light(_)) {
+                light_count += 1;
+            }
+        });
+        assert_eq!(mesh_count, 1);
+        assert_eq!(light_count, 1);
         assert!(scene.light(light).cast_shadow);
         assert_eq!(scene.light(light).kind, LightKind::Directional);
         assert!(scene.camera(camera).is_perspective());

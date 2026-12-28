@@ -987,27 +987,35 @@ impl Shader {
 @binding(4) @group(2) var<storage, read> morph_targets: array<vec4<f32>>;
 
 // ---- Uniform layouts (repr(C), bytemuck::Pod) ----
+// NOTE: WGSL rounds a struct's size UP to its alignment (16 bytes for mat4/vec4).
+// The raw field sums are 224 / 216 / 56, but the *actual* GPU sizes are
+// **224 / 224 / 64**. This was proven by parsing the WGSL with naga and
+// asserting `naga::valid::Validator`'s `TypeLayout` (agent 42,
+// `uniform_struct_sizes_match_naga_layout`). The `pad2` fields absorb the
+// rounding. Do not "simplify" these structs — the sizes are load-bearing.
 struct CameraUniform {
   view_proj: mat4x4<f32>,   // 64 bytes
   view: mat4x4<f32>,        // 64
   proj: mat4x4<f32>,        // 64
   position: vec4<f32>,      // 16
   near_far: vec2<f32>,      // 8
-  _pad: vec2<f32>,          // 8  => 224 bytes
+  _pad: vec2<f32>,          // 8  => 224 bytes (already 16-aligned)
 }
 struct ObjectUniform {
   model: mat4x4<f32>,       // 64
   model_view: mat4x4<f32>,  // 64
   normal: mat4x4<f32>,      // 64
   color: vec4<f32>,         // 16
-  _pad: vec2<f32>,          // 8  => 216 bytes
+  _pad: vec2<f32>,          // 8
+  pad2: vec2<f32>,          // 8  => 224 bytes (rounded up from 216)
 }
 struct MaterialUniform {
   color: vec4<f32>,         // 16
   emissive: vec4<f32>,      // 16
   roughness_metalness: vec2<f32>, // 8
   opacity_alpha_test: vec2<f32>,  // 8
-  _pad: vec2<f32>,          // 8  => 56 bytes
+  _pad: vec2<f32>,          // 8
+  pad2: vec2<f32>,          // 8  => 64 bytes (rounded up from 56)
 }
 ```
 

@@ -57,6 +57,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use three_core::{MaterialHandle, Scene, World};
+
+use crate::loader::Loader;
 use three_geometries::{Attribute, BufferGeometry};
 use three_materials::{
     LineBasicMaterial, Material, MeshPhongMaterial, MeshPhongMaterialParameters, PointsMaterial,
@@ -144,6 +146,31 @@ impl ObjLoader {
     /// Same as [`ObjLoader::load`].
     pub fn load_async(&self, url: &str) -> impl Future<Output = Result<ObjDocument, ObjError>> {
         std::future::ready(self.load(url))
+    }
+}
+
+impl Loader<ObjDocument> for ObjLoader {
+    /// The error type returned by every method.
+    type Error = ObjError;
+
+    /// Constructs a new OBJ loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses an OBJ file from `url`.
+    fn load(&self, url: &str) -> Result<ObjDocument, Self::Error> {
+        ObjLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses an OBJ file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = Result<ObjDocument, Self::Error>> {
+        ObjLoader::load_async(self, url)
+    }
+
+    /// Parses OBJ `data` into an [`ObjDocument`].
+    fn parse(&self, data: &[u8]) -> Result<ObjDocument, Self::Error> {
+        ObjLoader::parse(self, data)
     }
 }
 
@@ -399,6 +426,31 @@ impl MtlLoader {
     /// Same as [`MtlLoader::load`].
     pub fn load_async(&self, url: &str) -> impl Future<Output = Result<MaterialCreator, ObjError>> {
         std::future::ready(self.load(url))
+    }
+}
+
+impl Loader<MaterialCreator> for MtlLoader {
+    /// The error type returned by every method.
+    type Error = ObjError;
+
+    /// Constructs a new MTL loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses an MTL file from `url`.
+    fn load(&self, url: &str) -> Result<MaterialCreator, Self::Error> {
+        MtlLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses an MTL file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = Result<MaterialCreator, Self::Error>> {
+        MtlLoader::load_async(self, url)
+    }
+
+    /// Parses MTL `data` with an empty base path.
+    fn parse(&self, data: &[u8]) -> Result<MaterialCreator, Self::Error> {
+        MtlLoader::parse(self, data, "")
     }
 }
 

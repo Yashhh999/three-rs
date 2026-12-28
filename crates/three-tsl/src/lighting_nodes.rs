@@ -2236,6 +2236,22 @@ impl Default for LightsNode {
     }
 }
 
+impl std::fmt::Debug for LightsNode {
+    /// Formats the lights node for debugging (the light nodes are trait
+    /// objects, so only their count is shown).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LightsNode")
+            .field("lights", &self.lights)
+            .field("global", &self.global)
+            .field("light_nodes", &self.light_nodes.len())
+            .field("material_lightings", &self.material_lightings.len())
+            .field("total_diffuse", &self.total_diffuse)
+            .field("total_specular", &self.total_specular)
+            .field("outgoing_light", &self.outgoing_light)
+            .finish()
+    }
+}
+
 /// TSL function for creating a [`LightsNode`] configured with the given
 /// lights (upstream `lights(lights = [])`).
 #[must_use]
@@ -3138,6 +3154,16 @@ mod tests {
         h2 ^= (h1 ^ (h1 >> 13)).wrapping_mul(3266489909);
         let expected = 4294967296u64 * u64::from(h2 & 2097151) + u64::from(h1);
         assert_eq!(key, expected);
+    }
+
+    #[test]
+    fn lights_node_debug_format() {
+        let mut lights_node = lights(vec![ambient(1, Color::WHITE, 1.0)]);
+        lights_node.setup_lights_node();
+        let debug = format!("{lights_node:?}");
+        assert!(debug.contains("LightsNode"));
+        assert!(debug.contains("light_nodes: 1"));
+        assert!(debug.contains("global: true"));
     }
 
     #[test]

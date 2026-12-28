@@ -62,29 +62,13 @@ use wgpu::{
     StencilState, TextureFormat, VertexBufferLayout as WgpuVertexBufferLayout, VertexStepMode,
 };
 
-/// The crate-level error type (CONTRACTS.md §13).
-///
-/// **Note:** this is the canonical definition for `three-wgpu`; sibling
-/// modules should `use crate::pipeline_cache::RendererError;` (or the
-/// crate-root re-export) rather than defining their own.
-#[derive(Debug, thiserror::Error)]
-pub enum RendererError {
-    /// A `wgpu` device request failed.
-    #[error("wgpu init failed: {0}")]
-    Wgpu(#[from] wgpu::RequestDeviceError),
-    /// Shader source failed validation.
-    #[error("shader validation failed: {0}")]
-    ShaderValidation(String),
-    /// A cache lookup required a resource that was never registered.
-    #[error("pipeline cache miss: {0}")]
-    PipelineMiss(String),
-    /// An I/O error.
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
-    /// The requested feature/format is not supported.
-    #[error("not supported: {0}")]
-    NotSupported(String),
-}
+use crate::device::RendererError;
+
+// `RendererError` is the crate-level error type (CONTRACTS.md §13). Its
+// canonical definition lives in [`crate::device`] (the first five variants are
+// the frozen §13 shape; the rest are renderer-specific extensions). This
+// module re-uses it rather than defining a duplicate, so every cache error
+// surfaces through the same enum the rest of `three-wgpu` matches on.
 
 // ---------------------------------------------------------------------------
 // cyrb53 — verbatim port of `src/nodes/core/NodeUtils.js`

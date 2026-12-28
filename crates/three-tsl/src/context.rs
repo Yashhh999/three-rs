@@ -50,7 +50,7 @@ use hashbrown::HashMap;
 use thiserror::Error;
 
 use crate::node::{FunctionId, Node, NodeArena, NodeId};
-use crate::types::{SwizzleMask, UniformDecl, UniformType, VarId};
+pub use crate::types::{UniformDecl, UniformType, VarId};
 
 /// A shader stage.
 ///

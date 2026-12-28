@@ -3240,6 +3240,105 @@ mod tests {
     }
 
     #[test]
+    fn controls_dispose() {
+        // Acceptance test: every control releases its listeners, element and
+        // input state on `dispose()` and stays usable afterwards.
+        let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
+
+        let mut orbit = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut trackball = crate::trackball_controls::TrackballControls::new_with_world(
+            camera,
+            Some(element()),
+            &mut scene.world,
+        );
+        let mut pointer_lock = crate::pointer_lock_controls::PointerLockControls::new_with_world(
+            camera,
+            Some(element()),
+            &mut scene.world,
+        );
+        let mut fly =
+            crate::fly_controls::FlyControls::new_with_world(camera, Some(element()), &mut scene.world);
+
+        let changes = Arc::new(AtomicUsize::new(0));
+        let orbit_changes = Arc::clone(&changes);
+        let _ = orbit.add_event_listener("change", move |_event| {
+            let _ = orbit_changes.fetch_add(1, Ordering::SeqCst);
+        });
+        let trackball_changes = Arc::clone(&changes);
+        let _ = trackball.add_event_listener("change", move |_event| {
+            let _ = trackball_changes.fetch_add(1, Ordering::SeqCst);
+        });
+        let pointer_lock_changes = Arc::clone(&changes);
+        let _ = pointer_lock.add_event_listener("change", move |_event| {
+            let _ = pointer_lock_changes.fetch_add(1, Ordering::SeqCst);
+        });
+        let fly_changes = Arc::clone(&changes);
+        let _ = fly.add_event_listener("change", move |_event| {
+            let _ = fly_changes.fetch_add(1, Ordering::SeqCst);
+        });
+
+        orbit.listen_to_key_events();
+        orbit.state = ControlState::Rotate;
+        orbit.control_active = true;
+        orbit.pointers.push(1);
+        orbit.pointer_positions.push((1, Vector2::new(1.0, 1.0)));
+        trackball.state = ControlState::Rotate;
+        trackball.key_state = ControlState::Zoom;
+        pointer_lock.is_locked = true;
+        fly.drag_to_look = true;
+        fly.handle_event(&InputEvent::pointer(
+            InputKind::PointerDown,
+            1,
+            false,
+            Vector2::new(1.0, 1.0),
+        ));
+        assert_eq!(fly.status(), 1);
+
+        orbit.dispose();
+        trackball.dispose();
+        pointer_lock.dispose();
+        fly.dispose();
+
+        assert!(!orbit.is_connected());
+        assert!(!trackball.is_connected());
+        assert!(!pointer_lock.is_connected());
+        assert!(!fly.is_connected());
+        assert_eq!(orbit.state, ControlState::None);
+        // Upstream `TrackballControls::disconnect` does not reset the
+        // interaction state (only `OrbitControls::disconnect` does).
+        assert_eq!(trackball.state, ControlState::Rotate);
+        assert_eq!(trackball.key_state, ControlState::Zoom);
+        // Upstream `PointerLockControls::disconnect` does not reset `isLocked`.
+        assert!(pointer_lock.is_locked);
+        assert_eq!(orbit.pointers.len(), 0);
+        assert_eq!(orbit.pointer_positions.len(), 0);
+        assert_eq!(fly.status(), 1); // `dispose` does not reset the drag state
+        assert!(!orbit.has_listeners("change"));
+        assert!(!trackball.has_listeners("change"));
+        assert!(!pointer_lock.has_listeners("change"));
+        assert!(!fly.has_listeners("change"));
+        assert_eq!(changes.load(Ordering::SeqCst), 0);
+
+        // All four controls remain usable after dispose.
+        let wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
+        orbit.connect(element());
+        orbit.handle_event(&mut scene.world, &wheel);
+        assert!(orbit.get_distance(&scene.world).unwrap_or(0.0) < 10.0);
+
+        trackball.connect(element());
+        trackball.handle_event(&wheel);
+        assert!(trackball.update(&mut scene.world, 0.0));
+
+        pointer_lock.connect(element());
+        pointer_lock.lock(false);
+        assert!(pointer_lock.is_locked);
+
+        fly.connect(element());
+        fly.handle_event(&InputEvent::key(InputKind::KeyDown, "KeyW"));
+        assert!(fly.update(&mut scene.world, 1.0));
+    }
+
+    #[test]
     fn orbit_missing_camera_is_a_noop() {
         let mut scene = Scene::new();
         let camera = CameraHandle::from_handle(three_core::Handle::new(999, 0));

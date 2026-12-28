@@ -662,7 +662,7 @@ impl Frame {
             sum += luma;
             count += 1;
         }
-        (sum / count as f64) / 255.0
+        ((sum / count as f64) / 255.0) as f32
     }
 
     /// Returns the number of unique RGBA colors in the frame.

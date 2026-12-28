@@ -46,6 +46,8 @@ use thiserror::Error;
 use three_geometries::{Attribute, BufferGeometry, Value};
 use three_math::{Color, ColorSpace};
 
+use crate::loader::Loader;
+
 /// Errors produced by the STL loader.
 #[derive(Debug, Error)]
 pub enum StlError {

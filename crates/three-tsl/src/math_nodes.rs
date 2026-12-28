@@ -3035,7 +3035,7 @@ mod tests {
             ^ state;
         let word = word.wrapping_mul(277803737);
         let result = (word >> 22) ^ word;
-        f32::from(result) * (1.0 / 4294967296.0)
+        (result as f32) * (1.0 / 4294967296.0)
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -3056,3 +3056,601 @@ mod tests {
     // ------------------------------------------------------------------------
 
     #[test]
+    fn math_add_sub_mul_div() {
+        let mut arena = NodeArena::new();
+        let a = vec3(&mut arena, 1.0, 2.0, 3.0);
+        let b = vec3(&mut arena, 4.0, 5.0, 6.0);
+        let sum = add(&mut arena, a, b);
+        let diff = sub(&mut arena, a, b);
+        let prod = mul(&mut arena, a, b);
+        let quot = div(&mut arena, a, b);
+        assert_v3_close(eval_arena(&arena, sum).v3(), [5.0, 7.0, 9.0], 1e-6);
+        assert_v3_close(eval_arena(&arena, diff).v3(), [-3.0, -3.0, -3.0], 1e-6);
+        assert_v3_close(eval_arena(&arena, prod).v3(), [4.0, 10.0, 18.0], 1e-6);
+        assert_v3_close(eval_arena(&arena, quot).v3(), [0.25, 0.4, 0.5], 1e-6);
+        // scalar broadcasting
+        let ten = float(&mut arena, 10.0);
+        let s = add(&mut arena, a, ten);
+        assert_v3_close(eval_arena(&arena, s).v3(), [11.0, 12.0, 13.0], 1e-6);
+    }
+
+    #[test]
+    fn math_pow_sqrt_exp_log() {
+        let mut arena = NodeArena::new();
+        let x = float(&mut arena, 2.0);
+        let two = float(&mut arena, 2.0);
+        let four_lit = float(&mut arena, 4.0);
+        let four = pow(&mut arena, x, two);
+        let two_r = sqrt(&mut arena, four_lit);
+        let e2 = exp(&mut arena, x);
+        let e = float(&mut arena, std::f32::consts::E);
+        let l = log(&mut arena, e);
+        let three = float(&mut arena, 3.0);
+        let e2b = exp2(&mut arena, three);
+        let eight = float(&mut arena, 8.0);
+        let l2 = log2(&mut arena, eight);
+        let inv = inversesqrt(&mut arena, four_lit);
+        assert!(close(eval_arena(&arena, four).f(), 4.0));
+        assert!(close(eval_arena(&arena, two_r).f(), 2.0));
+        assert!(close(eval_arena(&arena, e2).f(), std::f32::consts::E.powi(2)));
+        assert!(close(eval_arena(&arena, l).f(), 1.0));
+        assert!(close(eval_arena(&arena, e2b).f(), 8.0));
+        assert!(close(eval_arena(&arena, l2).f(), 3.0));
+        assert!(close(eval_arena(&arena, inv).f(), 0.5));
+    }
+
+    #[test]
+    fn math_sin_cos_tan() {
+        let mut arena = NodeArena::new();
+        let half = float(&mut arena, std::f32::consts::FRAC_PI_2);
+        let quarter = float(&mut arena, std::f32::consts::FRAC_PI_4);
+        let zero = float(&mut arena, 0.0);
+        let one = float(&mut arena, 1.0);
+        let s = sin(&mut arena, half);
+        let c = cos(&mut arena, zero);
+        let t = tan(&mut arena, quarter);
+        let asin = asin(&mut arena, one);
+        let acos = acos(&mut arena, zero);
+        let atan = atan(&mut arena, one);
+        let atan2 = atan2(&mut arena, one, one);
+        let sinh = sinh(&mut arena, zero);
+        let cosh = cosh(&mut arena, zero);
+        let tanh = tanh(&mut arena, zero);
+        assert!(close(eval_arena(&arena, s).f(), 1.0));
+        assert!(close(eval_arena(&arena, c).f(), 1.0));
+        assert!(close(eval_arena(&arena, t).f(), 1.0));
+        assert!(close(eval_arena(&arena, asin).f(), std::f32::consts::FRAC_PI_2));
+        assert!(close(eval_arena(&arena, acos).f(), std::f32::consts::FRAC_PI_2));
+        assert!(close(eval_arena(&arena, atan).f(), std::f32::consts::FRAC_PI_4));
+        assert!(close(eval_arena(&arena, atan2).f(), std::f32::consts::FRAC_PI_4));
+        assert!(close(eval_arena(&arena, sinh).f(), 0.0));
+        assert!(close(eval_arena(&arena, cosh).f(), 1.0));
+        assert!(close(eval_arena(&arena, tanh).f(), 0.0));
+    }
+
+    #[test]
+    fn math_dot_cross_normalize() {
+        let mut arena = NodeArena::new();
+        let a = vec3(&mut arena, 1.0, 2.0, 3.0);
+        let b = vec3(&mut arena, 4.0, 5.0, 6.0);
+        let d = dot(&mut arena, a, b);
+        let c = cross(&mut arena, a, b);
+        let n34 = vec3(&mut arena, 3.0, 4.0, 0.0);
+        let n = normalize(&mut arena, n34);
+        let l = length(&mut arena, n34);
+        let dist = distance(&mut arena, a, b);
+        let incident = vec3(&mut arena, 1.0, -1.0, 0.0);
+        let normal = vec3(&mut arena, 0.0, 1.0, 0.0);
+        let r = reflect(&mut arena, incident, normal);
+        assert!(close(eval_arena(&arena, d).f(), 32.0));
+        assert_v3_close(eval_arena(&arena, c).v3(), [-3.0, 6.0, -3.0], 1e-6);
+        assert_v3_close(eval_arena(&arena, n).v3(), [0.6, 0.8, 0.0], 1e-6);
+        assert!(close(eval_arena(&arena, l).f(), 5.0));
+        assert!(close(eval_arena(&arena, dist).f(), 27.0f32.sqrt()));
+        assert_v3_close(eval_arena(&arena, r).v3(), [1.0, 1.0, 0.0], 1e-6);
+    }
+
+    #[test]
+    fn math_matrix_mul() {
+        let mut arena = NodeArena::new();
+        // Column-major mat4: columns (1,0,0,0),(0,2,0,0),(0,0,3,0),(0,0,0,1)
+        let m = mat4(
+            &mut arena,
+            [1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        );
+        let v = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
+        let r = mat4_mul_vec4(&mut arena, m, v);
+        let rv = eval_arena(&arena, r).v4();
+        assert_v3_close([rv[0], rv[1], rv[2]], [1.0, 2.0, 3.0], 1e-6);
+        // mat3 * vec3
+        let m3 = mat3(&mut arena, [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0]);
+        let v3 = vec3(&mut arena, 1.0, 1.0, 1.0);
+        let r3 = mat3_mul_vec3_node(&mut arena, m3, v3);
+        assert_v3_close(eval_arena(&arena, r3).v3(), [1.0, 2.0, 3.0], 1e-6);
+        // mat4 * mat4
+        let ident = mat4(
+            &mut arena,
+            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        );
+        let mm = mat4_mul_mat4(&mut arena, m, ident);
+        assert_eq!(eval_arena(&arena, mm).m4(), eval_arena(&arena, m).m4());
+        // mat3 * mat3
+        let m3b = mat3(&mut arena, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        let mm3 = mat3_mul_mat3(&mut arena, m3, m3b);
+        assert_eq!(eval_arena(&arena, mm3).m3(), eval_arena(&arena, m3).m3());
+    }
+
+    #[test]
+    fn math_matrix_inverse_transpose() {
+        let mut arena = NodeArena::new();
+        let m = mat4(
+            &mut arena,
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 17.0],
+        );
+        let inv = inverse_mat4(&mut arena, m);
+        let det = determinant_mat4(&mut arena, m);
+        let tr = transpose_mat4(&mut arena, m);
+        let m3 = mat4_to_mat3(&mut arena, m);
+        let inv_v = eval_arena(&arena, inv).m4();
+        let det_v = eval_arena(&arena, det).f();
+        let tr_v = eval_arena(&arena, tr).m4();
+        let m3_v = eval_arena(&arena, m3).m3();
+        let mv = eval_arena(&arena, m).m4();
+        // inverse * m == identity
+        let prod = m4_mul_m4(&inv_v, &mv);
+        let ident = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        for i in 0..16 {
+            assert!((prod[i] - ident[i]).abs() < 1e-4, "inv*m[{i}] = {}", prod[i]);
+        }
+        assert!(close(det_v, m4_det(&mv)));
+        assert_eq!(tr_v, m4_transpose(&mv));
+        assert_eq!(m3_v, m4_to_m3(&mv));
+    }
+
+    #[test]
+    fn math_noise_perlin() {
+        let mut arena = NodeArena::new();
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 3.0],
+            [0.5, 0.5, 0.5],
+            [1.5, -0.7, 2.3],
+            [-4.1, 0.9, -1.2],
+            [10.0, 10.0, 10.0],
+            [0.1, 0.2, 0.3],
+            [3.7, 1.2, 9.9],
+        ];
+        for p in pts {
+            let v = vec3(&mut arena, p[0], p[1], p[2]);
+            let node = perlin_noise(&mut arena, v);
+            let got = eval_arena(&arena, node).f();
+            let want = ref_perlin(p);
+            assert!(close(got, want), "perlin({p:?}) = {got}, want {want}");
+        }
+        // Lattice points vanish (all corner offsets are zero).
+        for p in [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0], [-2.0, 5.0, 1.0]] {
+            let v = vec3(&mut arena, p[0], p[1], p[2]);
+            let node = perlin_noise(&mut arena, v);
+            assert!(
+                eval_arena(&arena, node).f().abs() < 1e-5,
+                "perlin at lattice {p:?} should be 0"
+            );
+        }
+        // Determinism + range.
+        let v1 = vec3(&mut arena, 1.5, -0.7, 2.3);
+        let n1 = perlin_noise(&mut arena, v1);
+        let n2 = perlin_noise(&mut arena, v1);
+        assert_eq!(eval_arena(&arena, n1).f(), eval_arena(&arena, n2).f());
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for k in 0..200 {
+            let p = [
+                (k as f32) * 0.37 - 5.0,
+                (k as f32) * 0.11 - 2.0,
+                (k as f32) * 0.53 - 7.0,
+            ];
+            let v = vec3(&mut arena, p[0], p[1], p[2]);
+            let node = perlin_noise(&mut arena, v);
+            let val = eval_arena(&arena, node).f();
+            min = min.min(val);
+            max = max.max(val);
+        }
+        assert!(min > -1.5 && max < 1.5, "perlin range [{min}, {max}]");
+    }
+
+    #[test]
+    fn math_noise_simplex() {
+        let mut arena = NodeArena::new();
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 3.0],
+            [0.5, 0.5, 0.5],
+            [1.5, -0.7, 2.3],
+            [-4.1, 0.9, -1.2],
+            [10.0, 10.0, 10.0],
+            [0.1, 0.2, 0.3],
+            [3.7, 1.2, 9.9],
+            [-1.0, -1.0, -1.0],
+            [100.0, 0.0, 0.0],
+        ];
+        for p in pts {
+            let v = vec3(&mut arena, p[0], p[1], p[2]);
+            let node = snoise(&mut arena, v);
+            let got = eval_arena(&arena, node).f();
+            let want = ref_snoise(p);
+            assert!(close(got, want), "snoise({p:?}) = {got}, want {want}");
+        }
+        // Determinism.
+        let v = vec3(&mut arena, 1.5, -0.7, 2.3);
+        let n1 = snoise(&mut arena, v);
+        let n2 = snoise(&mut arena, v);
+        assert_eq!(eval_arena(&arena, n1).f(), eval_arena(&arena, n2).f());
+        // Range over a deterministic sweep.
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for k in 0..300 {
+            let p = [
+                (k as f32) * 0.37 - 5.0,
+                (k as f32) * 0.11 - 2.0,
+                (k as f32) * 0.53 - 7.0,
+            ];
+            let v = vec3(&mut arena, p[0], p[1], p[2]);
+            let node = snoise(&mut arena, v);
+            let val = eval_arena(&arena, node).f();
+            min = min.min(val);
+            max = max.max(val);
+        }
+        assert!(min > -1.5 && max < 1.5, "snoise range [{min}, {max}]");
+        // snoise_vec3 returns three independent samples.
+        let v = vec3(&mut arena, 1.0, 2.0, 3.0);
+        let sv = snoise_vec3(&mut arena, v);
+        let out = eval_arena(&arena, sv).v3();
+        assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn math_hash() {
+        let mut arena = NodeArena::new();
+        for seed in [0u32, 1, 2, 42, 12345, 0xFFFF_FFFF, 0xDEAD_BEEF, 0x1234_5678] {
+            let s = uint(&mut arena, seed);
+            let node = hash(&mut arena, s);
+            let got = eval_arena(&arena, node).f();
+            let want = ref_pcg_hash(seed);
+            assert!(close(got, want), "hash({seed}) = {got}, want {want}");
+            assert!(got >= 0.0 && got < 1.0, "hash({seed}) out of range: {got}");
+        }
+        // Distinct seeds produce distinct values (no trivial collisions).
+        let s1 = uint(&mut arena, 1);
+        let s2 = uint(&mut arena, 2);
+        let a = hash(&mut arena, s1);
+        let b = hash(&mut arena, s2);
+        assert_ne!(eval_arena(&arena, a).f(), eval_arena(&arena, b).f());
+    }
+
+    #[test]
+    fn math_conditional_select() {
+        let mut arena = NodeArena::new();
+        let cond = bool_node(&mut arena, true);
+        let cond_f = bool_node(&mut arena, false);
+        let a = float(&mut arena, 10.0);
+        let b = float(&mut arena, 20.0);
+        let s = select(&mut arena, cond, a, b);
+        assert!(close(eval_arena(&arena, s).f(), 10.0));
+        let s2 = select(&mut arena, cond_f, a, b);
+        assert!(close(eval_arena(&arena, s2).f(), 20.0));
+        // if_ statement form
+        let i = if_(&mut arena, cond, a, Some(b));
+        assert!(close(eval_arena(&arena, i).f(), 10.0));
+        let i2 = if_(&mut arena, cond_f, a, Some(b));
+        assert!(close(eval_arena(&arena, i2).f(), 20.0));
+        // per-component select on vectors
+        let cv = vec3(&mut arena, 1.0, 0.0, 1.0);
+        let tv = vec3(&mut arena, 1.0, 1.0, 1.0);
+        let fv = vec3(&mut arena, 0.0, 0.0, 0.0);
+        let half = float(&mut arena, 0.5);
+        let mask = step(&mut arena, half, cv);
+        let sv = select(&mut arena, mask, tv, fv);
+        assert_v3_close(eval_arena(&arena, sv).v3(), [1.0, 0.0, 1.0], 1e-6);
+    }
+
+    #[test]
+    fn math_operator_overloading() {
+        let _ = drain_global_arena();
+        let a = float_global(3.0);
+        let b = float_global(4.0);
+        let sum = a + b;
+        let diff = a - b;
+        let prod = a * b;
+        let quot = a / b;
+        let neg = -a;
+        assert!(close(eval_global(sum).f(), 7.0));
+        assert!(close(eval_global(diff).f(), -1.0));
+        assert!(close(eval_global(prod).f(), 12.0));
+        assert!(close(eval_global(quot).f(), 0.75));
+        assert!(close(eval_global(neg).f(), -3.0));
+        // mixed scalar ops
+        let m1 = a + 1.0;
+        let m2 = 1.0 + a;
+        let m3 = a - 1.0;
+        let m4 = 1.0 - a;
+        let m5 = a * 2.0;
+        let m6 = 2.0 * a;
+        let m7 = a / 2.0;
+        let m8 = 2.0 / a;
+        assert!(close(eval_global(m1).f(), 4.0));
+        assert!(close(eval_global(m2).f(), 4.0));
+        assert!(close(eval_global(m3).f(), 2.0));
+        assert!(close(eval_global(m4).f(), -2.0));
+        assert!(close(eval_global(m5).f(), 6.0));
+        assert!(close(eval_global(m6).f(), 6.0));
+        assert!(close(eval_global(m7).f(), 1.5));
+        assert!(close(eval_global(m8).f(), 2.0 / 3.0));
+        // Rem
+        let two = float_global(2.0);
+        let r = a % two;
+        assert!(close(eval_global(r).f(), 1.0));
+    }
+
+    #[test]
+    fn math_node_math_trait() {
+        let _ = drain_global_arena();
+        let x = float_global(2.0);
+        assert!(close(eval_global(x.sin().sin()).f(), 2.0f32.sin().sin()));
+        assert!(close(eval_global(x.cos()).f(), 2.0f32.cos()));
+        assert!(close(eval_global(x.tan()).f(), 2.0f32.tan()));
+        assert!(close(eval_global(x.sqrt()).f(), 2.0f32.sqrt()));
+        assert!(close(eval_global(x.exp()).f(), 2.0f32.exp()));
+        assert!(close(eval_global(x.log()).f(), 2.0f32.ln()));
+        assert!(close(eval_global(x.abs()).f(), 2.0));
+        assert!(close(eval_global(x.pow2()).f(), 4.0));
+        assert!(close(eval_global(x.pow3()).f(), 8.0));
+        assert!(close(eval_global(x.pow4()).f(), 16.0));
+        assert!(close(eval_global(x.reciprocal()).f(), 0.5));
+        assert!(close(eval_global(x.one_minus()).f(), -1.0));
+        assert!(close(eval_global(x.negate()).f(), -2.0));
+        assert!(close(eval_global(x.saturate()).f(), 1.0));
+        let y = float_global(0.5);
+        assert!(close(eval_global(NodeMath::min(x, y)).f(), 0.5));
+        assert!(close(eval_global(NodeMath::max(x, y)).f(), 2.0));
+        let three = float_global(3.0);
+        assert!(close(eval_global(x.pow(three)).f(), 8.0));
+        let v = vec3_global(3.0, 4.0, 0.0);
+        assert_v3_close(eval_global(v.normalize()).v3(), [0.6, 0.8, 0.0], 1e-5);
+        assert!(close(eval_global(v.length()).f(), 5.0));
+        assert!(close(eval_global(v.length_sq()).f(), 25.0));
+        let w = vec3_global(1.0, 0.0, 0.0);
+        assert!(close(eval_global(v.dot(w)).f(), 3.0));
+        assert!(close(eval_global(v.distance(w)).f(), 5.0));
+        // add/sub/mul/div methods
+        assert!(close(eval_global(x.add(y)).f(), 2.5));
+        assert!(close(eval_global(x.sub(y)).f(), 1.5));
+        assert!(close(eval_global(x.mul(y)).f(), 1.0));
+        assert!(close(eval_global(x.div(y)).f(), 4.0));
+    }
+
+    // ------------------------------------------------------------------------
+    // Extra coverage
+    // ------------------------------------------------------------------------
+
+    fn vec3_global(x: f32, y: f32, z: f32) -> NodeId {
+        let mut arena = NodeArena::new();
+        let v = vec3(&mut arena, x, y, z);
+        // Move the node into the global arena by re-minting a copy.
+        let node = arena.get(v).cloned().expect("vec3 node");
+        let _ = drain_global_arena();
+        mint_global(node)
+    }
+
+    #[test]
+    fn math_literals_and_constructors() {
+        let mut arena = NodeArena::new();
+        let f15 = float(&mut arena, 1.5);
+        assert_eq!(eval_arena(&arena, f15), Val::F(1.5));
+        let i2 = int(&mut arena, -2);
+        assert_eq!(eval_arena(&arena, i2), Val::I(-2));
+        let u3 = uint(&mut arena, 3);
+        assert_eq!(eval_arena(&arena, u3), Val::U(3));
+        let bt = bool_node(&mut arena, true);
+        assert_eq!(eval_arena(&arena, bt), Val::B(true));
+        let v2 = vec2(&mut arena, 1.0, 2.0);
+        assert_eq!(eval_arena(&arena, v2), Val::V2([1.0, 2.0]));
+        let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
+        assert_eq!(eval_arena(&arena, v3), Val::V3([1.0, 2.0, 3.0]));
+        let v4 = vec4(&mut arena, 1.0, 2.0, 3.0, 4.0);
+        assert_eq!(eval_arena(&arena, v4), Val::V4([1.0, 2.0, 3.0, 4.0]));
+        // mixed literal / handle constructor
+        let s = float(&mut arena, 1.0);
+        let mixed = vec3(&mut arena, s, 4.0, 5.0);
+        assert_eq!(eval_arena(&arena, mixed), Val::V3([1.0, 4.0, 5.0]));
+        // color literal
+        let c = color_rgb(&mut arena, 0.5, 0.25, 0.125);
+        assert_eq!(eval_arena(&arena, c), Val::V3([0.5, 0.25, 0.125]));
+        // mat3 / mat4 literals
+        let m3 = mat3(&mut arena, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(eval_arena(&arena, m3), Val::M3([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn math_swizzle() {
+        let mut arena = NodeArena::new();
+        let v = vec4(&mut arena, 1.0, 2.0, 3.0, 4.0);
+        let xyz = swizzle(&mut arena, v, SwizzleMask::XYZ);
+        assert_eq!(eval_arena(&arena, xyz), Val::V3([1.0, 2.0, 3.0]));
+        let x = swz(&mut arena, v, 0);
+        assert_eq!(eval_arena(&arena, x), Val::F(1.0));
+        let yz = swz2(&mut arena, v, 1, 2);
+        assert_eq!(eval_arena(&arena, yz), Val::V2([2.0, 3.0]));
+        let xzyw = swz4(&mut arena, v, 0, 2, 1, 3);
+        assert_eq!(eval_arena(&arena, xzyw), Val::V4([1.0, 3.0, 2.0, 4.0]));
+        let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
+        let nine = float(&mut arena, 9.0);
+        let v4 = vec4_from_vec3(&mut arena, v3, nine);
+        assert_eq!(eval_arena(&arena, v4), Val::V4([1.0, 2.0, 3.0, 9.0]));
+        let v2 = vec2(&mut arena, 1.0, 2.0);
+        let seven = float(&mut arena, 7.0);
+        let v3b = vec3_from_vec2(&mut arena, v2, seven);
+        assert_eq!(eval_arena(&arena, v3b), Val::V3([1.0, 2.0, 7.0]));
+    }
+
+    #[test]
+    fn math_composed_helpers() {
+        let mut arena = NodeArena::new();
+        let x = float(&mut arena, 0.25);
+        let zero = float(&mut arena, 0.0);
+        let one = float(&mut arena, 1.0);
+        let half = float(&mut arena, 0.5);
+        let two = float(&mut arena, 2.0);
+        let five = float(&mut arena, 5.0);
+        let ten = float(&mut arena, 10.0);
+        // clamp / mix / saturate
+        let cl = clamp(&mut arena, x, zero, half);
+        assert!(close(eval_arena(&arena, cl).f(), 0.25));
+        let mx = mix(&mut arena, zero, ten, x);
+        assert!(close(eval_arena(&arena, mx).f(), 2.5));
+        let sat = saturate(&mut arena, two);
+        assert!(close(eval_arena(&arena, sat).f(), 1.0));
+        // trunc / radians / degrees / cbrt
+        let neg1_7 = float(&mut arena, -1.7);
+        let tr = trunc(&mut arena, neg1_7);
+        assert!(close(eval_arena(&arena, tr).f(), -1.0));
+        let deg180 = float(&mut arena, 180.0);
+        let rad = radians(&mut arena, deg180);
+        assert!(close(eval_arena(&arena, rad).f(), std::f32::consts::PI));
+        let pi = float(&mut arena, std::f32::consts::PI);
+        let deg = degrees(&mut arena, pi);
+        assert!(close(eval_arena(&arena, deg).f(), 180.0));
+        let c27 = float(&mut arena, 27.0);
+        let cb = cbrt(&mut arena, c27);
+        assert!(close(eval_arena(&arena, cb).f(), 3.0));
+        // asinh / acosh / atanh
+        let ash = asinh(&mut arena, zero);
+        assert!(close(eval_arena(&arena, ash).f(), 0.0));
+        let ach = acosh(&mut arena, one);
+        assert!(close(eval_arena(&arena, ach).f(), 0.0));
+        let ath = atanh(&mut arena, zero);
+        assert!(close(eval_arena(&arena, ath).f(), 0.0));
+        // difference / faceforward / refract
+        let three = float(&mut arena, 3.0);
+        let dif = difference(&mut arena, three, five);
+        assert!(close(eval_arena(&arena, dif).f(), 2.0));
+        let up = vec3(&mut arena, 0.0, 1.0, 0.0);
+        let down = vec3(&mut arena, 0.0, -1.0, 0.0);
+        let ff = faceforward(&mut arena, up, down, up);
+        assert_v3_close(eval_arena(&arena, ff).v3(), [0.0, 1.0, 0.0], 1e-6);
+        let eta = float(&mut arena, 0.5);
+        let rf = refract(&mut arena, down, up, eta);
+        let rv = eval_arena(&arena, rf).v3();
+        assert!(rv[1] < 0.0, "refracted y should be negative: {rv:?}");
+        // orthonormal basis: columns are orthonormal
+        let n3 = vec3(&mut arena, 1.0, 2.0, 3.0);
+        let n = normalize(&mut arena, n3);
+        let basis = orthonormal_basis(&mut arena, n);
+        let b = eval_arena(&arena, basis).m3();
+        let t = [b[0], b[1], b[2]];
+        let bt = [b[3], b[4], b[5]];
+        let nn = [b[6], b[7], b[8]];
+        let dot = |a: [f32; 3], c: [f32; 3]| a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+        assert!((dot(t, t) - 1.0).abs() < 1e-4);
+        assert!((dot(bt, bt) - 1.0).abs() < 1e-4);
+        assert!((dot(nn, nn) - 1.0).abs() < 1e-4);
+        assert!(dot(t, bt).abs() < 1e-4);
+        assert!(dot(t, nn).abs() < 1e-4);
+        assert!(dot(bt, nn).abs() < 1e-4);
+        // bitangent
+        let tan = vec4(&mut arena, 1.0, 0.0, 0.0, 1.0);
+        let bit = bitangent(&mut arena, up, tan);
+        assert_v3_close(eval_arena(&arena, bit).v3(), [0.0, 0.0, -1.0], 1e-5);
+        // transform_direction
+        let scale = mat4(&mut arena, [2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let dir = transform_direction(&mut arena, up, scale);
+        assert_v3_close(eval_arena(&arena, dir).v3(), [0.0, 1.0, 0.0], 1e-5);
+        // parabola / gain / pcurve / sinc
+        let pb = parabola(&mut arena, half, one);
+        assert!(close(eval_arena(&arena, pb).f(), 1.0));
+        let gn = gain(&mut arena, half, one);
+        assert!(close(eval_arena(&arena, gn).f(), 0.5));
+        let pc = pcurve(&mut arena, half, one, one);
+        assert!(close(eval_arena(&arena, pc).f(), 0.5));
+        let sc = sinc(&mut arena, one, one);
+        assert!(eval_arena(&arena, sc).f().is_finite());
+    }
+
+    #[test]
+    fn math_tri_noise_and_rand() {
+        let mut arena = NodeArena::new();
+        let pos = vec3(&mut arena, 1.5, -0.7, 2.3);
+        let speed = float(&mut arena, 0.5);
+        let time = float(&mut arena, 3.0);
+        let n1 = tri_noise_3d(&mut arena, pos, speed, time);
+        let n2 = tri_noise_3d(&mut arena, pos, speed, time);
+        let v1 = eval_arena(&arena, n1).f();
+        let v2 = eval_arena(&arena, n2).f();
+        assert_eq!(v1, v2, "triNoise3D must be deterministic");
+        assert!(v1 >= 0.0, "triNoise3D must be non-negative: {v1}");
+        let upper = 0.5 * (1.0 / 2.1 + 1.0 / 3.15 + 1.0 / 4.725 + 1.0 / 7.0875);
+        assert!(v1 <= upper, "triNoise3D {v1} > upper bound {upper}");
+        // rand in [0,1)
+        let uv = vec2(&mut arena, 0.5, 0.5);
+        let r = rand(&mut arena, uv);
+        let rv = eval_arena(&arena, r).f();
+        assert!(rv >= 0.0 && rv < 1.0, "rand out of range: {rv}");
+    }
+
+    #[test]
+    fn math_conversions() {
+        let mut arena = NodeArena::new();
+        let i3 = int(&mut arena, 3);
+        let f39 = float(&mut arena, 3.9);
+        let f1 = float(&mut arena, 1.0);
+        let tf = to_float(&mut arena, i3);
+        assert!(close(eval_arena(&arena, tf).f(), 3.0));
+        let ti = to_int(&mut arena, f39);
+        assert_eq!(eval_arena(&arena, ti), Val::I(3));
+        let tu = to_uint(&mut arena, i3);
+        assert_eq!(eval_arena(&arena, tu), Val::U(3));
+        let tb = to_bool(&mut arena, f1);
+        assert_eq!(eval_arena(&arena, tb), Val::B(true));
+        let v2 = vec2(&mut arena, 1.0, 2.0);
+        let tv3 = to_vec3(&mut arena, v2);
+        assert_eq!(eval_arena(&arena, tv3), Val::V3([1.0, 2.0, 0.0]));
+        let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
+        let tv4 = to_vec4(&mut arena, v3);
+        assert_eq!(eval_arena(&arena, tv4), Val::V4([1.0, 2.0, 3.0, 0.0]));
+    }
+
+    #[test]
+    fn math_variadic_min_max() {
+        let mut arena = NodeArena::new();
+        let a = float(&mut arena, 3.0);
+        let b = float(&mut arena, 1.0);
+        let c = float(&mut arena, 2.0);
+        let vals = [a, b, c];
+        let mn = min_many(&mut arena, &vals);
+        let mx = max_many(&mut arena, &vals);
+        assert!(close(eval_arena(&arena, mn).f(), 1.0));
+        assert!(close(eval_arena(&arena, mx).f(), 3.0));
+    }
+
+    #[test]
+    fn math_global_arena_helpers() {
+        let _ = drain_global_arena();
+        let a = float_global(1.0);
+        let b = float_global(2.0);
+        let c = a + b;
+        assert!(global_arena_len() > 0);
+        let arena = drain_global_arena();
+        assert!(arena.get(c).is_some());
+        assert_eq!(global_arena_len(), 0);
+        let _ = eval_arena(&arena, c);
+    }
+
+    #[test]
+    fn math_node_value_trait() {
+        let mut arena = NodeArena::new();
+        // NodeValue is implemented for the scalar literal types.
+        let one = float(&mut arena, 1.0);
+        let v = vec4(&mut arena, one, 2.0f32, 3i32, 4u32);
+        assert_eq!(eval_arena(&arena, v), Val::V4([1.0, 2.0, 3.0, 4.0]));
+        let _ = Color::WHITE; // silence unused import if only used in docs
+    }
+}

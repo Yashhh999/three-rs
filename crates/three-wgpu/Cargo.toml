@@ -17,7 +17,7 @@ three-materials = { path = "../three-materials" }
 three-lights = { path = "../three-lights" }
 three-tsl = { path = "../three-tsl" }
 wgpu = { workspace = true }
-naga = { workspace = true }
+naga = { workspace = true, features = ["wgsl-in"] }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }

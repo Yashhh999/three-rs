@@ -429,25 +429,31 @@ impl Frame {
     /// Population standard deviation of the BT.709 luma, in `[0, 1]`.
     /// Returns `0.0` for an empty frame.
     ///
+    /// The mean is accumulated in f64 (not via the f32 [`Frame::mean_luma`])
+    /// so a uniform frame yields exactly `0.0` for power-of-two pixel counts.
+    ///
     /// Mirrors the `stddev_luma` field of `CaptureReport` (CONTRACTS.md §12).
     #[must_use]
     pub fn luma_stddev(&self) -> f32 {
         if self.is_empty() {
             return 0.0;
         }
-        let mean = f64::from(self.mean_luma());
         let mut sum = 0.0_f64;
         let mut count = 0_u64;
         for pixel in self.rgba.chunks_exact(4) {
-            let deviation = luma(pixel[0], pixel[1], pixel[2]) - mean;
-            sum += deviation * deviation;
+            sum += luma(pixel[0], pixel[1], pixel[2]);
             count += 1;
         }
         if count == 0 {
-            0.0
-        } else {
-            (sum / count as f64).sqrt() as f32
+            return 0.0;
         }
+        let mean = sum / count as f64;
+        let mut variance = 0.0_f64;
+        for pixel in self.rgba.chunks_exact(4) {
+            let deviation = luma(pixel[0], pixel[1], pixel[2]) - mean;
+            variance += deviation * deviation;
+        }
+        (variance / count as f64).sqrt() as f32
     }
 
     /// Number of distinct RGBA quads in the frame. Returns `0` for an empty
@@ -872,12 +878,19 @@ pub fn render_triangle(
 
 /// Clamps `requested` MSAA samples to what `format` supports on `adapter`.
 ///
-/// WebGPU guarantees sample counts 1 and 4 for renderable color formats; 2 is
-/// widely supported. Mirrors the agent-40 rule "MSAA samples must be supported
-/// by the adapter; fall back to 1."
+/// The WebGPU spec guarantees sample counts **1 and 4** for renderable color
+/// formats; 2 (and 8) are adapter-specific and may require
+/// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`. We therefore only ever emit 1
+/// or 4. Mirrors the agent-40 rule "MSAA samples must be supported by the
+/// adapter; fall back to 1."
 fn clamp_samples(adapter: &Adapter, format: TextureFormat, requested: u32) -> u32 {
     let requested = requested.max(1);
-    if requested == 1 {
+    if requested < 4 {
+        if requested != 1 {
+            log::warn!(
+                "three-rs headless: clamping MSAA samples {requested} -> 1 (WebGPU guarantees only 1 and 4)"
+            );
+        }
         return 1;
     }
     let features = adapter.get_texture_format_features(format);
@@ -890,13 +903,12 @@ fn clamp_samples(adapter: &Adapter, format: TextureFormat, requested: u32) -> u3
         );
         return 1;
     }
-    let samples = if requested >= 4 { 4 } else { 2 };
-    if samples != requested {
+    if requested != 4 {
         log::warn!(
-            "three-rs headless: clamping MSAA samples {requested} -> {samples} (adapter maximum)"
+            "three-rs headless: clamping MSAA samples {requested} -> 4 (WebGPU guarantees only 1 and 4)"
         );
     }
-    samples
+    4
 }
 
 /// Clamps a `wgpu::Color` into `[0, 1]` and replaces NaN with `0.0`.
