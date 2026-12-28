@@ -533,7 +533,8 @@ mod tests {
         let mut timer = Timer::new();
         timer.update(Some(100.0));
         timer.update(Some(200.0));
-        assert!((timer.get_elapsed() - 0.1).abs() < EPS);
+        // Two 100 ms deltas accumulate to 0.2 s.
+        assert!((timer.get_elapsed() - 0.2).abs() < EPS);
 
         // reset() does not touch the accumulated elapsed time.
         let elapsed_before = timer.get_elapsed();
@@ -549,7 +550,7 @@ mod tests {
             timer.get_delta()
         );
         assert!(
-            (timer.get_elapsed() - 0.4).abs() < 0.01,
+            (timer.get_elapsed() - 0.5).abs() < 0.01,
             "elapsed = {}",
             timer.get_elapsed()
         );

@@ -296,8 +296,7 @@ impl AnimationClip {
             }
 
             let track_name = format!(".morphTargetInfluences[{}]", morph_target_name.as_ref());
-            let mut track = NumberKeyframeTrack::new(&track_name, times, values)
-                .expect("morph-target track is always valid");
+            let mut track = NumberKeyframeTrack::new(&track_name, times, values);
             track.scale(1.0 / fps);
             tracks.push(KeyframeTrack::Number(track));
         }
@@ -468,8 +467,7 @@ mod tests {
 
     fn number_track(times: &[f32], values: &[f32]) -> KeyframeTrack {
         KeyframeTrack::Number(
-            NumberKeyframeTrack::new("test", times.to_vec(), values.to_vec())
-                .expect("valid number track"),
+            NumberKeyframeTrack::new("test", times.to_vec(), values.to_vec()),
         )
     }
 
@@ -795,23 +793,19 @@ mod tests {
                     "q",
                     vec![0.0, 1.0],
                     vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-                )
-                .expect("quaternion"),
+                ),
             ))
             .with_track(KeyframeTrack::Vector(
-                VectorKeyframeTrack::new("v", vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
-                    .expect("vector"),
+                VectorKeyframeTrack::new("v", vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
             ))
             .with_track(KeyframeTrack::Color(
-                ColorKeyframeTrack::new("c", vec![0.0, 1.0], vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
-                    .expect("color"),
+                ColorKeyframeTrack::new("c", vec![0.0, 1.0], vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
             ))
             .with_track(KeyframeTrack::Boolean(
-                BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]).expect("bool"),
+                BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]),
             ))
             .with_track(KeyframeTrack::String(
-                StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()])
-                    .expect("string"),
+                StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]),
             ));
         assert_eq!(clip.tracks.len(), 6);
         assert!(clip.validate());

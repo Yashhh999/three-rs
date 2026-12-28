@@ -16,10 +16,9 @@
 //!   `{ data, width, height }` objects; `three-rs` standardises on the
 //!   `image` crate's enum over all decoded pixel formats so any loader can
 //!   hand its result to a texture.
-//! * **`Uuid`** is a type alias for `String`, matching the output of
-//!   [`three_math::generate_uuid`]. The frozen contract names the type `Uuid`;
-//!   aliasing `String` keeps `generate_uuid()` directly assignable to every
-//!   `uuid` field without a conversion layer.
+//! * **`Uuid`** is the crate-canonical [`Uuid`](three_core::Uuid)
+//!   (a `Copy` 128-bit newtype defined in `three-core`). Textures mint
+//!   identifiers with [`Uuid::generate`](three_core::Uuid::generate).
 //! * **`TextureSource` fields** are exactly the three fields frozen in
 //!   `.three-rs/CONTRACTS.md` §6.3 (`data`, `version`, `needs_update`).
 //!   Upstream also carries `uuid` / `id` / `dataReady`; they are intentionally
@@ -58,15 +57,6 @@ use three_math::Vector3;
 /// Use [`TextureData::size`] or [`TextureSource::get_size`] to read the
 /// intrinsic `width` / `height` of an image.
 pub type Image = image::DynamicImage;
-
-/// Universally unique identifier string.
-///
-/// Type alias for `String`, matching Three.js's `generateUUID()` output
-/// (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`). The frozen contract names the
-/// type `Uuid`; aliasing `String` keeps [`three_math::generate_uuid`] (which
-/// returns `String`) directly assignable to every `uuid` field without a
-/// conversion layer. Use [`generate_uuid`] to mint new identifiers.
-pub type Uuid = String;
 
 /// The data definition of a texture.
 ///
@@ -287,7 +277,7 @@ impl TextureSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use three_math::{Vector3, generate_uuid};
+    use three_math::Vector3;
 
     fn rgba(width: u32, height: u32) -> Image {
         Image::new_rgba8(width, height)
@@ -401,11 +391,15 @@ mod tests {
         assert_eq!(cloned, source);
         assert_eq!(cloned.version, 1);
 
-        // `generate_uuid` mints a fresh, well-formed identifier every call.
-        let a = generate_uuid();
-        let b = generate_uuid();
-        assert_eq!(a.len(), 36);
-        assert_eq!(b.len(), 36);
+        // The crate-canonical `Uuid` mints a fresh, well-formed identifier
+        // every call (canonical 8-4-4-4-12 form, 36 characters).
+        let a = three_core::Uuid::generate();
+        let b = three_core::Uuid::generate();
+        let a_string = a.to_string();
+        let b_string = b.to_string();
+        assert_eq!(a_string.len(), 36);
+        assert_eq!(b_string.len(), 36);
+        assert_eq!(a_string.matches('-').count(), 4);
         assert_ne!(a, b);
     }
 }

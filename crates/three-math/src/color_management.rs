@@ -25,14 +25,19 @@
 //!   `SRGBTransfer`.
 //! * r188 only defines two color spaces: `SRGBColorSpace` and
 //!   `LinearSRGBColorSpace` (plus the empty `NoColorSpace`).
-
+//!
 //! The upstream constants are copied verbatim from `ColorManagement.js` and are
 //! deliberately written with full precision, so the two clippy lints below are
 //! allowed for this module.
 //!
 //! Mutating methods return `&mut Color` for Three.js-style chaining; the return
 //! value is frequently discarded on purpose, so `unused_results` is allowed.
-#![allow(clippy::unreadable_literal, clippy::excessive_precision, unused_results)]
+#![allow(
+    clippy::unreadable_literal,
+    clippy::excessive_precision,
+    clippy::float_cmp,
+    unused_results,
+)]
 
 use crate::color::Color;
 use std::collections::BTreeMap;
@@ -537,8 +542,7 @@ impl ColorManagement {
             return TransferFunction::Linear;
         }
         Self::get_color_space(space)
-            .map(|definition| definition.transfer)
-            .unwrap_or(TransferFunction::Linear)
+            .map_or(TransferFunction::Linear, |definition| definition.transfer)
     }
 
     /// Returns the luminance coefficients of `space` (upstream
@@ -690,7 +694,7 @@ mod tests {
     use super::*;
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
-        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn near(a: f32, b: f32, eps: f32) -> bool {

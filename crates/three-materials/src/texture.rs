@@ -17,10 +17,11 @@
 //!
 //! # Rust-specific notes
 //!
-//! * **`uuid`** is [`Uuid`](crate::texture_source::Uuid) = `String`, minted by
-//!   [`three_math::generate_uuid`]. **`id`** is a process-global monotonic
-//!   `u64` (upstream `_textureId ++`), implemented with an `AtomicU64` so no
-//!   `unsafe` is needed.
+//! * **`uuid`** is the crate-canonical [`Uuid`](three_core::Uuid)
+//!   (a `Copy` 128-bit newtype), minted by
+//!   [`Uuid::generate`](three_core::Uuid::generate). **`id`** is a
+//!   process-global monotonic `u64` (upstream `_textureId ++`), implemented
+//!   with an `AtomicU64` so no `unsafe` is needed.
 //! * **`clone` / `copy`** deep-clone the [`TextureSource`]. Upstream shares the
 //!   source by reference (`this.source = source.source`); Rust has no shared
 //!   ownership here (no `Rc` in the scene graph), so a clone is independent.
@@ -48,11 +49,6 @@
 //! assert_eq!(uv, Vector2::new(1.0, 1.0)); // ClampToEdge + flipY
 //! ```
 
-// `Texture` is a 1:1 port of a JavaScript data class with nine boolean
-// flags; the workspace allow-list intends `struct_excessive_bools` (the
-// cargo 1.100 same-priority bug means the workspace-level allow does not
-// reach this module, so it is repeated here).
-#![allow(clippy::struct_excessive_bools)]
 // 1:1 JS parity: upstream `Math.abs(Math.floor(uv.x) % 2) === 1` compares
 // exact integer-valued floats; a margin would change the behaviour.
 #![allow(clippy::float_cmp, reason = "1:1 JS parity: Math.abs(Math.floor(uv.x) % 2) === 1")]
@@ -60,10 +56,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Map, Value, json};
-use three_core::{Event, EventDispatcher, ListenerId};
-use three_math::{ColorSpace, Matrix3, Vector2, generate_uuid};
+use three_core::{Event, EventDispatcher, ListenerId, Uuid};
+use three_math::{ColorSpace, Matrix3, Vector2};
 
-use crate::texture_source::{Image, TextureData, TextureSource, Uuid};
+use crate::texture_source::{Image, TextureData, TextureSource};
 
 /// Process-global texture id counter (upstream `let _textureId = 0`).
 static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(0);
@@ -542,7 +538,7 @@ impl Texture {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            uuid: generate_uuid(),
+            uuid: Uuid::generate(),
             id: next_texture_id(),
             name: String::new(),
             source: TextureSource::new(),
@@ -861,7 +857,7 @@ impl Texture {
                 "type": "Texture",
                 "generator": "Texture.toJSON",
             },
-            "uuid": self.uuid,
+            "uuid": self.uuid.to_string(),
             "name": self.name,
             "image": Value::Null,
             "mapping": self.mapping.as_u32(),
@@ -1208,8 +1204,8 @@ mod tests {
     fn texture_copy_increments_version_and_skips_uuid() {
         let mut target = Texture::new();
         let source = Texture::new();
-        let source_uuid = source.uuid.clone();
-        let target_uuid = target.uuid.clone();
+        let source_uuid = source.uuid;
+        let target_uuid = target.uuid;
 
         let _ = target.copy(&source);
         assert_eq!(target.version, 1);
@@ -1457,7 +1453,7 @@ mod tests {
         assert_eq!(object["metadata"]["version"], 4.7);
         assert_eq!(object["metadata"]["type"], "Texture");
         assert_eq!(object["metadata"]["generator"], "Texture.toJSON");
-        assert_eq!(object["uuid"], texture.uuid);
+        assert_eq!(object["uuid"], texture.uuid.to_string());
         assert_eq!(object["name"], "albedo");
         assert!(object["image"].is_null());
         assert_eq!(object["mapping"], 300);
@@ -1506,8 +1502,9 @@ mod tests {
     #[test]
     fn texture_uuid_is_well_formed() {
         let texture = Texture::new();
-        assert_eq!(texture.uuid.len(), 36);
-        assert_eq!(texture.uuid.matches('-').count(), 4);
+        let uuid = texture.uuid.to_string();
+        assert_eq!(uuid.len(), 36);
+        assert_eq!(uuid.matches('-').count(), 4);
     }
 
     #[test]

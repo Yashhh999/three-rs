@@ -47,6 +47,10 @@
 //! operation, including the WebGL vs WebGPU depth-range branch of
 //! `LightShadow._updateMatrix` and the `0.5 * scale + offset` atlas bias.
 
+// 1:1 Three.js parity requires exact float comparisons (tests assert on
+// normalized plane components and zero/non-zero checks).
+#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+
 use three_core::{CoordinateSystem, OrthographicCamera, PerspectiveCamera};
 use three_math::{Frustum, Matrix4, Plane, Vector2, Vector3, Vector4};
 
@@ -272,14 +276,18 @@ pub struct LightShadow {
     /// When `true`, shadow maps will be updated in the next `render` call.
     /// Default `false`.
     pub needs_update: bool,
-    /// The frame extents of the shadow atlas (upstream `_frameExtents`).
-    /// Default `(1, 1)`.
+    /// The frame extents of the shadow atlas (upstream `_frameExtents`): the
+    /// number of viewports per axis. Default `(1, 1)`.
     pub frame_extents: Vector2,
     /// The number of viewports that need to be rendered for this shadow
     /// (upstream `_viewportCount`). Default `1`.
     pub viewport_count: u32,
-    /// The viewport definitions within the shadow atlas (upstream
-    /// `_viewports`). Default `[(0, 0, 1, 1)]`.
+    /// The viewport definitions within the shadow atlas (upstream `_viewports`).
+    /// Each [`Vector4`] is `(x, y, z, w)` in *viewport units*: a single
+    /// viewport is a `1×1` rectangle and the full frame spans
+    /// `frame_extents.x × frame_extents.y` units (see `WebGLShadowMap`). The
+    /// bias matrix divides by `frame_extents` to normalize. Default
+    /// `[(0, 0, 1, 1)]`.
     pub viewports: Vec<Vector4>,
     /// The shadow camera's frustum, used internally by the renderer to cull
     /// objects (upstream `_frustum`).
@@ -657,7 +665,7 @@ mod tests {
     fn shadow_getters() {
         let shadow = LightShadow::new();
         assert_eq!(shadow.get_viewport_count(), 1);
-        assert!(shadow.get_frustum().planes.len() == 6);
+        assert_eq!(shadow.get_frustum().planes.len(), 6);
         assert_eq!(
             shadow.get_viewport(0),
             Some(&Vector4::new(0.0, 0.0, 1.0, 1.0))

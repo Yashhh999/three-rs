@@ -43,6 +43,10 @@
 //! assert_eq!(vertex, Vector3::new(1.0, 0.0, 0.0));
 //! ```
 
+// 1:1 JavaScript parity requires the exact `influence === 0` short-circuit,
+// which clippy::float_cmp would otherwise flag.
+#![allow(clippy::float_cmp)]
+
 use std::collections::HashMap;
 
 use three_math::Vector3;

@@ -322,19 +322,21 @@ impl Attribute {
     /// Sets the intended usage pattern.
     pub fn set_usage(&mut self, usage: Usage) {
         match self {
-            Self::F32(a) => { a.set_usage(usage); }
-            Self::V2(a) => { a.set_usage(usage); }
-            Self::V3(a) => { a.set_usage(usage); }
-            Self::V4(a) => { a.set_usage(usage); }
-            Self::U8(a) => { a.set_usage(usage); }
-            Self::U16(a) => { a.set_usage(usage); }
-            Self::U32(a) => { a.set_usage(usage); }
-            Self::I8(a) => { a.set_usage(usage); }
-            Self::I16(a) => { a.set_usage(usage); }
-            Self::I32(a) => { a.set_usage(usage); }
-            Self::NormU8(a) => { a.set_usage(usage); }
-            Self::NormU16(a) => { a.set_usage(usage); }
-            Self::Interleaved(a) => { a.set_usage(usage); }
+            Self::F32(a) => { let _ = a.set_usage(usage); }
+            Self::V2(a) => { let _ = a.set_usage(usage); }
+            Self::V3(a) => { let _ = a.set_usage(usage); }
+            Self::V4(a) => { let _ = a.set_usage(usage); }
+            Self::U8(a) => { let _ = a.set_usage(usage); }
+            Self::U16(a) => { let _ = a.set_usage(usage); }
+            Self::U32(a) => { let _ = a.set_usage(usage); }
+            Self::I8(a) => { let _ = a.set_usage(usage); }
+            Self::I16(a) => { let _ = a.set_usage(usage); }
+            Self::I32(a) => { let _ = a.set_usage(usage); }
+            Self::NormU8(a) => { let _ = a.set_usage(usage); }
+            Self::NormU16(a) => { let _ = a.set_usage(usage); }
+            Self::Interleaved(a) => {
+                a.set_usage(usage);
+            }
         }
     }
 
@@ -489,76 +491,76 @@ impl Attribute {
     /// Applies the 3x3 matrix `m` to every vertex (item size 2 or 3).
     pub fn apply_matrix3(&mut self, m: &Matrix3) {
         match self {
-            Self::F32(a) => { a.apply_matrix3(m); }
-            Self::V2(a) => { a.apply_matrix3(m); }
-            Self::V3(a) => { a.apply_matrix3(m); }
-            Self::V4(a) => { a.apply_matrix3(m); }
-            Self::U8(a) => { a.apply_matrix3(m); }
-            Self::U16(a) => { a.apply_matrix3(m); }
-            Self::U32(a) => { a.apply_matrix3(m); }
-            Self::I8(a) => { a.apply_matrix3(m); }
-            Self::I16(a) => { a.apply_matrix3(m); }
-            Self::I32(a) => { a.apply_matrix3(m); }
-            Self::NormU8(a) => { a.apply_matrix3(m); }
-            Self::NormU16(a) => { a.apply_matrix3(m); }
-            Self::Interleaved(a) => { a.apply_matrix3(m); }
+            Self::F32(a) => { let _ = a.apply_matrix3(m); }
+            Self::V2(a) => { let _ = a.apply_matrix3(m); }
+            Self::V3(a) => { let _ = a.apply_matrix3(m); }
+            Self::V4(a) => { let _ = a.apply_matrix3(m); }
+            Self::U8(a) => { let _ = a.apply_matrix3(m); }
+            Self::U16(a) => { let _ = a.apply_matrix3(m); }
+            Self::U32(a) => { let _ = a.apply_matrix3(m); }
+            Self::I8(a) => { let _ = a.apply_matrix3(m); }
+            Self::I16(a) => { let _ = a.apply_matrix3(m); }
+            Self::I32(a) => { let _ = a.apply_matrix3(m); }
+            Self::NormU8(a) => { let _ = a.apply_matrix3(m); }
+            Self::NormU16(a) => { let _ = a.apply_matrix3(m); }
+            Self::Interleaved(a) => { let _ = a.apply_matrix3(m); }
         }
     }
 
     /// Applies the 4x4 matrix `m` to every vertex (item size >= 3).
     pub fn apply_matrix4(&mut self, m: &Matrix4) {
         match self {
-            Self::F32(a) => { a.apply_matrix4(m); }
-            Self::V2(a) => { a.apply_matrix4(m); }
-            Self::V3(a) => { a.apply_matrix4(m); }
-            Self::V4(a) => { a.apply_matrix4(m); }
-            Self::U8(a) => { a.apply_matrix4(m); }
-            Self::U16(a) => { a.apply_matrix4(m); }
-            Self::U32(a) => { a.apply_matrix4(m); }
-            Self::I8(a) => { a.apply_matrix4(m); }
-            Self::I16(a) => { a.apply_matrix4(m); }
-            Self::I32(a) => { a.apply_matrix4(m); }
-            Self::NormU8(a) => { a.apply_matrix4(m); }
-            Self::NormU16(a) => { a.apply_matrix4(m); }
-            Self::Interleaved(a) => { a.apply_matrix4(m); }
+            Self::F32(a) => { let _ = a.apply_matrix4(m); }
+            Self::V2(a) => { let _ = a.apply_matrix4(m); }
+            Self::V3(a) => { let _ = a.apply_matrix4(m); }
+            Self::V4(a) => { let _ = a.apply_matrix4(m); }
+            Self::U8(a) => { let _ = a.apply_matrix4(m); }
+            Self::U16(a) => { let _ = a.apply_matrix4(m); }
+            Self::U32(a) => { let _ = a.apply_matrix4(m); }
+            Self::I8(a) => { let _ = a.apply_matrix4(m); }
+            Self::I16(a) => { let _ = a.apply_matrix4(m); }
+            Self::I32(a) => { let _ = a.apply_matrix4(m); }
+            Self::NormU8(a) => { let _ = a.apply_matrix4(m); }
+            Self::NormU16(a) => { let _ = a.apply_matrix4(m); }
+            Self::Interleaved(a) => { let _ = a.apply_matrix4(m); }
         }
     }
 
     /// Applies the 3x3 normal matrix `m` to every vertex (item size >= 3).
     pub fn apply_normal_matrix(&mut self, m: &Matrix3) {
         match self {
-            Self::F32(a) => { a.apply_normal_matrix(m); }
-            Self::V2(a) => { a.apply_normal_matrix(m); }
-            Self::V3(a) => { a.apply_normal_matrix(m); }
-            Self::V4(a) => { a.apply_normal_matrix(m); }
-            Self::U8(a) => { a.apply_normal_matrix(m); }
-            Self::U16(a) => { a.apply_normal_matrix(m); }
-            Self::U32(a) => { a.apply_normal_matrix(m); }
-            Self::I8(a) => { a.apply_normal_matrix(m); }
-            Self::I16(a) => { a.apply_normal_matrix(m); }
-            Self::I32(a) => { a.apply_normal_matrix(m); }
-            Self::NormU8(a) => { a.apply_normal_matrix(m); }
-            Self::NormU16(a) => { a.apply_normal_matrix(m); }
-            Self::Interleaved(a) => { a.apply_normal_matrix(m); }
+            Self::F32(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::V2(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::V3(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::V4(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::U8(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::U16(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::U32(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::I8(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::I16(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::I32(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::NormU8(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::NormU16(a) => { let _ = a.apply_normal_matrix(m); }
+            Self::Interleaved(a) => { let _ = a.apply_normal_matrix(m); }
         }
     }
 
     /// Applies the 4x4 matrix `m` to every direction vector (item size >= 3).
     pub fn transform_direction(&mut self, m: &Matrix4) {
         match self {
-            Self::F32(a) => { a.transform_direction(m); }
-            Self::V2(a) => { a.transform_direction(m); }
-            Self::V3(a) => { a.transform_direction(m); }
-            Self::V4(a) => { a.transform_direction(m); }
-            Self::U8(a) => { a.transform_direction(m); }
-            Self::U16(a) => { a.transform_direction(m); }
-            Self::U32(a) => { a.transform_direction(m); }
-            Self::I8(a) => { a.transform_direction(m); }
-            Self::I16(a) => { a.transform_direction(m); }
-            Self::I32(a) => { a.transform_direction(m); }
-            Self::NormU8(a) => { a.transform_direction(m); }
-            Self::NormU16(a) => { a.transform_direction(m); }
-            Self::Interleaved(a) => { a.transform_direction(m); }
+            Self::F32(a) => { let _ = a.transform_direction(m); }
+            Self::V2(a) => { let _ = a.transform_direction(m); }
+            Self::V3(a) => { let _ = a.transform_direction(m); }
+            Self::V4(a) => { let _ = a.transform_direction(m); }
+            Self::U8(a) => { let _ = a.transform_direction(m); }
+            Self::U16(a) => { let _ = a.transform_direction(m); }
+            Self::U32(a) => { let _ = a.transform_direction(m); }
+            Self::I8(a) => { let _ = a.transform_direction(m); }
+            Self::I16(a) => { let _ = a.transform_direction(m); }
+            Self::I32(a) => { let _ = a.transform_direction(m); }
+            Self::NormU8(a) => { let _ = a.transform_direction(m); }
+            Self::NormU16(a) => { let _ = a.transform_direction(m); }
+            Self::Interleaved(a) => { let _ = a.transform_direction(m); }
         }
     }
 }
@@ -763,7 +765,7 @@ impl InterleavedBuffer {
 
     /// Copies the values of `source` into this instance.
     pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.array = source.array.clone();
+        self.array.clone_from(&source.array);
         self.stride = source.stride;
         self.usage = source.usage;
         self.version = source.version;
@@ -896,7 +898,7 @@ impl InterleavedBufferAttribute {
 
     /// Sets the intended usage pattern of the underlying buffer.
     pub fn set_usage(&mut self, usage: Usage) {
-        self.data.set_usage(usage);
+        let _ = self.data.set_usage(usage);
     }
 
     /// Adds a GPU update range (in scalar components of the underlying buffer).
@@ -1091,6 +1093,9 @@ impl BufferAttributeView for InterleavedBufferAttribute {
 
 #[cfg(test)]
 mod tests {
+    #![allow(unused_results)] // tests intentionally discard builder-style returns
+    #![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` is clearer than `assert_eq!(x.len(), 0)`
+
     use super::*;
 
     fn interleaved_data() -> InterleavedBuffer {
@@ -1145,6 +1150,18 @@ mod tests {
         assert!(matches!(a, Attribute::I32(_)));
         let a: Attribute = InterleavedBufferAttribute::new(interleaved_data(), 3, 0).into();
         assert!(matches!(a, Attribute::Interleaved(_)));
+    }
+
+    #[test]
+    fn attribute_vector_count() {
+        let a = Attribute::v3(vec![[0.0f32; 3]; 4]);
+        assert_eq!(a.count(), 4);
+        let a = Attribute::v2(vec![[0.0f32; 2]; 5]);
+        assert_eq!(a.count(), 5);
+        let a = Attribute::v4(vec![[0.0f32; 4]; 3]);
+        assert_eq!(a.count(), 3);
+        let a = Attribute::f32(vec![0.0f32; 12], 3);
+        assert_eq!(a.count(), 4);
     }
 
     #[test]
@@ -1324,8 +1341,11 @@ mod tests {
         assert_eq!(a.get_component(0, 1), 6.0);
         assert_eq!(a.get_component(0, 2), 12.0);
 
+        // applyNormalMatrix expects the (already computed) normal matrix.
+        let m4 = Matrix4::make_scale(2.0, 3.0, 4.0);
+        let nm = crate::buffer_attribute::normal_matrix_from_matrix4(&m4);
         let mut b = Attribute::f32(vec![1.0f32, 2.0, 3.0], 3);
-        b.apply_normal_matrix(&m);
+        b.apply_normal_matrix(&nm);
         // diag(0.5, 1/3, 0.25) applied to (1,2,3) = (0.5, 2/3, 0.75), then
         // normalized by Vector3.applyNormalMatrix.
         let x = b.get_component(0, 0);

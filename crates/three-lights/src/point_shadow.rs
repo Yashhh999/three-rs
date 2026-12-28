@@ -25,6 +25,10 @@
 //! coordinate systems (the WebGPU variant negates the X faces); the correct
 //! set is selected from the camera's [`CoordinateSystem`].
 
+// 1:1 Three.js parity requires exact float comparisons (upstream uses
+// `light.distance || camera.far` and `far !== camera.far`).
+#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+
 use three_core::{CoordinateSystem, PerspectiveCamera};
 use three_math::{Frustum, Matrix4, Vector3};
 
@@ -176,7 +180,7 @@ impl PointLightShadow {
         let light_position = matrix_position(light_matrix_world);
 
         // far = light.distance || camera.far
-        let far = if distance != 0.0 { distance } else { self.camera.far };
+        let far = if distance == 0.0 { self.camera.far } else { distance };
         if far != self.camera.far {
             self.camera.far = far;
             self.camera.update_projection_matrix();

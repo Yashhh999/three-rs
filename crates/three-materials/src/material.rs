@@ -56,10 +56,6 @@
 #![allow(clippy::float_cmp, clippy::missing_const_for_fn)]
 
 use std::any::Any;
-use std::fmt;
-use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -69,14 +65,14 @@ use serde_json::Value;
 
 /// A 128-bit universally unique identifier (upstream `Material#uuid`).
 ///
-/// Three.js generates a random hex string with `generateUUID()`; `three-rs`
-/// stores the same 128 bits of entropy as a `Copy` byte array so identifiers
-/// can be compared, hashed and uploaded without allocation. [`Display`]
-/// renders the canonical 8-4-4-4-12 form used by Three.js serialization and
-/// [`FromStr`] parses it back (hyphens are optional).
+/// Re-exported from [`three_core::Uuid`], the crate-canonical UUID type. It
+/// stores the same 128 bits of entropy as a `Copy` `#[repr(C)]` byte array so
+/// identifiers can be compared, hashed and uploaded without allocation.
+/// [`Display`](three_core::Uuid) renders the canonical 8-4-4-4-12 form used
+/// by Three.js serialization and [`FromStr`](three_core::Uuid::from_str)
+/// parses it back (hyphens are optional).
 ///
-/// This is the crate-canonical UUID type (re-exported by [`crate::prelude`]);
-/// every material and texture should mint identifiers with [`Uuid::generate`]
+/// Every material and texture mints identifiers with [`Uuid::generate`]
 /// rather than aliasing `String`, so `uuid` fields stay `Copy` and
 /// allocation-free.
 ///
@@ -88,139 +84,7 @@ use serde_json::Value;
 /// assert!(!uuid.is_nil());
 /// assert_eq!(Uuid::from_str(&uuid.to_string()).unwrap(), uuid);
 /// ```
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-#[repr(C)]
-pub struct Uuid {
-    /// The 16 bytes of the identifier, big-endian.
-    pub bytes: [u8; 16],
-}
-
-impl Uuid {
-    /// The nil UUID (all sixteen bytes zero).
-    pub const NIL: Uuid = Uuid { bytes: [0; 16] };
-
-    /// Constructs a UUID from 16 raw bytes.
-    #[must_use]
-    pub const fn new(bytes: [u8; 16]) -> Self {
-        Self { bytes }
-    }
-
-    /// Constructs a UUID from a big-endian `u128`.
-    #[must_use]
-    pub const fn from_u128(value: u128) -> Self {
-        Self {
-            bytes: value.to_be_bytes(),
-        }
-    }
-
-    /// Returns the 16 raw bytes.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8; 16] {
-        &self.bytes
-    }
-
-    /// Returns the UUID as a big-endian `u128`.
-    #[must_use]
-    pub fn as_u128(&self) -> u128 {
-        u128::from_be_bytes(self.bytes)
-    }
-
-    /// Returns `true` if every byte is zero ([`Uuid::NIL`]).
-    #[must_use]
-    pub fn is_nil(&self) -> bool {
-        self.bytes.iter().all(|byte| *byte == 0)
-    }
-
-    /// Generates a random RFC 4122 version-4 UUID.
-    ///
-    /// The generator mixes a process-global xorshift64* stream with the
-    /// system timestamp, so identifiers are unique across a process lifetime
-    /// without pulling in a `uuid` dependency.
-    #[must_use]
-    pub fn generate() -> Self {
-        let mut bytes = [0u8; 16];
-        bytes[..8].copy_from_slice(&next_u64().to_be_bytes());
-        bytes[8..].copy_from_slice(&next_u64().to_be_bytes());
-        // RFC 4122: version 4 (random) and the 10xx variant.
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        Self { bytes }
-    }
-}
-
-/// Advances the process-global xorshift64* generator seeded with the clock.
-fn next_u64() -> u64 {
-    static STATE: AtomicU64 = AtomicU64::new(0x2545_F491_4F6C_DD1D);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
-    let mut x = STATE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed) ^ nanos;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-}
-
-impl fmt::Display for Uuid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let b = &self.bytes;
-        write!(
-            f,
-            "{:02x}{:02x}{:02x}{:02x}-\
-             {:02x}{:02x}-\
-             {:02x}{:02x}-\
-             {:02x}{:02x}-\
-             {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12],
-            b[13], b[14], b[15]
-        )
-    }
-}
-
-/// Error returned by [`Uuid::from_str`] when the input is not a valid UUID.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct ParseUuidError;
-
-impl fmt::Display for ParseUuidError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid UUID: expected 32 hexadecimal digits (hyphens optional)")
-    }
-}
-
-impl std::error::Error for ParseUuidError {}
-
-impl FromStr for Uuid {
-    type Err = ParseUuidError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let hex: Vec<u8> = s
-            .as_bytes()
-            .iter()
-            .copied()
-            .filter(|byte| *byte != b'-')
-            .collect();
-        if hex.len() != 32 {
-            return Err(ParseUuidError);
-        }
-        let mut bytes = [0u8; 16];
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            let high = hex_digit(hex[2 * index]).ok_or(ParseUuidError)?;
-            let low = hex_digit(hex[2 * index + 1]).ok_or(ParseUuidError)?;
-            *byte = (high << 4) | low;
-        }
-        Ok(Self { bytes })
-    }
-}
-
-/// Parses a single hexadecimal ASCII digit.
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
+pub use three_core::Uuid;
 
 // ---------------------------------------------------------------------------
 // Shared state enums
@@ -1198,6 +1062,8 @@ pub(crate) use {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
     use three_math::{Color, Plane};
 
@@ -1263,10 +1129,12 @@ mod tests {
         assert_eq!(material.version(), 0);
         assert_eq!(material.parameters.color, Color::new_hex(0xff_ffff));
         assert!(material.user_data().is_object());
-        assert!(material
-            .user_data()
-            .as_object()
-            .is_some_and(serde_json::Map::is_empty));
+        assert!(
+            material
+                .user_data()
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
         // Full base-state defaults.
         assert_eq!(material.parameters.depth_func, DepthFunc::LessEqual);
         assert_eq!(material.parameters.stencil_func, StencilFunc::Always);
@@ -1388,16 +1256,20 @@ mod tests {
         for (index, byte) in bytes.iter_mut().enumerate() {
             *byte = index as u8;
         }
-        let uuid = Uuid::new(bytes);
+        let uuid = Uuid::from_bytes(bytes);
         let text = uuid.to_string();
         assert_eq!(text, "00010203-0405-0607-0809-0a0b0c0d0e0f");
         assert_eq!(Uuid::from_str(&text), Ok(uuid));
         assert_eq!(Uuid::from_str("000102030405060708090a0b0c0d0e0f"), Ok(uuid));
-        assert_eq!(Uuid::from_str("not-a-uuid"), Err(ParseUuidError));
-        assert_eq!(Uuid::from_str("00010203-0405-0607-0809-0a0b0c0d0e0"), Err(ParseUuidError));
-        assert_eq!(uuid.as_u128(), u128::from_be_bytes(bytes));
-        assert_eq!(Uuid::from_u128(uuid.as_u128()), uuid);
+        assert_eq!(Uuid::from_str("not-a-uuid"), Err(()));
+        assert_eq!(
+            Uuid::from_str("00010203-0405-0607-0809-0a0b0c0d0e0"),
+            Err(())
+        );
         assert_eq!(uuid.as_bytes(), &bytes);
+        assert_eq!(Uuid::parse(&text), Some(uuid));
+        assert_eq!(Uuid::parse("000102030405060708090a0b0c0d0e0f"), Some(uuid));
+        assert_eq!(Uuid::parse("not-a-uuid"), None);
     }
 
     #[test]
@@ -1407,11 +1279,15 @@ mod tests {
         assert_ne!(a, b);
         assert!(!a.is_nil());
         // RFC 4122 v4: version nibble 4, variant 10xx.
-        assert_eq!(a.bytes[6] >> 4, 4);
-        assert_eq!(a.bytes[8] >> 6, 0b10);
+        assert_eq!(a.as_bytes()[6] >> 4, 4);
+        assert_eq!(a.as_bytes()[8] >> 6, 0b10);
         assert_eq!(Uuid::NIL, Uuid::default());
         assert!(Uuid::NIL.is_nil());
-        assert!(Uuid::NIL.is_nil());
+        assert_eq!(
+            Uuid::NIL.to_string(),
+            "00000000-0000-0000-0000-000000000000"
+        );
+        assert_eq!(Uuid::NIL.as_bytes().len(), 16);
     }
 
     #[test]

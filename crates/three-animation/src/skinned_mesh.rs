@@ -1546,7 +1546,7 @@ mod tests {
         let mut skeleton = Skeleton::new(vec![bone_handle]);
         skeleton.init(&world);
         let mut store = SkeletonStore::new();
-        let _skeleton_handle = store.insert(skeleton);
+        let skeleton_handle = store.insert(skeleton);
 
         // Move the bone *after* binding.
         {
@@ -1557,6 +1557,7 @@ mod tests {
         }
 
         let mut mesh = SkinnedMesh::new();
+        mesh.mesh.skeleton = Some(skeleton_handle);
         mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
         mesh.skin_weights = vec![Vector4::new(1.0, 0.0, 0.0, 0.0)];
 
@@ -1585,7 +1586,7 @@ mod tests {
         let mut skeleton = Skeleton::new(vec![bone0_handle, bone1_handle]);
         skeleton.init(&world);
         let mut store = SkeletonStore::new();
-        let _skeleton_handle = store.insert(skeleton);
+        let skeleton_handle = store.insert(skeleton);
 
         // Move bone 1 *after* binding.
         {
@@ -1596,6 +1597,7 @@ mod tests {
         }
 
         let mut mesh = SkinnedMesh::new();
+        mesh.mesh.skeleton = Some(skeleton_handle);
         mesh.skin_indices = vec![Vector4::new(0.0, 1.0, 0.0, 0.0)];
         mesh.skin_weights = vec![Vector4::new(0.5, 0.5, 0.0, 0.0)];
 
@@ -1691,6 +1693,15 @@ mod tests {
     #[test]
     fn skinned_mesh_compute_bounding_sphere() {
         let (world, store, _skeleton_handle, _object, mut mesh) = skinning_fixture();
+        // Two vertices, both fully weighted to bone 0 (identity skinning).
+        mesh.skin_indices = vec![
+            Vector4::new(0.0, 0.0, 0.0, 0.0),
+            Vector4::new(0.0, 0.0, 0.0, 0.0),
+        ];
+        mesh.skin_weights = vec![
+            Vector4::new(1.0, 0.0, 0.0, 0.0),
+            Vector4::new(1.0, 0.0, 0.0, 0.0),
+        ];
         let positions = vec![Vector3::new(1.0, 0.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)];
         mesh.compute_bounding_sphere(&positions, &world, &store);
         let sphere = mesh.bounding_sphere.expect("sphere");
@@ -1701,6 +1712,15 @@ mod tests {
     #[test]
     fn skinned_mesh_compute_bounding_box() {
         let (world, store, _skeleton_handle, _object, mut mesh) = skinning_fixture();
+        // Two vertices, both fully weighted to bone 0 (identity skinning).
+        mesh.skin_indices = vec![
+            Vector4::new(0.0, 0.0, 0.0, 0.0),
+            Vector4::new(0.0, 0.0, 0.0, 0.0),
+        ];
+        mesh.skin_weights = vec![
+            Vector4::new(1.0, 0.0, 0.0, 0.0),
+            Vector4::new(1.0, 0.0, 0.0, 0.0),
+        ];
         let positions = vec![Vector3::new(1.0, 2.0, 3.0), Vector3::new(-1.0, -2.0, -3.0)];
         mesh.compute_bounding_box(&positions, &world, &store);
         let box_ = mesh.bounding_box.expect("box");

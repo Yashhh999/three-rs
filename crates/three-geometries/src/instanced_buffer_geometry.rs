@@ -90,7 +90,7 @@ impl InstancedBufferGeometry {
 
     /// Copies the values of `source` into this instance.
     pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.geometry.copy(&source.geometry);
+        let _ = self.geometry.copy(&source.geometry);
         self.instance_count = source.instance_count;
         self
     }
@@ -118,6 +118,9 @@ impl DerefMut for InstancedBufferGeometry {
 
 #[cfg(test)]
 mod tests {
+    #![allow(unused_results)] // tests intentionally discard builder-style returns
+    #![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` is clearer than `assert_eq!(x.len(), 0)`
+
     use super::*;
     use crate::attributes::Attribute;
 

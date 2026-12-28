@@ -905,6 +905,44 @@ mod tests {
     }
 
     #[test]
+    fn matrix3_glam_multiply_parity() {
+        let a = Matrix3::from_array(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0]);
+        let b = Matrix3::from_array(&[0.5, -1.0, 2.0, 3.0, 0.25, -2.0, -1.0, 4.0, 0.5]);
+
+        let mut ab = Matrix3::new();
+        ab.multiply_matrices(&a, &b);
+        let ga: glam::Mat3 = a.into();
+        let gb: glam::Mat3 = b.into();
+        let gab: glam::Mat3 = ga * gb;
+        let expected = Matrix3::from(gab);
+        for i in 0..9 {
+            let scale = ab.elements[i].abs().max(expected.elements[i].abs()).max(1.0);
+            assert!(
+                (ab.elements[i] - expected.elements[i]).abs() <= 1e-5 * scale,
+                "element {i} differs: {ab:?} vs {expected:?}"
+            );
+        }
+
+        // determinant parity
+        let det = a.determinant();
+        let gdet = ga.determinant();
+        assert!((det - gdet).abs() <= 1e-4 * gdet.abs(), "det {det} vs {gdet}");
+
+        // invert parity
+        let mut inv = a;
+        inv.invert();
+        let ginv = ga.inverse();
+        let expected = Matrix3::from(ginv);
+        for i in 0..9 {
+            let scale = inv.elements[i].abs().max(expected.elements[i].abs()).max(1.0);
+            assert!(
+                (inv.elements[i] - expected.elements[i]).abs() <= 1e-4 * scale,
+                "inv element {i} differs"
+            );
+        }
+    }
+
+    #[test]
     fn matrix3_pod_layout() {
         use std::mem::size_of;
         assert_eq!(size_of::<Matrix3>(), 36);

@@ -12,6 +12,7 @@
 #![allow(clippy::trivially_copy_pass_by_ref)] // JS-style API: `&Vector3` params are idiomatic.
 #![allow(clippy::missing_const_for_fn)] // Parity with the JS source is the goal.
 #![allow(clippy::float_cmp)] // 1:1 JS parity requires exact comparisons.
+#![allow(clippy::chunks_exact_to_as_chunks)] // MSRV 1.85 < slice::as_chunks (1.88); `chunks_exact` is the MSRV-safe idiom.
 
 use std::ops::{Deref, DerefMut};
 
@@ -157,10 +158,10 @@ mod tests {
         // 1 / sqrt(3), computed at runtime (FRAC_1_SQRT_3 is unstable).
         let s = 1.0 / 3.0_f32.sqrt();
         let expected = [
-            [1.0 * s, 1.0 * s, 1.0 * s],
-            [-1.0 * s, -1.0 * s, 1.0 * s],
-            [-1.0 * s, 1.0 * s, -1.0 * s],
-            [1.0 * s, -1.0 * s, -1.0 * s],
+            [s, s, s],
+            [-s, -s, s],
+            [-s, s, -s],
+            [s, -s, -s],
         ];
         for e in expected {
             let key = [

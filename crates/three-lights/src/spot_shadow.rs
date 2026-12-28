@@ -33,6 +33,10 @@
 //! matches the full cone; smaller values tighten the shadow frustum (and thus
 //! increase shadow resolution) at the cost of clipping the cone edges.
 
+// 1:1 Three.js parity requires exact float comparisons (upstream uses
+// `light.distance || camera.far` and `fov !== camera.fov`).
+#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+
 use std::ops::{Deref, DerefMut};
 
 use three_core::PerspectiveCamera;
@@ -145,7 +149,7 @@ impl SpotLightShadow {
         // aspect = (mapSize.width / mapSize.height) * aspect
         let aspect = (self.base.map_size.x / self.base.map_size.y) * self.aspect;
         // far = light.distance || camera.far
-        let far = if distance != 0.0 { distance } else { self.camera.far };
+        let far = if distance == 0.0 { self.camera.far } else { distance };
 
         if fov != self.camera.fov || aspect != self.camera.aspect || far != self.camera.far {
             self.camera.fov = fov;

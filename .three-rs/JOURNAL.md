@@ -234,6 +234,43 @@ cargo test -p three-lights --lib
 | 17 | three-materials | 1,664 | 40 | done |
 | 22 | three-lights | 1,004 | 31 + 9 doctests | done |
 | 23 | three-lights | 1,190 | 29 | done |
+| 18 | three-materials | 3,033 | 62 | done |
+
+### Wave-1 repair plan (accumulated from agent reports)
+These are the known integration inconsistencies to resolve in the Gate-1 repair
+pass, in priority order:
+
+1. **`normal_map_type` type** — agent 16 uses `NormalMapType` enum, agent 17
+   uses `u32`. **Standardize on the `NormalMapType` enum** (idiomatic, matches
+   upstream `TangentSpaceNormalMap`/`ObjectSpaceNormalMap` constants 0/1).
+   Repair `mesh_standard.rs` + `mesh_physical.rs`.
+2. **`MeshDepthMaterial::depth_packing` default** — upstream r188 uses
+   `BasicDepthPacking`; the task spec incorrectly said `RGBADepthPacking`.
+   **Correct to `BasicDepthPacking`** for 1:1 parity.
+3. **Material base-state divergence** — agent 16's `material_parameters!` macro
+   emits the full ~50-field `Material.js` base; agent 18 wrote manual structs
+   with only the 26 trait-required fields. Decide: keep the macro (full parity)
+   and migrate agent 18's five modules onto it, OR keep both and document.
+4. **`Uuid` ownership** — now centralized in `three-core`. Agents 16/20/25 may
+   still define a local `Uuid`. Migrate them to `three_core::Uuid`.
+5. **Agent 19's macro migration** — `points_material.rs`, `shader_material.rs`,
+   `raw_shader_material.rs`, `line_material.rs`, `line_dashed_material.rs`,
+   `sprite_material.rs`, `shadow_material.rs` must use `material_parameters!`
+   (agent 16 removed `material_base_fields!`/`material_base_defaults!`).
+6. **`CoordinateSystem` glob re-export** — `frustum::*` and `matrix4::*` both
+   surface it; ensure a single `pub use` path.
+7. **`RectAreaLight` position/quaternion** — agent 23 added transform fields
+   (not in the frozen contract) because `look_at` needs them. Accept as a
+   documented extension; renderer must sync onto the `Object3D` node.
+8. **`DirectionalLight.target` / `SpotLight.target` default `ObjectHandle::NULL`**
+   — upstream creates a real `Object3D`. Renderer must treat NULL as "aim at
+   world origin". Documented.
+
+### Verification harness pattern (from agents)
+Several agents built isolated harnesses under
+`C:\Users\gupta\AppData\Local\Temp\opencode\` to compile/test their modules
+against stubs while sibling agents were mid-edit. This is a good pattern —
+keep it, but **never commit harness code into the repo**.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```

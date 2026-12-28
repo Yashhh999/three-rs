@@ -52,7 +52,12 @@
 //!
 //! The test fixtures below quote the JavaScript reference values verbatim, so
 //! the `unreadable_literal` lint is allowed for this module.
-#![allow(clippy::unreadable_literal)]
+#![allow(
+    clippy::unreadable_literal,
+    clippy::excessive_precision,
+    clippy::float_cmp,
+    clippy::neg_cmp_op_on_partial_ord,
+)]
 
 use std::fmt::Debug;
 
@@ -252,9 +257,11 @@ impl InterpolantBase {
     /// Copies sample `index` (possibly negative) into the result buffer.
     pub fn copy_sample_value_at(&mut self, index: isize) -> &[f32] {
         let stride = self.value_size;
-        let offset = index * stride as isize;
+        // Saturating arithmetic mirrors JavaScript's out-of-range `undefined`
+        // reads without panicking on overflow in debug builds.
+        let offset = index.saturating_mul(stride as isize);
         for (i, slot) in self.result_buffer.iter_mut().enumerate() {
-            *slot = read(&self.sample_values, offset + i as isize);
+            *slot = read(&self.sample_values, offset.saturating_add(i as isize));
         }
         &self.result_buffer
     }
@@ -856,7 +863,10 @@ impl Interpolant for QuaternionLinearInterpolant {
         let result = &mut base.result_buffer;
         let mut offset = i1 * stride;
         let end = offset + stride;
-        while offset != end {
+        // Upstream uses `offset !== end`; `offset < end` is identical for the
+        // required multiple-of-four strides and cannot loop forever if a caller
+        // passes a stride that is not a multiple of four.
+        while offset < end {
             slerp_flat(
                 result,
                 0,
@@ -1067,7 +1077,7 @@ mod tests {
     #[test]
     fn quaternion_linear_interpolant_evaluate() {
         // 90-degree rotation about Z: identity -> (0,0,sqrt(1/2),sqrt(1/2)).
-        let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678];
+        let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
         assert_slice_near(interpolant.evaluate(0.0), &[0.0, 0.0, 0.0, 1.0], 1e-6);
         assert_slice_near(
@@ -1106,7 +1116,7 @@ mod tests {
         // `dstOffset = 0`, so the second quaternion of each sample overwrites
         // the first in the result buffer (matching upstream).
         let values = [
-            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678, // sample 0
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2, // sample 0
             0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, // sample 1
         ];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);

@@ -1733,6 +1733,18 @@ mod tests {
         }
     }
 
+    /// Asserts every element of two matrices is within a relative tolerance
+    /// (used for cross-checks against glam, which may differ by a few ulp).
+    fn assert_close_rel(a: &Matrix4, b: &Matrix4, rel: f32) {
+        for i in 0..16 {
+            let scale = a.elements[i].abs().max(b.elements[i].abs()).max(1.0);
+            assert!(
+                (a.elements[i] - b.elements[i]).abs() <= rel * scale,
+                "element {i} differs: {a:?} vs {b:?}"
+            );
+        }
+    }
+
     #[test]
     fn matrix4_identity_elements() {
         let m = Matrix4::new();
@@ -2300,7 +2312,7 @@ mod tests {
     }
 
     #[test]
-    fn matrix4_compose_decompose_roundtrip() {
+    fn matrix4_decompose_compose_roundtrip() {
         let position = Vector3::new(1.0, 2.0, 3.0);
         let quaternion = Quaternion::from_axis_angle(&normalize_v3(Vector3::new(1.0, 1.0, 0.0)), 0.7);
         let scale = Vector3::new(2.0, 3.0, 4.0);
@@ -2524,6 +2536,79 @@ mod tests {
         // element-for-element agreement with glam's column array
         let g = glam::Mat4::from_cols_array(&m.elements);
         assert_eq!(g.to_cols_array(), m.elements);
+    }
+
+    #[test]
+    fn matrix4_glam_multiply_parity() {
+        // Cross-check multiply / determinant / invert against glam on general
+        // (non-affine-friendly) matrices. `a` must be invertible for the
+        // inverse check (the first three rows of the old candidate were
+        // linearly dependent, i.e. singular).
+        let a = Matrix4::from_array(&[
+            2.0, 0.0, 1.0, 3.0,
+            1.0, 4.0, 0.0, 2.0,
+            3.0, 1.0, 5.0, 0.0,
+            0.0, 2.0, 1.0, 4.0,
+        ]);
+        let b = Matrix4::from_array(&[
+            0.5, -1.0, 2.0, 0.0,
+            3.0, 0.25, -2.0, 1.0,
+            -1.0, 4.0, 0.5, 2.0,
+            2.0, 0.0, -3.0, 1.0,
+        ]);
+
+        let mut ab = Matrix4::new();
+        ab.multiply_matrices(&a, &b);
+        let ga: glam::Mat4 = a.into();
+        let gb: glam::Mat4 = b.into();
+        let gab: glam::Mat4 = ga * gb;
+        assert_close_rel(&ab, &Matrix4::from(gab), 1e-5);
+
+        // determinant parity (relative tolerance: values are large)
+        let det = a.determinant();
+        let gdet = ga.determinant();
+        assert!((det - gdet).abs() <= 1e-4 * gdet.abs(), "det {det} vs {gdet}");
+
+        // inverse parity on an invertible matrix
+        let mut inv = a;
+        inv.invert();
+        let ginv = ga.inverse();
+        assert_close_rel(&inv, &Matrix4::from(ginv), 1e-4);
+
+        // transpose parity
+        let mut tr = a;
+        tr.transpose();
+        let gtr = ga.transpose();
+        assert_close_rel(&tr, &Matrix4::from(gtr), 1e-6);
+    }
+
+    #[test]
+    fn matrix4_adjoint_general() {
+        // m * adjoint(m) == det(m) * I for a general matrix
+        let m = Matrix4::from_array(&[
+            2.0, 0.0, 1.0, 3.0,
+            1.0, 4.0, 0.0, 2.0,
+            3.0, 1.0, 5.0, 0.0,
+            0.0, 2.0, 1.0, 4.0,
+        ]);
+        let adj = m.adjoint();
+        let mut prod = Matrix4::new();
+        prod.multiply_matrices(&m, &adj);
+        let det = m.determinant();
+        let expected = Matrix4::from_array(&[
+            det, 0.0, 0.0, 0.0,
+            0.0, det, 0.0, 0.0,
+            0.0, 0.0, det, 0.0,
+            0.0, 0.0, 0.0, det,
+        ]);
+        assert_close(&prod, &expected);
+
+        // adjoint(m) == det(m) * inverse(m) for invertible m
+        let mut inv = m;
+        inv.invert();
+        let mut scaled = inv;
+        scaled.multiply_scalar(det);
+        assert_close(&adj, &scaled);
     }
 
     #[test]

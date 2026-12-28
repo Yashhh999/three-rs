@@ -487,6 +487,7 @@ impl<T> fmt::Debug for Arena<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::{align_of, size_of};
 
     #[test]
     fn handle_generation_wraparound() {
@@ -561,11 +562,11 @@ mod tests {
     #[test]
     fn handle_repr_c_layout() {
         // Two u32s, no padding: the handle is 8 bytes with 4-byte alignment.
-        assert_eq!(std::mem::size_of::<Handle>(), 8);
-        assert_eq!(std::mem::align_of::<Handle>(), 4);
-        assert_eq!(std::mem::size_of::<ObjectHandle>(), 8);
-        assert_eq!(std::mem::size_of::<MeshHandle>(), 8);
-        assert_eq!(std::mem::size_of::<GeometryHandle>(), 8);
+        assert_eq!(size_of::<Handle>(), 8);
+        assert_eq!(align_of::<Handle>(), 4);
+        assert_eq!(size_of::<ObjectHandle>(), 8);
+        assert_eq!(size_of::<MeshHandle>(), 8);
+        assert_eq!(size_of::<GeometryHandle>(), 8);
         // Copy + Eq + Hash are required by the arena hot path.
         fn assert_copy<T: Copy>() {}
         assert_copy::<Handle>();

@@ -456,22 +456,22 @@ pub fn set_quaternion_from_proper_euler(
 
     match order {
         "XYX" => {
-            let _ = q.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
+            q.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
         }
         "YZY" => {
-            let _ = q.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
+            q.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
         }
         "ZXZ" => {
-            let _ = q.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
+            q.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
         }
         "XZX" => {
-            let _ = q.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
+            q.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
         }
         "YXY" => {
-            let _ = q.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
+            q.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
         }
         "ZYZ" => {
-            let _ = q.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
+            q.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
         }
         _ => {}
     }
@@ -847,7 +847,7 @@ mod tests {
         // saturate to the largest finite half value (and warn).
         assert_eq!(to_half_float(f32::INFINITY), 0x7bff);
         assert_eq!(to_half_float(f32::NEG_INFINITY), 0xfbff);
-        assert!(to_half_float(f32::NAN) & 0x7c00 == 0x7c00);
+        assert_eq!(to_half_float(f32::NAN) & 0x7c00, 0x7c00);
         // Clamping.
         assert_eq!(to_half_float(1e10), 0x7bff);
         assert_eq!(to_half_float(-1e10), 0xfbff);

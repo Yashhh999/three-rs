@@ -27,6 +27,9 @@
 //! state is dereferenced (`shadow.bias`, `shadow.map_size`, ...). See
 //! [`LightShadow`](crate::shadow::LightShadow).
 
+// 1:1 Three.js parity requires exact float comparisons (cascade split tests).
+#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+
 use std::ops::{Deref, DerefMut};
 
 use three_core::OrthographicCamera;
@@ -128,12 +131,14 @@ impl DirectionalLightShadow {
     }
 
     /// Sets up the shadow for a `CASCADE_COUNT`-cascade atlas laid out as a
-    /// 2×2 grid, returning the per-cascade viewports (normalized `[0, 1]`
-    /// rectangles) and the cascade configuration.
+    /// 2×2 grid, returning the cascade configuration.
     ///
     /// The viewports are written into [`LightShadow::viewports`] /
     /// [`LightShadow::viewport_count`] / [`LightShadow::frame_extents`] so the
-    /// renderer can pass them to [`LightShadow::update_matrix`].
+    /// renderer can pass them to [`LightShadow::update_matrix`]. Following the
+    /// upstream convention (see `WebGLShadowMap`), each viewport is a `1×1`
+    /// rectangle in *viewport units* — the full frame spans
+    /// `frame_extents = (2, 2)` units — not normalized `[0, 1]` coordinates.
     pub fn setup_cascades(
         &mut self,
         resolution: u32,
@@ -142,17 +147,13 @@ impl DirectionalLightShadow {
         split_mode: CascadeSplitMode,
     ) -> CascadeConfig {
         let config = CascadeConfig::compute(resolution, near, far, split_mode);
-        // 2×2 grid: cascade i occupies column (i % 2), row (i / 2).
+        // 2×2 grid: cascade i occupies column (i % 2), row (i / 2). Each
+        // viewport is a 1×1 unit rectangle (upstream convention).
         let mut viewports = Vec::with_capacity(CASCADE_COUNT);
         for i in 0..CASCADE_COUNT {
             let col = (i % 2) as f32;
             let row = (i / 2) as f32;
-            viewports.push(three_math::Vector4::new(
-                col * 0.5,
-                row * 0.5,
-                0.5,
-                0.5,
-            ));
+            viewports.push(three_math::Vector4::new(col, row, 1.0, 1.0));
         }
         self.base.viewports = viewports;
         self.base.viewport_count = CASCADE_COUNT as u32;
@@ -277,7 +278,7 @@ mod tests {
         let log = shadow.cascade_splits(1.0, 10000.0, CascadeSplitMode::Logarithmic);
         let practical = shadow.cascade_splits(1.0, 10000.0, CascadeSplitMode::Practical);
         for i in 0..5 {
-            assert_near(practical[i], 0.5 * (uniform[i] + log[i]), 1e-3);
+            assert_near(practical[i], f32::midpoint(uniform[i], log[i]), 1e-3);
         }
     }
 
@@ -302,11 +303,11 @@ mod tests {
         assert_eq!(shadow.viewport_count, CASCADE_COUNT as u32);
         assert_eq!(shadow.viewports.len(), CASCADE_COUNT);
         assert_eq!(shadow.frame_extents, Vector2::new(2.0, 2.0));
-        // 2×2 grid viewports.
-        assert_eq!(shadow.viewports[0], three_math::Vector4::new(0.0, 0.0, 0.5, 0.5));
-        assert_eq!(shadow.viewports[1], three_math::Vector4::new(0.5, 0.0, 0.5, 0.5));
-        assert_eq!(shadow.viewports[2], three_math::Vector4::new(0.0, 0.5, 0.5, 0.5));
-        assert_eq!(shadow.viewports[3], three_math::Vector4::new(0.5, 0.5, 0.5, 0.5));
+        // 2×2 grid viewports in upstream viewport units (each 1×1).
+        assert_eq!(shadow.viewports[0], three_math::Vector4::new(0.0, 0.0, 1.0, 1.0));
+        assert_eq!(shadow.viewports[1], three_math::Vector4::new(1.0, 0.0, 1.0, 1.0));
+        assert_eq!(shadow.viewports[2], three_math::Vector4::new(0.0, 1.0, 1.0, 1.0));
+        assert_eq!(shadow.viewports[3], three_math::Vector4::new(1.0, 1.0, 1.0, 1.0));
         assert_eq!(config.splits.len(), 5);
     }
 

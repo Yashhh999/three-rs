@@ -323,7 +323,7 @@ fn skinned_mesh_apply_bone_transform_with_translation() {
     let mut skeleton = Skeleton::new(vec![bone_handle]);
     skeleton.init(&world);
     let mut store = SkeletonStore::new();
-    let _skeleton_handle = store.insert(skeleton);
+    let skeleton_handle = store.insert(skeleton);
 
     // Move the bone *after* binding.
     {
@@ -334,6 +334,7 @@ fn skinned_mesh_apply_bone_transform_with_translation() {
     }
 
     let mut mesh = SkinnedMesh::new();
+    mesh.mesh.skeleton = Some(skeleton_handle);
     mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
     mesh.skin_weights = vec![Vector4::new(1.0, 0.0, 0.0, 0.0)];
 
@@ -356,7 +357,7 @@ fn skinned_mesh_apply_bone_transform_bind_matrix() {
     let mut skeleton = Skeleton::new(vec![bone_handle]);
     skeleton.init(&world);
     let mut store = SkeletonStore::new();
-    let _skeleton_handle = store.insert(skeleton);
+    let skeleton_handle = store.insert(skeleton);
 
     // Move the bone *after* binding.
     {
@@ -367,6 +368,7 @@ fn skinned_mesh_apply_bone_transform_bind_matrix() {
     }
 
     let mut mesh = SkinnedMesh::new();
+    mesh.mesh.skeleton = Some(skeleton_handle);
     mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
     mesh.skin_weights = vec![Vector4::new(1.0, 0.0, 0.0, 0.0)];
     let bind = Matrix4::make_translation(5.0, 0.0, 0.0);
@@ -465,16 +467,17 @@ fn morph_target_influences() {
 
 #[test]
 fn morph_targets_relative() {
-    let morph = MorphTarget::with_positions("delta", vec![1.0, 0.0, 0.0]);
-
     // Relative: base + delta * influence.
+    let delta = MorphTarget::with_positions("delta", vec![1.0, 0.0, 0.0]);
     let mut vertex = Vector3::new(2.0, 0.0, 0.0);
-    apply_morph_positions(&mut vertex, 0, &[morph.clone()], &[0.5], true);
+    apply_morph_positions(&mut vertex, 0, &[delta], &[0.5], true);
     assert!(approx(vertex.x, 2.5));
 
-    // Absolute: base + (morph - base) * influence.
+    // Absolute: base + (morph - base) * influence. morph = 10, base = 2,
+    // influence 0.5 -> 2 + (10 - 2) * 0.5 = 6.
+    let absolute = MorphTarget::with_positions("abs", vec![10.0, 0.0, 0.0]);
     let mut vertex = Vector3::new(2.0, 0.0, 0.0);
-    apply_morph_positions(&mut vertex, 0, &[morph], &[0.5], false);
+    apply_morph_positions(&mut vertex, 0, &[absolute], &[0.5], false);
     assert!(approx(vertex.x, 6.0));
 }
 

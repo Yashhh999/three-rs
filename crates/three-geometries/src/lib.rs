@@ -8,15 +8,13 @@
 //! no marshalling, no copies.
 //!
 //! ```
-//! use three_geometries::BoxGeometry;
-//! use three_math::Vector3;
+//! use three_geometries::{BoxGeometry, BoxGeometryParameters};
 //!
-//! let geo = BoxGeometry::new(1.0, 2.0, 3.0);
-//! assert_eq!(geo.attributes().position().count(), 24);
-//! assert_eq!(geo.index().unwrap().count(), 36);
+//! let geo = BoxGeometry::new(BoxGeometryParameters::default());
+//! assert_eq!(geo.geometry.vertex_count(), 24);
+//! assert_eq!(geo.geometry.index_count(), 36);
 //! ```
 
-/// Crate version, mirroring the upstream package.json version.
 /// Crate version, mirroring the upstream package.json version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -12,6 +12,7 @@
 #![allow(clippy::trivially_copy_pass_by_ref)] // JS-style API: `&Vector3` params are idiomatic.
 #![allow(clippy::missing_const_for_fn)] // Parity with the JS source is the goal.
 #![allow(clippy::float_cmp)] // 1:1 JS parity requires exact comparisons.
+#![allow(clippy::chunks_exact_to_as_chunks)] // MSRV 1.85 < slice::as_chunks (1.88); `chunks_exact` is the MSRV-safe idiom.
 
 use std::ops::{Deref, DerefMut};
 

@@ -44,10 +44,10 @@ use crate::{Attribute, BufferAttribute, BufferGeometry};
 /// yet, exactly like the JavaScript `scope` at that point) and the flat
 /// `placeholder` vertex buffer, and returns the UVs of one triangle / quad.
 ///
-/// Implementors must also implement [`Clone`] and [`Debug`] (the trait has
-/// them as super-traits) and [`UVGenerator::clone_box`] so that
-/// [`ExtrudeGeometryOptions`] can be cloned.
-pub trait UVGenerator: Clone + Debug {
+/// The trait is object-safe; [`UVGenerator::clone_box`] plus the manual
+/// [`Clone`] / [`Debug`] impls on `Box<dyn UVGenerator>` make
+/// [`ExtrudeGeometryOptions`] clonable and debuggable.
+pub trait UVGenerator {
     /// Returns a heap-cloned trait object (used by `Box<dyn UVGenerator>`).
     fn clone_box(&self) -> Box<dyn UVGenerator>;
 
@@ -80,6 +80,12 @@ pub trait UVGenerator: Clone + Debug {
 impl Clone for Box<dyn UVGenerator> {
     fn clone(&self) -> Box<dyn UVGenerator> {
         self.clone_box()
+    }
+}
+
+impl Debug for Box<dyn UVGenerator> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UVGenerator").finish_non_exhaustive()
     }
 }
 

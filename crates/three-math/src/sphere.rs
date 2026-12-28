@@ -235,7 +235,7 @@ impl Sphere {
     /// Transforms this sphere with the given 4x4 transformation matrix.
     pub fn apply_matrix4(&mut self, matrix: &Matrix4) -> &mut Self {
         self.center = apply_matrix4_to_point(&self.center, matrix);
-        self.radius = self.radius * max_scale_on_axis(matrix);
+        self.radius *= max_scale_on_axis(matrix);
         self
     }
 
@@ -299,6 +299,7 @@ impl Sphere {
 
     /// Returns `true` if this sphere is equal to `sphere`.
     #[must_use]
+    #[allow(clippy::float_cmp)] // three.js uses exact `===` comparison
     pub fn equals(&self, sphere: &Sphere) -> bool {
         sphere.center.equals(&self.center) && sphere.radius == self.radius
     }

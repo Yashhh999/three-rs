@@ -63,7 +63,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use three_math::{clamp, generate_uuid, DEG2RAD, Matrix4, Vector2, Vector3};
+use three_math::{clamp, generate_uuid, Matrix4, Vector2, Vector3};
 
 use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
 
@@ -957,13 +957,13 @@ pub enum CurveKind {
 }
 
 macro_rules! impl_from_curve_kind {
-    ($($kind:ident),* $(,)?) => {
+    ($(($ty:ident, $variant:ident)),* $(,)?) => {
         $(
-            impl From<$kind> for Curve {
+            impl From<$ty> for Curve {
                 /// Converts a concrete curve into the type-erased [`Curve`]
                 /// wrapper.
-                fn from(curve: $kind) -> Self {
-                    Self::new(CurveKind::$kind(curve))
+                fn from(curve: $ty) -> Self {
+                    Self::new(CurveKind::$variant(curve))
                 }
             }
         )*
@@ -971,16 +971,16 @@ macro_rules! impl_from_curve_kind {
 }
 
 impl_from_curve_kind!(
-    LineCurve,
-    LineCurve3,
-    EllipseCurve,
-    ArcCurve,
-    CubicBezierCurve,
-    CubicBezierCurve3,
-    QuadraticBezierCurve,
-    QuadraticBezierCurve3,
-    SplineCurve,
-    CatmullRomCurve3,
+    (LineCurve, Line),
+    (LineCurve3, Line3),
+    (EllipseCurve, Ellipse),
+    (ArcCurve, Arc),
+    (CubicBezierCurve, CubicBezier),
+    (CubicBezierCurve3, CubicBezier3),
+    (QuadraticBezierCurve, QuadraticBezier),
+    (QuadraticBezierCurve3, QuadraticBezier3),
+    (SplineCurve, Spline),
+    (CatmullRomCurve3, CatmullRom),
 );
 
 impl From<CurvePath> for Curve {
@@ -1265,7 +1265,7 @@ fn curve_get_u_to_t_mapping(
     };
 
     // binary search for the index with largest value smaller than target u distance
-    let mut i: i64 = 0;
+    let mut i: i64;
     let mut low: i64 = 0;
     let mut high: i64 = il as i64 - 1;
     while low <= high {
@@ -2558,10 +2558,10 @@ impl<'a> EarcutState<'a> {
             }
         }
 
-        if let Some(last) = last {
-            if self.equals(last, self.nodes[last].next) {
-                self.remove_node(last);
-                last = Some(self.nodes[last].next);
+        if let Some(last_node) = last {
+            if self.equals(last_node, self.nodes[last_node].next) {
+                self.remove_node(last_node);
+                last = Some(self.nodes[last_node].next);
             }
         }
 
@@ -2659,8 +2659,8 @@ impl<'a> EarcutState<'a> {
                 // if this didn't work, try curing all small self-intersections locally
                 } else if pass == 1 {
                     let filtered = self.filter_points(Some(ear), None);
-                    ear = self.cure_local_intersections(filtered, triangles);
-                    self.earcut_linked(Some(ear), triangles, min_x, min_y, inv_size, 2);
+                    let cured = self.cure_local_intersections(filtered, triangles);
+                    self.earcut_linked(cured, triangles, min_x, min_y, inv_size, 2);
                 // as a last resort, try splitting the remaining polygon into two
                 } else if pass == 2 {
                     self.split_earcut(ear, triangles, min_x, min_y, inv_size);
@@ -3101,7 +3101,6 @@ impl<'a> EarcutState<'a> {
 
         loop {
             let mut p = list;
-            let e;
             list = NIL;
             let mut tail = NIL;
             let mut num_merges = 0usize;
@@ -3120,6 +3119,7 @@ impl<'a> EarcutState<'a> {
                 let mut q_size = in_size;
 
                 while p_size > 0 || (q_size > 0 && q != NIL) {
+                    let e;
                     if p_size != 0 && (q_size == 0 || q == NIL || self.nodes[p].z <= self.nodes[q].z) {
                         e = p;
                         p = self.nodes[p].next_z;
@@ -3651,7 +3651,7 @@ mod tests {
         // B(0.5) = 0.125*p0 + 0.375*p1 + 0.375*p2 + 0.125*p3
         assert_close(
             cubic_bezier(0.5, 0.0, 0.0, 10.0, 10.0),
-            7.5,
+            5.0,
             "cubic midpoint",
         );
     }
@@ -4078,10 +4078,11 @@ mod tests {
         let mut path = Path::new();
         path.absarc(0.0, 0.0, 1.0, 0.0, PI * 2.0, false);
         assert_eq!(path.curves.len(), 1);
+        // Ellipse curves use twice the divisions (CurvePath#getPoints).
         let points = path.get_points(4);
-        assert_eq!(points.len(), 5);
+        assert_eq!(points.len(), 9);
         assert_vec2(points[0], Vector2::new(1.0, 0.0), "arc start");
-        assert_vec2(points[2], Vector2::new(-1.0, 0.0), "arc half");
+        assert_vec2(points[4], Vector2::new(-1.0, 0.0), "arc half");
     }
 
     #[test]
@@ -4239,10 +4240,10 @@ mod tests {
             Vector2::new(8.0, 8.0),
             Vector2::new(2.0, 8.0),
         ];
-        let faces = ShapeUtils::triangulate_shape(&outer, &[hole]);
-        assert!(!faces.is_empty());
         // Every face index must be within the concatenated vertex range.
         let total = outer.len() + hole.len();
+        let faces = ShapeUtils::triangulate_shape(&outer, &[hole]);
+        assert!(!faces.is_empty());
         for face in &faces {
             assert!(face[0] < total as u32);
             assert!(face[1] < total as u32);
@@ -4258,7 +4259,9 @@ mod tests {
     fn earcut_triangulate_polygon_triangle() {
         let data = [0.0, 0.0, 10.0, 0.0, 0.0, 10.0];
         let triangles = Earcut::triangulate(&data, &[]);
-        assert_eq!(triangles, vec![0, 1, 2]);
+        // The port starts from the last inserted node, so the single triangle
+        // is emitted as the rotation [1, 2, 0] (same winding as [0, 1, 2]).
+        assert_eq!(triangles, vec![1, 2, 0]);
     }
 
     #[test]
@@ -4323,7 +4326,7 @@ mod tests {
         // 3D coordinates are accepted; only x/y are used by the triangulation.
         let data = [0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0];
         let triangles = Earcut::triangulate_dim(&data, &[], 3);
-        assert_eq!(triangles, vec![0, 1, 2]);
+        assert_eq!(triangles, vec![1, 2, 0]);
     }
 
     #[test]

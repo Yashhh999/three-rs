@@ -19,6 +19,10 @@
 //! reproduced (it requires interior mutability); the sampled values are
 //! identical, only recomputed.
 //!
+//! The crate's [`crate::shape::Curve`] implements [`Curve3`] out of the box, so
+//! any upstream curve (Catmull-Rom, Bézier, line, ...) can drive a tube
+//! directly: `TubeParameters { path: Arc::new(curve), .. }`.
+//!
 //! The default path is the upstream
 //! `new QuadraticBezierCurve3((-1,-1,0), (-1,1,0), (1,1,0))`.
 
@@ -27,6 +31,7 @@
 #![allow(clippy::float_cmp)] // 1:1 JS parity requires exact comparisons.
 #![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit.
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
+#![allow(clippy::chunks_exact_to_as_chunks)] // MSRV 1.85 < slice::as_chunks (1.88); `chunks_exact` is the MSRV-safe idiom.
 
 use std::f32::consts::PI;
 use std::fmt::Debug;
@@ -45,7 +50,7 @@ const COMPONENTS_2: u32 = 2;
 
 /// `Number.EPSILON` from JavaScript (`2^-52`), used by the Frenet frame
 /// computation. Distinct from `f32::EPSILON` (`2^-23`).
-const NUMBER_EPSILON: f32 = 2.220446049250313e-16;
+const NUMBER_EPSILON: f32 = f64::EPSILON as f32;
 
 /// The default number of arc-length divisions (upstream `arcLengthDivisions`).
 const ARC_LENGTH_DIVISIONS: u32 = 200;
@@ -163,8 +168,7 @@ pub trait Curve3: Debug + Send + Sync {
         let length_after = arc_length_s[i + 1];
         let segment_length = length_after - length_before;
         let segment_fraction = (target_arc_length - length_before) / segment_length;
-        let t = (i as f32 + segment_fraction) / (il - 1) as f32;
-        t
+        (i as f32 + segment_fraction) / (il - 1) as f32
     }
 
     /// Generates the Frenet frames (tangents, normals, binormals).
@@ -586,7 +590,7 @@ mod tests {
         assert_eq!(p.tubular_segments, 64);
         assert_eq!(p.radius, 1.0);
         assert_eq!(p.radial_segments, 8);
-        assert_eq!(p.closed, false);
+        assert!(!p.closed);
         assert_eq!(format!("{:?}", p.clone()), format!("{:?}", p));
         // The default path is the upstream quadratic Bézier.
         assert!(approx_vec(p.path.get_point(0.0), Vector3::new(-1.0, -1.0, 0.0)));

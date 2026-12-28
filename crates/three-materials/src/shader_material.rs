@@ -80,14 +80,14 @@ const BYTES_PER_ELEMENT: usize = 4;
 /// `projectionMatrix` and `modelViewMatrix` are prepended by the renderer as
 /// uniform declarations for [`ShaderMaterial`]; [`RawShaderMaterial`](crate::RawShaderMaterial)
 /// users must declare them themselves.
-pub const DEFAULT_VERTEX_SHADER: &str = r#"// WGSL translation of Three.js default_vertex.glsl.
+pub const DEFAULT_VERTEX_SHADER: &str = r"// WGSL translation of Three.js default_vertex.glsl.
 // projectionMatrix / modelViewMatrix are prepended by the renderer for
 // ShaderMaterial; RawShaderMaterial users must declare them themselves.
 @vertex
 fn main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
     return projectionMatrix * modelViewMatrix * vec4<f32>(position, 1.0);
 }
-"#;
+";
 
 /// The default fragment shader: a WGSL translation of Three.js
 /// `default_fragment.glsl`.
@@ -97,12 +97,12 @@ fn main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
 ///   gl_FragColor = vec4( 1.0, 0.0, 0.0, 1.0 );
 /// }
 /// ```
-pub const DEFAULT_FRAGMENT_SHADER: &str = r#"// WGSL translation of Three.js default_fragment.glsl.
+pub const DEFAULT_FRAGMENT_SHADER: &str = r"// WGSL translation of Three.js default_fragment.glsl.
 @fragment
 fn main() -> @location(0) vec4<f32> {
     return vec4<f32>(1.0, 0.0, 0.0, 1.0);
 }
-"#;
+";
 
 /// The GLSL version of a custom shader (upstream `GLSL1` / `GLSL3`).
 ///
@@ -798,7 +798,7 @@ fn layout_offsets(uniforms: &[Uniform]) -> (Vec<usize>, usize) {
         offset += item_size;
     }
 
-    let byte_length = (offset + GPU_CHUNK_BYTES - 1) / GPU_CHUNK_BYTES * GPU_CHUNK_BYTES;
+    let byte_length = offset.div_ceil(GPU_CHUNK_BYTES) * GPU_CHUNK_BYTES;
     (offsets, byte_length)
 }
 
@@ -965,7 +965,7 @@ impl ShaderMaterial {
     /// deep-clones all of them, which is a superset of that behavior (the
     /// shallow copies share no mutable state in Rust anyway).
     pub fn copy_from(&mut self, source: &Self) {
-        self.name = source.name.clone();
+        self.name.clone_from(&source.name);
         self.parameters = source.parameters.clone();
     }
 
@@ -991,7 +991,7 @@ impl ShaderMaterial {
             .iter_mut()
             .find(|(key, _)| key == name)
         {
-            entry.1 = value.to_owned();
+            value.clone_into(&mut entry.1);
         } else {
             self.parameters
                 .defines
@@ -1113,7 +1113,7 @@ mod tests {
         assert!(material.force_single_pass());
         assert!(!material.extensions().clip_cull_distance);
         assert!(!material.extensions().multi_draw);
-        assert_eq!(material.index0_attribute_name(), None);
+        assert!(material.index0_attribute_name().is_none());
         assert!(!material.uniforms_need_update());
         assert_eq!(material.glsl_version(), None);
 

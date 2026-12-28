@@ -178,6 +178,7 @@ impl PerspectiveCamera {
     ///
     /// Upstream: `0.5 * getFilmHeight() / tan(DEG2RAD * 0.5 * fov)`.
     #[must_use]
+    #[inline]
     pub fn get_focal_length(&self) -> f32 {
         let v_extent_slope = (DEG2RAD * 0.5 * self.fov).tan();
         0.5 * self.get_film_height() / v_extent_slope
@@ -188,6 +189,7 @@ impl PerspectiveCamera {
     ///
     /// Upstream: `RAD2DEG * 2 * atan(tan(DEG2RAD * 0.5 * fov) / zoom)`.
     #[must_use]
+    #[inline]
     pub fn get_effective_fov(&self) -> f32 {
         RAD2DEG * 2.0 * ((DEG2RAD * 0.5 * self.fov).tan() / self.zoom).atan()
     }
@@ -198,6 +200,7 @@ impl PerspectiveCamera {
     ///
     /// Upstream: `filmGauge * min(aspect, 1)`.
     #[must_use]
+    #[inline]
     pub fn get_film_width(&self) -> f32 {
         film_width(self.film_gauge, self.aspect)
     }
@@ -208,6 +211,7 @@ impl PerspectiveCamera {
     ///
     /// Upstream: `filmGauge / max(aspect, 1)`.
     #[must_use]
+    #[inline]
     pub fn get_film_height(&self) -> f32 {
         film_height(self.film_gauge, self.aspect)
     }

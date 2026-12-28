@@ -38,6 +38,11 @@
 #![allow(clippy::suboptimal_flops)]
 #![allow(clippy::op_ref)]
 #![allow(clippy::multiple_inherent_impl)]
+// The frozen workspace lints allow these, but `cargo clippy -- -D warnings`
+// overrides workspace-level allows; restate them at the source level.
+#![allow(clippy::too_many_lines)] // `compute_tangents` is a 1:1 port of a long JS function.
+#![allow(clippy::similar_names)] // `p_ax` / `p_ay` / `p_az` mirror the JS local names.
+#![allow(clippy::manual_midpoint, reason = "JS parity: (min + max) * 0.5")]
 
 use std::collections::{HashMap, HashSet};
 
@@ -47,7 +52,7 @@ use three_math::{
     Box3, Matrix4, Quaternion, Sphere, Vector3, generate_uuid,
 };
 
-use crate::attributes::{Attribute, InterleavedBuffer};
+use crate::attributes::Attribute;
 use crate::buffer_attribute::{
     BufferAttribute, Usage, normal_matrix_from_matrix4, normalize_vec,
 };
@@ -286,10 +291,10 @@ impl IndexArray {
     pub fn set_usage(&mut self, usage: Usage) {
         match self {
             Self::U16(a) => {
-                a.set_usage(usage);
+                let _ = a.set_usage(usage);
             }
             Self::U32(a) => {
-                a.set_usage(usage);
+                let _ = a.set_usage(usage);
             }
         }
     }
@@ -499,7 +504,7 @@ impl BufferGeometry {
 
     /// Sets the attribute `name` to `attribute`.
     pub fn set_attribute(&mut self, name: &str, attribute: Attribute) {
-        self.attributes.insert(name.to_owned(), attribute);
+        let _ = self.attributes.insert(name.to_owned(), attribute);
     }
 
     /// Returns the attribute `name`, if present.
@@ -704,7 +709,7 @@ impl BufferGeometry {
             None => true,
         };
         if needs_normal {
-            self.attributes.insert(
+            let _ = self.attributes.insert(
                 "normal".to_owned(),
                 Attribute::f32(vec![0.0; position_count as usize * 3], 3),
             );
@@ -816,9 +821,9 @@ impl BufferGeometry {
         let tangent_ok = self
             .attributes
             .get("tangent")
-            .map_or(false, |t| t.count() == position_count);
+            .is_some_and(|t| t.count() == position_count);
         if !tangent_ok {
-            self.attributes.insert(
+            let _ = self.attributes.insert(
                 "tangent".to_owned(),
                 Attribute::f32(vec![0.0; position_count as usize * 4], 4),
             );
@@ -846,6 +851,12 @@ impl BufferGeometry {
                 let a = indices[j as usize];
                 let b = indices[j as usize + 1];
                 let c = indices[j as usize + 2];
+                // Guard against malformed index buffers (upstream would read
+                // `undefined` and produce NaN / throw).
+                if a >= position_count || b >= position_count || c >= position_count {
+                    j += 3;
+                    continue;
+                }
                 used[a as usize] = 1;
                 used[b as usize] = 1;
                 used[c as usize] = 1;
@@ -947,9 +958,11 @@ impl BufferGeometry {
             if offset > 0 {
                 if let Some(index) = &mut self.index {
                     *index = index.shifted(offset);
-                }
-                for group in &mut self.groups {
-                    group.start = group.start.saturating_add(offset);
+                } else {
+                    // Non-indexed: group starts are vertex-space.
+                    for group in &mut self.groups {
+                        group.start = group.start.saturating_add(offset);
+                    }
                 }
             }
             return Ok(());
@@ -963,7 +976,7 @@ impl BufferGeometry {
             match self.attributes.get_mut(name) {
                 Some(self_attr) => merge_attribute(name, self_attr, other_attr)?,
                 None => {
-                    self.attributes.insert(name.clone(), other_attr.clone());
+                    let _ = self.attributes.insert(name.clone(), other_attr.clone());
                 }
             }
         }
@@ -1073,23 +1086,20 @@ impl BufferGeometry {
     /// Defines the `position` attribute from `points` (3D points; the
     /// JavaScript `z || 0` fallback for 2D points is not needed).
     pub fn set_from_points(&mut self, points: &[Vector3]) {
-        match self.attributes.get_mut("position") {
-            Some(position) => {
-                let len = points.len().min(position.count() as usize);
-                for (i, point) in points.iter().take(len).enumerate() {
-                    position.set_xyz(i as u32, point.x, point.y, point.z);
-                }
-                position.needs_update();
+        if let Some(position) = self.attributes.get_mut("position") {
+            let len = points.len().min(position.count() as usize);
+            for (i, point) in points.iter().take(len).enumerate() {
+                position.set_xyz(i as u32, point.x, point.y, point.z);
             }
-            None => {
-                let mut array = Vec::with_capacity(points.len() * 3);
-                for point in points {
-                    array.push(point.x);
-                    array.push(point.y);
-                    array.push(point.z);
-                }
-                self.set_attribute("position", Attribute::f32(array, 3));
+            position.needs_update();
+        } else {
+            let mut array = Vec::with_capacity(points.len() * 3);
+            for point in points {
+                array.push(point.x);
+                array.push(point.y);
+                array.push(point.z);
             }
+            self.set_attribute("position", Attribute::f32(array, 3));
         }
     }
 
@@ -1105,7 +1115,7 @@ impl BufferGeometry {
         };
         let mut geometry = BufferGeometry::new();
         for (name, attribute) in &self.attributes {
-            geometry
+            let _ = geometry
                 .attributes
                 .insert(name.clone(), convert_attribute(attribute, &indices));
         }
@@ -1114,7 +1124,7 @@ impl BufferGeometry {
             for morph in morphs {
                 array.push(convert_attribute(morph, &indices));
             }
-            geometry.morph_attributes.insert(name.clone(), array);
+            let _ = geometry.morph_attributes.insert(name.clone(), array);
         }
         geometry.morph_targets_relative = self.morph_targets_relative;
         for group in &self.groups {
@@ -1182,16 +1192,16 @@ impl BufferGeometry {
 
     /// Copies the values of `source` into this instance.
     pub fn copy(&mut self, source: &Self) -> &mut Self {
-        self.index = source.index.clone();
-        self.attributes = source.attributes.clone();
-        self.morph_attributes = source.morph_attributes.clone();
-        self.groups = source.groups.clone();
-        self.bounding_box = source.bounding_box.clone();
-        self.bounding_sphere = source.bounding_sphere.clone();
-        self.name = source.name.clone();
+        self.index.clone_from(&source.index);
+        self.attributes.clone_from(&source.attributes);
+        self.morph_attributes.clone_from(&source.morph_attributes);
+        self.groups.clone_from(&source.groups);
+        self.bounding_box = source.bounding_box;
+        self.bounding_sphere = source.bounding_sphere;
+        self.name.clone_from(&source.name);
         self.morph_targets_relative = source.morph_targets_relative;
         self.draw_range = source.draw_range;
-        self.user_data = source.user_data.clone();
+        self.user_data.clone_from(&source.user_data);
         self.transformed = source.transformed;
         self
     }
@@ -1210,10 +1220,24 @@ impl BufferGeometry {
             .unwrap_or(0)
     }
 
-    /// The number of indices: the index count when indexed, otherwise the
-    /// vertex count.
+    /// The number of indices: the index-buffer length when indexed, otherwise
+    /// **`0`**.
+    ///
+    /// This mirrors Three.js, where `geometry.index` is `null` for non-indexed
+    /// geometry. Use [`BufferGeometry::draw_count`] for the number of indices
+    /// (or vertices, when non-indexed) that a draw call consumes.
     #[must_use]
     pub fn index_count(&self) -> u32 {
+        match &self.index {
+            Some(index) => index.count(),
+            None => 0,
+        }
+    }
+
+    /// The number of indices (or vertices, when non-indexed) that a draw call
+    /// consumes — the WebGL `drawElements` / `drawArrays` count.
+    #[must_use]
+    pub fn draw_count(&self) -> u32 {
         match &self.index {
             Some(index) => index.count(),
             None => self.vertex_count(),
@@ -1336,9 +1360,7 @@ pub(crate) fn js_max(a: f32, b: f32) -> f32 {
         f32::NAN
     } else if a > b {
         a
-    } else if b > a {
-        b
-    } else if a.is_sign_negative() {
+    } else if b > a || a.is_sign_negative() {
         b
     } else {
         a
@@ -1612,8 +1634,8 @@ fn push_wireframe_edge(
     if edges.contains(&key1) || edges.contains(&key2) {
         return;
     }
-    edges.insert(key1);
-    edges.insert(key2);
+    let _ = edges.insert(key1);
+    let _ = edges.insert(key2);
     vertices.push(a_x);
     vertices.push(a_y);
     vertices.push(a_z);
@@ -1624,7 +1646,11 @@ fn push_wireframe_edge(
 
 #[cfg(test)]
 mod tests {
+    #![allow(unused_results)] // tests intentionally discard builder-style returns
+    #![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` is clearer than `assert_eq!(x.len(), 0)`
+
     use super::*;
+    use crate::attributes::InterleavedBuffer;
     use three_math::Quaternion;
 
     /// A CCW quad in the XY plane: 4 vertices, 6 indices.
@@ -1667,7 +1693,7 @@ mod tests {
         assert_eq!(geometry.user_data, Value::default());
         assert!(!geometry.morph_targets_relative);
         assert!(!geometry.transformed);
-        assert!(geometry.uuid.len() > 0);
+        assert!(!geometry.uuid.is_empty());
         assert_eq!(geometry.name, "");
         assert_eq!(geometry.vertex_count(), 0);
         assert_eq!(geometry.index_count(), 0);
@@ -1891,17 +1917,17 @@ mod tests {
         assert_eq!(err, GeoError::MissingAttribute("index".to_owned()));
 
         let mut geometry = quad();
-        geometry.delete_attribute("uv");
+        let _ = geometry.delete_attribute("uv");
         let err = geometry.compute_tangents().unwrap_err();
         assert_eq!(err, GeoError::MissingAttribute("uv".to_owned()));
 
         let mut geometry = quad();
-        geometry.delete_attribute("normal");
+        let _ = geometry.delete_attribute("normal");
         let err = geometry.compute_tangents().unwrap_err();
         assert_eq!(err, GeoError::MissingAttribute("normal".to_owned()));
 
         let mut geometry = quad();
-        geometry.delete_attribute("position");
+        let _ = geometry.delete_attribute("position");
         let err = geometry.compute_tangents().unwrap_err();
         assert_eq!(err, GeoError::MissingAttribute("position".to_owned()));
     }
@@ -2132,7 +2158,8 @@ mod tests {
 
         let non_indexed = quad().to_non_indexed();
         assert_eq!(non_indexed.vertex_count(), 6);
-        assert_eq!(non_indexed.index_count(), 6);
+        assert_eq!(non_indexed.index_count(), 0);
+        assert_eq!(non_indexed.draw_count(), 6);
 
         let mut no_position = BufferGeometry::new();
         no_position.set_attribute("uv", Attribute::f32(vec![0.0, 0.0, 1.0, 1.0], 2));
@@ -2181,13 +2208,16 @@ mod tests {
         assert_eq!(Group::default(), Group::new(0, 0, 0));
 
         let mut value = Value::default();
-        assert!(value.is_null() == false);
+        assert!(!value.is_null());
         assert!(value.as_object().is_some());
-        value.as_object_mut().unwrap().insert("key".to_owned(), Value::number(1.5));
+        let _ = value
+            .as_object_mut()
+            .unwrap()
+            .insert("key".to_owned(), Value::number(1.5));
         assert_eq!(value.as_object().unwrap().get("key"), Some(&Value::number(1.5)));
         assert_eq!(Value::string("hi"), Value::String("hi".to_owned()));
         assert_eq!(Value::boolean(true), Value::Bool(true));
-        assert_eq!(Value::Null.is_null(), true);
+        assert!(Value::Null.is_null());
         assert_eq!(Value::Array(vec![Value::number(1.0)]).as_object(), None);
     }
 
@@ -2209,8 +2239,8 @@ mod tests {
         assert!(js_max(1.0, f32::NAN).is_nan());
         assert_eq!(js_min(1.0, 2.0), 1.0);
         assert_eq!(js_max(1.0, 2.0), 2.0);
-        assert_eq!(js_min(-0.0, 0.0).is_sign_negative(), true);
-        assert_eq!(js_max(-0.0, 0.0).is_sign_negative(), false);
+        assert!(js_min(-0.0, 0.0).is_sign_negative());
+        assert!(!js_max(-0.0, 0.0).is_sign_negative());
     }
 
     #[test]

@@ -8,12 +8,12 @@
 //! The six faces are emitted in the upstream order `px, nx, py, ny, pz, nz`,
 //! which become material groups `0..=5`.
 //!
-//! This module also hosts the crate-internal [`PrimitiveBuffers`] /
-//! [`build_primitive_geometry`] / [`make_index_array`] / [`normalize_vec3`]
-//! helpers shared by the other seven primitive generators owned by task 13
-//! (plane, sphere, circle, ring, cylinder, cone, capsule). Keeping the
-//! `BufferGeometry` assembly in one place means the parallel implementation of
-//! `buffer_geometry.rs` only has to be integrated once.
+//! This module also hosts the crate-internal [`PrimitiveBuffers`],
+//! [`build_primitive_geometry`] and [`normalize_vec3`] helpers shared by the
+//! other seven primitive generators owned by task 13 (plane, sphere, circle,
+//! ring, cylinder, cone, capsule). Keeping the `BufferGeometry` assembly in one
+//! place means the parallel implementation of `buffer_geometry.rs` only has to
+//! be integrated once.
 
 #![allow(clippy::trivially_copy_pass_by_ref)] // JS-style API: small value params by ref.
 #![allow(clippy::missing_const_for_fn)] // Parity with JS is the goal, not const-ness.
@@ -280,10 +280,8 @@ pub(crate) struct PrimitiveBuffers {
 /// Upstream stores positions / normals / uvs as flat `Float32Array`s
 /// (`new Float32BufferAttribute(vertices, 3)`), so the `[f32; N]` rows the
 /// generators produce are flattened here into the 1:1 `Attribute::F32`
-/// representation. (`Attribute::V3` vector storage is also available, but its
-/// `BufferAttribute::count()` is `array.len() / item_size`, which under-counts
-/// for `item_size == 3`; the flat form is the one every consumer — including
-/// `compute_bounding_sphere` — expects.)
+/// representation. This is also the layout every consumer (`compute_bounding_sphere`,
+/// `compute_vertex_normals`, `to_non_indexed`, the renderer) expects.
 pub(crate) fn build_primitive_geometry(buffers: PrimitiveBuffers) -> BufferGeometry {
     let PrimitiveBuffers { indices, positions, normals, uvs, groups } = buffers;
 
@@ -310,11 +308,10 @@ pub(crate) fn build_primitive_geometry(buffers: PrimitiveBuffers) -> BufferGeome
 /// when any index is `> 65535` (`arrayNeedsUint32`) and a `Uint16BufferAttribute`
 /// otherwise.
 ///
-/// **Integration note:** this is the single place in the eight primitive
-/// modules that constructs an `IndexArray`. If the parallel implementation of
-/// `buffer_geometry.rs` changes its representation, only this function needs
-/// to change.
-pub(crate) fn make_index_array(indices: Vec<u32>) -> IndexArray {
+/// Private to this module: it is only called by [`build_primitive_geometry`],
+/// which is the single place in the eight primitive modules that constructs an
+/// `IndexArray`.
+fn make_index_array(indices: Vec<u32>) -> IndexArray {
     if indices.iter().any(|&index| index > u16::MAX as u32) {
         IndexArray::U32(BufferAttribute::new(indices, 1))
     } else {

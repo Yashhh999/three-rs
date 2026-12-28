@@ -162,7 +162,7 @@ fn parity_directional_cascade_split() {
     let log = shadow.cascade_splits(1.0, 1000.0, CascadeSplitMode::Logarithmic);
     let practical = shadow.cascade_splits(1.0, 1000.0, CascadeSplitMode::Practical);
     for i in 0..5 {
-        assert_near(practical[i], 0.5 * (uniform[i] + log[i]));
+        assert_near(practical[i], f32::midpoint(uniform[i], log[i]));
     }
 }
 

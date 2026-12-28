@@ -48,16 +48,16 @@ pub(crate) const RAD2DEG: f32 = 180.0 / std::f32::consts::PI;
 /// Re-exported from `three-math` (the single source of truth for math types).
 /// Mirrors the upstream numeric constants `WebGLCoordinateSystem = 2000` and
 /// `WebGPUCoordinateSystem = 2001` (see `src/constants.js`); the numeric values
-/// are not needed at runtime — the enum carries the same information — but
+/// are not needed at runtime - the enum carries the same information - but
 /// they are documented here for parity with the JavaScript source.
 ///
-/// * [`CoordinateSystem::WebGl`] — OpenGL / WebGL-style depth range `[-1, 1]`.
-/// * [`CoordinateSystem::WebGpu`] — WebGPU-style depth range `[0, 1]`.
+/// * [`CoordinateSystem::WebGl`] - OpenGL / WebGL-style depth range `[-1, 1]`.
+/// * [`CoordinateSystem::WebGpu`] - WebGPU-style depth range `[0, 1]`.
 pub use three_math::CoordinateSystem;
 
 /// The kind-specific projection parameters of a [`Camera`].
 ///
-/// This is the frozen contract shape (CONTRACTS.md section3.5). The common camera
+/// This is the frozen contract shape (CONTRACTS.md section 3.5). The common camera
 /// state (`zoom`, `near`, `far`, `view`, matrices) lives on [`Camera`] itself;
 /// only the parameters that differ per camera type live here.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -285,6 +285,7 @@ impl Camera {
     /// Returns `true` when [`CameraKind::Perspective`] (type-test parity with
     /// upstream `isPerspectiveCamera`).
     #[must_use]
+    #[inline]
     pub fn is_perspective(&self) -> bool {
         matches!(self.kind, CameraKind::Perspective { .. })
     }
@@ -292,6 +293,7 @@ impl Camera {
     /// Returns `true` when [`CameraKind::Orthographic`] (type-test parity with
     /// upstream `isOrthographicCamera`).
     #[must_use]
+    #[inline]
     pub fn is_orthographic(&self) -> bool {
         matches!(self.kind, CameraKind::Orthographic { .. })
     }
@@ -299,12 +301,14 @@ impl Camera {
     /// Returns `true` when [`CameraKind::Array`] (type-test parity with
     /// upstream `isArrayCamera`).
     #[must_use]
+    #[inline]
     pub fn is_array(&self) -> bool {
         matches!(self.kind, CameraKind::Array)
     }
 
     /// Returns `true` when [`CameraKind::Cube`].
     #[must_use]
+    #[inline]
     pub fn is_cube(&self) -> bool {
         matches!(self.kind, CameraKind::Cube { .. })
     }
@@ -312,6 +316,7 @@ impl Camera {
     /// Returns the vertical field of view in degrees for perspective cameras,
     /// or `None` for other kinds.
     #[must_use]
+    #[inline]
     pub fn fov(&self) -> Option<f32> {
         match self.kind {
             CameraKind::Perspective { fov, .. } => Some(fov),
@@ -321,6 +326,7 @@ impl Camera {
 
     /// Returns the aspect ratio for perspective cameras, or `None`.
     #[must_use]
+    #[inline]
     pub fn aspect(&self) -> Option<f32> {
         match self.kind {
             CameraKind::Perspective { aspect, .. } => Some(aspect),
@@ -331,6 +337,7 @@ impl Camera {
     /// Returns `(left, right, top, bottom)` for orthographic cameras, or
     /// `None`.
     #[must_use]
+    #[inline]
     pub fn ortho_bounds(&self) -> Option<(f32, f32, f32, f32)> {
         match self.kind {
             CameraKind::Orthographic {
@@ -345,6 +352,7 @@ impl Camera {
 
     /// Returns the cube texture for cube cameras, or `None`.
     #[must_use]
+    #[inline]
     pub fn cube_texture(&self) -> Option<TextureHandle> {
         match self.kind {
             CameraKind::Cube { texture } => texture,
@@ -479,6 +487,7 @@ impl Camera {
     /// A degenerate (zero) world matrix yields the zero vector, matching
     /// upstream `Vector3.normalize()` (`length || 1`).
     #[must_use]
+    #[inline]
     pub fn get_world_direction(&self, matrix_world: &Matrix4) -> Vector3 {
         let e = &matrix_world.elements;
         let z = Vector3::new(e[8], e[9], e[10]);
@@ -492,6 +501,7 @@ impl Camera {
     /// Port of upstream `Object3D.getWorldPosition()` as inherited by
     /// `Camera`.
     #[must_use]
+    #[inline]
     pub fn get_world_position(&self, matrix_world: &Matrix4) -> Vector3 {
         matrix_position(matrix_world)
     }
@@ -772,7 +782,7 @@ pub(crate) fn make_perspective_matrix(
 /// Delegates to [`Matrix4::make_orthographic_with`] (the canonical three-math
 /// implementation, including the `coordinateSystem` and `reversedDepth`
 /// branches). Element layout (column-major, Three.js order):
-/// `[x, 0, 0, 0, 0, y, 0, 0, 0, 0, c, 0, a, b, d, 1]` — note the `a`/`b`
+/// `[x, 0, 0, 0, 0, y, 0, 0, 0, 0, c, 0, a, b, d, 1]` - note the `a`/`b`
 /// offsets live in the translation column (`elements[12]`/`[13]`), not in
 /// `elements[8]`/`[9]`.
 #[allow(clippy::too_many_arguments)]
@@ -975,6 +985,7 @@ pub(crate) fn compose_matrix4(position: &Vector3, quaternion: &Quaternion, scale
 /// Extracts the translation column of a matrix (upstream
 /// `Vector3.setFromMatrixPosition`).
 #[must_use]
+#[inline]
 pub(crate) fn matrix_position(matrix: &Matrix4) -> Vector3 {
     let e = &matrix.elements;
     Vector3::new(e[12], e[13], e[14])
@@ -1004,6 +1015,7 @@ pub(crate) fn matrix_scale(matrix: &Matrix4) -> Vector3 {
 /// Determinant of the upper-left 3x3 affine part (upstream
 /// `Matrix4.determinantAffine`).
 #[must_use]
+#[inline]
 pub(crate) fn determinant_affine(matrix: &Matrix4) -> f32 {
     let te = &matrix.elements;
     let n11 = te[0];
@@ -1108,6 +1120,7 @@ pub(crate) fn apply_matrix4_to_vector3(matrix: &Matrix4, vector: &Vector3) -> Ve
 
 /// Normalizes a vector (upstream `Vector3.normalize`: divide by `length || 1`).
 #[must_use]
+#[inline]
 pub(crate) fn vec3_normalize(vector: &Vector3) -> Vector3 {
     let length_sq = vector.x * vector.x + vector.y * vector.y + vector.z * vector.z;
     let length = length_sq.sqrt();
@@ -1117,6 +1130,7 @@ pub(crate) fn vec3_normalize(vector: &Vector3) -> Vector3 {
 
 /// Cross product `a x b` (upstream `Vector3.crossVectors`).
 #[must_use]
+#[inline]
 pub(crate) fn vec3_cross(a: &Vector3, b: &Vector3) -> Vector3 {
     Vector3::new(
         a.y * b.z - a.z * b.y,
@@ -1167,6 +1181,7 @@ pub(crate) fn look_at_matrix4(eye: &Vector3, target: &Vector3, up: &Vector3) -> 
 /// Film width (upstream `PerspectiveCamera.getFilmWidth`):
 /// `filmGauge * min(aspect, 1)`.
 #[must_use]
+#[inline]
 pub(crate) fn film_width(film_gauge: f32, aspect: f32) -> f32 {
     film_gauge * aspect.min(1.0)
 }
@@ -1174,12 +1189,14 @@ pub(crate) fn film_width(film_gauge: f32, aspect: f32) -> f32 {
 /// Film height (upstream `PerspectiveCamera.getFilmHeight`):
 /// `filmGauge / max(aspect, 1)`.
 #[must_use]
+#[inline]
 pub(crate) fn film_height(film_gauge: f32, aspect: f32) -> f32 {
     film_gauge / aspect.max(1.0)
 }
 
 /// Returns the all-zero 4x4 matrix.
 #[must_use]
+#[inline]
 pub(crate) fn zero_matrix4() -> Matrix4 {
     let mut matrix = Matrix4::identity();
     matrix.elements = [0.0; 16];

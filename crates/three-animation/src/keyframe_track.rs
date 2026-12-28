@@ -51,7 +51,8 @@ use std::fmt;
 use thiserror::Error;
 use three_core::ObjectHandle;
 use three_math::interpolant::{
-    CubicInterpolant, DiscreteInterpolant, LinearInterpolant, QuaternionLinearInterpolant,
+    CubicInterpolant, DiscreteInterpolant, Interpolant, InterpolantSettings, LinearInterpolant,
+    QuaternionLinearInterpolant,
 };
 
 /// The interpolation mode of a [`KeyframeTrack`].
@@ -196,6 +197,7 @@ pub enum KeyframeTrackError {
 #[derive(Clone, Debug)]
 pub struct KeyframeInterpolant {
     inner: KeyframeInterpolantInner,
+    settings: InterpolantSettings,
 }
 
 #[derive(Clone, Debug)]
@@ -225,6 +227,55 @@ struct StringInterpolant {
 }
 
 impl KeyframeInterpolant {
+    /// Returns the mutable interpolation settings (upstream
+    /// `interpolant.settings`).
+    ///
+    /// The settings are applied to the underlying interpolant on the next
+    /// [`evaluate`](Self::evaluate) / [`evaluate_bool`](Self::evaluate_bool) /
+    /// [`evaluate_string`](Self::evaluate_string) call.
+    #[must_use]
+    pub fn settings_mut(&mut self) -> &mut InterpolantSettings {
+        &mut self.settings
+    }
+
+    /// Returns the interpolation settings.
+    #[must_use]
+    pub fn settings(&self) -> InterpolantSettings {
+        self.settings
+    }
+
+    /// Resets the cached interval index (upstream `interpolant.resetCache`).
+    pub fn reset_cache(&mut self) {
+        match &mut self.inner {
+            KeyframeInterpolantInner::Linear(i) => {
+                Interpolant::base_mut(i).set_cached_index(0);
+            }
+            KeyframeInterpolantInner::Cubic(i) => {
+                Interpolant::base_mut(i).set_cached_index(0);
+            }
+            KeyframeInterpolantInner::Discrete(i) => {
+                Interpolant::base_mut(i).set_cached_index(0);
+            }
+            KeyframeInterpolantInner::QuaternionLinear(i) => {
+                Interpolant::base_mut(i).set_cached_index(0);
+            }
+            KeyframeInterpolantInner::Boolean(i) => i.cached_index = 0,
+            KeyframeInterpolantInner::String(i) => i.cached_index = 0,
+        }
+    }
+
+    /// Applies the current settings to the underlying interpolant.
+    fn apply_settings(&mut self) {
+        let settings = self.settings;
+        match &mut self.inner {
+            KeyframeInterpolantInner::Linear(i) => i.set_settings(Some(settings)),
+            KeyframeInterpolantInner::Cubic(i) => i.set_settings(Some(settings)),
+            KeyframeInterpolantInner::Discrete(i) => i.set_settings(Some(settings)),
+            KeyframeInterpolantInner::QuaternionLinear(i) => i.set_settings(Some(settings)),
+            KeyframeInterpolantInner::Boolean(_) | KeyframeInterpolantInner::String(_) => {}
+        }
+    }
+
     /// Returns the number of floats per keyframe (`1` for boolean/string).
     #[must_use]
     pub fn value_size(&self) -> usize {
@@ -268,6 +319,7 @@ impl KeyframeInterpolant {
     /// [`evaluate_string`](Self::evaluate_string) instead.
     #[must_use]
     pub fn evaluate(&mut self, t: f32) -> Option<&[f32]> {
+        self.apply_settings();
         match &mut self.inner {
             KeyframeInterpolantInner::Linear(i) => Some(i.evaluate(t)),
             KeyframeInterpolantInner::Cubic(i) => Some(i.evaluate(t)),
@@ -282,6 +334,7 @@ impl KeyframeInterpolant {
     /// Returns `None` for non-boolean interpolants.
     #[must_use]
     pub fn evaluate_bool(&mut self, t: f32) -> Option<bool> {
+        self.apply_settings();
         match &mut self.inner {
             KeyframeInterpolantInner::Boolean(i) => Some(i.evaluate(t)),
             _ => None,
@@ -293,6 +346,7 @@ impl KeyframeInterpolant {
     /// Returns `None` for non-string interpolants.
     #[must_use]
     pub fn evaluate_string(&mut self, t: f32) -> Option<&str> {
+        self.apply_settings();
         match &mut self.inner {
             KeyframeInterpolantInner::String(i) => Some(i.evaluate(t)),
             _ => None,
@@ -527,13 +581,22 @@ macro_rules! define_f32_track {
         }
 
         impl $track {
+            /// Creates a new track, panicking on invalid input (upstream throws).
+            ///
+            /// # Panics
+            /// Panics when `times` is empty or when
+            /// `times.len() * value_size != values.len()`.
+            pub fn new(name: &str, times: Vec<f32>, values: Vec<f32>) -> Self {
+                Self::try_new(name, times, values).unwrap_or_else(|error| panic!("{error}"))
+            }
+
             /// Creates a new track.
             ///
             /// # Errors
             /// Returns [`KeyframeTrackError::NoKeyframes`] when `times` is
             /// empty and [`KeyframeTrackError::ValueSizeMismatch`] when
             /// `times.len() * value_size != values.len()`.
-            pub fn new(name: &str, times: Vec<f32>, values: Vec<f32>) -> Result<Self, KeyframeTrackError> {
+            pub fn try_new(name: &str, times: Vec<f32>, values: Vec<f32>) -> Result<Self, KeyframeTrackError> {
                 let track = Self {
                     name: name.to_string(),
                     times,
@@ -696,7 +759,10 @@ macro_rules! define_f32_track {
                         _ => KeyframeInterpolantInner::Cubic(CubicInterpolant::new(times, values, value_size)),
                     }
                 };
-                KeyframeInterpolant { inner }
+                KeyframeInterpolant {
+                    inner,
+                    settings: InterpolantSettings::default(),
+                }
             }
 
             /// Evaluates the track at `time` into `result`.
@@ -839,12 +905,20 @@ pub struct BooleanKeyframeTrack {
 }
 
 impl BooleanKeyframeTrack {
+    /// Creates a new boolean track, panicking on invalid input (upstream throws).
+    ///
+    /// # Panics
+    /// Panics when `times` is empty or when `times.len() != values.len()`.
+    pub fn new(name: &str, times: Vec<f32>, values: Vec<bool>) -> Self {
+        Self::try_new(name, times, values).unwrap_or_else(|error| panic!("{error}"))
+    }
+
     /// Creates a new boolean track.
     ///
     /// # Errors
     /// Returns [`KeyframeTrackError::NoKeyframes`] when `times` is empty and
     /// [`KeyframeTrackError::ValueSizeMismatch`] when `times.len() != values.len()`.
-    pub fn new(name: &str, times: Vec<f32>, values: Vec<bool>) -> Result<Self, KeyframeTrackError> {
+    pub fn try_new(name: &str, times: Vec<f32>, values: Vec<bool>) -> Result<Self, KeyframeTrackError> {
         let track = Self {
             name: name.to_string(),
             times,
@@ -966,6 +1040,7 @@ impl BooleanKeyframeTrack {
                 self.times.clone(),
                 self.values.clone(),
             )),
+            settings: InterpolantSettings::default(),
         }
     }
 
@@ -1032,12 +1107,20 @@ pub struct StringKeyframeTrack {
 }
 
 impl StringKeyframeTrack {
+    /// Creates a new string track, panicking on invalid input (upstream throws).
+    ///
+    /// # Panics
+    /// Panics when `times` is empty or when `times.len() != values.len()`.
+    pub fn new(name: &str, times: Vec<f32>, values: Vec<String>) -> Self {
+        Self::try_new(name, times, values).unwrap_or_else(|error| panic!("{error}"))
+    }
+
     /// Creates a new string track.
     ///
     /// # Errors
     /// Returns [`KeyframeTrackError::NoKeyframes`] when `times` is empty and
     /// [`KeyframeTrackError::ValueSizeMismatch`] when `times.len() != values.len()`.
-    pub fn new(name: &str, times: Vec<f32>, values: Vec<String>) -> Result<Self, KeyframeTrackError> {
+    pub fn try_new(name: &str, times: Vec<f32>, values: Vec<String>) -> Result<Self, KeyframeTrackError> {
         let track = Self {
             name: name.to_string(),
             times,
@@ -1159,6 +1242,7 @@ impl StringKeyframeTrack {
                 self.times.clone(),
                 self.values.clone(),
             )),
+            settings: InterpolantSettings::default(),
         }
     }
 
@@ -1256,6 +1340,27 @@ pub enum KeyframeTrack {
 
 impl KeyframeTrack {
     /// Creates a track from flat `f32` values, inferring the variant from
+    /// `value_size`, panicking on invalid input (upstream throws).
+    ///
+    /// `value_size` maps as follows: `1` -> [`Number`](Self::Number),
+    /// `4` -> [`Quaternion`](Self::Quaternion), `3` -> [`Color`](Self::Color),
+    /// anything else -> [`Vector`](Self::Vector).
+    ///
+    /// # Panics
+    /// Panics when `times` is empty or when
+    /// `times.len() * value_size != values.len()`.
+    pub fn new(
+        name: &str,
+        times: Vec<f32>,
+        values: Vec<f32>,
+        value_size: usize,
+        interpolation: InterpolateMode,
+    ) -> Self {
+        Self::try_new(name, times, values, value_size, interpolation)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Creates a track from flat `f32` values, inferring the variant from
     /// `value_size`.
     ///
     /// `value_size` maps as follows: `1` -> [`Number`](Self::Number),
@@ -1266,7 +1371,7 @@ impl KeyframeTrack {
     /// Returns [`KeyframeTrackError::NoKeyframes`] when `times` is empty and
     /// [`KeyframeTrackError::ValueSizeMismatch`] when
     /// `times.len() * value_size != values.len()`.
-    pub fn new(
+    pub fn try_new(
         name: &str,
         times: Vec<f32>,
         values: Vec<f32>,
@@ -1372,6 +1477,68 @@ impl KeyframeTrack {
             Self::Number(t) => t.value_size(),
             Self::Vector(t) => t.value_size(),
             Self::Color(t) => t.value_size(),
+        }
+    }
+
+    /// Alias of [`KeyframeTrack::value_size`] (upstream `getValueSize`).
+    #[must_use]
+    pub fn get_value_size(&self) -> usize {
+        self.value_size()
+    }
+
+    /// Returns the flat keyframe values.
+    ///
+    /// Numeric, quaternion, vector and color tracks return their `f32` values;
+    /// boolean and string tracks return an empty slice (use
+    /// [`values_bool`](Self::values_bool) / [`values_string`](Self::values_string)).
+    #[must_use]
+    pub fn values(&self) -> &[f32] {
+        match self {
+            Self::Boolean(_) | Self::String(_) => &[],
+            Self::Quaternion(t) => &t.values,
+            Self::Number(t) => &t.values,
+            Self::Vector(t) => &t.values,
+            Self::Color(t) => &t.values,
+        }
+    }
+
+    /// Returns the flat keyframe values mutably.
+    ///
+    /// Numeric, quaternion, vector and color tracks return their `f32` values;
+    /// boolean and string tracks return an empty slice.
+    pub fn values_mut(&mut self) -> &mut [f32] {
+        match self {
+            Self::Boolean(_) | Self::String(_) => &mut [],
+            Self::Quaternion(t) => &mut t.values,
+            Self::Number(t) => &mut t.values,
+            Self::Vector(t) => &mut t.values,
+            Self::Color(t) => &mut t.values,
+        }
+    }
+
+    /// Replaces the keyframe times.
+    pub fn set_times(&mut self, times: Vec<f32>) {
+        match self {
+            Self::Boolean(t) => t.times = times,
+            Self::Quaternion(t) => t.times = times,
+            Self::String(t) => t.times = times,
+            Self::Number(t) => t.times = times,
+            Self::Vector(t) => t.times = times,
+            Self::Color(t) => t.times = times,
+        }
+    }
+
+    /// Replaces the flat `f32` keyframe values.
+    ///
+    /// Boolean and string tracks ignore the call (use the typed structs
+    /// directly to set their values).
+    pub fn set_values(&mut self, values: Vec<f32>) {
+        match self {
+            Self::Boolean(_) | Self::String(_) => {}
+            Self::Quaternion(t) => t.values = values,
+            Self::Number(t) => t.values = values,
+            Self::Vector(t) => t.values = values,
+            Self::Color(t) => t.values = values,
         }
     }
 
@@ -1835,6 +2002,20 @@ impl PropertyBinding {
     pub fn is_bound(&self) -> bool {
         self.node.is_some()
     }
+
+    /// Reads the bound property into `buffer` at `offset` (upstream `getValue`).
+    ///
+    /// The default implementation is a no-op: resolving the property against a
+    /// [`three_core::World`] is performed by `AnimationMixer` / `PropertyMixer`
+    /// once the scene-graph binding lands.
+    pub fn get_value(&mut self, _buffer: &mut [f32], _offset: usize) {}
+
+    /// Writes `buffer[offset..]` into the bound property (upstream `setValue`).
+    ///
+    /// The default implementation is a no-op: resolving the property against a
+    /// [`three_core::World`] is performed by `AnimationMixer` / `PropertyMixer`
+    /// once the scene-graph binding lands.
+    pub fn set_value(&mut self, _buffer: &[f32], _offset: usize) {}
 }
 
 /// Object names that may be split off a dotted node name (upstream
@@ -2055,7 +2236,7 @@ mod tests {
     }
 
     fn number_track(times: &[f32], values: &[f32]) -> NumberKeyframeTrack {
-        NumberKeyframeTrack::new("test", times.to_vec(), values.to_vec()).expect("valid number track")
+        NumberKeyframeTrack::new("test", times.to_vec(), values.to_vec())
     }
 
     fn evaluate_f32(track: &KeyframeTrack, time: f32) -> Vec<f32> {
@@ -2072,61 +2253,57 @@ mod tests {
     #[test]
     fn track_new_validates_value_size() {
         // times.len() * value_size == values.len()
-        assert!(NumberKeyframeTrack::new("n", vec![0.0, 1.0], vec![0.0, 1.0]).is_ok());
-        let err = NumberKeyframeTrack::new("n", vec![0.0, 1.0], vec![0.0]).unwrap_err();
+        assert!(NumberKeyframeTrack::try_new("n", vec![0.0, 1.0], vec![0.0, 1.0]).is_ok());
+        let err = NumberKeyframeTrack::try_new("n", vec![0.0, 1.0], vec![0.0]).unwrap_err();
         assert_eq!(
             err,
             KeyframeTrackError::ValueSizeMismatch(2, 1, "n".to_string())
         );
 
-        assert!(QuaternionKeyframeTrack::new("q", vec![0.0], vec![0.0, 0.0, 0.0, 1.0]).is_ok());
-        let err = QuaternionKeyframeTrack::new("q", vec![0.0], vec![0.0, 0.0, 0.0]).unwrap_err();
+        assert!(QuaternionKeyframeTrack::try_new("q", vec![0.0], vec![0.0, 0.0, 0.0, 1.0]).is_ok());
+        let err = QuaternionKeyframeTrack::try_new("q", vec![0.0], vec![0.0, 0.0, 0.0]).unwrap_err();
         assert_eq!(
             err,
             KeyframeTrackError::ValueSizeMismatch(4, 3, "q".to_string())
         );
 
-        assert!(ColorKeyframeTrack::new("c", vec![0.0], vec![1.0, 0.0, 0.0]).is_ok());
-        assert!(VectorKeyframeTrack::new("v", vec![0.0], vec![1.0, 2.0, 3.0]).is_ok());
+        assert!(ColorKeyframeTrack::try_new("c", vec![0.0], vec![1.0, 0.0, 0.0]).is_ok());
+        assert!(VectorKeyframeTrack::try_new("v", vec![0.0], vec![1.0, 2.0, 3.0]).is_ok());
         // Variable-size vector tracks accept any positive stride.
-        assert!(VectorKeyframeTrack::new("v2", vec![0.0], vec![1.0, 2.0]).is_ok());
+        assert!(VectorKeyframeTrack::try_new("v2", vec![0.0], vec![1.0, 2.0]).is_ok());
 
-        assert!(BooleanKeyframeTrack::new("b", vec![0.0], vec![true]).is_ok());
-        let err = BooleanKeyframeTrack::new("b", vec![0.0], vec![]).unwrap_err();
+        assert!(BooleanKeyframeTrack::try_new("b", vec![0.0], vec![true]).is_ok());
+        let err = BooleanKeyframeTrack::try_new("b", vec![0.0], vec![]).unwrap_err();
         assert_eq!(err, KeyframeTrackError::ValueSizeMismatch(1, 0, "b".to_string()));
 
-        assert!(StringKeyframeTrack::new("s", vec![0.0], vec!["a".to_string()]).is_ok());
+        assert!(StringKeyframeTrack::try_new("s", vec![0.0], vec!["a".to_string()]).is_ok());
     }
 
     #[test]
     fn track_new_rejects_empty_times() {
-        let err = NumberKeyframeTrack::new("empty", vec![], vec![]).unwrap_err();
+        let err = NumberKeyframeTrack::try_new("empty", vec![], vec![]).unwrap_err();
         assert_eq!(err, KeyframeTrackError::NoKeyframes("empty".to_string()));
-        let err = BooleanKeyframeTrack::new("empty", vec![], vec![]).unwrap_err();
+        let err = BooleanKeyframeTrack::try_new("empty", vec![], vec![]).unwrap_err();
         assert_eq!(err, KeyframeTrackError::NoKeyframes("empty".to_string()));
     }
 
     #[test]
     fn keyframe_track_new_infers_variant() {
-        let track = KeyframeTrack::new("t", vec![0.0, 1.0], vec![0.0, 1.0], 1, InterpolateMode::Linear)
-            .expect("number");
+        let track = KeyframeTrack::new("t", vec![0.0, 1.0], vec![0.0, 1.0], 1, InterpolateMode::Linear);
         assert!(matches!(track, KeyframeTrack::Number(_)));
 
-        let track = KeyframeTrack::new("t", vec![0.0], vec![0.0, 0.0, 0.0, 1.0], 4, InterpolateMode::Linear)
-            .expect("quaternion");
+        let track = KeyframeTrack::new("t", vec![0.0], vec![0.0, 0.0, 0.0, 1.0], 4, InterpolateMode::Linear);
         assert!(matches!(track, KeyframeTrack::Quaternion(_)));
 
-        let track = KeyframeTrack::new("t", vec![0.0], vec![1.0, 0.0, 0.0], 3, InterpolateMode::Linear)
-            .expect("color");
+        let track = KeyframeTrack::new("t", vec![0.0], vec![1.0, 0.0, 0.0], 3, InterpolateMode::Linear);
         assert!(matches!(track, KeyframeTrack::Color(_)));
 
-        let track = KeyframeTrack::new("t", vec![0.0], vec![1.0, 2.0], 2, InterpolateMode::Linear)
-            .expect("vector");
+        let track = KeyframeTrack::new("t", vec![0.0], vec![1.0, 2.0], 2, InterpolateMode::Linear);
         assert!(matches!(track, KeyframeTrack::Vector(_)));
 
-        let err = KeyframeTrack::new("t", vec![0.0], vec![1.0], 2, InterpolateMode::Linear).unwrap_err();
+        let err = KeyframeTrack::try_new("t", vec![0.0], vec![1.0], 2, InterpolateMode::Linear).unwrap_err();
         assert_eq!(err, KeyframeTrackError::ValueSizeMismatch(2, 1, "t".to_string()));
-        let err = KeyframeTrack::new("t", vec![], vec![], 1, InterpolateMode::Linear).unwrap_err();
+        let err = KeyframeTrack::try_new("t", vec![], vec![], 1, InterpolateMode::Linear).unwrap_err();
         assert_eq!(err, KeyframeTrackError::NoKeyframes("t".to_string()));
     }
 
@@ -2206,8 +2383,7 @@ mod tests {
             "q",
             vec![0.0, 1.0],
             vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.707_106_78, 0.707_106_78],
-        )
-        .expect("quaternion track");
+        );
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
         // slerp(identity, q, 0.5) == 45 degrees about Z.
         assert!(approx(result[0], 0.0));
@@ -2227,8 +2403,7 @@ mod tests {
                 0.0, 0.0, 0.0, 1.0, //
                 0.0, 0.0, -0.707_106_78, -0.707_106_78,
             ],
-        )
-        .expect("quaternion track");
+        );
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
         // Same midpoint as the non-negated track: 45 degrees about Z.
         assert!(approx(result[0], 0.0));
@@ -2243,8 +2418,7 @@ mod tests {
             "v",
             vec![0.0, 1.0],
             vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0],
-        )
-        .expect("vector track");
+        );
         let result = evaluate_f32(&KeyframeTrack::Vector(track), 0.5);
         assert!(approx_slice(&result, &[0.5, 1.0, 1.5]));
     }
@@ -2255,16 +2429,14 @@ mod tests {
             "c",
             vec![0.0, 1.0],
             vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        )
-        .expect("color track");
+        );
         let result = evaluate_f32(&KeyframeTrack::Color(track), 0.5);
         assert!(approx_slice(&result, &[0.5, 0.0, 0.5]));
     }
 
     #[test]
     fn boolean_track_evaluate() {
-        let track = BooleanKeyframeTrack::new("b", vec![0.0, 1.0, 2.0], vec![true, false, true])
-            .expect("boolean track");
+        let track = BooleanKeyframeTrack::new("b", vec![0.0, 1.0, 2.0], vec![true, false, true]);
         assert_eq!(track.value_size(), 1);
         assert!(track.evaluate(0.0));
         assert!(track.evaluate(0.5));
@@ -2281,8 +2453,7 @@ mod tests {
             "s",
             vec![0.0, 1.0],
             vec!["hello".to_string(), "world".to_string()],
-        )
-        .expect("string track");
+        );
         assert_eq!(track.evaluate(0.0), "hello");
         assert_eq!(track.evaluate(0.5), "hello");
         assert_eq!(track.evaluate(1.0), "world");
@@ -2297,14 +2468,13 @@ mod tests {
         assert_eq!(number.evaluate_string(0.5), None);
 
         let boolean = KeyframeTrack::Boolean(
-            BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]).expect("bool"),
+            BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]),
         );
         assert_eq!(boolean.evaluate_bool(0.5), Some(true));
         assert!(boolean.evaluate(0.5, &mut [0.0]).is_err());
 
         let string = KeyframeTrack::String(
-            StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()])
-                .expect("string"),
+            StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]),
         );
         assert_eq!(string.evaluate_string(0.5), Some("a".to_string()));
     }
@@ -2337,7 +2507,6 @@ mod tests {
         ];
         for mode in modes {
             let track = NumberKeyframeTrack::new("n", times.clone(), values.clone())
-                .expect("track")
                 .with_interpolation(mode);
             assert_eq!(track.get_interpolation(), mode);
             let mut interpolant = track.create_interpolant();
@@ -2364,14 +2533,13 @@ mod tests {
         assert_eq!(interpolant.value_size(), 1);
         assert!(approx(interpolant.evaluate(0.5).unwrap()[0], 5.0));
 
-        let boolean = BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]).expect("bool");
+        let boolean = BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]);
         let mut interpolant = boolean.create_interpolant();
         assert!(interpolant.is_boolean());
         assert_eq!(interpolant.evaluate_bool(0.5), Some(true));
         assert_eq!(interpolant.evaluate(0.5), None);
 
-        let string = StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()])
-            .expect("string");
+        let string = StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]);
         let mut interpolant = string.create_interpolant();
         assert!(interpolant.is_string());
         assert_eq!(interpolant.evaluate_string(0.5), Some("a"));
@@ -2387,7 +2555,6 @@ mod tests {
             vec![0.0, 1.0],
             vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.707_106_78, 0.707_106_78],
         )
-        .expect("quaternion")
         .with_interpolation(InterpolateMode::Cubic);
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
         assert!(approx(result[2], 0.382_683_43));
@@ -2456,8 +2623,7 @@ mod tests {
             "q",
             vec![0.0, 1.0],
             vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.707_106_78, 0.707_106_78],
-        )
-        .expect("quaternion");
+        );
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.25);
         let angle = 0.25 * std::f32::consts::FRAC_PI_2;
         assert!(approx(result[2], (angle / 2.0).sin()));
@@ -2551,8 +2717,7 @@ mod tests {
             "v",
             vec![2.0, 0.0],
             vec![20.0, 21.0, 22.0, 0.0, 1.0, 2.0],
-        )
-        .expect("vector");
+        );
         track.sort_keyframes();
         assert_eq!(track.times, vec![0.0, 2.0]);
         assert_eq!(track.values, vec![0.0, 1.0, 2.0, 20.0, 21.0, 22.0]);
@@ -2565,10 +2730,8 @@ mod tests {
         assert!(!number_track(&[0.0, f32::NAN], &[0.0, 1.0]).validate());
         assert!(!number_track(&[0.0, 1.0], &[0.0, f32::NAN]).validate());
         assert!(BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false])
-            .expect("bool")
             .validate());
         assert!(!BooleanKeyframeTrack::new("b", vec![1.0, 0.0], vec![true, false])
-            .expect("bool")
             .validate());
     }
 
@@ -2730,6 +2893,8 @@ mod tests {
         assert_eq!(binding.root_node, Some(root));
         let _ = binding.bind(root);
         assert!(binding.is_bound());
+        binding.get_value(&mut [0.0; 4], 0);
+        binding.set_value(&[1.0, 2.0, 3.0, 4.0], 0);
         binding.unbind();
         assert!(!binding.is_bound());
 

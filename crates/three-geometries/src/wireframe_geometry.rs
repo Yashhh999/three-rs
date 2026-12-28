@@ -140,7 +140,7 @@ fn build_wireframe_geometry(source: &BufferGeometry) -> BufferGeometry {
             while i < group_end {
                 for j in 0..3_usize {
                     let index1 = index_get(index, i + j as u32);
-                    let index2 = index_get(index, i + (j + 1) % 3);
+                    let index2 = index_get(index, i + ((j + 1) % 3) as u32);
 
                     let (Some(start), Some(end)) = (
                         position_at(position_attr, index1),

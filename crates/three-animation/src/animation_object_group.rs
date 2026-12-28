@@ -1,4 +1,4 @@
-//! `AnimationObjectGroup` — a group of objects that receives a shared animation state.
+﻿//! `AnimationObjectGroup` â€” a group of objects that receives a shared animation state.
 //!
 //! 1:1 port of Three.js r188 [`src/animation/AnimationObjectGroup.js`](https://github.com/mrdoob/three.js/blob/dev/src/animation/AnimationObjectGroup.js).
 //!

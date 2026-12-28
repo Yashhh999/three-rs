@@ -31,9 +31,9 @@ use three_core::TextureHandle;
 use three_math::{Color, Euler, EulerOrder, Plane, Vector2};
 
 use crate::material::{
-    copy_accessors, impl_material, material_parameters, ref_accessors, Blending, BlendingEquation,
-    BlendingFactor, CombineOperation, DepthFunc, Material, NormalMapType, Precision, Side,
-    StencilFunc, StencilOp, Uuid,
+    Blending, BlendingEquation, BlendingFactor, CombineOperation, DepthFunc, Material,
+    NormalMapType, Precision, Side, StencilFunc, StencilOp, Uuid, copy_accessors, impl_material,
+    material_parameters, ref_accessors,
 };
 
 material_parameters! {

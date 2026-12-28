@@ -362,7 +362,7 @@ impl<T: Pod> BufferAttribute<T> {
         if self.item_size == 0 {
             return 0;
         }
-        (self.array.len() * scalars_per_item::<T>()) / self.item_size as usize as u32
+        ((self.array.len() * scalars_per_item::<T>()) / self.item_size as usize) as u32
     }
 
     /// The number of scalar components in [`BufferAttribute::array`].
@@ -525,7 +525,7 @@ impl<T: Pod> BufferAttribute<T> {
     where
         T: Clone,
     {
-        self.array = source.array.clone();
+        self.array.clone_from(&source.array);
         self.item_size = source.item_size;
         self.normalized = source.normalized;
         self.usage = source.usage;
@@ -604,15 +604,9 @@ pub(crate) fn normal_matrix_from_matrix4(m: &Matrix4) -> Matrix3 {
     te[7] = (n21 * n13 - n23 * n11) * det_inv;
     te[8] = (n22 * n11 - n21 * n12) * det_inv;
     // Matrix3.transpose.
-    let tmp = te[1];
-    te[1] = te[3];
-    te[3] = tmp;
-    let tmp = te[2];
-    te[2] = te[6];
-    te[6] = tmp;
-    let tmp = te[5];
-    te[5] = te[7];
-    te[7] = tmp;
+    te.swap(1, 3);
+    te.swap(2, 6);
+    te.swap(5, 7);
     Matrix3 { elements: te }
 }
 
@@ -1041,7 +1035,7 @@ impl<T: Pod> InstancedBufferAttribute<T> {
     where
         T: Clone,
     {
-        self.attribute.copy(&source.attribute);
+        let _ = self.attribute.copy(&source.attribute);
         self.mesh_per_attribute = source.mesh_per_attribute;
         self
     }
@@ -1049,6 +1043,9 @@ impl<T: Pod> InstancedBufferAttribute<T> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(unused_results)] // tests intentionally discard builder-style returns
+    #![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` is clearer than `assert_eq!(x.len(), 0)`
+
     use super::*;
     use std::mem::size_of;
     use three_math::Matrix4;
@@ -1068,6 +1065,24 @@ mod tests {
         // item_size == 0 guards the division.
         let empty = BufferAttribute::<f32>::new(Vec::new(), 0);
         assert_eq!(empty.count(), 0);
+    }
+
+    #[test]
+    fn buffer_attribute_vector_count() {
+        // Vector-typed attributes store one element per vertex.
+        let v3 = BufferAttribute::new(vec![[0.0f32; 3]; 4], 3);
+        assert_eq!(v3.count(), 4);
+        let v2 = BufferAttribute::new(vec![[0.0f32; 2]; 5], 2);
+        assert_eq!(v2.count(), 5);
+        let v4 = BufferAttribute::new(vec![[0.0f32; 4]; 3], 4);
+        assert_eq!(v4.count(), 3);
+        // Flat / scalar attributes store item_size scalars per vertex.
+        let f32attr = BufferAttribute::new(vec![0.0f32; 12], 3);
+        assert_eq!(f32attr.count(), 4);
+        let u8attr = BufferAttribute::new(vec![0u8; 12], 3);
+        assert_eq!(u8attr.count(), 4);
+        let u16attr = BufferAttribute::new(vec![0u16; 6], 2);
+        assert_eq!(u16attr.count(), 3);
     }
 
     #[test]

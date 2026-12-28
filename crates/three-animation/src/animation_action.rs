@@ -18,8 +18,8 @@
 //!
 //! Fading and warping use two-keyframe linear control interpolants, exactly
 //! like upstream's pooled `LinearInterpolant`s. Because `three-math`'s
-//! interpolants are immutable after construction, each [`warp`](Self::warp) /
-//! [`fade_in`](Self::fade_in) / [`fade_out`](Self::fade_out) call rebuilds the
+//! interpolants are immutable after construction, each [`warp`](AnimationAction::warp) /
+//! [`fade_in`](AnimationAction::fade_in) / [`fade_out`](AnimationAction::fade_out) call rebuilds the
 //! control interpolant instead of mutating it in place (mathematically
 //! equivalent for the two-keyframe case, and it also resets the cached
 //! interval index).
@@ -39,8 +39,15 @@
 //! [`AnimationAction::interpolant_settings`] but cannot yet be pushed into the
 //! interpolants. This affects only smooth (Catmull-Rom) tracks; linear,
 //! discrete and quaternion tracks are unaffected. Extending `KeyframeInterpolant`
-//! with a settings accessor would make [`set_endings`](Self::set_endings)
+//! with a settings accessor would make [`set_endings`](AnimationAction::set_endings)
 //! fully functional.
+
+//! JS-parity lint allowlist (the upstream algorithms rely on exact `==`
+//! comparisons, float-to-int loop counts and six independent boolean flags):
+#![allow(clippy::struct_excessive_bools)] // upstream has 6 independent bool fields
+#![allow(clippy::cast_possible_truncation)] // Math.abs(loopDelta) is a float added to an int loop count
+#![allow(clippy::cast_precision_loss)] // loopCount is a JS number
+#![allow(clippy::float_cmp)] // exact `==` comparisons mirror the JS source
 
 use crate::animation_clip::{AnimationBlendMode, AnimationClip};
 use crate::interpolant::{
@@ -498,15 +505,31 @@ impl AnimationAction {
     // Accessors
     // ------------------------------------------------------------------
 
-    /// Returns the animation clip of this action.
+    /// Returns the animation clip of this action (upstream `getClip`).
+    ///
+    /// Cloning an [`AnimationClip`] generates a fresh UUID (upstream
+    /// `new this.constructor(...)`); borrow it with [`clip`](Self::clip) when
+    /// identity matters.
     #[must_use]
     pub fn get_clip(&self) -> AnimationClip {
         self.clip.clone()
     }
 
+    /// Borrows the animation clip of this action.
+    #[must_use]
+    pub fn clip(&self) -> &AnimationClip {
+        &self.clip
+    }
+
     /// Returns the root object of this action, if one was provided.
     #[must_use]
     pub fn local_root(&self) -> Option<ObjectHandle> {
+        self.local_root
+    }
+
+    /// Alias of [`local_root`](Self::local_root) (upstream `getRoot`).
+    #[must_use]
+    pub fn get_root(&self) -> Option<ObjectHandle> {
         self.local_root
     }
 

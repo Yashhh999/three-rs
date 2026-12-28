@@ -39,7 +39,13 @@
 //!
 //! Mutating methods return `&mut Self` for Three.js-style chaining; the return
 //! value is frequently discarded on purpose, so `unused_results` is allowed.
-#![allow(clippy::unreadable_literal, clippy::excessive_precision, unused_results)]
+#![allow(
+    clippy::unreadable_literal,
+    clippy::excessive_precision,
+    clippy::float_cmp,
+    clippy::manual_midpoint,
+    unused_results,
+)]
 
 use crate::color_management::{ColorManagement, ColorSpace};
 
@@ -825,37 +831,37 @@ pub enum ColorSource<'a> {
     Rgb(f32, f32, f32),
 }
 
-impl<'a> From<Color> for ColorSource<'a> {
+impl From<Color> for ColorSource<'_> {
     fn from(color: Color) -> Self {
         ColorSource::Color(color)
     }
 }
 
-impl<'a> From<u32> for ColorSource<'a> {
+impl From<u32> for ColorSource<'_> {
     fn from(hex: u32) -> Self {
         ColorSource::Hex(hex)
     }
 }
 
-impl<'a> From<i32> for ColorSource<'a> {
+impl From<i32> for ColorSource<'_> {
     fn from(hex: i32) -> Self {
         ColorSource::Hex(hex as u32)
     }
 }
 
-impl<'a> From<i64> for ColorSource<'a> {
+impl From<i64> for ColorSource<'_> {
     fn from(hex: i64) -> Self {
         ColorSource::Hex(hex as u32)
     }
 }
 
-impl<'a> From<f32> for ColorSource<'a> {
+impl From<f32> for ColorSource<'_> {
     fn from(hex: f32) -> Self {
         ColorSource::Hex(js_floor(hex) as u32)
     }
 }
 
-impl<'a> From<f64> for ColorSource<'a> {
+impl From<f64> for ColorSource<'_> {
     fn from(hex: f64) -> Self {
         ColorSource::Hex(js_floor(hex as f32) as u32)
     }
@@ -867,7 +873,7 @@ impl<'a> From<&'a str> for ColorSource<'a> {
     }
 }
 
-impl<'a> From<(f32, f32, f32)> for ColorSource<'a> {
+impl From<(f32, f32, f32)> for ColorSource<'_> {
     fn from((r, g, b): (f32, f32, f32)) -> Self {
         ColorSource::Rgb(r, g, b)
     }
@@ -1005,14 +1011,14 @@ fn js_to_fixed(value: f32, digits: u32) -> String {
 
     let negative = x < 0.0;
     let abs = x.abs();
-    let digits_usize = digits as usize;
+    let prec = digits as usize;
 
     if abs == 0.0 {
         // JavaScript `(-0).toFixed(n)` is `"0.000..."` (no sign).
-        return if digits_usize == 0 {
+        return if prec == 0 {
             "0".to_string()
         } else {
-            format!("0.{}", "0".repeat(digits_usize))
+            format!("0.{}", "0".repeat(prec))
         };
     }
 
@@ -1041,7 +1047,7 @@ fn js_to_fixed(value: f32, digits: u32) -> String {
             scaled << shift
         } else {
             // Out of the exact-integer range: fall back to Rust's formatter.
-            return format!("{:.prec$}", x, prec = digits_usize);
+            return format!("{x:.prec$}");
         }
     } else {
         let k = (-k) as u32;
@@ -1061,11 +1067,11 @@ fn js_to_fixed(value: f32, digits: u32) -> String {
     };
 
     let mut text = rounded.to_string();
-    if digits_usize > 0 {
-        if text.len() <= digits_usize {
-            text = format!("0.{}{}", "0".repeat(digits_usize - text.len()), text);
+    if prec > 0 {
+        if text.len() <= prec {
+            text = format!("0.{}{}", "0".repeat(prec - text.len()), text);
         } else {
-            let split = text.len() - digits_usize;
+            let split = text.len() - prec;
             text = format!("{}.{}", &text[..split], &text[split..]);
         }
     }
@@ -1134,8 +1140,7 @@ impl<'a> ComponentParser<'a> {
 
     /// JavaScript `\s` (ASCII whitespace plus Unicode whitespace and BOM).
     fn skip_ws(&mut self) {
-        loop {
-            let Some(byte) = self.peek() else { break };
+        while let Some(byte) = self.peek() {
             if byte < 0x80 {
                 if matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
                     self.pos += 1;
@@ -1157,7 +1162,10 @@ impl<'a> ComponentParser<'a> {
     /// JavaScript `\d+`, saturating at `u64::MAX`.
     fn digits(&mut self) -> Option<u64> {
         let start = self.pos;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+        while let Some(byte) = self.peek() {
+            if !byte.is_ascii_digit() {
+                break;
+            }
             self.pos += 1;
         }
         if self.pos == start {
@@ -1177,7 +1185,10 @@ impl<'a> ComponentParser<'a> {
         let start = self.pos;
         let mut index = start;
         let mut int_digits = 0;
-        while self.bytes.get(index).is_some_and(|byte| byte.is_ascii_digit()) {
+        while let Some(byte) = self.bytes.get(index) {
+            if !byte.is_ascii_digit() {
+                break;
+            }
             index += 1;
             int_digits += 1;
         }
@@ -1187,7 +1198,10 @@ impl<'a> ComponentParser<'a> {
             let mut end = index;
             if self.bytes.get(index) == Some(&b'.') {
                 let mut frac = index + 1;
-                while self.bytes.get(frac).is_some_and(|byte| byte.is_ascii_digit()) {
+                while let Some(byte) = self.bytes.get(frac) {
+                    if !byte.is_ascii_digit() {
+                        break;
+                    }
                     frac += 1;
                 }
                 if frac > index + 1 {
@@ -1197,7 +1211,10 @@ impl<'a> ComponentParser<'a> {
             end
         } else if self.bytes.get(index) == Some(&b'.') {
             let mut frac = index + 1;
-            while self.bytes.get(frac).is_some_and(|byte| byte.is_ascii_digit()) {
+            while let Some(byte) = self.bytes.get(frac) {
+                if !byte.is_ascii_digit() {
+                    break;
+                }
                 frac += 1;
             }
             if frac == index + 1 {
@@ -1328,7 +1345,7 @@ mod tests {
     use std::sync::MutexGuard;
 
     fn lock() -> MutexGuard<'static, ()> {
-        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn near(a: f32, b: f32, eps: f32) -> bool {
@@ -1658,14 +1675,14 @@ mod tests {
         let b = Color::new_hex(0x112233);
         let c = Color::new_hex(0x112234);
         assert!(a.equals(&b));
-        assert!(a == b);
+        assert_eq!(a, b);
         assert!(!a.equals(&c));
-        assert!(a != c);
+        assert_ne!(a, c);
 
         // NaN components are not equal (JS === semantics).
         let nan = Color::new_rgb(f32::NAN, 0.0, 0.0);
         assert!(!nan.equals(&nan));
-        assert!(nan != nan);
+        assert_ne!(nan, nan);
 
         ColorManagement::reset_for_tests();
     }

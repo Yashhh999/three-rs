@@ -32,7 +32,6 @@
 //! * [`event`] — `EventDispatcher` parity
 
 /// Crate version, mirroring the upstream package.json version.
-/// Crate version, mirroring the upstream package.json version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod camera;

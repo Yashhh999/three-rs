@@ -271,6 +271,17 @@ pub trait GeometryRaycast: Send + Sync {
         0
     }
 
+    /// Number of indices (or vertices, when non-indexed) consumed by a draw
+    /// call — the WebGL `drawElements` / `drawArrays` count.
+    fn draw_count(&self) -> u32 {
+        let ic = self.index_count();
+        if ic > 0 {
+            ic
+        } else {
+            self.vertex_count()
+        }
+    }
+
     /// Local-space bounding sphere, if it has been computed.
     fn bounding_sphere(&self) -> Option<three_math::Sphere> {
         None
@@ -375,11 +386,14 @@ impl Raycaster {
     ) -> Result<&mut Self, RaycasterError> {
         let camera_data = scene.world.camera(camera).ok_or(RaycasterError::MissingCamera)?;
         let camera_object: ObjectHandle = camera.into();
+        // Read the arena's `matrix_world` (the authoritative value written by
+        // `Scene::update_matrix_world`), not the SoA hot array.
         let camera_world = scene
             .world
-            .world_matrix(camera_object)
+            .object(camera_object)
+            .map(|object| object.matrix_world)
             .ok_or(RaycasterError::MissingCamera)?;
-        let result = self.set_from_camera_data(coords, camera_data, camera_world, None)?;
+        let result = self.set_from_camera_data(coords, camera_data, &camera_world, None)?;
         result.camera = Some(camera);
         Ok(result)
     }
@@ -724,8 +738,7 @@ pub fn raycast_mesh_triangles(
     }
 
     let index_count = geometry.index_count();
-    let vertex_count = geometry.vertex_count();
-    let total = if index_count > 0 { index_count } else { vertex_count };
+    let total = geometry.draw_count();
     let (draw_start, draw_count) = mesh.draw_range;
     let draw_end = if draw_count == u32::MAX {
         total
@@ -934,14 +947,11 @@ mod tests {
     /// A tiny scene builder used by several tests.
     struct TestScene {
         scene: Scene,
-        root: ObjectHandle,
     }
 
     impl TestScene {
         fn new() -> Self {
-            let scene = Scene::new();
-            let root = scene.root();
-            Self { scene, root }
+            Self { scene: Scene::new() }
         }
 
         /// Adds a mesh object with the given local bounding sphere.
@@ -1071,7 +1081,7 @@ mod tests {
     }
 
     #[test]
-    fn raycaster_set_from_camera_perspective() {
+    fn raycaster_set_from_camera() {
         let mut scene = Scene::new();
         let camera = scene.create_camera();
         let camera_object: ObjectHandle = camera.into();

@@ -1137,6 +1137,31 @@ mod tests {
     }
 
     #[test]
+    fn quaternion_glam_multiply_parity() {
+        // Cross-check multiply_quaternions against glam's quaternion product.
+        let a = normalize_q(Quaternion::new(0.3, -0.5, 0.7, 0.2));
+        let b = normalize_q(Quaternion::new(-0.1, 0.4, 0.2, 0.6));
+
+        let mut ab = Quaternion::default();
+        ab.multiply_quaternions(&a, &b);
+        let ga: glam::Quat = a.into();
+        let gb: glam::Quat = b.into();
+        let gab: glam::Quat = ga * gb;
+        let expected = Quaternion::from(gab);
+        assert_close(&ab, &expected);
+
+        // slerp parity with glam (midpoint)
+        let mut mid = Quaternion::default();
+        mid.slerp_quaternions(&a, &b, 0.5);
+        let gmid = ga.slerp(gb, 0.5);
+        let expected = Quaternion::from(gmid);
+        // glam slerp may take the opposite sign; accept either.
+        let same = close_quat(&mid, &expected)
+            || close_quat(&mid, &Quaternion::new(-expected.x, -expected.y, -expected.z, -expected.w));
+        assert!(same, "slerp mismatch: {mid:?} vs {expected:?}");
+    }
+
+    #[test]
     fn quaternion_pod_layout() {
         use std::mem::size_of;
         assert_eq!(size_of::<Quaternion>(), 16);

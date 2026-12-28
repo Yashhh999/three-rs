@@ -489,6 +489,19 @@ impl Scene {
         }
         let root = self.root();
         object3d::update_matrix_world(&mut self.world.objects, root, force);
+
+        // Sync the SoA hot array. `object3d::update_matrix_world` writes each
+        // node's `matrix_world` into the AoS arena; the renderer, frustum
+        // culling and `Raycaster::set_from_camera` read the contiguous
+        // `world_matrices` array instead. Without this sync they would observe
+        // the identity matrix seeded at insertion time.
+        let World { objects, world_matrices, .. } = &mut self.world;
+        for (index, object) in objects.iter() {
+            let i = usize::try_from(index).unwrap_or(usize::MAX);
+            if let Some(slot) = world_matrices.get_mut(i) {
+                *slot = object.matrix_world;
+            }
+        }
     }
 
     /// Creates a mesh object with the given geometry and material and returns

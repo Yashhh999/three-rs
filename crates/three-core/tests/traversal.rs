@@ -552,7 +552,7 @@ fn integration_add_child_nested() {
     // Re-parenting detaches from the old parent first.
     let _ = scene.add_child(b, a1);
     assert_eq!(scene.object(a1).parent, Some(b));
-    assert!(scene.object(a).children.is_empty());
+    assert_eq!(scene.object(a).children, []);
     assert_eq!(scene.object(b).children, vec![a1]);
 }
 
@@ -624,7 +624,7 @@ fn integration_raycaster_hits_mesh() {
     let _ = raycaster.set(Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, -1.0));
 
     let hits = raycast(&raycaster, &scene, mesh_object, true);
-    assert!(!hits.is_empty(), "ray must hit the mesh bounding sphere");
+    assert_ne!(hits, [], "ray must hit the mesh bounding sphere");
     assert_eq!(hits[0].object, mesh_object);
     assert!((hits[0].distance - 4.0).abs() < 1e-3, "distance = {}", hits[0].distance);
     assert!((hits[0].point.z - 1.0).abs() < 1e-3, "point = {:?}", hits[0].point);
@@ -632,9 +632,9 @@ fn integration_raycaster_hits_mesh() {
     // A ray pointing away must miss.
     let mut away = Raycaster::new();
     let _ = away.set(Vector3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 1.0));
-    assert!(raycast(&away, &scene, mesh_object, true).is_empty());
+    assert_eq!(raycast(&away, &scene, mesh_object, true), []);
 
     // Non-recursive intersection still finds the mesh itself.
     let direct = raycast(&raycaster, &scene, root, false);
-    assert!(direct.is_empty(), "root has no geometry of its own");
+    assert_eq!(direct, [], "root has no geometry of its own");
 }

@@ -116,6 +116,7 @@ impl InterpolationMode {
     ///
     /// [`InterpolationMode::Bezier`] falls back to a [`LinearInterpolant`]
     /// because no bezier interpolant is provided (see the module docs).
+    #[must_use]
     pub fn create_interpolant(
         self,
         parameter_positions: Vec<f32>,

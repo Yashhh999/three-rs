@@ -166,7 +166,7 @@ impl LineDashedMaterial {
     /// The `user_data` JSON value is deep-cloned, matching upstream's
     /// `JSON.parse( JSON.stringify( source.userData ) )`.
     pub fn copy_from(&mut self, source: &Self) {
-        self.name = source.name.clone();
+        self.name.clone_from(&source.name);
         self.parameters = source.parameters.clone();
     }
 

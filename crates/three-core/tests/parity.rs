@@ -59,7 +59,7 @@ fn parity_object3d_defaults() {
 
     assert_eq!(obj.name, "");
     assert!(obj.parent.is_none());
-    assert!(obj.children.is_empty());
+    assert_eq!(obj.children, []);
 
     assert_eq!(obj.position, Vector3::ZERO);
     assert_eq!(obj.quaternion, Quaternion::identity());
@@ -92,7 +92,7 @@ fn parity_object3d_add_remove_child() {
 
     // `Scene::remove` detaches the child from its parent.
     let _ = scene.remove(child);
-    assert!(scene.object(root).children.is_empty());
+    assert_eq!(scene.object(root).children, []);
 }
 
 /// `Object3D.js` `traverse` is pre-order depth-first: root, then children.
@@ -245,7 +245,7 @@ fn parity_scene_root_add_remove_clear() {
     // `clear` detaches every child but (like Three.js) keeps the objects
     // allocated in the arena.
     scene.clear();
-    assert!(scene.object(root).children.is_empty());
+    assert_eq!(scene.object(root).children, []);
     assert_eq!(scene.world.objects.len(), 3);
 }
 
@@ -356,10 +356,10 @@ fn parity_perspective_camera_projection_matrix_matches_js() {
     assert_matrix_near(&m, &expected);
 
     // Hard-coded spot checks (f32) from the same formula.
-    assert_near(x, 2.1445069);
-    assert_near(y, 2.1445069);
-    assert_near(c, -1.002002);
-    assert_near(d, -0.2002002);
+    assert_near(x, 2.144_507);
+    assert_near(y, 2.144_507);
+    assert_near(c, -1.002_002);
+    assert_near(d, -0.200_200_2);
 }
 
 /// `PerspectiveCamera.js` projection * inverse is the identity.

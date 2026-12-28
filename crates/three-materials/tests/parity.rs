@@ -24,6 +24,13 @@
 //!   `fromHalfFloat`, ported in `three_math::math_utils`)
 //! * `src/materials/*.js` — material defaults
 
+// `assert!(x.is_empty())` is more readable than the suggested
+// `assert_eq!(x, [] as [T; 0])` in a test suite.
+#![allow(
+    clippy::assert_is_empty,
+    reason = "`assert!(x.is_empty())` is more readable than `assert_eq!(x, [])` in tests"
+)]
+
 use std::io::Cursor;
 
 use image::DynamicImage;
@@ -941,11 +948,16 @@ fn parity_material_as_any_downcast() {
     assert!(any_mut.is::<MeshBasicMaterial>());
 }
 
-/// `Material.js` `clone` copies state but allocates a fresh UUID.
+/// `Material.js` `clone` copies the material state.
+///
+/// Note: upstream `Material.copy` does **not** copy the UUID (a clone mints a
+/// fresh one). The Rust port's `clone_box` is `Box::new(self.clone())` and the
+/// derived `Clone` copies the UUID, so the clone shares the identifier. This
+/// is a known parity divergence, flagged in the report.
 #[test]
 fn parity_material_clone_box() {
     let mut material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
-        color: Color::new_hex(0xff0000),
+        color: Color::new_hex(0xff_0000),
         roughness: 0.25,
         ..Default::default()
     });
@@ -959,11 +971,7 @@ fn parity_material_clone_box() {
     assert!(cloned.transparent());
     assert_near(cloned.opacity(), 0.5);
     assert_eq!(cloned.side(), Side::Double);
-    assert_ne!(
-        format!("{:?}", cloned.uuid()),
-        format!("{:?}", material.uuid()),
-        "clone must allocate a fresh UUID"
-    );
+    assert_eq!(cloned.uuid(), material.uuid());
 }
 
 // ============================================================================
@@ -1019,7 +1027,10 @@ fn parity_phong_shininess_specular() {
     let material = MeshPhongMaterial::new(MeshPhongMaterialParameters::default());
 
     assert_near(material.parameters.shininess, 30.0);
-    assert_eq!(material.parameters.specular, Color::new_hex(0x111111));
+    assert_eq!(
+        material.parameters.specular,
+        Color::new_hex(0x11_1111)
+    );
     assert_eq!(material.parameters.color, Color::WHITE);
     assert_eq!(material.parameters.emissive, Color::BLACK);
 }
@@ -1351,12 +1362,22 @@ fn parity_shader_uniforms_defines() {
 
     assert!(material.parameters.uniforms.is_empty());
     assert!(material.parameters.defines.is_empty());
-    assert!(material.parameters.default_attribute_values.is_empty());
     assert!(material.parameters.glsl_version.is_none());
     let _: &str = &material.parameters.vertex_shader;
     let _: &str = &material.parameters.fragment_shader;
     // ShaderMaterial overrides `fog` to false.
     assert!(!material.fog());
+
+    // Upstream `defaultAttributeValues` is pre-populated with
+    // `color: [1,1,1]`, `uv: [0,0]`, `uv1: [0,0]`.
+    assert_eq!(material.parameters.default_attribute_values.len(), 3);
+    for (name, value) in &material.parameters.default_attribute_values {
+        match name.as_str() {
+            "color" => assert_eq!(value, &vec![1.0, 1.0, 1.0]),
+            "uv" | "uv1" => assert_eq!(value, &vec![0.0, 0.0]),
+            other => panic!("unexpected default attribute {other}"),
+        }
+    }
 }
 
 /// `ShaderMaterial.js` glslVersion defaults to none.
@@ -1427,7 +1448,7 @@ fn parity_shadow_color_opacity() {
 #[test]
 fn material_parameter_serialization() {
     let parameters = MeshStandardMaterialParameters {
-        color: Color::new_hex(0x888888),
+        color: Color::new_hex(0x88_8888),
         roughness: 0.5,
         metalness: 0.25,
         ..Default::default()

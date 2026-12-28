@@ -182,12 +182,6 @@ impl SphericalHarmonics3 {
         self.set(&sh.coefficients)
     }
 
-    /// Returns a new spherical harmonics with copied values from this instance.
-    #[must_use]
-    pub fn clone(&self) -> Self {
-        *self
-    }
-
     /// Sets the SH coefficients of this instance from the given flat array.
     ///
     /// The coefficients are laid out as 9 consecutive RGB triples starting at

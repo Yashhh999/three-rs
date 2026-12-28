@@ -1,4 +1,4 @@
-//! Euler angles â€” 1:1 port of three.js r188 [`Euler.js`](https://github.com/mrdoob/three.js/blob/dev/src/math/Euler.js).
+//! Euler angles — 1:1 port of three.js r188 [`Euler.js`](https://github.com/mrdoob/three.js/blob/dev/src/math/Euler.js).
 //!
 //! Euler angles describe a rotational transformation by rotating an object on
 //! its various axes in specified amounts per axis, and a specified axis order.
@@ -52,7 +52,7 @@ impl std::error::Error for ParseEulerOrderError {}
 /// round-trip losslessly with the JavaScript string representation (`'XYZ'`,
 /// `'YXZ'`, `'ZXY'`, `'ZYX'`, `'YZX'`, `'XZY'`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-#[repr(u32)]
+#[repr(u32)] // stable discriminants; `repr(C)` on a fieldless enum is equivalent
 #[allow(non_camel_case_types)] // three.js spells the orders in upper case
 pub enum EulerOrder {
     /// Rotate around X, then Y, then Z (intrinsic).
@@ -117,7 +117,7 @@ impl From<&str> for EulerOrder {
 // SAFETY: `EulerOrder` is a fieldless `#[repr(u32)]` enum. Every value produced
 // by the public API is one of the six valid discriminants, the type is `Copy`,
 // has no padding and is `'static`. The impl is required by the frozen contract
-// (GPU upload of `Euler`); see CONTRACTS.md Â§0.3 and Â§4.6.
+// (GPU upload of `Euler`); see CONTRACTS.md §0.3 and §4.6.
 #[expect(unsafe_code)] // workspace denies `unsafe_code`; this is a documented Pod impl
 unsafe impl Pod for EulerOrder {}
 
@@ -295,10 +295,10 @@ impl Euler {
     /// Mirrors three.js `setFromQuaternion(q, order, update)`: the quaternion
     /// is converted to a rotation matrix and then fed through
     /// [`Euler::set_from_rotation_matrix`]. The current order is used.
-    pub fn set_from_quaternion(&mut self, q: &Quaternion, _update: bool) -> &mut Self {
+    pub fn set_from_quaternion(&mut self, q: &Quaternion, update: bool) -> &mut Self {
         let mut m = Matrix4::new();
         make_rotation_from_quaternion(&mut m, q);
-        self.set_from_rotation_matrix(&m, Some(self.order), _update)
+        self.set_from_rotation_matrix(&m, Some(self.order), update)
     }
 
     /// Creates a new Euler from a normalized quaternion using the default order.
@@ -337,6 +337,7 @@ impl Euler {
     ///
     /// This is an *exact* comparison, matching three.js' `===` semantics.
     #[must_use]
+    #[allow(clippy::float_cmp)] // three.js uses exact `===` comparison
     pub fn equals(&self, other: &Euler) -> bool {
         self.x == other.x && self.y == other.y && self.z == other.z && self.order == other.order
     }

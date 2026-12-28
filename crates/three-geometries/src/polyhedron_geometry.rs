@@ -24,6 +24,7 @@
 #![allow(clippy::float_cmp)] // 1:1 JS parity requires exact `== 0.0` / `== 1.0` comparisons.
 #![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit, not `hypot`.
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
+#![allow(clippy::chunks_exact_to_as_chunks)] // MSRV 1.85 < slice::as_chunks (1.88); `chunks_exact` is the MSRV-safe idiom.
 
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
@@ -685,8 +686,8 @@ mod tests {
         assert_eq!(js_min(1.0, 2.0), 1.0);
         assert!(js_max(f32::NAN, 2.0).is_nan());
         assert!(js_min(f32::NAN, 2.0).is_nan());
-        assert_eq!(js_max(-0.0, 0.0).is_sign_negative(), true);
-        assert_eq!(js_min(-0.0, 0.0).is_sign_negative(), true);
+        assert!(js_max(-0.0, 0.0).is_sign_negative());
+        assert!(js_min(-0.0, 0.0).is_sign_negative());
     }
 
     #[test]

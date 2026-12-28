@@ -29,6 +29,10 @@
 //! final texture dimensions. [`ShadowMap::try_allocate`] is the bounded
 //! variant that returns `None` instead of growing.
 
+// 1:1 Three.js parity requires exact float comparisons (split-scheme guards
+// such as `far <= near` and `near <= 0.0`).
+#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+
 use three_math::{Matrix4, Vector2};
 
 use crate::shadow::UNSIGNED_BYTE_TYPE;
@@ -141,35 +145,55 @@ impl CascadeConfig {
         splits[0] = near;
         splits[CASCADE_COUNT] = far;
 
-        // Guard degenerate ranges (far <= near) exactly like the JS helpers,
-        // which would otherwise produce NaN / Infinity.
-        if !(far > near) || near <= 0.0 {
-            for i in 1..CASCADE_COUNT {
-                splits[i] = near + (far - near) * (i as f32) / (CASCADE_COUNT as f32);
+        // Guard degenerate ranges (far <= near, or non-finite inputs) which
+        // would otherwise produce NaN / Infinity splits.
+        if far.is_nan() || near.is_nan() || far <= near || near <= 0.0 {
+            for (i, slot) in splits
+                .iter_mut()
+                .enumerate()
+                .skip(1)
+                .take(CASCADE_COUNT - 1)
+            {
+                *slot = near + (far - near) * (i as f32) / (CASCADE_COUNT as f32);
             }
             return splits;
         }
 
         match split_mode {
             CascadeSplitMode::Uniform => {
-                for i in 1..CASCADE_COUNT {
-                    splits[i] = near + (far - near) * (i as f32) / (CASCADE_COUNT as f32);
+                for (i, slot) in splits
+                    .iter_mut()
+                    .enumerate()
+                    .skip(1)
+                    .take(CASCADE_COUNT - 1)
+                {
+                    *slot = near + (far - near) * (i as f32) / (CASCADE_COUNT as f32);
                 }
             }
             CascadeSplitMode::Logarithmic => {
                 let ratio = far / near;
-                for i in 1..CASCADE_COUNT {
-                    splits[i] = near * ratio.powf(i as f32 / CASCADE_COUNT as f32);
+                for (i, slot) in splits
+                    .iter_mut()
+                    .enumerate()
+                    .skip(1)
+                    .take(CASCADE_COUNT - 1)
+                {
+                    *slot = near * ratio.powf(i as f32 / CASCADE_COUNT as f32);
                 }
             }
             CascadeSplitMode::Practical => {
                 let ratio = far / near;
-                for i in 1..CASCADE_COUNT {
+                for (i, slot) in splits
+                    .iter_mut()
+                    .enumerate()
+                    .skip(1)
+                    .take(CASCADE_COUNT - 1)
+                {
                     let t = i as f32 / CASCADE_COUNT as f32;
                     let uniform = near + (far - near) * t;
                     let logarithmic = near * ratio.powf(t);
                     // MathUtils.lerp(uniform, logarithmic, 0.5)
-                    splits[i] = uniform + (logarithmic - uniform) * 0.5;
+                    *slot = uniform + (logarithmic - uniform) * 0.5;
                 }
             }
         }
@@ -464,20 +488,18 @@ impl ShadowMap {
 /// resulting matrix is a *template*: the renderer multiplies by the light's
 /// view matrix on the right and scales the XY box to the light frustum.
 fn cascade_matrix(near: f32, far: f32) -> Matrix4 {
-    // Orthographic projection (WebGL, non-reversed), column-major.
-    let x = 2.0 / (1.0 - -1.0); // 2 / (right - left)
-    let y = 2.0 / (1.0 - -1.0); // 2 / (top - bottom)
-    let a = -(1.0 + -1.0) / (1.0 - -1.0); // 0
-    let b = -(1.0 + -1.0) / (1.0 - -1.0); // 0
+    // Orthographic projection (WebGL, non-reversed) over the unit [-1, 1] XY
+    // box: x = 2 / (right - left) = 1, y = 2 / (top - bottom) = 1, and the
+    // centre offsets a = b = 0.
     let c = -2.0 / (far - near);
     let d = -(far + near) / (far - near);
 
     let mut projection = Matrix4::identity();
     projection.elements = [
-        x, 0.0, 0.0, 0.0, //
-        0.0, y, 0.0, 0.0, //
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 1.0, 0.0, 0.0, //
         0.0, 0.0, c, 0.0, //
-        a, b, d, 1.0,
+        0.0, 0.0, d, 1.0,
     ];
 
     // Bias: NDC [-1, 1] -> [0, 1], Z mapped by the projection.
@@ -668,7 +690,7 @@ mod tests {
         let log = CascadeConfig::compute_splits(1.0, 10000.0, CascadeSplitMode::Logarithmic);
         let practical = CascadeConfig::compute_splits(1.0, 10000.0, CascadeSplitMode::Practical);
         for i in 0..5 {
-            assert_near(practical[i], 0.5 * (uniform[i] + log[i]), 1e-3);
+            assert_near(practical[i], f32::midpoint(uniform[i], log[i]), 1e-3);
         }
     }
 
@@ -727,9 +749,9 @@ mod tests {
         let mut atlas = ShadowMap::new(2048, 2048);
         let slot: ShadowMapSlot = atlas.allocate(ShadowLightType::Directional, 512);
         assert!(slot.is_valid());
-        let _mode: CascadeSplitMode = CascadeSplitMode::Uniform;
-        let _config: CascadeConfig = CascadeConfig::compute(512, 0.5, 500.0, CascadeSplitMode::Uniform);
-        let _count: usize = CASCADE_COUNT;
+        let _: CascadeSplitMode = CascadeSplitMode::Uniform;
+        let _: CascadeConfig = CascadeConfig::compute(512, 0.5, 500.0, CascadeSplitMode::Uniform);
+        let _: usize = CASCADE_COUNT;
     }
 
     #[test]

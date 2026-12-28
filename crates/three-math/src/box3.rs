@@ -497,7 +497,7 @@ impl Box3 {
         points[7] =
             apply_matrix4_to_point(&Vector3::new(self.max.x, self.max.y, self.max.z), matrix); // 111
 
-        let _ = self.set_from_points(&points);
+        let _ = self.set_from_points(points);
 
         self
     }

@@ -16,7 +16,13 @@
 //! return value is frequently discarded on purpose. The crate-root
 //! qualifications in `prelude_reexports_all_types` are deliberate (they prove
 //! the prelude and the crate root expose the same types).
-#![allow(unused_results, unused_qualifications)]
+#![allow(
+    clippy::unreadable_literal,
+    clippy::excessive_precision,
+    clippy::float_cmp,
+    unused_results,
+    unused_qualifications,
+)]
 
 use three_math::prelude::*;
 use std::sync::Mutex;
@@ -25,7 +31,7 @@ use std::sync::Mutex;
 static PARITY_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
-    PARITY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    PARITY_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn near(a: f32, b: f32, eps: f32) -> bool {
@@ -333,14 +339,14 @@ fn color_equals() {
     let b = Color::new_hex(0x112233);
     let c = Color::new_hex(0x112234);
     assert!(a.equals(&b));
-    assert!(a == b);
+    assert_eq!(a, b);
     assert!(!a.equals(&c));
-    assert!(a != c);
+    assert_ne!(a, c);
 
     // NaN components are not equal (JS `===` semantics).
     let nan = Color::new_rgb(f32::NAN, 0.0, 0.0);
     assert!(!nan.equals(&nan));
-    assert!(nan != nan);
+    assert_ne!(nan, nan);
 
     // `is_black` / `is_white` / `is_gray`.
     assert!(Color::BLACK.is_black());
@@ -559,7 +565,7 @@ fn discrete_interpolant_evaluate() {
 #[test]
 fn quaternion_linear_interpolant_evaluate() {
     // 90-degree rotation about Z: identity -> (0,0,sqrt(1/2),sqrt(1/2)).
-    let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678];
+    let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2];
     let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
     assert_slice_near(interpolant.evaluate(0.0), &[0.0, 0.0, 0.0, 1.0], 1e-6);
     assert_slice_near(
@@ -595,7 +601,7 @@ fn quaternion_linear_interpolant_evaluate() {
     // Two quaternions per sample (stride 8). `slerpFlat` always writes to
     // `dstOffset = 0`, so the second quaternion overwrites the first.
     let values = [
-        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678, // sample 0
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2, // sample 0
         0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, // sample 1
     ];
     let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);
