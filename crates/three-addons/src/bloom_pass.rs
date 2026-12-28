@@ -657,15 +657,11 @@ impl Pass for UnrealBloomPass {
         if let Some(target) = &mut self.render_target_bright {
             target.dispose();
         }
-        for target in &mut self.render_targets_horizontal {
-            if let Some(t) = target {
-                t.dispose();
-            }
+        for target in self.render_targets_horizontal.iter_mut().flatten() {
+            target.dispose();
         }
-        for target in &mut self.render_targets_vertical {
-            if let Some(t) = target {
-                t.dispose();
-            }
+        for target in self.render_targets_vertical.iter_mut().flatten() {
+            target.dispose();
         }
         self.pipeline_cache.clear();
     }

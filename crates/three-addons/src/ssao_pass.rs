@@ -1492,7 +1492,7 @@ mod tests {
         for i in 0..100 {
             let x = (i) as f32 * 0.37;
             let value = simplex.noise3d(x, x * 0.5, x * 0.25);
-            assert!(value >= -1.0 && value <= 1.0, "value {value}");
+            assert!((-1.0..=1.0).contains(&value), "value {value}");
         }
     }
 
