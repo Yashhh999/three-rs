@@ -1,0 +1,461 @@
+//! Headless (offscreen) GPU integration tests (CONTRACTS.md §14.4).
+//!
+//! Every test creates an offscreen device **without a display** and renders a
+//! single triangle, then asserts on the read-back [`Frame`]:
+//!
+//! * `headless_device_creation` — adapter enumeration works headless.
+//! * `headless_render_triangle` — a triangle renders into an RGBA8 target.
+//! * `headless_frame_non_blank` — the framebuffer left the clear color.
+//! * `headless_frame_png` — PNG export round-trips through the `png` crate.
+//! * `headless_deterministic` — two renders of the same scene produce
+//!   identical bytes (and identical PNGs).
+//! * `headless_frame_time` — `timestamp_ns` is a real Unix-epoch timestamp.
+//! * `headless_msaa` — 1×/2×/4× MSAA and out-of-range clamping.
+//! * `prelude_reexports` lives in `tests/parity.rs`.
+//!
+//! The device is shared across tests (`OnceLock`): creation is expensive and
+//! wgpu devices are `Send + Sync`.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+use three_wgpu::RendererError;
+use three_wgpu::headless::{
+    Frame, HEADLESS_BACKENDS, HeadlessDevice, TriangleSpec, render_triangle,
+};
+use wgpu::{Backends, Color};
+
+/// Shared headless device. Panics with a diagnostic if no adapter can be
+/// created (the machine then has no usable GPU backend).
+fn device() -> Arc<HeadlessDevice> {
+    static DEVICE: OnceLock<Arc<HeadlessDevice>> = OnceLock::new();
+    DEVICE
+        .get_or_init(|| {
+            let headless = HeadlessDevice::new_sync(HEADLESS_BACKENDS).unwrap_or_else(|error| {
+                panic!(
+                    "headless device creation failed (no Vulkan/D3D12/Metal/GL adapter?): {error:?}"
+                )
+            });
+            Arc::new(headless)
+        })
+        .clone()
+}
+
+/// A magenta color that does not collide with the wgpu named constants.
+fn magenta() -> Color {
+    Color {
+        r: 1.0,
+        g: 0.0,
+        b: 1.0,
+        a: 1.0,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// device creation
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_device_creation() {
+    let headless = device();
+    let info = headless.info();
+    assert!(!info.name.is_empty(), "adapter name must not be empty");
+    assert!(
+        matches!(
+            info.backend,
+            wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::Metal | wgpu::Backend::Gl
+        ),
+        "unexpected backend {:?}",
+        info.backend
+    );
+    // `info()` is consistent with the adapter.
+    assert_eq!(info.name, headless.adapter.get_info().name);
+    assert_eq!(info.backend, headless.adapter.get_info().backend);
+    // The device is functional: sane limits for offscreen rendering.
+    assert!(headless.device.limits().max_texture_dimension_2d >= 2048);
+    assert!(headless.device.limits().max_buffer_size >= 1024 * 1024);
+    // The queue is usable (submitting an empty command buffer is a no-op).
+    let encoder = headless
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    headless.queue.submit(Some(encoder.finish()));
+}
+
+#[test]
+fn headless_device_async_creation() {
+    // The async constructor must agree with the pollster-driven sync one.
+    let headless = pollster::block_on(HeadlessDevice::new(HEADLESS_BACKENDS))
+        .expect("async headless device creation must succeed");
+    assert!(!headless.info().name.is_empty());
+    assert_eq!(
+        headless.info().backend,
+        device().info().backend,
+        "both constructors must pick from the same backend family"
+    );
+}
+
+#[test]
+fn headless_device_clone_shares_resources() {
+    let headless = device();
+    let clone = headless.clone();
+    let frame = clone
+        .render_triangle(&TriangleSpec::new(16, 16).with_color(Color::RED))
+        .unwrap();
+    assert!(!frame.is_blank(0));
+}
+
+// ---------------------------------------------------------------------------
+// triangle rendering
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_render_triangle() {
+    let headless = device();
+    let frame = headless
+        .render_triangle(&TriangleSpec::new(64, 64))
+        .unwrap();
+    assert_eq!(frame.width, 64);
+    assert_eq!(frame.height, 64);
+    assert_eq!(frame.rgba.len(), 64 * 64 * 4);
+    assert!(
+        !frame.is_blank(0),
+        "rendered triangle frame must not be blank"
+    );
+    assert!(frame.timestamp_ns > 0);
+}
+
+#[test]
+fn headless_frame_non_blank() {
+    let headless = device();
+    let spec = TriangleSpec::new(64, 64)
+        .with_clear(Color::BLACK)
+        .with_color(Color::RED);
+    let frame = headless.render_triangle(&spec).unwrap();
+
+    // The four corners are outside the triangle -> clear color (opaque black).
+    assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
+    assert_eq!(frame.pixel(63, 0), Some([0, 0, 0, 255]));
+    assert_eq!(frame.pixel(0, 63), Some([0, 0, 0, 255]));
+    assert_eq!(frame.pixel(63, 63), Some([0, 0, 0, 255]));
+
+    // The centre is inside the triangle -> solid red.
+    assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
+
+    // CONTRACTS.md §14.4: "asserts !frame.is_blank()".
+    assert!(!frame.is_blank(0));
+    assert!(frame.unique_colors() >= 2);
+    assert!(frame.luma_stddev() > 0.0);
+}
+
+#[test]
+fn headless_render_triangle_free_function() {
+    let headless = device();
+    let spec = TriangleSpec::new(16, 16).with_color(Color::GREEN);
+    let frame = render_triangle(&headless.device, &headless.queue, &headless.adapter, &spec)
+        .expect("free-function render must succeed");
+    assert!(!frame.is_blank(0));
+    assert_eq!(frame.pixel(8, 8), Some([0, 255, 0, 255]));
+}
+
+#[test]
+fn headless_render_triangle_edge_cases() {
+    let headless = device();
+    // Zero dimensions are rejected with a contract error, not a panic.
+    assert!(matches!(
+        headless.render_triangle(&TriangleSpec::new(0, 64)),
+        Err(RendererError::NotSupported(_))
+    ));
+    assert!(matches!(
+        headless.render_triangle(&TriangleSpec::new(64, 0)),
+        Err(RendererError::NotSupported(_))
+    ));
+    // 1x1 works: the single pixel centre is inside the triangle.
+    let frame = headless
+        .render_triangle(&TriangleSpec::new(1, 1).with_color(Color::RED))
+        .unwrap();
+    assert_eq!(frame.rgba.len(), 4);
+    assert_eq!(frame.pixel(0, 0), Some([255, 0, 0, 255]));
+    assert!(!frame.is_blank(0));
+}
+
+#[test]
+fn headless_non_power_of_two_sizes() {
+    let headless = device();
+    // 100x60 exercises the 256-byte row padding of copy_texture_to_buffer
+    // (row_bytes = 400 -> padded 512); 3x3 and 1x100 exercise tiny targets.
+    for (width, height) in [(3_u32, 3_u32), (100, 60), (256, 256), (1, 100)] {
+        let frame = headless
+            .render_triangle(&TriangleSpec::new(width, height).with_color(Color::RED))
+            .unwrap_or_else(|error| panic!("{width}x{height} render failed: {error:?}"));
+        assert_eq!(frame.width, width);
+        assert_eq!(frame.height, height);
+        assert_eq!(frame.rgba.len(), (width * height * 4) as usize);
+        assert!(
+            !frame.is_blank(0),
+            "{width}x{height} frame must not be blank"
+        );
+        assert_eq!(
+            frame.pixel(0, 0),
+            Some([0, 0, 0, 255]),
+            "{width}x{height} corner must be the clear color"
+        );
+    }
+}
+
+#[test]
+fn headless_frame_blank_when_clear_equals_triangle() {
+    let headless = device();
+    // When the triangle color equals the clear color every pixel is identical
+    // -> the frame IS blank. This is how the parity harness detects empty
+    // captures, so `is_blank` must agree on a real GPU frame.
+    let spec = TriangleSpec::new(32, 32)
+        .with_clear(Color::RED)
+        .with_color(Color::RED);
+    let frame = headless.render_triangle(&spec).unwrap();
+    assert!(frame.is_blank(0));
+    assert_eq!(frame.unique_colors(), 1);
+    assert_eq!(frame.luma_stddev(), 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// PNG export
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_frame_png() {
+    let headless = device();
+    let frame = headless
+        .render_triangle(&TriangleSpec::new(32, 32).with_color(Color::GREEN))
+        .unwrap();
+    let png = frame.to_png().unwrap();
+
+    // PNG signature.
+    assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+
+    // Decode with the png crate and verify dimensions + every pixel.
+    // png 0.18 requires `BufRead + Seek`; a `Cursor` over the slice provides both.
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(&png[..]));
+    {
+        let info = decoder.read_header_info().unwrap();
+        assert_eq!(info.width, 32);
+        assert_eq!(info.height, 32);
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(info.bit_depth, png::BitDepth::Eight);
+    }
+    let mut reader = decoder.read_info().unwrap();
+    let mut decoded = vec![0u8; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut decoded).unwrap();
+    decoded.truncate(info.buffer_size());
+    assert_eq!(decoded, frame.rgba);
+
+    // The centre pixel survives the round-trip.
+    let decoded_frame = Frame::new(32, 32, decoded).unwrap();
+    assert_eq!(decoded_frame.pixel(16, 16), Some([0, 255, 0, 255]));
+}
+
+#[test]
+fn headless_frame_png_is_self_consistent() {
+    let headless = device();
+    let frame = headless
+        .render_triangle(&TriangleSpec::new(16, 16).with_color(magenta()))
+        .unwrap();
+    let first = frame.to_png().unwrap();
+    let second = frame.to_png().unwrap();
+    assert_eq!(
+        first, second,
+        "encoding the same frame twice must be stable"
+    );
+    // A different color produces a different PNG.
+    let other = headless
+        .render_triangle(&TriangleSpec::new(16, 16).with_color(Color::BLUE))
+        .unwrap();
+    assert_ne!(first, other.to_png().unwrap());
+}
+
+// ---------------------------------------------------------------------------
+// determinism
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_deterministic() {
+    let headless = device();
+    let spec = TriangleSpec::new(64, 64)
+        .with_samples(4)
+        .with_clear(Color::BLACK)
+        .with_color(Color::BLUE);
+
+    let first = headless.render_triangle(&spec).unwrap();
+    let second = headless.render_triangle(&spec).unwrap();
+
+    // CONTRACTS.md task note: "two renders of the same scene must produce
+    // identical bytes".
+    assert_eq!(
+        first.rgba, second.rgba,
+        "two renders of the same scene must produce identical bytes"
+    );
+    assert_eq!(
+        first.to_png().unwrap(),
+        second.to_png().unwrap(),
+        "PNG exports of identical frames must be byte-identical"
+    );
+    // Timestamps are allowed to differ (they are wall-clock readback times).
+    assert!(first.timestamp_ns > 0);
+    assert!(second.timestamp_ns > 0);
+}
+
+#[test]
+fn headless_deterministic_across_devices() {
+    let first = device();
+    let second = HeadlessDevice::new_sync(HEADLESS_BACKENDS)
+        .expect("second headless device must be creatable");
+    // Single-sample: two adapters may differ in MSAA support (the clamp is
+    // per-adapter), so compare the non-MSAA path where every conformant
+    // WebGPU implementation must produce identical bytes for a solid color.
+    let spec = TriangleSpec::new(32, 32).with_color(magenta());
+    let a = first.render_triangle(&spec).unwrap();
+    let b = second.render_triangle(&spec).unwrap();
+    assert_eq!(
+        a.rgba, b.rgba,
+        "a solid triangle is adapter-independent: two devices must agree"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// frame timing
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_frame_time() {
+    let headless = device();
+    let before = Frame::timestamp_now();
+    let start = Instant::now();
+    let frame = headless
+        .render_triangle(&TriangleSpec::new(64, 64))
+        .unwrap();
+    let elapsed = start.elapsed();
+    let after = Frame::timestamp_now();
+
+    // timestamp_ns is a real Unix-epoch nanosecond timestamp captured at
+    // readback time.
+    assert!(
+        frame.timestamp_ns >= before,
+        "timestamp predates the render"
+    );
+    assert!(
+        frame.timestamp_ns <= after,
+        "timestamp postdates the readback"
+    );
+    assert!(
+        frame.timestamp_ns > 1_700_000_000_000_000_000,
+        "timestamp must be a modern Unix time"
+    );
+
+    // The render + readback completes in bounded time (CI sanity bound).
+    assert!(elapsed.as_secs() < 30, "render + readback took {elapsed:?}");
+
+    // A second frame has a non-decreasing timestamp.
+    let second = headless
+        .render_triangle(&TriangleSpec::new(64, 64))
+        .unwrap();
+    assert!(second.timestamp_ns >= frame.timestamp_ns);
+}
+
+// ---------------------------------------------------------------------------
+// MSAA
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_msaa() {
+    let headless = device();
+
+    // 4x MSAA — the `antialias: true` default of examples/jsm/offscreen/scene.js.
+    let spec = TriangleSpec::new(64, 64)
+        .with_samples(4)
+        .with_clear(Color::BLACK)
+        .with_color(Color::RED);
+    let frame = headless.render_triangle(&spec).unwrap();
+    assert!(!frame.is_blank(0), "4x MSAA frame must not be blank");
+    assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
+    assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
+
+    // 2x MSAA.
+    let frame = headless
+        .render_triangle(
+            &TriangleSpec::new(64, 64)
+                .with_samples(2)
+                .with_color(Color::RED),
+        )
+        .unwrap();
+    assert!(!frame.is_blank(0));
+    assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
+
+    // 1x (no MSAA) baseline.
+    let frame = headless
+        .render_triangle(
+            &TriangleSpec::new(64, 64)
+                .with_samples(1)
+                .with_color(Color::RED),
+        )
+        .unwrap();
+    assert!(!frame.is_blank(0));
+    assert_eq!(frame.pixel(32, 32), Some([255, 0, 0, 255]));
+
+    // Requesting more samples than the adapter supports is clamped, not an
+    // error (agent-40 rule: "MSAA samples must be supported by the adapter;
+    // fall back to 1").
+    let clamped = headless
+        .render_triangle(
+            &TriangleSpec::new(64, 64)
+                .with_samples(64)
+                .with_color(Color::RED),
+        )
+        .unwrap();
+    assert!(!clamped.is_blank(0));
+    assert_eq!(clamped.pixel(32, 32), Some([255, 0, 0, 255]));
+}
+
+#[test]
+fn headless_msaa_resolve_matches_non_msaa() {
+    let headless = device();
+    // For a solid triangle the MSAA-resolved frame and the plain frame agree
+    // everywhere except on pixels straddling a geometric edge (1x samples the
+    // pixel centre, 4x samples four standardized positions). Interior and
+    // exterior pixels must be identical.
+    let spec = |samples| {
+        TriangleSpec::new(64, 64)
+            .with_samples(samples)
+            .with_clear(Color::BLACK)
+            .with_color(magenta())
+    };
+    let plain = headless.render_triangle(&spec(1)).unwrap();
+    let msaa = headless.render_triangle(&spec(4)).unwrap();
+    // Centre (fully covered) and corners (fully uncovered) are exact.
+    for (x, y) in [(32, 32), (0, 0), (63, 0), (0, 63), (63, 63)] {
+        assert_eq!(plain.pixel(x, y), msaa.pixel(x, y), "pixel ({x}, {y})");
+    }
+    // At most a small fraction of pixels (the triangle perimeter) may differ.
+    let differing = plain
+        .rgba
+        .chunks_exact(4)
+        .zip(msaa.rgba.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    let total = 64 * 64;
+    assert!(
+        differing * 100 < total * 10,
+        "MSAA edge divergence too large: {differing}/{total} pixels"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// explicit backends
+// ---------------------------------------------------------------------------
+
+#[test]
+fn headless_primary_backends() {
+    // CONTRACTS.md §14.4: VULKAN | DX12 | METAL, then GL fallback.
+    let headless = HeadlessDevice::new_sync(Backends::VULKAN | Backends::DX12 | Backends::METAL)
+        .expect("primary backends must yield an adapter (GL fallback included)");
+    let frame = headless.render_triangle(&TriangleSpec::new(8, 8)).unwrap();
+    assert!(!frame.is_blank(0));
+}

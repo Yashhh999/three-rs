@@ -1,1 +1,504 @@
-//! three-wgpu msaa - TODO: implement (see .three-rs/TASKS/agent_*.json).
+//! Multi-sample anti-aliasing (MSAA) configuration and capability queries.
+//!
+//! 1:1 with the MSAA half of Three.js r188's `WebGPURenderer` /
+//! `WebGPUBackend` (`src/renderers/webgpu/WebGPUBackend.js`,
+//! `src/renderers/common/Renderer.js`): the renderer picks a sample count
+//! from the adapter's capabilities, allocates a multisampled colour texture
+//! plus a single-sampled resolve texture, and the render pass resolves
+//! automatically through `GPURenderPassColorAttachment.resolveTarget`.
+//!
+//! # Upstream reference
+//!
+//! * `src/renderers/common/PostProcessing.js` — deprecated since r183 (renamed
+//!   to `RenderPipeline`); it carries no MSAA logic of its own. The resolve
+//!   semantics documented here follow the WebGPU `resolveTarget` contract that
+//!   `RenderPipeline` / `WebGPUBackend` implement.
+//! * `src/renderers/webgpu/WebGPUBackend.js` — `getMaxSamples` /
+//!   `createTexture` MSAA allocation and the `MULTISAMPLE_RESOLVE` capability
+//!   check.
+//!
+//! # Sample counts
+//!
+//! WebGPU only permits `1, 2, 4, 8, 16` samples. [`Msaa::new`] normalises any
+//! other value (including `0`, which Three.js uses to mean "no MSAA") to an
+//! accepted count, and [`Msaa::supported`] / [`Msaa::supported_for_format`]
+//! query the device / adapter so the renderer can fall back to `1` when MSAA
+//! is unavailable.
+//!
+//! # Resolve
+//!
+//! [`Msaa::resolve`] is `true` whenever `samples > 1`: a multisampled colour
+//! attachment must be resolved into a single-sampled texture before a later
+//! pass can sample it. The resolve texture is owned by
+//! [`crate::render_target::RenderTarget`]; this module only describes the
+//! sample count and produces the [`wgpu::MultisampleState`].
+//!
+//! ```rust
+//! use three_wgpu::msaa::Msaa;
+//! let msaa = Msaa::new(4);
+//! assert_eq!(msaa.samples, 4);
+//! assert!(msaa.resolve);
+//! assert_eq!(msaa.multisample_state().count, 4);
+//! ```
+
+#![allow(clippy::missing_const_for_fn)] // const-ness depends on dependency crates
+
+use wgpu::{
+    Adapter, Device, MultisampleState, TextureFormat, TextureFormatFeatureFlags,
+};
+
+/// The default colour format used for MSAA capability queries.
+///
+/// Matches the WebGPU default framebuffer layout (`rgba8unorm`) and
+/// [`crate::render_target::DEFAULT_COLOR_FORMAT`].
+pub const DEFAULT_COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+
+/// The largest sample count the WebGPU specification permits (`16`).
+pub const MAX_SAMPLE_COUNT: u32 = 16;
+
+/// The sample counts the WebGPU specification permits, ascending.
+pub const SUPPORTED_SAMPLE_COUNTS: [u32; 5] = [1, 2, 4, 8, 16];
+
+/// Multi-sample anti-aliasing configuration.
+///
+/// A plain data descriptor: [`Msaa::new`] normalises the requested sample
+/// count, [`Msaa::supported`] / [`Msaa::supported_for_format`] query the
+/// hardware, and [`Msaa::multisample_state`] produces the
+/// [`wgpu::MultisampleState`] a render pipeline consumes.
+///
+/// ```rust
+/// use three_wgpu::msaa::Msaa;
+/// let msaa = Msaa::new(0); // 0 means "no MSAA" in Three.js
+/// assert_eq!(msaa.samples, 1);
+/// assert!(!msaa.resolve);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Msaa {
+    /// The number of samples per pixel (`1`, `2`, `4`, `8` or `16`).
+    pub samples: u32,
+    /// Whether a resolve pass is required (`samples > 1`).
+    pub resolve: bool,
+}
+
+impl Default for Msaa {
+    /// Returns [`Msaa::new`] with `1` sample (MSAA disabled).
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl Msaa {
+    /// Constructs an MSAA configuration from a requested sample count.
+    ///
+    /// `samples` is normalised to an accepted WebGPU count (`1, 2, 4, 8, 16`);
+    /// any other value (including `0`) becomes `1`, matching
+    /// [`crate::render_target::clamp_samples`]. [`Msaa::resolve`] is
+    /// `samples > 1`.
+    ///
+    /// The device / adapter capability is *not* checked here; clamp the result
+    /// with [`Msaa::clamp_to`], [`Msaa::for_device`] or [`Msaa::for_format`]
+    /// once the hardware is known.
+    #[must_use]
+    pub fn new(samples: u32) -> Self {
+        let samples = normalize_samples(samples);
+        Self {
+            samples,
+            resolve: samples > 1,
+        }
+    }
+
+    /// Returns the largest sample count guaranteed by the WebGPU specification
+    /// for the default colour format on `device`.
+    ///
+    /// The WebGPU spec guarantees 4× MSAA + resolve for `rgba8unorm` on every
+    /// compliant adapter, so this is the safe lower bound when only a
+    /// [`wgpu::Device`] is available. Use [`Msaa::supported_for_format`] with
+    /// the [`wgpu::Adapter`] for the exact per-format capability, and
+    /// [`Msaa::for_device`] to clamp a requested count.
+    ///
+    /// Always returns a member of [`SUPPORTED_SAMPLE_COUNTS`] (at least `1`).
+    #[must_use]
+    pub fn supported(device: &Device) -> u32 {
+        let features = device.features();
+        let format_features = DEFAULT_COLOR_FORMAT.guaranteed_format_features(features);
+        Self::max_supported_sample_count(format_features.flags)
+    }
+
+    /// Returns the largest sample count `adapter` supports for `format`.
+    ///
+    /// This is the exact per-format capability query (backed by
+    /// `Adapter::get_texture_format_features`). Always returns a member of
+    /// [`SUPPORTED_SAMPLE_COUNTS`] (at least `1`).
+    #[must_use]
+    pub fn supported_for_format(adapter: &Adapter, format: TextureFormat) -> u32 {
+        let format_features = adapter.get_texture_format_features(format);
+        Self::max_supported_sample_count(format_features.flags)
+    }
+
+    /// Returns the sample counts `adapter` supports for `format`, ascending.
+    ///
+    /// The result always contains `1` and is a subset of
+    /// [`SUPPORTED_SAMPLE_COUNTS`].
+    #[must_use]
+    pub fn supported_counts_for_format(adapter: &Adapter, format: TextureFormat) -> Vec<u32> {
+        adapter
+            .get_texture_format_features(format)
+            .flags
+            .supported_sample_counts()
+    }
+
+    /// Returns whether `adapter` supports MSAA resolve for `format`.
+    ///
+    /// When `false`, a multisampled attachment cannot be resolved
+    /// automatically; the renderer must fall back to `1` sample.
+    #[must_use]
+    pub fn resolve_supported_for_format(adapter: &Adapter, format: TextureFormat) -> bool {
+        adapter
+            .get_texture_format_features(format)
+            .flags
+            .contains(TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+    }
+
+    /// Returns whether `flags` permits `count` samples.
+    ///
+    /// `1` is always supported; `2`, `4`, `8` and `16` require the matching
+    /// `MULTISAMPLE_X*` flag.
+    #[must_use]
+    pub fn is_sample_count_supported(flags: TextureFormatFeatureFlags, count: u32) -> bool {
+        flags.sample_count_supported(count)
+    }
+
+    /// Returns the largest sample count permitted by `flags`.
+    ///
+    /// Iterates [`SUPPORTED_SAMPLE_COUNTS`] in descending order and returns
+    /// the first supported count (always at least `1`).
+    #[must_use]
+    pub fn max_supported_sample_count(flags: TextureFormatFeatureFlags) -> u32 {
+        for &count in SUPPORTED_SAMPLE_COUNTS.iter().rev() {
+            if flags.sample_count_supported(count) {
+                return count;
+            }
+        }
+        1
+    }
+
+    /// Constructs an MSAA configuration clamped to what `device` guarantees.
+    ///
+    /// Equivalent to [`Msaa::new`] followed by
+    /// [`Msaa::clamp_to`]`(Msaa::supported(device))`.
+    #[must_use]
+    pub fn for_device(device: &Device, samples: u32) -> Self {
+        let mut msaa = Self::new(samples);
+        msaa.clamp_to(Self::supported(device));
+        msaa
+    }
+
+    /// Constructs an MSAA configuration clamped to what `adapter` supports
+    /// for `format`.
+    ///
+    /// Equivalent to [`Msaa::new`] followed by
+    /// [`Msaa::clamp_to`]`(Msaa::supported_for_format(adapter, format))`.
+    #[must_use]
+    pub fn for_format(adapter: &Adapter, format: TextureFormat, samples: u32) -> Self {
+        let mut msaa = Self::new(samples);
+        msaa.clamp_to(Self::supported_for_format(adapter, format));
+        msaa
+    }
+
+    /// Reduces `self.samples` to the largest accepted count that does not
+    /// exceed `max_samples`.
+    ///
+    /// `max_samples` is itself normalised first, so a request for `3` samples
+    /// clamps to `2` and a request for `0` clamps to `1`. [`Msaa::resolve`] is
+    /// recomputed from the clamped count.
+    pub fn clamp_to(&mut self, max_samples: u32) {
+        let max_samples = normalize_samples(max_samples);
+        if self.samples > max_samples {
+            self.samples = max_samples;
+            self.resolve = self.samples > 1;
+        }
+    }
+
+    /// Returns `true` when MSAA is enabled (`samples > 1`).
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.samples > 1
+    }
+
+    /// Returns the [`wgpu::MultisampleState`] for this configuration.
+    ///
+    /// The sample mask is all-ones and alpha-to-coverage is disabled (Three.js
+    /// r188 does not expose alpha-to-coverage as a renderer option).
+    #[must_use]
+    pub fn multisample_state(&self) -> MultisampleState {
+        MultisampleState {
+            count: self.samples,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        }
+    }
+}
+
+/// Normalises a sample count to an accepted WebGPU count.
+///
+/// `1, 2, 4, 8, 16` are returned unchanged; every other value (including `0`)
+/// becomes `1`. Matches [`crate::render_target::clamp_samples`].
+#[must_use]
+pub const fn normalize_samples(samples: u32) -> u32 {
+    match samples {
+        1 | 2 | 4 | 8 | 16 => samples,
+        _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::{Backends, Instance, InstanceDescriptor, RequestAdapterOptions};
+
+    /// Creates a headless device for the capability tests, or `None` when no
+    /// adapter is available in the test environment.
+    fn test_device() -> Option<(Device, wgpu::Queue)> {
+        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default()))
+            .ok()?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
+        let _ = Backends::all();
+        Some((device, queue))
+    }
+
+    #[test]
+    fn msaa_new() {
+        // Acceptance: msaa_new.
+        let msaa = Msaa::new(4);
+        assert_eq!(msaa.samples, 4);
+        assert!(msaa.resolve);
+
+        let msaa = Msaa::new(1);
+        assert_eq!(msaa.samples, 1);
+        assert!(!msaa.resolve);
+
+        // 0 means "no MSAA" in Three.js.
+        let msaa = Msaa::new(0);
+        assert_eq!(msaa.samples, 1);
+        assert!(!msaa.resolve);
+
+        // Non-standard counts are normalised to 1 (wgpu only accepts 1/2/4/8/16).
+        for &samples in &[3u32, 5, 6, 7, 9, 15, 17, 32, u32::MAX] {
+            let msaa = Msaa::new(samples);
+            assert_eq!(msaa.samples, 1, "samples = {samples}");
+            assert!(!msaa.resolve, "samples = {samples}");
+        }
+
+        // Every accepted count round-trips.
+        for &samples in SUPPORTED_SAMPLE_COUNTS.iter() {
+            let msaa = Msaa::new(samples);
+            assert_eq!(msaa.samples, samples);
+            assert_eq!(msaa.resolve, samples > 1);
+        }
+    }
+
+    #[test]
+    fn msaa_default() {
+        assert_eq!(Msaa::default(), Msaa::new(1));
+        assert_eq!(Msaa::default().samples, 1);
+        assert!(!Msaa::default().resolve);
+    }
+
+    #[test]
+    fn msaa_normalize_samples() {
+        assert_eq!(normalize_samples(0), 1);
+        assert_eq!(normalize_samples(1), 1);
+        assert_eq!(normalize_samples(2), 2);
+        assert_eq!(normalize_samples(4), 4);
+        assert_eq!(normalize_samples(8), 8);
+        assert_eq!(normalize_samples(16), 16);
+        assert_eq!(normalize_samples(3), 1);
+        assert_eq!(normalize_samples(17), 1);
+        // Matches render_target::clamp_samples.
+        assert_eq!(normalize_samples(0), crate::render_target::clamp_samples(0));
+        assert_eq!(normalize_samples(3), crate::render_target::clamp_samples(3));
+        assert_eq!(normalize_samples(4), crate::render_target::clamp_samples(4));
+        assert_eq!(normalize_samples(16), crate::render_target::clamp_samples(16));
+    }
+
+    #[test]
+    fn msaa_max_supported_sample_count() {
+        use wgpu::TextureFormatFeatureFlags as Flags;
+
+        // Empty flags still support 1 sample.
+        assert_eq!(Msaa::max_supported_sample_count(Flags::empty()), 1);
+
+        let x2 = Flags::MULTISAMPLE_X2;
+        let x4 = Flags::MULTISAMPLE_X4;
+        let x8 = Flags::MULTISAMPLE_X8;
+        let x16 = Flags::MULTISAMPLE_X16;
+
+        assert_eq!(Msaa::max_supported_sample_count(x2), 2);
+        assert_eq!(Msaa::max_supported_sample_count(x4), 4);
+        assert_eq!(Msaa::max_supported_sample_count(x8), 8);
+        assert_eq!(Msaa::max_supported_sample_count(x16), 16);
+        assert_eq!(Msaa::max_supported_sample_count(x2 | x4), 4);
+        assert_eq!(Msaa::max_supported_sample_count(x2 | x4 | x8), 8);
+        assert_eq!(Msaa::max_supported_sample_count(x2 | x4 | x8 | x16), 16);
+        // Unrelated flags do not change the result.
+        assert_eq!(
+            Msaa::max_supported_sample_count(x4 | Flags::FILTERABLE),
+            4
+        );
+    }
+
+    #[test]
+    fn msaa_is_sample_count_supported() {
+        use wgpu::TextureFormatFeatureFlags as Flags;
+
+        let flags = Flags::MULTISAMPLE_X2 | Flags::MULTISAMPLE_X4;
+        assert!(Msaa::is_sample_count_supported(flags, 1));
+        assert!(Msaa::is_sample_count_supported(flags, 2));
+        assert!(Msaa::is_sample_count_supported(flags, 4));
+        assert!(!Msaa::is_sample_count_supported(flags, 8));
+        assert!(!Msaa::is_sample_count_supported(flags, 16));
+        assert!(!Msaa::is_sample_count_supported(flags, 3));
+        assert!(!Msaa::is_sample_count_supported(flags, 0));
+    }
+
+    #[test]
+    fn msaa_clamp_to() {
+        let mut msaa = Msaa::new(16);
+        msaa.clamp_to(4);
+        assert_eq!(msaa.samples, 4);
+        assert!(msaa.resolve);
+
+        msaa.clamp_to(1);
+        assert_eq!(msaa.samples, 1);
+        assert!(!msaa.resolve);
+
+        // Clamping to a larger count is a no-op.
+        let mut msaa = Msaa::new(4);
+        msaa.clamp_to(16);
+        assert_eq!(msaa.samples, 4);
+
+        // Clamping to a non-standard count normalises first.
+        let mut msaa = Msaa::new(8);
+        msaa.clamp_to(3);
+        assert_eq!(msaa.samples, 1);
+        assert!(!msaa.resolve);
+
+        // Clamping to 0 disables MSAA.
+        let mut msaa = Msaa::new(4);
+        msaa.clamp_to(0);
+        assert_eq!(msaa.samples, 1);
+        assert!(!msaa.resolve);
+    }
+
+    #[test]
+    fn msaa_multisample_state() {
+        let msaa = Msaa::new(4);
+        let state = msaa.multisample_state();
+        assert_eq!(state.count, 4);
+        assert_eq!(state.mask, u64::MAX);
+        assert!(!state.alpha_to_coverage_enabled);
+
+        let msaa = Msaa::new(1);
+        let state = msaa.multisample_state();
+        assert_eq!(state.count, 1);
+        assert_eq!(state.mask, u64::MAX);
+    }
+
+    #[test]
+    fn msaa_is_enabled() {
+        assert!(!Msaa::new(1).is_enabled());
+        assert!(Msaa::new(2).is_enabled());
+        assert!(Msaa::new(4).is_enabled());
+        assert!(Msaa::new(8).is_enabled());
+        assert!(Msaa::new(16).is_enabled());
+        assert!(!Msaa::default().is_enabled());
+    }
+
+    #[test]
+    fn msaa_resolve() {
+        // Acceptance: msaa_resolve.
+        // A resolve pass is required exactly when samples > 1.
+        assert!(!Msaa::new(1).resolve);
+        assert!(Msaa::new(2).resolve);
+        assert!(Msaa::new(4).resolve);
+        assert!(Msaa::new(8).resolve);
+        assert!(Msaa::new(16).resolve);
+
+        // clamped configurations keep the flag in sync.
+        let mut msaa = Msaa::new(4);
+        msaa.clamp_to(1);
+        assert!(!msaa.resolve);
+        msaa.clamp_to(4);
+        assert!(!msaa.resolve); // samples stayed at 1
+
+        // for_device / for_format keep the flag in sync.
+        if let Some((device, _queue)) = test_device() {
+            let msaa = Msaa::for_device(&device, 16);
+            assert_eq!(msaa.samples, Msaa::supported(&device));
+            assert_eq!(msaa.resolve, msaa.samples > 1);
+        }
+    }
+
+    #[test]
+    fn msaa_supported_samples() {
+        // Acceptance: msaa_supported_samples.
+        let Some((device, _queue)) = test_device() else {
+            eprintln!("msaa_supported_samples: no wgpu adapter, skipping");
+            return;
+        };
+        let supported = Msaa::supported(&device);
+        assert!(
+            SUPPORTED_SAMPLE_COUNTS.contains(&supported),
+            "supported = {supported}"
+        );
+        assert!(supported >= 1);
+        // The WebGPU spec guarantees 4x MSAA for rgba8unorm.
+        assert!(supported >= 4, "supported = {supported}");
+
+        let msaa = Msaa::for_device(&device, 16);
+        assert!(msaa.samples <= supported);
+        assert!(SUPPORTED_SAMPLE_COUNTS.contains(&msaa.samples));
+        assert_eq!(msaa.resolve, msaa.samples > 1);
+    }
+
+    #[test]
+    fn msaa_supported_for_format() {
+        let Some((_device, _queue)) = test_device() else {
+            eprintln!("msaa_supported_for_format: no wgpu adapter, skipping");
+            return;
+        };
+        // Re-create the adapter (the device helper discards it) to query the
+        // per-format capability.
+        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()
+        else {
+            eprintln!("msaa_supported_for_format: no adapter, skipping");
+            return;
+        };
+
+        let supported = Msaa::supported_for_format(&adapter, DEFAULT_COLOR_FORMAT);
+        assert!(
+            SUPPORTED_SAMPLE_COUNTS.contains(&supported),
+            "supported = {supported}"
+        );
+        let counts = Msaa::supported_counts_for_format(&adapter, DEFAULT_COLOR_FORMAT);
+        assert!(!counts.is_empty());
+        assert!(counts.contains(&1));
+        assert!(counts.windows(2).all(|w| w[0] < w[1]));
+        let _resolve = Msaa::resolve_supported_for_format(&adapter, DEFAULT_COLOR_FORMAT);
+
+        let msaa = Msaa::for_format(&adapter, DEFAULT_COLOR_FORMAT, 16);
+        assert!(msaa.samples <= supported);
+        assert_eq!(msaa.resolve, msaa.samples > 1);
+    }
+
+    #[test]
+    fn msaa_constants() {
+        assert_eq!(MAX_SAMPLE_COUNT, 16);
+        assert_eq!(SUPPORTED_SAMPLE_COUNTS, [1, 2, 4, 8, 16]);
+        assert_eq!(DEFAULT_COLOR_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
+    }
+}

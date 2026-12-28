@@ -11,7 +11,11 @@ categories.workspace = true
 
 [dependencies]
 three-math = { path = "../three-math" }
-naga = { workspace = true }
+# `wgsl-in` is required by CONTRACTS.md §9.4: `validate_wgsl` must call
+# `naga::front::wgsl::parse_str`, which is gated behind this feature.
+# (naga 31 has no default features; wgpu enables it transitively, but
+# `cargo test -p three-tsl` builds this crate standalone.)
+naga = { workspace = true, features = ["wgsl-in"] }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }

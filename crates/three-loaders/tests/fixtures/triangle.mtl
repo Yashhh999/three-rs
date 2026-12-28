@@ -1,0 +1,8 @@
+# triangle.mtl - three-rs integration-test fixture (Wavefront MTL)
+newmtl Red
+Ka 1.0 1.0 1.0
+Kd 1.0 0.0 0.0
+Ks 0.0 0.0 0.0
+Ns 1.0
+d 1.0
+illum 2

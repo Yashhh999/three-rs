@@ -15,6 +15,7 @@ three-core = { path = "../three-core" }
 three-geometries = { path = "../three-geometries" }
 three-materials = { path = "../three-materials" }
 three-lights = { path = "../three-lights" }
+three-animation = { path = "../three-animation" }
 three-tsl = { path = "../three-tsl" }
 gltf = { workspace = true }
 image = { workspace = true }

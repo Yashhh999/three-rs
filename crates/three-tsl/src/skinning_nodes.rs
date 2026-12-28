@@ -1,1 +1,2311 @@
-//! three-tsl skinning_nodes - TODO: implement (see .three-rs/TASKS/agent_*.json).
+//! Skeletal skinning, morph-target, instancing and batching nodes.
+//!
+//! 1:1 port of the upstream r188 accessor modules:
+//!
+//! | Upstream (r188)                   | Rust                                                                    |
+//! | --------------------------------- | ----------------------------------------------------------------------- |
+//! | `src/nodes/accessors/Skinning.js` | [`SkinningNode`], [`SkinningBuilder`], [`skinning`]                     |
+//! | `src/nodes/accessors/Morph.js`    | [`MorphNode`], [`MorphBuilder`], [`morph`]                               |
+//! | `src/nodes/accessors/Batch.js`    | [`BatchedMeshNode`], [`BatchedMeshBuilder`], [`batched_mesh`]            |
+//! | `src/nodes/accessors/Instance.js` | [`InstancedMeshNode`], [`InstancedMeshBuilder`], [`instanced_mesh`]      |
+//!
+//! Each node is a self-contained description of one vertex-stage operation:
+//!
+//! * The CPU reference math ([`SkinningNode::skinned_position`],
+//!   [`MorphNode::morphed_position`], [`InstancedMeshNode::instanced_position`],
+//!   [`BatchedMeshNode::batched_position`], ...) is a literal transcription of
+//!   the upstream JavaScript, so it can be tested without a GPU.
+//! * [`SkinningNode::emit_wgsl`] and friends emit a standalone WGSL module
+//!   that uses the frozen bind-group layout of CONTRACTS.md §9.4 and is
+//!   validated with naga in the unit tests below.
+//!
+//! # Integration surface
+//!
+//! This module intentionally has no dependency on `node.rs` / `context.rs` /
+//! `wgsl.rs` so that it compiles and tests green while the AST and emitter are
+//! built in parallel. The emitted WGSL functions (`skin_position`,
+//! `morph_position`, `instanced_position`, `batched_position`, ...) are the
+//! integration surface: the AST emitter inlines them or references them by
+//! name, and the CPU reference math is the golden source for parity tests.
+//!
+//! # Bind groups (CONTRACTS.md §9.4)
+//!
+//! ```text
+//! @binding(2) @group(2) var<storage, read> instances: array<...>;       // instancing
+//! @binding(3) @group(2) var<storage, read> bone_matrices: array<mat4x4<f32>>; // skinning
+//! @binding(4) @group(2) var<storage, read> morph_targets: array<vec4<f32>>;   // morphing
+//! ```
+
+#![allow(clippy::float_cmp)] // 1:1 JS parity requires exact `== 0.0` comparisons.
+#![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit, not `hypot`.
+#![allow(clippy::suboptimal_flops)] // dot products must match the WGSL emission exactly.
+#![allow(clippy::unreadable_literal)] // upstream constants are copied verbatim.
+
+use std::fmt::Write as _;
+
+use three_math::Matrix4;
+
+use crate::validate::{NagaError, ValidatedShader, validate_wgsl};
+
+/// Bind group index of the storage buffers (CONTRACTS.md §9.4).
+pub const STORAGE_GROUP: u32 = 2;
+
+/// `@binding(2) @group(2)`: per-instance matrices.
+pub const INSTANCES_BINDING: u32 = 2;
+
+/// `@binding(3) @group(2)`: skinning bone matrices (`array<mat4x4<f32>>`).
+pub const BONE_MATRICES_BINDING: u32 = 3;
+
+/// `@binding(4) @group(2)`: morph-target data (`array<vec4<f32>>`).
+pub const MORPH_TARGETS_BINDING: u32 = 4;
+
+// ---------------------------------------------------------------------------
+// Private CPU-side math helpers.
+//
+// Every helper mirrors the corresponding WGSL operation operation-for-operation
+// (column-major matrices, no perspective divide, no renormalization) so the
+// CPU reference and the shader agree bit-for-bit on the same inputs.
+// ---------------------------------------------------------------------------
+
+/// Column-major `mat4x4<f32> * vec4<f32>` — no perspective divide.
+#[inline]
+fn mat4_mul_vec4(m: &Matrix4, v: [f32; 4]) -> [f32; 4] {
+    let e = &m.elements;
+    [
+        e[0] * v[0] + e[4] * v[1] + e[8] * v[2] + e[12] * v[3],
+        e[1] * v[0] + e[5] * v[1] + e[9] * v[2] + e[13] * v[3],
+        e[2] * v[0] + e[6] * v[1] + e[10] * v[2] + e[14] * v[3],
+        e[3] * v[0] + e[7] * v[1] + e[11] * v[2] + e[15] * v[3],
+    ]
+}
+
+/// Column-major `mat4x4<f32> * mat4x4<f32>`.
+#[inline]
+fn mat4_mul_mat4(a: &Matrix4, b: &Matrix4) -> Matrix4 {
+    let ae = &a.elements;
+    let be = &b.elements;
+    let mut out = [0.0f32; 16];
+    for col in 0..4 {
+        for row in 0..4 {
+            let mut sum = 0.0;
+            for k in 0..4 {
+                sum += ae[k * 4 + row] * be[col * 4 + k];
+            }
+            out[col * 4 + row] = sum;
+        }
+    }
+    Matrix4::from_array(&out)
+}
+
+/// Scalar multiplication `mat4x4<f32> * s` (component-wise).
+#[inline]
+fn mat4_scale_scalar(m: &Matrix4, s: f32) -> Matrix4 {
+    let mut out = [0.0f32; 16];
+    for (i, element) in m.elements.iter().enumerate() {
+        out[i] = element * s;
+    }
+    Matrix4::from_array(&out)
+}
+
+/// Matrix addition `a + b` (component-wise).
+#[inline]
+fn mat4_add_mat4(a: &Matrix4, b: &Matrix4) -> Matrix4 {
+    let mut out = [0.0f32; 16];
+    for (i, (x, y)) in a.elements.iter().zip(b.elements.iter()).enumerate() {
+        out[i] = x + y;
+    }
+    Matrix4::from_array(&out)
+}
+
+/// Extracts the upper-left 3x3 of a `mat4x4<f32>` as column-major columns.
+#[inline]
+fn mat3_columns(m: &Matrix4) -> [[f32; 3]; 3] {
+    let e = &m.elements;
+    [[e[0], e[1], e[2]], [e[4], e[5], e[6]], [e[8], e[9], e[10]]]
+}
+
+/// Column-major `mat3x3<f32> * vec3<f32>`.
+#[inline]
+fn mat3_mul_vec3(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2],
+        m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2],
+        m[0][2] * v[0] + m[1][2] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+/// Inverse of a column-major 3x3 matrix via the cofactor/determinant method.
+///
+/// A singular matrix yields the identity: WGSL 2.0 (naga 31) has no
+/// `inverse()` builtin, so the CPU reference must not produce NaN panics.
+#[inline]
+fn mat3_inverse(m: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2])
+        - m[1][0] * (m[0][1] * m[2][2] - m[2][1] * m[0][2])
+        + m[2][0] * (m[0][1] * m[1][2] - m[1][1] * m[0][2]);
+    if det == 0.0 {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let inv_det = 1.0 / det;
+    [
+        [
+            (m[1][1] * m[2][2] - m[2][1] * m[1][2]) * inv_det,
+            (m[2][1] * m[0][2] - m[0][1] * m[2][2]) * inv_det,
+            (m[0][1] * m[1][2] - m[1][1] * m[0][2]) * inv_det,
+        ],
+        [
+            (m[2][0] * m[1][2] - m[1][0] * m[2][2]) * inv_det,
+            (m[0][0] * m[2][2] - m[2][0] * m[0][2]) * inv_det,
+            (m[1][0] * m[0][2] - m[0][0] * m[1][2]) * inv_det,
+        ],
+        [
+            (m[1][0] * m[2][1] - m[2][0] * m[1][1]) * inv_det,
+            (m[2][0] * m[0][1] - m[0][0] * m[2][1]) * inv_det,
+            (m[0][0] * m[1][1] - m[1][0] * m[0][1]) * inv_det,
+        ],
+    ]
+}
+
+/// Transpose of a column-major 3x3 matrix.
+#[inline]
+fn mat3_transpose(m: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+/// 3-component dot product.
+#[inline]
+fn vec3_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// 3-component normalization; a zero-length vector stays zero (WGSL parity).
+#[inline]
+fn vec3_normalize(v: [f32; 3]) -> [f32; 3] {
+    let len = vec3_dot(v, v).sqrt();
+    if len == 0.0 {
+        return [0.0, 0.0, 0.0];
+    }
+    let inv = 1.0 / len;
+    [v[0] * inv, v[1] * inv, v[2] * inv]
+}
+
+/// Formats an `f32` as a WGSL float literal.
+///
+/// `Debug` formatting of finite `f32` values always produces a valid WGSL
+/// literal (`1.0`, `0.1`, `1e-10`, `-0.0`). WGSL has no `inf`/`NaN` literals,
+/// so those clamp to `±f32::MAX` / `0.0` to keep the emitted module valid.
+#[inline]
+fn wgsl_float(value: f32) -> String {
+    if value.is_nan() {
+        return "0.0".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 {
+            "3.4028235e38".to_owned()
+        } else {
+            "-3.4028235e38".to_owned()
+        };
+    }
+    format!("{value:?}")
+}
+
+/// Formats a `mat4x4<f32>` constructor expression from column-major elements.
+#[inline]
+fn wgsl_mat4_expr(m: &Matrix4) -> String {
+    let elements = m
+        .elements
+        .iter()
+        .map(|element| wgsl_float(*element))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("mat4x4<f32>({elements})")
+}
+
+/// Formats a `const` declaration holding a `mat4x4<f32>`.
+#[inline]
+fn wgsl_mat4_const(name: &str, m: &Matrix4) -> String {
+    format!("const {name}: mat4x4<f32> = {};\n", wgsl_mat4_expr(m))
+}
+
+/// The shared vertex-output struct + entry-point prologue emitted by every node.
+const VERTEX_OUT_WGSL: &str = r"struct VertexOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) local_position: vec3<f32>,
+};
+";
+
+// ---------------------------------------------------------------------------
+// SkinningNode — 1:1 port of r188 `src/nodes/accessors/Skinning.js`.
+// ---------------------------------------------------------------------------
+
+/// Skeletal skinning node.
+///
+/// 1:1 port of `getSkinnedPosition` / `getSkinnedNormalAndTangent` from r188
+/// `Skinning.js`. The bone matrices are read from `@binding(3) @group(2)`
+/// (`bone_matrices: array<mat4x4<f32>>`, CONTRACTS.md §9.4). The bind matrix
+/// and its inverse are per-object values (upstream
+/// `reference('bindMatrix', 'mat4')` / `reference('bindMatrixInverse', 'mat4')`).
+///
+/// ```rust
+/// use three_math::Matrix4;
+/// use three_tsl::skinning_nodes::SkinningNode;
+///
+/// let node = SkinningNode {
+///     bone_matrices: vec![Matrix4::make_translation(10.0, 20.0, 30.0)],
+///     ..Default::default()
+/// };
+/// let position = node.skinned_position(
+///     [1.0, 2.0, 3.0],
+///     [0, 0, 0, 0],
+///     [1.0, 0.0, 0.0, 0.0],
+/// );
+/// assert_eq!(position, [11.0, 22.0, 33.0]);
+/// ```
+#[derive(Clone, Debug)]
+pub struct SkinningNode {
+    /// Name of the `vec4<u32>` skin-index vertex attribute (upstream `skinIndex`).
+    pub skin_index_attribute: String,
+    /// Name of the `vec4<f32>` skin-weight vertex attribute (upstream `skinWeight`).
+    pub skin_weight_attribute: String,
+    /// Per-object bind matrix (upstream `reference('bindMatrix', 'mat4')`).
+    pub bind_matrix: Matrix4,
+    /// Per-object inverse bind matrix (upstream `reference('bindMatrixInverse', 'mat4')`).
+    pub bind_matrix_inverse: Matrix4,
+    /// Bone matrices uploaded to `@binding(3) @group(2)`.
+    pub bone_matrices: Vec<Matrix4>,
+    /// Whether the geometry provides a `normal` attribute (upstream
+    /// `builder.hasGeometryAttribute('normal')`).
+    pub has_normal: bool,
+    /// Whether the geometry provides a `tangent` attribute (upstream
+    /// `builder.hasGeometryAttribute('tangent')`).
+    pub has_tangent: bool,
+    /// Whether motion vectors need the previous-frame skinned position
+    /// (upstream `builder.needsPreviousData()`).
+    pub needs_previous_data: bool,
+}
+
+impl Default for SkinningNode {
+    /// The identity skinning node: upstream attribute names, identity bind
+    /// matrices, no bone matrices, `has_normal = true`.
+    fn default() -> Self {
+        Self {
+            skin_index_attribute: "skinIndex".to_owned(),
+            skin_weight_attribute: "skinWeight".to_owned(),
+            bind_matrix: Matrix4::IDENTITY,
+            bind_matrix_inverse: Matrix4::IDENTITY,
+            bone_matrices: Vec::new(),
+            has_normal: true,
+            has_tangent: false,
+            needs_previous_data: false,
+        }
+    }
+}
+
+impl SkinningNode {
+    /// Creates a node with identity bind matrices, no bone matrices and the
+    /// upstream default attribute names (`skinIndex`, `skinWeight`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the bone matrix for `index`, clamped into [`SkinningNode::bone_matrices`].
+    ///
+    /// An empty [`SkinningNode::bone_matrices`] yields the identity (no
+    /// skinning). Out-of-range indices clamp to the last bone — WGSL leaves
+    /// out-of-range reads undefined, so the CPU reference must not panic.
+    #[must_use]
+    pub fn bone_matrix(&self, index: u32) -> Matrix4 {
+        if self.bone_matrices.is_empty() {
+            return Matrix4::IDENTITY;
+        }
+        let i = (index as usize).min(self.bone_matrices.len() - 1);
+        self.bone_matrices[i]
+    }
+
+    /// CPU reference for `getSkinnedPosition` (r188 `Skinning.js` lines 89-109).
+    ///
+    /// ```text
+    /// boneMatX = boneMatrices[skinIndex.x]  (same for Y, Z, W)
+    /// skinVertex = bindMatrix * position
+    /// skinned = boneMatX * skinWeight.x * skinVertex
+    ///         + boneMatY * skinWeight.y * skinVertex
+    ///         + boneMatZ * skinWeight.z * skinVertex
+    ///         + boneMatW * skinWeight.w * skinVertex
+    /// return (bindMatrixInverse * skinned).xyz
+    /// ```
+    #[must_use]
+    pub fn skinned_position(
+        &self,
+        position: [f32; 3],
+        skin_index: [u32; 4],
+        skin_weight: [f32; 4],
+    ) -> [f32; 3] {
+        let bone_mat_x = self.bone_matrix(skin_index[0]);
+        let bone_mat_y = self.bone_matrix(skin_index[1]);
+        let bone_mat_z = self.bone_matrix(skin_index[2]);
+        let bone_mat_w = self.bone_matrix(skin_index[3]);
+
+        let skin_vertex = mat4_mul_vec4(
+            &self.bind_matrix,
+            [position[0], position[1], position[2], 1.0],
+        );
+
+        // (boneMat * weight) * skinVertex — the upstream evaluation order.
+        let mut skinned = [0.0f32; 4];
+        for (bone, weight) in [
+            (&bone_mat_x, skin_weight[0]),
+            (&bone_mat_y, skin_weight[1]),
+            (&bone_mat_z, skin_weight[2]),
+            (&bone_mat_w, skin_weight[3]),
+        ] {
+            let scaled = mat4_scale_scalar(bone, weight);
+            let term = mat4_mul_vec4(&scaled, skin_vertex);
+            for (accumulator, value) in skinned.iter_mut().zip(term) {
+                *accumulator += value;
+            }
+        }
+
+        let out = mat4_mul_vec4(&self.bind_matrix_inverse, skinned);
+        [out[0], out[1], out[2]]
+    }
+
+    /// CPU reference for `getSkinnedNormalAndTangent` (r188 `Skinning.js`
+    /// lines 123-148).
+    ///
+    /// ```text
+    /// skinMatrix = skinWeight.x * boneMatX + skinWeight.y * boneMatY
+    ///            + skinWeight.z * boneMatZ + skinWeight.w * boneMatW
+    /// skinMatrix = bindMatrixInverse * skinMatrix * bindMatrix
+    /// skinMatrix3 = mat3(skinMatrix)
+    /// skinNormal = skinMatrix3 * normal
+    /// skinTangent = skinMatrix3 * tangent
+    /// ```
+    #[must_use]
+    pub fn skinned_normal_and_tangent(
+        &self,
+        normal: [f32; 3],
+        tangent: Option<[f32; 3]>,
+        skin_index: [u32; 4],
+        skin_weight: [f32; 4],
+    ) -> ([f32; 3], Option<[f32; 3]>) {
+        let bone_mat_x = self.bone_matrix(skin_index[0]);
+        let bone_mat_y = self.bone_matrix(skin_index[1]);
+        let bone_mat_z = self.bone_matrix(skin_index[2]);
+        let bone_mat_w = self.bone_matrix(skin_index[3]);
+
+        let mut skin_matrix = mat4_scale_scalar(&bone_mat_x, skin_weight[0]);
+        skin_matrix = mat4_add_mat4(
+            &skin_matrix,
+            &mat4_scale_scalar(&bone_mat_y, skin_weight[1]),
+        );
+        skin_matrix = mat4_add_mat4(
+            &skin_matrix,
+            &mat4_scale_scalar(&bone_mat_z, skin_weight[2]),
+        );
+        skin_matrix = mat4_add_mat4(
+            &skin_matrix,
+            &mat4_scale_scalar(&bone_mat_w, skin_weight[3]),
+        );
+
+        let conjugated = mat4_mul_mat4(
+            &mat4_mul_mat4(&self.bind_matrix_inverse, &skin_matrix),
+            &self.bind_matrix,
+        );
+        let skin_matrix3 = mat3_columns(&conjugated);
+
+        let skin_normal = mat3_mul_vec3(&skin_matrix3, normal);
+        let skin_tangent = tangent.map(|tangent| mat3_mul_vec3(&skin_matrix3, tangent));
+        (skin_normal, skin_tangent)
+    }
+
+    /// Convenience wrapper around [`SkinningNode::skinned_normal_and_tangent`]
+    /// that returns only the skinned normal.
+    #[must_use]
+    pub fn skinned_normal(
+        &self,
+        normal: [f32; 3],
+        skin_index: [u32; 4],
+        skin_weight: [f32; 4],
+    ) -> [f32; 3] {
+        self.skinned_normal_and_tangent(normal, None, skin_index, skin_weight)
+            .0
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The module declares the frozen `@binding(3) @group(2)` bone-matrix
+    /// storage buffer, embeds the bind matrices as `const` values, and defines
+    /// `skin_position`, `skin_normal` (when [`SkinningNode::has_normal`]) and
+    /// `skin_tangent` (when [`SkinningNode::has_tangent`]) plus a `@vertex`
+    /// smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl SkinningNode — 1:1 port of Three.js r188 `src/nodes/accessors/Skinning.js`\n",
+        );
+        wgsl.push_str("// BindGroup 2: storage (vertex/index/instance data) — CONTRACTS.md §9.4\n");
+        wgsl.write_fmt(format_args!("@binding({BONE_MATRICES_BINDING}) @group({STORAGE_GROUP}) var<storage, read> bone_matrices: array<mat4x4<f32>>;\n\n")).expect("writing to a String is infallible");
+        wgsl.push_str(&wgsl_mat4_const("BIND_MATRIX", &self.bind_matrix));
+        wgsl.push('\n');
+        wgsl.push_str(&wgsl_mat4_const(
+            "BIND_MATRIX_INVERSE",
+            &self.bind_matrix_inverse,
+        ));
+        wgsl.push('\n');
+        wgsl.push_str(SKIN_POSITION_WGSL);
+        if self.has_normal {
+            wgsl.push('\n');
+            wgsl.push_str(SKIN_NORMAL_WGSL);
+        }
+        if self.has_tangent {
+            wgsl.push('\n');
+            wgsl.push_str(SKIN_TANGENT_WGSL);
+        }
+        wgsl.push('\n');
+        wgsl.push_str(VERTEX_OUT_WGSL);
+        wgsl.push_str(
+            r"
+@vertex
+fn main(
+    @location(0) position: vec3<f32>,
+    @location(1) skin_index: vec4<u32>,
+    @location(2) skin_weight: vec4<f32>,
+) -> VertexOut {
+    var out: VertexOut;
+    let p = skin_position(position, skin_index, skin_weight);
+    out.clip_position = vec4<f32>(p, 1.0);
+    out.local_position = p;
+    return out;
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// Builder for [`SkinningNode`] — the Rust counterpart of the upstream
+/// `skinning(skinnedMesh)` TSL function (r188 `Skinning.js` lines 246-311).
+#[derive(Clone, Debug, Default)]
+#[must_use]
+pub struct SkinningBuilder {
+    node: SkinningNode,
+}
+
+impl SkinningBuilder {
+    /// Sets the `vec4<u32>` skin-index attribute name (default `skinIndex`).
+    pub fn skin_index_attribute(mut self, name: &str) -> Self {
+        name.clone_into(&mut self.node.skin_index_attribute);
+        self
+    }
+
+    /// Sets the `vec4<f32>` skin-weight attribute name (default `skinWeight`).
+    pub fn skin_weight_attribute(mut self, name: &str) -> Self {
+        name.clone_into(&mut self.node.skin_weight_attribute);
+        self
+    }
+
+    /// Sets the per-object bind matrix (default identity).
+    pub fn bind_matrix(mut self, matrix: Matrix4) -> Self {
+        self.node.bind_matrix = matrix;
+        self
+    }
+
+    /// Sets the per-object inverse bind matrix (default identity).
+    pub fn bind_matrix_inverse(mut self, matrix: Matrix4) -> Self {
+        self.node.bind_matrix_inverse = matrix;
+        self
+    }
+
+    /// Sets the bone matrices uploaded to `@binding(3) @group(2)`.
+    pub fn bone_matrices(mut self, bones: Vec<Matrix4>) -> Self {
+        self.node.bone_matrices = bones;
+        self
+    }
+
+    /// Sets whether the geometry provides a `normal` attribute (default `true`).
+    pub fn has_normal(mut self, value: bool) -> Self {
+        self.node.has_normal = value;
+        self
+    }
+
+    /// Sets whether the geometry provides a `tangent` attribute (default `false`).
+    pub fn has_tangent(mut self, value: bool) -> Self {
+        self.node.has_tangent = value;
+        self
+    }
+
+    /// Sets whether motion vectors need the previous-frame skinned position.
+    pub fn needs_previous_data(mut self, value: bool) -> Self {
+        self.node.needs_previous_data = value;
+        self
+    }
+
+    /// Builds the [`SkinningNode`].
+    #[must_use]
+    pub fn build(self) -> SkinningNode {
+        self.node
+    }
+}
+
+/// Creates a [`SkinningBuilder`] with the upstream defaults.
+///
+/// Counterpart of the r188 `skinning(skinnedMesh)` TSL function.
+pub fn skinning() -> SkinningBuilder {
+    SkinningBuilder::default()
+}
+
+const SKIN_POSITION_WGSL: &str = r"fn skin_position(position: vec3<f32>, skin_index: vec4<u32>, skin_weight: vec4<f32>) -> vec3<f32> {
+    let bone_mat_x = bone_matrices[skin_index.x];
+    let bone_mat_y = bone_matrices[skin_index.y];
+    let bone_mat_z = bone_matrices[skin_index.z];
+    let bone_mat_w = bone_matrices[skin_index.w];
+    let skin_vertex = BIND_MATRIX * vec4<f32>(position, 1.0);
+    let skinned = bone_mat_x * (skin_weight.x * skin_vertex)
+        + bone_mat_y * (skin_weight.y * skin_vertex)
+        + bone_mat_z * (skin_weight.z * skin_vertex)
+        + bone_mat_w * (skin_weight.w * skin_vertex);
+    return (BIND_MATRIX_INVERSE * skinned).xyz;
+}
+";
+
+const SKIN_NORMAL_WGSL: &str = r"fn skin_normal(normal: vec3<f32>, skin_index: vec4<u32>, skin_weight: vec4<f32>) -> vec3<f32> {
+    let bone_mat_x = bone_matrices[skin_index.x];
+    let bone_mat_y = bone_matrices[skin_index.y];
+    let bone_mat_z = bone_matrices[skin_index.z];
+    let bone_mat_w = bone_matrices[skin_index.w];
+    var skin_matrix = skin_weight.x * bone_mat_x
+        + skin_weight.y * bone_mat_y
+        + skin_weight.z * bone_mat_z
+        + skin_weight.w * bone_mat_w;
+    skin_matrix = BIND_MATRIX_INVERSE * skin_matrix * BIND_MATRIX;
+    let skin_matrix3 = mat3x3<f32>(skin_matrix[0].xyz, skin_matrix[1].xyz, skin_matrix[2].xyz);
+    return skin_matrix3 * normal;
+}
+";
+
+const SKIN_TANGENT_WGSL: &str = r"fn skin_tangent(tangent: vec3<f32>, skin_index: vec4<u32>, skin_weight: vec4<f32>) -> vec3<f32> {
+    let bone_mat_x = bone_matrices[skin_index.x];
+    let bone_mat_y = bone_matrices[skin_index.y];
+    let bone_mat_z = bone_matrices[skin_index.z];
+    let bone_mat_w = bone_matrices[skin_index.w];
+    var skin_matrix = skin_weight.x * bone_mat_x
+        + skin_weight.y * bone_mat_y
+        + skin_weight.z * bone_mat_z
+        + skin_weight.w * bone_mat_w;
+    skin_matrix = BIND_MATRIX_INVERSE * skin_matrix * BIND_MATRIX;
+    let skin_matrix3 = mat3x3<f32>(skin_matrix[0].xyz, skin_matrix[1].xyz, skin_matrix[2].xyz);
+    return skin_matrix3 * tangent;
+}
+";
+
+// ---------------------------------------------------------------------------
+// MorphNode — 1:1 port of r188 `src/nodes/accessors/Morph.js`.
+// ---------------------------------------------------------------------------
+
+/// Morph-target blending node.
+///
+/// 1:1 port of `getMorph` / `morphReference` from r188 `Morph.js`. The
+/// per-vertex morph data is read from `@binding(4) @group(2)`
+/// (`morph_targets: array<vec4<f32>>`, CONTRACTS.md §9.4), laid out exactly
+/// like the upstream `DataArrayTexture`: target `t` occupies
+/// `width * height` consecutive vec4s, and vertex `v`'s `offset`-th vec4
+/// (0 = position, 1 = normal, 2 = color) lives at
+/// `t * width * height + v * vertex_data_count + offset`.
+#[derive(Clone, Debug)]
+pub struct MorphNode {
+    /// `geometry.morphTargetsRelative` — when `true` the base influence is `1`.
+    pub morph_targets_relative: bool,
+    /// Per-target animation influences (`mesh.morphTargetInfluences`).
+    pub influences: Vec<f32>,
+    /// Base vertex position (upstream `positionLocal`).
+    pub position: [f32; 3],
+    /// Base vertex normal (upstream `normalLocal`; defaults to `(0, 1, 0)`).
+    pub normal: [f32; 3],
+    /// Per-target position deltas (absolute values when `morph_targets_relative`).
+    pub morph_positions: Vec<[f32; 3]>,
+    /// Per-target normal deltas.
+    pub morph_normals: Vec<[f32; 3]>,
+    /// Vertex index used by the WGSL texel-address computation.
+    pub vertex_index: u32,
+    /// Width of the morph-target data array (upstream `size.width`).
+    pub width: u32,
+    /// Height of the morph-target data array (upstream `size.height`).
+    pub height: u32,
+    /// Number of vec4 slots per vertex (1 = position, 2 = +normal, 3 = +color).
+    pub vertex_data_count: u32,
+    /// Whether the geometry provides morph normals (upstream `hasMorphNormals`).
+    pub has_normal: bool,
+}
+
+impl Default for MorphNode {
+    /// The identity morph: no targets, no influences, base normal `(0, 1, 0)`.
+    fn default() -> Self {
+        Self {
+            morph_targets_relative: false,
+            influences: Vec::new(),
+            position: [0.0, 0.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            morph_positions: Vec::new(),
+            morph_normals: Vec::new(),
+            vertex_index: 0,
+            width: 0,
+            height: 0,
+            vertex_data_count: 1,
+            has_normal: false,
+        }
+    }
+}
+
+impl MorphNode {
+    /// Creates the identity morph node (see [`MorphNode::default`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Upstream `getBaseInfluence` (r188 `Morph.js` lines 31-41).
+    ///
+    /// Returns `1` when `morph_targets_relative` is `true`, otherwise
+    /// `1 - sum(influences)`.
+    #[must_use]
+    pub fn base_influence(&self) -> f32 {
+        if self.morph_targets_relative {
+            return 1.0;
+        }
+        let sum: f32 = self.influences.iter().sum();
+        1.0 - sum
+    }
+
+    /// CPU reference for the upstream position blend:
+    /// `position * morphBase + sum(influence_i * morph_position_i)`.
+    ///
+    /// Targets whose influence is exactly `0.0` are skipped (upstream
+    /// `If(influence.notEqual(0))`). Missing morph positions are treated as
+    /// zero; extra influences are ignored.
+    #[must_use]
+    pub fn morphed_position(&self) -> [f32; 3] {
+        let base = self.base_influence();
+        let mut out = [
+            self.position[0] * base,
+            self.position[1] * base,
+            self.position[2] * base,
+        ];
+        for (i, influence) in self.influences.iter().enumerate() {
+            if *influence != 0.0 {
+                if let Some(delta) = self.morph_positions.get(i) {
+                    out[0] += delta[0] * *influence;
+                    out[1] += delta[1] * *influence;
+                    out[2] += delta[2] * *influence;
+                }
+            }
+        }
+        out
+    }
+
+    /// CPU reference for the upstream normal blend:
+    /// `normal * morphBase + sum(influence_i * morph_normal_i)`.
+    #[must_use]
+    pub fn morphed_normal(&self) -> [f32; 3] {
+        let base = self.base_influence();
+        let mut out = [
+            self.normal[0] * base,
+            self.normal[1] * base,
+            self.normal[2] * base,
+        ];
+        for (i, influence) in self.influences.iter().enumerate() {
+            if *influence != 0.0 {
+                if let Some(delta) = self.morph_normals.get(i) {
+                    out[0] += delta[0] * *influence;
+                    out[1] += delta[1] * *influence;
+                    out[2] += delta[2] * *influence;
+                }
+            }
+        }
+        out
+    }
+
+    /// Storage-buffer index of the texel holding target `target`'s `offset`-th
+    /// vec4 for [`MorphNode::vertex_index`].
+    ///
+    /// Mirrors the upstream `getMorph` address computation:
+    /// `texel_index = vertex_index * stride + offset`,
+    /// `y = texel_index / width`, `x = texel_index - y * width`, and the flat
+    /// storage index `target * width * height + y * width + x`.
+    #[must_use]
+    pub fn morph_texel_index(&self, target: u32, offset: u32) -> u32 {
+        let width = self.width.max(1);
+        let height = self.height.max(1);
+        let stride = self.vertex_data_count;
+        let texel_index = self
+            .vertex_index
+            .saturating_mul(stride)
+            .saturating_add(offset);
+        let y = texel_index / width;
+        let x = texel_index - y * width;
+        target
+            .saturating_mul(width * height)
+            .saturating_add(y * width)
+            .saturating_add(x)
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The module declares the frozen `@binding(4) @group(2)` morph-target
+    /// storage buffer, embeds the influences as a `const` array, and defines
+    /// `morph_base_influence`, `morph_texel`, `morph_position` and (when
+    /// [`MorphNode::has_normal`]) `morph_normal` plus a `@vertex` smoke-test
+    /// entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl MorphNode — 1:1 port of Three.js r188 `src/nodes/accessors/Morph.js`\n",
+        );
+        wgsl.push_str("// BindGroup 2: storage (vertex/index/instance data) — CONTRACTS.md §9.4\n");
+        wgsl.write_fmt(format_args!("@binding({MORPH_TARGETS_BINDING}) @group({STORAGE_GROUP}) var<storage, read> morph_targets: array<vec4<f32>>;\n\n")).expect("writing to a String is infallible");
+
+        let width = self.width.max(1);
+        let height = self.height.max(1);
+        let stride = self.vertex_data_count;
+        let count = self.influences.len();
+
+        if count == 0 {
+            // No morph targets: the blend is the identity.
+            wgsl.push_str("fn morph_base_influence() -> f32 {\n    return 1.0;\n}\n\n");
+            wgsl.push_str(
+                "fn morph_position(position: vec3<f32>, vertex_index: u32) -> vec3<f32> {\n    return position;\n}\n",
+            );
+            if self.has_normal {
+                wgsl.push_str(
+                    "\nfn morph_normal(normal: vec3<f32>, vertex_index: u32) -> vec3<f32> {\n    return normal;\n}\n",
+                );
+            }
+        } else {
+            let influences = self
+                .influences
+                .iter()
+                .map(|influence| wgsl_float(*influence))
+                .collect::<Vec<_>>()
+                .join(", ");
+            wgsl.write_fmt(format_args!(
+                "const MORPH_INFLUENCES: array<f32, {count}> = array<f32, {count}>({influences});\n"
+            ))
+            .expect("writing to a String is infallible");
+            wgsl.write_fmt(format_args!("const MORPH_WIDTH: u32 = {width}u;\n"))
+                .expect("writing to a String is infallible");
+            wgsl.write_fmt(format_args!("const MORPH_HEIGHT: u32 = {height}u;\n"))
+                .expect("writing to a String is infallible");
+            wgsl.write_fmt(format_args!(
+                "const MORPH_VERTEX_DATA_COUNT: u32 = {stride}u;\n\n"
+            ))
+            .expect("writing to a String is infallible");
+            if self.morph_targets_relative {
+                wgsl.push_str("fn morph_base_influence() -> f32 {\n    return 1.0;\n}\n\n");
+            } else {
+                wgsl.write_fmt(format_args!(
+                    r"fn morph_base_influence() -> f32 {{
+    var sum = 0.0;
+    for (var i = 0u; i < {count}u; i++) {{
+        sum = sum + MORPH_INFLUENCES[i];
+    }}
+    return 1.0 - sum;
+}}
+
+"
+                ))
+                .expect("writing to a String is infallible");
+            }
+            wgsl.push_str(MORPH_TEXEL_WGSL);
+            wgsl.push('\n');
+            wgsl.write_fmt(format_args!(
+                r"fn morph_position(position: vec3<f32>, vertex_index: u32) -> vec3<f32> {{
+    var result = position * morph_base_influence();
+    for (var i = 0u; i < {count}u; i++) {{
+        let influence = MORPH_INFLUENCES[i];
+        if (influence != 0.0) {{
+            result = result + morph_texel(i, vertex_index, 0u).xyz * influence;
+        }}
+    }}
+    return result;
+}}
+"
+            ))
+            .expect("writing to a String is infallible");
+            if self.has_normal {
+                wgsl.write_fmt(format_args!(
+                    r"
+fn morph_normal(normal: vec3<f32>, vertex_index: u32) -> vec3<f32> {{
+    var result = normal * morph_base_influence();
+    for (var i = 0u; i < {count}u; i++) {{
+        let influence = MORPH_INFLUENCES[i];
+        if (influence != 0.0) {{
+            result = result + morph_texel(i, vertex_index, 1u).xyz * influence;
+        }}
+    }}
+    return result;
+}}
+"
+                ))
+                .expect("writing to a String is infallible");
+            }
+        }
+
+        wgsl.push('\n');
+        wgsl.push_str(VERTEX_OUT_WGSL);
+        wgsl.push_str(
+            r"
+@vertex
+fn main(
+    @location(0) position: vec3<f32>,
+    @builtin(vertex_index) vertex_index: u32,
+) -> VertexOut {
+    var out: VertexOut;
+    let p = morph_position(position, vertex_index);
+    out.clip_position = vec4<f32>(p, 1.0);
+    out.local_position = p;
+    return out;
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// Builder for [`MorphNode`] — the Rust counterpart of the upstream
+/// `morphReference(mesh)` TSL function (r188 `Morph.js` lines 301-506).
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct MorphBuilder {
+    node: MorphNode,
+}
+
+impl Default for MorphBuilder {
+    /// Creates a builder with the upstream defaults.
+    fn default() -> Self {
+        Self {
+            node: MorphNode::default(),
+        }
+    }
+}
+
+impl MorphBuilder {
+    /// Sets `geometry.morphTargetsRelative` (default `false`).
+    pub fn morph_targets_relative(mut self, value: bool) -> Self {
+        self.node.morph_targets_relative = value;
+        self
+    }
+
+    /// Sets the per-target animation influences.
+    pub fn influences(mut self, influences: Vec<f32>) -> Self {
+        self.node.influences = influences;
+        self
+    }
+
+    /// Sets the base vertex position.
+    pub fn position(mut self, position: [f32; 3]) -> Self {
+        self.node.position = position;
+        self
+    }
+
+    /// Sets the base vertex normal.
+    pub fn normal(mut self, normal: [f32; 3]) -> Self {
+        self.node.normal = normal;
+        self
+    }
+
+    /// Sets the per-target position deltas.
+    pub fn morph_positions(mut self, positions: Vec<[f32; 3]>) -> Self {
+        self.node.morph_positions = positions;
+        self
+    }
+
+    /// Sets the per-target normal deltas.
+    pub fn morph_normals(mut self, normals: Vec<[f32; 3]>) -> Self {
+        self.node.morph_normals = normals;
+        self
+    }
+
+    /// Sets the vertex index used by the WGSL texel-address computation.
+    pub fn vertex_index(mut self, index: u32) -> Self {
+        self.node.vertex_index = index;
+        self
+    }
+
+    /// Sets the width of the morph-target data array.
+    pub fn width(mut self, width: u32) -> Self {
+        self.node.width = width;
+        self
+    }
+
+    /// Sets the height of the morph-target data array.
+    pub fn height(mut self, height: u32) -> Self {
+        self.node.height = height;
+        self
+    }
+
+    /// Sets the number of vec4 slots per vertex (1 = position, 2 = +normal).
+    pub fn vertex_data_count(mut self, count: u32) -> Self {
+        self.node.vertex_data_count = count;
+        self
+    }
+
+    /// Sets whether the geometry provides morph normals.
+    pub fn has_normal(mut self, value: bool) -> Self {
+        self.node.has_normal = value;
+        self
+    }
+
+    /// Builds the [`MorphNode`].
+    #[must_use]
+    pub fn build(self) -> MorphNode {
+        self.node
+    }
+}
+
+/// Creates a [`MorphBuilder`] with the upstream defaults.
+///
+/// Counterpart of the r188 `morphReference(mesh)` TSL function.
+pub fn morph() -> MorphBuilder {
+    MorphBuilder::default()
+}
+
+const MORPH_TEXEL_WGSL: &str = r"fn morph_texel(layer: u32, vertex_index: u32, offset: u32) -> vec4<f32> {
+    let texel_index = vertex_index * MORPH_VERTEX_DATA_COUNT + offset;
+    let y = texel_index / MORPH_WIDTH;
+    let x = texel_index - y * MORPH_WIDTH;
+    let index = layer * (MORPH_WIDTH * MORPH_HEIGHT) + y * MORPH_WIDTH + x;
+    return morph_targets[index];
+}
+";
+
+// ---------------------------------------------------------------------------
+// BatchedMeshNode — 1:1 port of r188 `src/nodes/accessors/Batch.js`.
+// ---------------------------------------------------------------------------
+
+/// Batched-mesh node.
+///
+/// 1:1 port of `batch(batchMesh)` from r188 `Batch.js`. Upstream reads the
+/// per-batch matrices from a `DataTexture`; the frozen CONTRACTS.md §9.4 layout
+/// has no batching binding, so the standalone WGSL emission embeds the
+/// matrices as a `const` array instead. The normal transform reproduces the
+/// upstream quirk exactly:
+///
+/// ```text
+/// transformedNormal = normalLocal / vec3(bm[0]·bm[0], bm[1]·bm[1], bm[2]·bm[2])
+/// batchingNormal    = bm * transformedNormal
+/// ```
+#[derive(Clone, Debug)]
+pub struct BatchedMeshNode {
+    /// Per-batch transformation matrices (upstream `_matricesTexture`).
+    pub matrices: Vec<Matrix4>,
+    /// Indirect batch id (upstream `indirectId`, read from the indirect texture).
+    pub batch_id: u32,
+    /// Base vertex position (upstream `positionLocal`).
+    pub position: [f32; 3],
+    /// Base vertex normal (upstream `normalLocal`).
+    pub normal: [f32; 3],
+    /// Optional base vertex tangent (upstream `tangentLocal`).
+    pub tangent: Option<[f32; 3]>,
+    /// Whether motion vectors need the previous-frame batched position
+    /// (upstream `builder.needsPreviousData()`).
+    pub needs_previous_data: bool,
+}
+
+impl Default for BatchedMeshNode {
+    /// The identity batch: no matrices, batch id 0, zero position.
+    fn default() -> Self {
+        Self {
+            matrices: Vec::new(),
+            batch_id: 0,
+            position: [0.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 0.0],
+            tangent: None,
+            needs_previous_data: false,
+        }
+    }
+}
+
+impl BatchedMeshNode {
+    /// Creates the identity batch node (see [`BatchedMeshNode::default`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the batching matrix for [`BatchedMeshNode::batch_id`], clamped
+    /// into [`BatchedMeshNode::matrices`]. An empty list yields the identity.
+    #[must_use]
+    pub fn batching_matrix(&self) -> Matrix4 {
+        if self.matrices.is_empty() {
+            return Matrix4::IDENTITY;
+        }
+        let i = (self.batch_id as usize).min(self.matrices.len() - 1);
+        self.matrices[i]
+    }
+
+    /// CPU reference for the upstream position transform:
+    /// `batchingMatrix * positionLocal`.
+    #[must_use]
+    pub fn batched_position(&self) -> [f32; 3] {
+        let matrix = self.batching_matrix();
+        let v = mat4_mul_vec4(
+            &matrix,
+            [self.position[0], self.position[1], self.position[2], 1.0],
+        );
+        [v[0], v[1], v[2]]
+    }
+
+    /// CPU reference for the upstream normal transform:
+    /// `bm * (normalLocal / vec3(bm[0]·bm[0], bm[1]·bm[1], bm[2]·bm[2]))`.
+    ///
+    /// Note: a zero-scale column yields `0/0 = NaN`, matching WGSL.
+    #[must_use]
+    pub fn batched_normal(&self) -> [f32; 3] {
+        let matrix = self.batching_matrix();
+        let bm = mat3_columns(&matrix);
+        let scale = [
+            vec3_dot(bm[0], bm[0]),
+            vec3_dot(bm[1], bm[1]),
+            vec3_dot(bm[2], bm[2]),
+        ];
+        let transformed_normal = [
+            self.normal[0] / scale[0],
+            self.normal[1] / scale[1],
+            self.normal[2] / scale[2],
+        ];
+        mat3_mul_vec3(&bm, transformed_normal)
+    }
+
+    /// CPU reference for the upstream tangent transform: `bm * tangentLocal`.
+    pub fn batched_tangent(&self) -> Option<[f32; 3]> {
+        self.tangent.map(|tangent| {
+            let bm = mat3_columns(&self.batching_matrix());
+            mat3_mul_vec3(&bm, tangent)
+        })
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The matrices are embedded as a `const` array (the frozen §9.4 layout has
+    /// no batching binding), and the module defines `batching_matrix`,
+    /// `batched_position`, `batched_normal` and (when
+    /// [`BatchedMeshNode::tangent`] is `Some`) `batched_tangent` plus a
+    /// `@vertex` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl BatchedMeshNode — 1:1 port of Three.js r188 `src/nodes/accessors/Batch.js`\n",
+        );
+        let matrices = if self.matrices.is_empty() {
+            vec![Matrix4::IDENTITY]
+        } else {
+            self.matrices.clone()
+        };
+        let count = matrices.len();
+        let expressions = matrices
+            .iter()
+            .map(wgsl_mat4_expr)
+            .collect::<Vec<_>>()
+            .join(", ");
+        wgsl.write_fmt(format_args!("const BATCH_MATRICES: array<mat4x4<f32>, {count}> = array<mat4x4<f32>, {count}>({expressions});\n\n")).expect("writing to a String is infallible");
+        wgsl.push_str(BATCHED_WGSL);
+        if self.tangent.is_some() {
+            wgsl.push('\n');
+            wgsl.push_str(BATCHED_TANGENT_WGSL);
+        }
+        wgsl.push('\n');
+        wgsl.push_str(VERTEX_OUT_WGSL);
+        wgsl.push_str(
+            r"
+@vertex
+fn main(
+    @location(0) position: vec3<f32>,
+    @builtin(instance_index) batch_id: u32,
+) -> VertexOut {
+    var out: VertexOut;
+    let p = batched_position(position, batch_id);
+    out.clip_position = vec4<f32>(p, 1.0);
+    out.local_position = p;
+    return out;
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// Builder for [`BatchedMeshNode`] — the Rust counterpart of the upstream
+/// `batch(batchMesh)` TSL function (r188 `Batch.js` lines 138-212).
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct BatchedMeshBuilder {
+    node: BatchedMeshNode,
+}
+
+impl Default for BatchedMeshBuilder {
+    /// Creates a builder with the upstream defaults.
+    fn default() -> Self {
+        Self {
+            node: BatchedMeshNode::default(),
+        }
+    }
+}
+
+impl BatchedMeshBuilder {
+    /// Sets the per-batch transformation matrices.
+    pub fn matrices(mut self, matrices: Vec<Matrix4>) -> Self {
+        self.node.matrices = matrices;
+        self
+    }
+
+    /// Sets the indirect batch id.
+    pub fn batch_id(mut self, id: u32) -> Self {
+        self.node.batch_id = id;
+        self
+    }
+
+    /// Sets the base vertex position.
+    pub fn position(mut self, position: [f32; 3]) -> Self {
+        self.node.position = position;
+        self
+    }
+
+    /// Sets the base vertex normal.
+    pub fn normal(mut self, normal: [f32; 3]) -> Self {
+        self.node.normal = normal;
+        self
+    }
+
+    /// Sets the optional base vertex tangent.
+    pub fn tangent(mut self, tangent: Option<[f32; 3]>) -> Self {
+        self.node.tangent = tangent;
+        self
+    }
+
+    /// Sets whether motion vectors need the previous-frame batched position.
+    pub fn needs_previous_data(mut self, value: bool) -> Self {
+        self.node.needs_previous_data = value;
+        self
+    }
+
+    /// Builds the [`BatchedMeshNode`].
+    #[must_use]
+    pub fn build(self) -> BatchedMeshNode {
+        self.node
+    }
+}
+
+/// Creates a [`BatchedMeshBuilder`] with the upstream defaults.
+///
+/// Counterpart of the r188 `batch(batchMesh)` TSL function.
+pub fn batched_mesh() -> BatchedMeshBuilder {
+    BatchedMeshBuilder::default()
+}
+
+const BATCHED_WGSL: &str = r"fn batching_matrix(batch_id: u32) -> mat4x4<f32> {
+    return BATCH_MATRICES[batch_id];
+}
+
+fn batched_position(position: vec3<f32>, batch_id: u32) -> vec3<f32> {
+    let bm = batching_matrix(batch_id);
+    return (bm * vec4<f32>(position, 1.0)).xyz;
+}
+
+fn batched_normal(normal: vec3<f32>, batch_id: u32) -> vec3<f32> {
+    let m4 = batching_matrix(batch_id);
+    let bm = mat3x3<f32>(m4[0].xyz, m4[1].xyz, m4[2].xyz);
+    let scale = vec3<f32>(dot(bm[0], bm[0]), dot(bm[1], bm[1]), dot(bm[2], bm[2]));
+    let transformed_normal = normal / scale;
+    return bm * transformed_normal;
+}
+";
+
+const BATCHED_TANGENT_WGSL: &str = r"fn batched_tangent(tangent: vec3<f32>, batch_id: u32) -> vec3<f32> {
+    let m4 = batching_matrix(batch_id);
+    let bm = mat3x3<f32>(m4[0].xyz, m4[1].xyz, m4[2].xyz);
+    return bm * tangent;
+}
+";
+
+// ---------------------------------------------------------------------------
+// InstancedMeshNode — 1:1 port of r188 `src/nodes/accessors/Instance.js`.
+// ---------------------------------------------------------------------------
+
+/// Instanced-mesh node.
+///
+/// 1:1 port of `transformInstance` / `instance` / `instancedMesh` from r188
+/// `Instance.js`. The per-instance matrices are read from
+/// `@binding(2) @group(2)` (CONTRACTS.md §9.4). The normal transform is the
+/// upstream `transformNormal`: `normalize(transpose(inverse(mat3(M))) * n)`.
+#[derive(Clone, Debug)]
+pub struct InstancedMeshNode {
+    /// Per-instance matrices (upstream `instanceMatrix`).
+    pub instance_matrices: Vec<Matrix4>,
+    /// Instance index (upstream `instanceIndex`).
+    pub instance_index: u32,
+    /// Base vertex position (upstream `positionLocal`).
+    pub position: [f32; 3],
+    /// Base vertex normal (upstream `normalLocal`).
+    pub normal: [f32; 3],
+    /// Optional base vertex tangent (upstream `tangentLocal`).
+    pub tangent: Option<[f32; 3]>,
+    /// Optional per-instance color (upstream `instanceColor`).
+    pub instance_color: Option<[f32; 3]>,
+    /// Whether motion vectors need the previous-frame instance position
+    /// (upstream `builder.needsPreviousData()`).
+    pub needs_previous_data: bool,
+}
+
+impl Default for InstancedMeshNode {
+    /// The identity instance: no matrices, index 0, zero position.
+    fn default() -> Self {
+        Self {
+            instance_matrices: Vec::new(),
+            instance_index: 0,
+            position: [0.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 0.0],
+            tangent: None,
+            instance_color: None,
+            needs_previous_data: false,
+        }
+    }
+}
+
+impl InstancedMeshNode {
+    /// Creates the identity instance node (see [`InstancedMeshNode::default`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the instance matrix for [`InstancedMeshNode::instance_index`],
+    /// clamped into [`InstancedMeshNode::instance_matrices`]. An empty list
+    /// yields the identity.
+    #[must_use]
+    pub fn instance_matrix(&self) -> Matrix4 {
+        if self.instance_matrices.is_empty() {
+            return Matrix4::IDENTITY;
+        }
+        let i = (self.instance_index as usize).min(self.instance_matrices.len() - 1);
+        self.instance_matrices[i]
+    }
+
+    /// CPU reference for the upstream position transform:
+    /// `(instanceMatrix * vec4(positionLocal, 1.0)).xyz`.
+    #[must_use]
+    pub fn instanced_position(&self) -> [f32; 3] {
+        let matrix = self.instance_matrix();
+        let v = mat4_mul_vec4(
+            &matrix,
+            [self.position[0], self.position[1], self.position[2], 1.0],
+        );
+        [v[0], v[1], v[2]]
+    }
+
+    /// CPU reference for the upstream `transformNormal`:
+    /// `normalize(transpose(inverse(mat3(M))) * normalLocal)`.
+    #[must_use]
+    pub fn instanced_normal(&self) -> [f32; 3] {
+        let matrix = self.instance_matrix();
+        let m3 = mat3_columns(&matrix);
+        let normal_matrix = mat3_transpose(&mat3_inverse(&m3));
+        vec3_normalize(mat3_mul_vec3(&normal_matrix, self.normal))
+    }
+
+    /// CPU reference for the upstream tangent transform:
+    /// `mat3(instanceMatrix) * tangentLocal`.
+    pub fn instanced_tangent(&self) -> Option<[f32; 3]> {
+        self.tangent.map(|tangent| {
+            let m3 = mat3_columns(&self.instance_matrix());
+            mat3_mul_vec3(&m3, tangent)
+        })
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The module declares the frozen `@binding(2) @group(2)` instance storage
+    /// buffer and defines `instance_matrix`, `instanced_position`,
+    /// `instanced_normal` and (when [`InstancedMeshNode::tangent`] is `Some`)
+    /// `instanced_tangent` plus a `@vertex` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl InstancedMeshNode — 1:1 port of Three.js r188 `src/nodes/accessors/Instance.js`\n",
+        );
+        wgsl.push_str("// BindGroup 2: storage (vertex/index/instance data) — CONTRACTS.md §9.4\n");
+        wgsl.write_fmt(format_args!("@binding({INSTANCES_BINDING}) @group({STORAGE_GROUP}) var<storage, read> instances: array<mat4x4<f32>>;\n\n")).expect("writing to a String is infallible");
+        wgsl.push_str(MAT3_INVERSE_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(INSTANCED_WGSL);
+        if self.tangent.is_some() {
+            wgsl.push('\n');
+            wgsl.push_str(INSTANCED_TANGENT_WGSL);
+        }
+        wgsl.push('\n');
+        wgsl.push_str(VERTEX_OUT_WGSL);
+        wgsl.push_str(
+            r"
+@vertex
+fn main(
+    @location(0) position: vec3<f32>,
+    @builtin(instance_index) instance_index: u32,
+) -> VertexOut {
+    var out: VertexOut;
+    let p = instanced_position(position, instance_index);
+    out.clip_position = vec4<f32>(p, 1.0);
+    out.local_position = p;
+    return out;
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// Builder for [`InstancedMeshNode`] — the Rust counterpart of the upstream
+/// `instance(matrices, colors)` / `instancedMesh(instancedMesh)` TSL functions
+/// (r188 `Instance.js` lines 275-379).
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct InstancedMeshBuilder {
+    node: InstancedMeshNode,
+}
+
+impl Default for InstancedMeshBuilder {
+    /// Creates a builder with the upstream defaults.
+    fn default() -> Self {
+        Self {
+            node: InstancedMeshNode::default(),
+        }
+    }
+}
+
+impl InstancedMeshBuilder {
+    /// Sets the per-instance matrices.
+    pub fn instance_matrices(mut self, matrices: Vec<Matrix4>) -> Self {
+        self.node.instance_matrices = matrices;
+        self
+    }
+
+    /// Sets the instance index.
+    pub fn instance_index(mut self, index: u32) -> Self {
+        self.node.instance_index = index;
+        self
+    }
+
+    /// Sets the base vertex position.
+    pub fn position(mut self, position: [f32; 3]) -> Self {
+        self.node.position = position;
+        self
+    }
+
+    /// Sets the base vertex normal.
+    pub fn normal(mut self, normal: [f32; 3]) -> Self {
+        self.node.normal = normal;
+        self
+    }
+
+    /// Sets the optional base vertex tangent.
+    pub fn tangent(mut self, tangent: Option<[f32; 3]>) -> Self {
+        self.node.tangent = tangent;
+        self
+    }
+
+    /// Sets the optional per-instance color.
+    pub fn instance_color(mut self, color: Option<[f32; 3]>) -> Self {
+        self.node.instance_color = color;
+        self
+    }
+
+    /// Sets whether motion vectors need the previous-frame instance position.
+    pub fn needs_previous_data(mut self, value: bool) -> Self {
+        self.node.needs_previous_data = value;
+        self
+    }
+
+    /// Builds the [`InstancedMeshNode`].
+    #[must_use]
+    pub fn build(self) -> InstancedMeshNode {
+        self.node
+    }
+}
+
+/// Creates an [`InstancedMeshBuilder`] with the upstream defaults.
+///
+/// Counterpart of the r188 `instancedMesh(instancedMesh)` TSL function.
+pub fn instanced_mesh() -> InstancedMeshBuilder {
+    InstancedMeshBuilder::default()
+}
+
+/// Creates an [`InstancedMeshBuilder`] with the upstream defaults.
+///
+/// Counterpart of the r188 `instance(matrices, colors)` TSL function.
+pub fn instance() -> InstancedMeshBuilder {
+    InstancedMeshBuilder::default()
+}
+
+const INSTANCED_WGSL: &str = r"fn instance_matrix(instance_index: u32) -> mat4x4<f32> {
+    return instances[instance_index];
+}
+
+fn instanced_position(position: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    return (instance_matrix(instance_index) * vec4<f32>(position, 1.0)).xyz;
+}
+
+fn instanced_normal(normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    let m4 = instance_matrix(instance_index);
+    let m = mat3x3<f32>(m4[0].xyz, m4[1].xyz, m4[2].xyz);
+    let normal_matrix = transpose(mat3_inverse(m));
+    return normalize(normal_matrix * normal);
+}
+";
+
+const INSTANCED_TANGENT_WGSL: &str = r"fn instanced_tangent(tangent: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    let m4 = instance_matrix(instance_index);
+    let m = mat3x3<f32>(m4[0].xyz, m4[1].xyz, m4[2].xyz);
+    return m * tangent;
+}
+";
+
+/// Manual 3x3 inverse (cofactor/determinant method).
+///
+/// WGSL 2.0 (naga 31) removed the `inverse()` builtin, so the upstream
+/// `mat3(matrix).inverse().transpose()` normal-matrix computation is emitted
+/// as an explicit cofactor expansion. A singular matrix produces `inf`/`NaN`
+/// in WGSL (the CPU reference falls back to the identity instead).
+const MAT3_INVERSE_WGSL: &str = r"fn mat3_inverse(m: mat3x3<f32>) -> mat3x3<f32> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2])
+        - m[1][0] * (m[0][1] * m[2][2] - m[2][1] * m[0][2])
+        + m[2][0] * (m[0][1] * m[1][2] - m[1][1] * m[0][2]);
+    let inv_det = 1.0 / det;
+    return mat3x3<f32>(
+        (m[1][1] * m[2][2] - m[2][1] * m[1][2]) * inv_det,
+        (m[2][1] * m[0][2] - m[0][1] * m[2][2]) * inv_det,
+        (m[0][1] * m[1][2] - m[1][1] * m[0][2]) * inv_det,
+        (m[2][0] * m[1][2] - m[1][0] * m[2][2]) * inv_det,
+        (m[0][0] * m[2][2] - m[2][0] * m[0][2]) * inv_det,
+        (m[1][0] * m[0][2] - m[0][0] * m[1][2]) * inv_det,
+        (m[1][0] * m[2][1] - m[2][0] * m[1][1]) * inv_det,
+        (m[2][0] * m[0][1] - m[0][0] * m[2][1]) * inv_det,
+        (m[0][0] * m[1][1] - m[1][0] * m[0][1]) * inv_det
+    );
+}
+";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use three_math::Matrix4;
+
+    /// Translation matrix helper.
+    fn translation(x: f32, y: f32, z: f32) -> Matrix4 {
+        Matrix4::make_translation(x, y, z)
+    }
+
+    /// Asserts two `vec3` values are equal within `epsilon`.
+    fn assert_vec3_eq(actual: [f32; 3], expected: [f32; 3], epsilon: f32) {
+        for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                (a - e).abs() <= epsilon,
+                "component {i}: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
+
+    /// Asserts two `vec3` values are exactly equal.
+    fn assert_vec3_exact(actual: [f32; 3], expected: [f32; 3]) {
+        assert_vec3_eq(actual, expected, 0.0);
+    }
+
+    // -----------------------------------------------------------------
+    // skinning_skin_base — CPU reference for getSkinnedPosition.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn skinning_skin_base() {
+        // Identity skinning: no bones, identity bind matrices.
+        let node = SkinningNode::default();
+        let position = node.skinned_position([1.0, 2.0, 3.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(position, [1.0, 2.0, 3.0]);
+
+        // Single translation bone.
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 20.0, 30.0)],
+            ..Default::default()
+        };
+        let position = node.skinned_position([1.0, 2.0, 3.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(position, [11.0, 22.0, 33.0]);
+
+        // Weighted blend of two translation bones:
+        // boneX * 0.25 * v + boneY * 0.75 * v = (3.5, 16.0, 1.0, 1.0).
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 0.0, 0.0), translation(0.0, 20.0, 0.0)],
+            ..Default::default()
+        };
+        let position = node.skinned_position([1.0, 1.0, 1.0], [0, 1, 0, 0], [0.25, 0.75, 0.0, 0.0]);
+        assert_vec3_exact(position, [3.5, 16.0, 1.0]);
+
+        // Non-identity bind matrices: bindMatrix * v, then bone, then inverse.
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 0.0, 0.0)],
+            bind_matrix: translation(5.0, 0.0, 0.0),
+            bind_matrix_inverse: translation(-5.0, 0.0, 0.0),
+            ..Default::default()
+        };
+        let position = node.skinned_position([1.0, 2.0, 3.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(position, [11.0, 2.0, 3.0]);
+
+        // Zero weights collapse the skinned vertex to the origin.
+        let position = node.skinned_position([1.0, 2.0, 3.0], [0, 0, 0, 0], [0.0; 4]);
+        assert_vec3_exact(position, [0.0, 0.0, 0.0]);
+
+        // Out-of-range skin indices clamp to the last bone (no panic).
+        let position = node.skinned_position([1.0, 0.0, 0.0], [5, 5, 5, 5], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(position, [11.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn skinning_bone_matrix_clamps() {
+        let node = SkinningNode {
+            bone_matrices: vec![translation(1.0, 0.0, 0.0), translation(2.0, 0.0, 0.0)],
+            ..Default::default()
+        };
+        assert!(node.bone_matrix(0).equals(&translation(1.0, 0.0, 0.0)));
+        assert!(node.bone_matrix(1).equals(&translation(2.0, 0.0, 0.0)));
+        assert!(node.bone_matrix(99).equals(&translation(2.0, 0.0, 0.0)));
+        assert!(
+            SkinningNode::default()
+                .bone_matrix(0)
+                .equals(&Matrix4::IDENTITY)
+        );
+    }
+
+    #[test]
+    fn skinning_attribute_defaults() {
+        let node = SkinningNode::new();
+        assert_eq!(node.skin_index_attribute, "skinIndex");
+        assert_eq!(node.skin_weight_attribute, "skinWeight");
+        assert!(node.bind_matrix.equals(&Matrix4::IDENTITY));
+        assert!(node.bind_matrix_inverse.equals(&Matrix4::IDENTITY));
+        assert_eq!(node.bone_matrices.len(), 0);
+        assert!(node.has_normal);
+        assert!(!node.has_tangent);
+        assert!(!node.needs_previous_data);
+    }
+
+    // -----------------------------------------------------------------
+    // skinning_skin_normal — CPU reference for getSkinnedNormalAndTangent.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn skinning_skin_normal() {
+        // Identity skinning leaves the normal and tangent untouched.
+        let node = SkinningNode::default();
+        let (normal, tangent) = node.skinned_normal_and_tangent(
+            [0.0, 1.0, 0.0],
+            Some([1.0, 0.0, 0.0]),
+            [0, 0, 0, 0],
+            [1.0, 0.0, 0.0, 0.0],
+        );
+        assert_vec3_exact(normal, [0.0, 1.0, 0.0]);
+        assert_vec3_exact(tangent.expect("tangent"), [1.0, 0.0, 0.0]);
+
+        // Uniform scale bone scales the normal (no renormalization upstream).
+        let node = SkinningNode {
+            bone_matrices: vec![Matrix4::make_scale(2.0, 2.0, 2.0)],
+            ..Default::default()
+        };
+        let normal = node.skinned_normal([0.0, 1.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(normal, [0.0, 2.0, 0.0]);
+
+        // 90° Z rotation bone rotates the normal.
+        let node = SkinningNode {
+            bone_matrices: vec![Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2)],
+            ..Default::default()
+        };
+        let normal = node.skinned_normal([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_eq(normal, [0.0, 1.0, 0.0], 1e-6);
+
+        // Translation bones do not affect normals (mat3 of a translation is I).
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 20.0, 30.0)],
+            ..Default::default()
+        };
+        let normal = node.skinned_normal([0.0, 1.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(normal, [0.0, 1.0, 0.0]);
+
+        // Weighted blend of two rotation bones:
+        // 0.5 * Rz + 0.5 * Rx applied to (1,0,0) = (0.5, 0.5, 0).
+        let node = SkinningNode {
+            bone_matrices: vec![
+                Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2),
+                Matrix4::make_rotation_x(std::f32::consts::FRAC_PI_2),
+            ],
+            ..Default::default()
+        };
+        let normal = node.skinned_normal([1.0, 0.0, 0.0], [0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]);
+        assert_vec3_eq(normal, [0.5, 0.5, 0.0], 1e-6);
+
+        // Bind-matrix conjugation: bindInv * T(10) * bind = T(10) -> mat3 is I.
+        let node = SkinningNode {
+            bone_matrices: vec![translation(10.0, 0.0, 0.0)],
+            bind_matrix: translation(5.0, 0.0, 0.0),
+            bind_matrix_inverse: translation(-5.0, 0.0, 0.0),
+            ..Default::default()
+        };
+        let normal = node.skinned_normal([0.0, 1.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+        assert_vec3_exact(normal, [0.0, 1.0, 0.0]);
+
+        // No tangent input -> no tangent output.
+        let (_, tangent) = node.skinned_normal_and_tangent(
+            [0.0, 1.0, 0.0],
+            None,
+            [0, 0, 0, 0],
+            [1.0, 0.0, 0.0, 0.0],
+        );
+        assert!(tangent.is_none());
+    }
+
+    #[test]
+    fn skinning_builder() {
+        let node = skinning()
+            .skin_index_attribute("myIndex")
+            .skin_weight_attribute("myWeight")
+            .bind_matrix(translation(1.0, 0.0, 0.0))
+            .bind_matrix_inverse(translation(-1.0, 0.0, 0.0))
+            .bone_matrices(vec![translation(2.0, 0.0, 0.0)])
+            .has_normal(false)
+            .has_tangent(true)
+            .needs_previous_data(true)
+            .build();
+        assert_eq!(node.skin_index_attribute, "myIndex");
+        assert_eq!(node.skin_weight_attribute, "myWeight");
+        assert!(node.bind_matrix.equals(&translation(1.0, 0.0, 0.0)));
+        assert!(
+            node.bind_matrix_inverse
+                .equals(&translation(-1.0, 0.0, 0.0))
+        );
+        assert_eq!(node.bone_matrices.len(), 1);
+        assert!(!node.has_normal);
+        assert!(node.has_tangent);
+        assert!(node.needs_previous_data);
+    }
+
+    #[test]
+    fn skinning_wgsl_validates() {
+        // Default node (has_normal = true).
+        let node = SkinningNode::new();
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("@binding(3) @group(2) var<storage, read> bone_matrices"),
+            "{source}"
+        );
+        assert!(source.contains("fn skin_position("), "{source}");
+        assert!(source.contains("fn skin_normal("), "{source}");
+        assert!(!source.contains("fn skin_tangent("), "{source}");
+        let shader = node.validate().expect("skinning WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Vertex));
+
+        // Tangent enabled.
+        let node = SkinningNode {
+            has_tangent: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn skin_tangent("), "{source}");
+        assert!(node.validate().is_ok());
+
+        // Normal disabled.
+        let node = SkinningNode {
+            has_normal: false,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(!source.contains("fn skin_normal("), "{source}");
+        assert!(node.validate().is_ok());
+    }
+
+    // -----------------------------------------------------------------
+    // morph_position — CPU reference for getMorph / morphReference.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn morph_position() {
+        // getBaseInfluence: relative -> 1.
+        let node = MorphNode {
+            morph_targets_relative: true,
+            influences: vec![0.5, 0.25],
+            ..Default::default()
+        };
+        assert_eq!(node.base_influence(), 1.0);
+
+        // getBaseInfluence: 1 - sum(influences).
+        let node = MorphNode {
+            influences: vec![0.5, 0.25],
+            ..Default::default()
+        };
+        assert_eq!(node.base_influence(), 0.25);
+
+        // Empty influences -> base 1.
+        assert_eq!(MorphNode::default().base_influence(), 1.0);
+
+        // Non-relative blend: position * 0 + 0.5 * (1,0,0) + 0.5 * (0,1,0).
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            influences: vec![0.5, 0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_position(), [0.5, 0.5, 0.0]);
+
+        // Relative blend: position + 0.5 * (1,0,0) + 0.5 * (0,1,0).
+        let node = MorphNode {
+            morph_targets_relative: true,
+            position: [1.0, 2.0, 3.0],
+            influences: vec![0.5, 0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_position(), [1.5, 2.5, 3.0]);
+
+        // No morph targets -> identity.
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_position(), [1.0, 2.0, 3.0]);
+
+        // Zero-influence targets are skipped (upstream If(influence != 0)).
+        let node = MorphNode {
+            influences: vec![0.0, 1.0],
+            morph_positions: vec![[5.0, 5.0, 5.0], [1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_position(), [1.0, 0.0, 0.0]);
+
+        // Missing morph positions are treated as zero.
+        let node = MorphNode {
+            influences: vec![1.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_position(), [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn morph_normal() {
+        // Normal blend: normal * 0.5 + 0.5 * (0, 0.5, 0) = (0, 0.75, 0).
+        let node = MorphNode {
+            normal: [0.0, 1.0, 0.0],
+            influences: vec![0.5],
+            morph_normals: vec![[0.0, 0.5, 0.0]],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_normal(), [0.0, 0.75, 0.0]);
+
+        // Relative blend: normal + delta.
+        let node = MorphNode {
+            morph_targets_relative: true,
+            normal: [0.0, 1.0, 0.0],
+            influences: vec![1.0],
+            morph_normals: vec![[0.0, 0.0, 1.0]],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.morphed_normal(), [0.0, 1.0, 1.0]);
+
+        // Default normal is (0, 1, 0) and survives an identity morph.
+        let node = MorphNode::default();
+        assert_vec3_exact(node.morphed_normal(), [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn morph_texel_index() {
+        let node = MorphNode {
+            vertex_index: 3,
+            width: 8,
+            height: 2,
+            vertex_data_count: 2,
+            ..Default::default()
+        };
+        // texel_index = 3 * 2 + 0 = 6; y = 0; x = 6; index = target * 16 + 6.
+        assert_eq!(node.morph_texel_index(0, 0), 6);
+        assert_eq!(node.morph_texel_index(1, 0), 22);
+        assert_eq!(node.morph_texel_index(0, 1), 7);
+        assert_eq!(node.morph_texel_index(2, 1), 39);
+
+        // Zero width/height are guarded to 1 (no division by zero).
+        let node = MorphNode {
+            vertex_index: 5,
+            ..Default::default()
+        };
+        assert_eq!(node.morph_texel_index(0, 0), 5);
+    }
+
+    #[test]
+    fn morph_builder() {
+        let node = morph()
+            .morph_targets_relative(true)
+            .influences(vec![0.5])
+            .position([1.0, 2.0, 3.0])
+            .normal([0.0, 1.0, 0.0])
+            .morph_positions(vec![[1.0, 0.0, 0.0]])
+            .morph_normals(vec![[0.0, 0.0, 1.0]])
+            .vertex_index(7)
+            .width(16)
+            .height(4)
+            .vertex_data_count(2)
+            .has_normal(true)
+            .build();
+        assert!(node.morph_targets_relative);
+        assert_eq!(node.influences, vec![0.5]);
+        assert_eq!(node.position, [1.0, 2.0, 3.0]);
+        assert_eq!(node.normal, [0.0, 1.0, 0.0]);
+        assert_eq!(node.morph_positions, vec![[1.0, 0.0, 0.0]]);
+        assert_eq!(node.morph_normals, vec![[0.0, 0.0, 1.0]]);
+        assert_eq!(node.vertex_index, 7);
+        assert_eq!(node.width, 16);
+        assert_eq!(node.height, 4);
+        assert_eq!(node.vertex_data_count, 2);
+        assert!(node.has_normal);
+    }
+
+    #[test]
+    fn morph_wgsl_validates() {
+        // Two targets, position + normal, non-relative.
+        let node = MorphNode {
+            influences: vec![0.5, 0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            morph_normals: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            width: 8,
+            height: 1,
+            vertex_data_count: 2,
+            has_normal: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("@binding(4) @group(2) var<storage, read> morph_targets"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const MORPH_INFLUENCES: array<f32, 2>"),
+            "{source}"
+        );
+        assert!(source.contains("fn morph_base_influence("), "{source}");
+        assert!(source.contains("fn morph_texel("), "{source}");
+        assert!(source.contains("fn morph_position("), "{source}");
+        assert!(source.contains("fn morph_normal("), "{source}");
+        node.validate().expect("morph WGSL must validate");
+
+        // Relative influences -> constant base influence.
+        let node = MorphNode {
+            morph_targets_relative: true,
+            influences: vec![1.0],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("fn morph_base_influence() -> f32 {\n    return 1.0;"),
+            "{source}"
+        );
+        node.validate().expect("relative morph WGSL must validate");
+
+        // No targets -> identity emission.
+        let node = MorphNode::default();
+        let source = node.emit_wgsl();
+        assert!(!source.contains("MORPH_INFLUENCES"), "{source}");
+        node.validate().expect("empty morph WGSL must validate");
+
+        // has_normal = false -> no morph_normal function.
+        let node = MorphNode {
+            influences: vec![1.0],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(!source.contains("fn morph_normal("), "{source}");
+        node.validate()
+            .expect("position-only morph WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // instanced_matrix — CPU reference for transformInstance.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn instanced_matrix() {
+        // Translation instance.
+        let node = InstancedMeshNode {
+            instance_matrices: vec![translation(10.0, 20.0, 30.0)],
+            position: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.instanced_position(), [11.0, 22.0, 33.0]);
+
+        // Empty instance list -> identity.
+        let node = InstancedMeshNode {
+            position: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.instanced_position(), [1.0, 2.0, 3.0]);
+
+        // Out-of-range instance index clamps (no panic).
+        let node = InstancedMeshNode {
+            instance_matrices: vec![translation(10.0, 0.0, 0.0)],
+            instance_index: 42,
+            position: [0.0; 3],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.instanced_position(), [10.0, 0.0, 0.0]);
+
+        // Normal transform: normalize(transpose(inverse(mat3(M))) * n).
+        // Non-uniform scale (2, 1, 1): normal_matrix = diag(0.5, 1, 1).
+        let node = InstancedMeshNode {
+            instance_matrices: vec![Matrix4::make_scale(2.0, 1.0, 1.0)],
+            normal: [1.0, 1.0, 0.0],
+            ..Default::default()
+        };
+        let normal = node.instanced_normal();
+        assert_vec3_eq(normal, [0.4472136, 0.8944272, 0.0], 1e-5);
+
+        // Rotation instance: transpose(inverse(R)) == R.
+        let node = InstancedMeshNode {
+            instance_matrices: vec![Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2)],
+            normal: [1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let normal = node.instanced_normal();
+        assert_vec3_eq(normal, [0.0, 1.0, 0.0], 1e-5);
+
+        // Tangent transform: mat3(M) * tangent.
+        let node = InstancedMeshNode {
+            instance_matrices: vec![Matrix4::make_scale(2.0, 2.0, 2.0)],
+            tangent: Some([1.0, 0.0, 0.0]),
+            ..Default::default()
+        };
+        assert_vec3_exact(node.instanced_tangent().expect("tangent"), [2.0, 0.0, 0.0]);
+
+        // No tangent -> no output.
+        let node = InstancedMeshNode::default();
+        assert!(node.instanced_tangent().is_none());
+
+        // Instance color round-trips.
+        let node = InstancedMeshNode {
+            instance_color: Some([1.0, 0.5, 0.25]),
+            ..Default::default()
+        };
+        assert_eq!(node.instance_color, Some([1.0, 0.5, 0.25]));
+    }
+
+    #[test]
+    fn instanced_singular_matrix() {
+        // A singular instance matrix must not panic: the CPU inverse falls
+        // back to the identity, so the normal is merely normalized.
+        let node = InstancedMeshNode {
+            instance_matrices: vec![Matrix4::from_array(&[0.0; 16])],
+            normal: [0.0, 1.0, 0.0],
+            ..Default::default()
+        };
+        let normal = node.instanced_normal();
+        assert_vec3_eq(normal, [0.0, 1.0, 0.0], 1e-6);
+    }
+
+    #[test]
+    fn instanced_builder() {
+        let node = instanced_mesh()
+            .instance_matrices(vec![translation(1.0, 0.0, 0.0)])
+            .instance_index(3)
+            .position([1.0, 2.0, 3.0])
+            .normal([0.0, 1.0, 0.0])
+            .tangent(Some([1.0, 0.0, 0.0]))
+            .instance_color(Some([1.0, 1.0, 1.0]))
+            .needs_previous_data(true)
+            .build();
+        assert_eq!(node.instance_matrices.len(), 1);
+        assert_eq!(node.instance_index, 3);
+        assert_eq!(node.position, [1.0, 2.0, 3.0]);
+        assert_eq!(node.normal, [0.0, 1.0, 0.0]);
+        assert_eq!(node.tangent, Some([1.0, 0.0, 0.0]));
+        assert_eq!(node.instance_color, Some([1.0, 1.0, 1.0]));
+        assert!(node.needs_previous_data);
+
+        // `instance()` is an alias constructor.
+        let node = instance().build();
+        assert_eq!(node.instance_matrices.len(), 0);
+    }
+
+    #[test]
+    fn instanced_wgsl_validates() {
+        let node = InstancedMeshNode {
+            instance_matrices: vec![translation(1.0, 0.0, 0.0)],
+            tangent: Some([1.0, 0.0, 0.0]),
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("@binding(2) @group(2) var<storage, read> instances"),
+            "{source}"
+        );
+        assert!(source.contains("fn instance_matrix("), "{source}");
+        assert!(source.contains("fn instanced_position("), "{source}");
+        assert!(source.contains("fn instanced_normal("), "{source}");
+        assert!(source.contains("fn instanced_tangent("), "{source}");
+        // WGSL 2.0 (naga 31) has no `inverse()` builtin: the normal matrix is
+        // emitted as an explicit cofactor expansion.
+        assert!(source.contains("transpose(mat3_inverse(m))"), "{source}");
+        let shader = node.validate().expect("instanced WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Vertex));
+
+        // No tangent -> no tangent function.
+        let node = InstancedMeshNode::default();
+        let source = node.emit_wgsl();
+        assert!(!source.contains("fn instanced_tangent("), "{source}");
+        node.validate().expect("instanced WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // batched_matrix — CPU reference for batch(batchMesh).
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn batched_matrix() {
+        // Translation batch.
+        let node = BatchedMeshNode {
+            matrices: vec![translation(10.0, 20.0, 30.0)],
+            position: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.batched_position(), [11.0, 22.0, 33.0]);
+
+        // Empty matrix list -> identity.
+        let node = BatchedMeshNode {
+            position: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.batched_position(), [1.0, 2.0, 3.0]);
+
+        // Out-of-range batch id clamps (no panic).
+        let node = BatchedMeshNode {
+            matrices: vec![translation(10.0, 0.0, 0.0)],
+            batch_id: 99,
+            position: [0.0; 3],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.batched_position(), [10.0, 0.0, 0.0]);
+
+        // Normal transform: bm * (normal / vec3(bm[i]·bm[i])).
+        // Uniform scale 2 -> normal / 2.
+        let node = BatchedMeshNode {
+            matrices: vec![Matrix4::make_scale(2.0, 2.0, 2.0)],
+            normal: [0.0, 1.0, 0.0],
+            ..Default::default()
+        };
+        assert_vec3_exact(node.batched_normal(), [0.0, 0.5, 0.0]);
+
+        // Rotation batch: columns are unit vectors, normal is rotated.
+        let node = BatchedMeshNode {
+            matrices: vec![Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2)],
+            normal: [1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        assert_vec3_eq(node.batched_normal(), [0.0, 1.0, 0.0], 1e-5);
+
+        // Tangent transform: bm * tangent.
+        let node = BatchedMeshNode {
+            matrices: vec![Matrix4::make_scale(2.0, 2.0, 2.0)],
+            tangent: Some([1.0, 0.0, 0.0]),
+            ..Default::default()
+        };
+        assert_vec3_exact(node.batched_tangent().expect("tangent"), [2.0, 0.0, 0.0]);
+
+        // No tangent -> no output.
+        let node = BatchedMeshNode::default();
+        assert!(node.batched_tangent().is_none());
+    }
+
+    #[test]
+    fn batched_builder() {
+        let node = batched_mesh()
+            .matrices(vec![translation(1.0, 0.0, 0.0)])
+            .batch_id(2)
+            .position([1.0, 2.0, 3.0])
+            .normal([0.0, 1.0, 0.0])
+            .tangent(Some([1.0, 0.0, 0.0]))
+            .needs_previous_data(true)
+            .build();
+        assert_eq!(node.matrices.len(), 1);
+        assert_eq!(node.batch_id, 2);
+        assert_eq!(node.position, [1.0, 2.0, 3.0]);
+        assert_eq!(node.normal, [0.0, 1.0, 0.0]);
+        assert_eq!(node.tangent, Some([1.0, 0.0, 0.0]));
+        assert!(node.needs_previous_data);
+    }
+
+    #[test]
+    fn batched_wgsl_validates() {
+        let node = BatchedMeshNode {
+            matrices: vec![
+                translation(1.0, 0.0, 0.0),
+                Matrix4::make_scale(2.0, 2.0, 2.0),
+            ],
+            tangent: Some([1.0, 0.0, 0.0]),
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const BATCH_MATRICES: array<mat4x4<f32>, 2>"),
+            "{source}"
+        );
+        assert!(source.contains("fn batching_matrix("), "{source}");
+        assert!(source.contains("fn batched_position("), "{source}");
+        assert!(source.contains("fn batched_normal("), "{source}");
+        assert!(source.contains("fn batched_tangent("), "{source}");
+        let shader = node.validate().expect("batched WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Vertex));
+
+        // Empty matrix list -> single identity fallback.
+        let node = BatchedMeshNode::default();
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const BATCH_MATRICES: array<mat4x4<f32>, 1>"),
+            "{source}"
+        );
+        node.validate().expect("batched WGSL must validate");
+
+        // No tangent -> no tangent function.
+        let node = BatchedMeshNode {
+            matrices: vec![Matrix4::IDENTITY],
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(!source.contains("fn batched_tangent("), "{source}");
+        node.validate().expect("batched WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // Cross-cutting: determinism, formatting, Send/Sync.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn wgsl_emission_is_deterministic() {
+        let skinning = SkinningNode {
+            bone_matrices: vec![translation(1.0, 2.0, 3.0)],
+            has_tangent: true,
+            ..Default::default()
+        };
+        let morph = MorphNode {
+            influences: vec![0.5, 0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            has_normal: true,
+            ..Default::default()
+        };
+        let instanced = InstancedMeshNode {
+            instance_matrices: vec![translation(1.0, 0.0, 0.0)],
+            ..Default::default()
+        };
+        let batched = BatchedMeshNode {
+            matrices: vec![translation(1.0, 0.0, 0.0)],
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            assert_eq!(skinning.emit_wgsl(), skinning.emit_wgsl());
+            assert_eq!(morph.emit_wgsl(), morph.emit_wgsl());
+            assert_eq!(instanced.emit_wgsl(), instanced.emit_wgsl());
+            assert_eq!(batched.emit_wgsl(), batched.emit_wgsl());
+        }
+    }
+
+    #[test]
+    fn wgsl_float_formatting() {
+        assert_eq!(wgsl_float(1.0), "1.0");
+        assert_eq!(wgsl_float(-0.0), "-0.0");
+        assert_eq!(wgsl_float(0.1), "0.1");
+        assert_eq!(wgsl_float(1e-10), "1e-10");
+        assert_eq!(wgsl_float(f32::INFINITY), "3.4028235e38");
+        assert_eq!(wgsl_float(f32::NEG_INFINITY), "-3.4028235e38");
+        assert_eq!(wgsl_float(f32::NAN), "0.0");
+        // Every emitted literal must round-trip through WGSL parsing.
+        let source = format!(
+            "const A: f32 = {};\nconst B: f32 = {};\nconst C: f32 = {};\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(A + B + C, 0.0, 0.0, 1.0); }}\n",
+            wgsl_float(1.5),
+            wgsl_float(-2.25),
+            wgsl_float(1e20)
+        );
+        assert!(validate_wgsl(&source).is_ok(), "{source}");
+    }
+
+    #[test]
+    fn wgsl_mat4_const_round_trip() {
+        let matrix = Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2);
+        let source = format!(
+            "{}\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return M[3]; }}\n",
+            wgsl_mat4_const("M", &matrix)
+        );
+        assert!(validate_wgsl(&source).is_ok(), "{source}");
+    }
+
+    #[test]
+    fn nodes_are_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<SkinningNode>();
+        assert_send_sync::<MorphNode>();
+        assert_send_sync::<BatchedMeshNode>();
+        assert_send_sync::<InstancedMeshNode>();
+        assert_send_sync::<SkinningBuilder>();
+        assert_send_sync::<MorphBuilder>();
+        assert_send_sync::<BatchedMeshBuilder>();
+        assert_send_sync::<InstancedMeshBuilder>();
+    }
+
+    #[test]
+    fn bind_group_constants_match_contract() {
+        assert_eq!(STORAGE_GROUP, 2);
+        assert_eq!(INSTANCES_BINDING, 2);
+        assert_eq!(BONE_MATRICES_BINDING, 3);
+        assert_eq!(MORPH_TARGETS_BINDING, 4);
+    }
+}
