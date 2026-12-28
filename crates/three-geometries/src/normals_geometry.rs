@@ -19,6 +19,7 @@
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_sign_loss)]
+#![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better in tests than `assert_eq!(x.len(), 0)`.
 
 use std::ops::{Deref, DerefMut};
 

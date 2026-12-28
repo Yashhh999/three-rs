@@ -32,10 +32,10 @@ use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
 /// Field names match the upstream JavaScript object
 /// `{ width, height, depth, widthSegments, heightSegments, depthSegments }`.
 ///
-/// **Note:** [`Default`] is derived and therefore yields all-zero values, as
-/// required by the frozen contract. Use [`BoxGeometryParameters::new`] for the
-/// upstream Three.js defaults (`1, 1, 1, 1, 1, 1`).
-#[derive(Default, Clone, Debug)]
+/// **Note:** [`Default`] returns the upstream Three.js defaults (`1, 1, 1, 1, 1, 1`)
+/// via [`BoxGeometryParameters::new`], matching the JS constructor's default
+/// arguments. A derived `Default` would yield all-zero values (a degenerate box).
+#[derive(Clone, Debug)]
 pub struct BoxGeometryParameters {
     /// The width. That is, the length of the edges parallel to the X axis.
     pub width: f32,
@@ -66,6 +66,13 @@ impl BoxGeometryParameters {
             height_segments: 1,
             depth_segments: 1,
         }
+    }
+}
+
+impl Default for BoxGeometryParameters {
+    /// The upstream Three.js defaults (`1, 1, 1, 1, 1, 1`).
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -475,13 +482,15 @@ mod tests {
 
     #[test]
     fn box_geometry_parameters_default() {
+        // `Default` returns the upstream Three.js constructor defaults, so
+        // `BoxGeometry::new(BoxGeometryParameters::default())` is a unit box.
         let default = BoxGeometryParameters::default();
-        assert_eq!(default.width, 0.0);
-        assert_eq!(default.height, 0.0);
-        assert_eq!(default.depth, 0.0);
-        assert_eq!(default.width_segments, 0);
-        assert_eq!(default.height_segments, 0);
-        assert_eq!(default.depth_segments, 0);
+        assert_eq!(default.width, 1.0);
+        assert_eq!(default.height, 1.0);
+        assert_eq!(default.depth, 1.0);
+        assert_eq!(default.width_segments, 1);
+        assert_eq!(default.height_segments, 1);
+        assert_eq!(default.depth_segments, 1);
 
         let upstream = BoxGeometryParameters::new();
         assert_eq!(upstream.width, 1.0);

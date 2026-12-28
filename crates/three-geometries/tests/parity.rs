@@ -5,6 +5,8 @@
 //! JavaScript source. These tests only use the crate's public surface, so they
 //! also verify that the frozen re-exports (`lib.rs`) are complete.
 
+#![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better than `assert_eq!(x.len(), 0)`.
+
 use three_geometries::{
     Attribute, BufferGeometry, CatmullRomCurve3, CatmullRomCurveType, CubicBezierCurve3, Curve,
     EdgesGeometry, EdgesGeometryParameters, Earcut, ExtrudeGeometry, ExtrudeGeometryOptions,
@@ -97,10 +99,12 @@ fn parity_shape_holes() {
     shape.holes.push(hole);
 
     let points = shape.extract_points(1);
-    assert_eq!(points.shape.len(), 5);
+    // `set_from_points` builds N-1 line curves; `auto_close` is false (upstream
+    // default), so a 4-corner contour samples to 4 points, not 5.
+    assert_eq!(points.shape.len(), 4);
     assert_eq!(points.holes.len(), 1);
-    assert_eq!(points.holes[0].len(), 5);
-    assert_eq!(shape.uuid.len() > 0, true);
+    assert_eq!(points.holes[0].len(), 4);
+    assert!(!shape.uuid.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -127,9 +131,11 @@ fn parity_path_absarc() {
     let mut path = Path::new();
     path.absarc(0.0, 0.0, 1.0, 0.0, std::f32::consts::PI * 2.0, false);
     let points = path.get_points(4);
-    assert_eq!(points.len(), 5);
+    // `CurvePath::get_points` uses `divisions * 2` resolution for EllipseCurve
+    // (upstream parity), so 4 divisions -> 8 segments -> 9 samples.
+    assert_eq!(points.len(), 9);
     assert_vec2(points[0], Vector2::new(1.0, 0.0), "arc start");
-    assert_vec2(points[2], Vector2::new(-1.0, 0.0), "arc half");
+    assert_vec2(points[4], Vector2::new(-1.0, 0.0), "arc half");
 }
 
 // ---------------------------------------------------------------------------

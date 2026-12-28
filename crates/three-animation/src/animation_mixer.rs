@@ -331,6 +331,20 @@ impl PropertyMixer {
         self.accumulate(accu_index, weight);
     }
 
+    /// Accumulates a discrete (bool/string) value into `accu<accu_index>`.
+    ///
+    /// The value is first written into the `incoming` region, then the regular
+    /// discrete accumulation (copy on first weight, select thereafter) runs.
+    pub fn accumulate_discrete_from(
+        &mut self,
+        accu_index: usize,
+        weight: f32,
+        incoming: MixerValue,
+    ) {
+        self.discrete_buffer[0] = incoming;
+        self.accumulate(accu_index, weight);
+    }
+
     /// Accumulates the `incoming` region into the additive accumulator.
     pub fn accumulate_additive(&mut self, weight: f32) {
         let stride = self.value_size;
@@ -1513,12 +1527,20 @@ impl MixerInner {
             } else if interpolant.is_boolean() {
                 if let Some(value) = interpolant.evaluate_bool(clip_time) {
                     let mut binding = binding.borrow_mut();
-                    binding.discrete_buffer[0] = MixerValue::Boolean(value);
+                    binding.accumulate_discrete_from(
+                        accu_index,
+                        weight,
+                        MixerValue::Boolean(value),
+                    );
                 }
             } else if interpolant.is_string() {
                 if let Some(value) = interpolant.evaluate_string(clip_time) {
                     let mut binding = binding.borrow_mut();
-                    binding.discrete_buffer[0] = MixerValue::Text(value.to_string());
+                    binding.accumulate_discrete_from(
+                        accu_index,
+                        weight,
+                        MixerValue::Text(value.to_string()),
+                    );
                 }
             }
         }
@@ -1678,11 +1700,12 @@ impl MixerInner {
 ///         ".rotation[y]".into(),
 ///         vec![0.0, 1.0],
 ///         vec![0.0, std::f32::consts::TAU],
-///     ).unwrap());
+///     ));
 /// let mut mixer = AnimationMixer::new();
 /// mixer.clip_action(&clip).play();
 /// mixer.update(0.5);
 /// ```
+#[derive(Clone)]
 pub struct AnimationMixer {
     inner: Rc<RefCell<MixerInner>>,
 }
@@ -3273,5 +3296,32 @@ mod tests {
         let b = obj(2);
         assert_ne!(handle_key(a), handle_key(b));
         assert_eq!(handle_key(a), handle_key(a));
+    }
+
+    // -----------------------------------------------------------------------
+    // Discrete accumulation / cloning
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn property_mixer_discrete_accumulate_from() {
+        let mut mixer = property_mixer("bool", 1);
+        mixer.accumulate_discrete_from(0, 1.0, MixerValue::Boolean(true));
+        assert_eq!(mixer.discrete_buffer[1], MixerValue::Boolean(true));
+        assert_eq!(mixer.cumulative_weight, 1.0);
+
+        mixer.accumulate_discrete_from(0, 0.25, MixerValue::Boolean(false));
+        // select: mix = 0.25 / 1.25 = 0.2 < 0.5 -> keep the first value
+        assert_eq!(mixer.discrete_buffer[1], MixerValue::Boolean(true));
+    }
+
+    #[test]
+    fn mixer_clone_shares_state() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        let mut clone = mixer.clone();
+        clone.update(0.5);
+        assert!((mixer.time() - 0.5).abs() < 1e-6);
     }
 }

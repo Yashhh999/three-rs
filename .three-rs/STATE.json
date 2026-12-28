@@ -52,7 +52,7 @@
     },
     "three-core": {
       "status": "scaffolded",
-      "loc": 15238,
+      "loc": 15241,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -63,11 +63,11 @@
         10,
         11
       ],
-      "test_loc": 5755
+      "test_loc": 5759
     },
     "three-geometries": {
       "status": "scaffolded",
-      "loc": 19381,
+      "loc": 19395,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -76,11 +76,11 @@
         14,
         15
       ],
-      "test_loc": 5792
+      "test_loc": 5801
     },
     "three-materials": {
       "status": "scaffolded",
-      "loc": 17045,
+      "loc": 17046,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -95,7 +95,7 @@
     },
     "three-lights": {
       "status": "scaffolded",
-      "loc": 5550,
+      "loc": 5597,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -103,11 +103,11 @@
         23,
         24
       ],
-      "test_loc": 1844
+      "test_loc": 1890
     },
     "three-animation": {
       "status": "scaffolded",
-      "loc": 12979,
+      "loc": 14044,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -116,7 +116,7 @@
         27,
         28
       ],
-      "test_loc": 3333
+      "test_loc": 4317
     },
     "three-tsl": {
       "status": "scaffolded",
@@ -190,8 +190,15 @@
       "completed_at": "2026-12-28T14:56:48Z"
     },
     "gate1": {
-      "passed": false,
-      "command": "cargo test -p three-math -p three-core -p three-geometries -p three-materials -p three-lights -p three-animation"
+      "passed": true,
+      "command": "cargo test -p three-math -p three-core -p three-geometries -p three-materials -p three-lights -p three-animation",
+      "exit_code": 0,
+      "warnings": 0,
+      "tests_passed": 1770,
+      "tests_failed": 0,
+      "tests_ignored": 17,
+      "log": ".three-rs\\logs\\gate1-2026-12-28T160332Z.log",
+      "completed_at": "2026-12-28T16:03:52Z"
     },
     "gate2": {
       "passed": false,
@@ -207,10 +214,10 @@
     }
   },
   "storage": {
-    "source_loc": 94200,
-    "source_code_loc": 65397,
-    "test_loc": 30254,
+    "source_loc": 95330,
+    "source_code_loc": 66263,
+    "test_loc": 31297,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
-  "last_updated": "2026-12-28T14:56:48Z"
+  "last_updated": "2026-12-28T16:03:52Z"
 }

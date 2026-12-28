@@ -10,7 +10,7 @@
 //! ```
 //! use three_geometries::{BoxGeometry, BoxGeometryParameters};
 //!
-//! let geo = BoxGeometry::new(BoxGeometryParameters::default());
+//! let geo = BoxGeometry::new(BoxGeometryParameters::new());
 //! assert_eq!(geo.geometry.vertex_count(), 24);
 //! assert_eq!(geo.geometry.index_count(), 36);
 //! ```

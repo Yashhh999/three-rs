@@ -64,3 +64,53 @@ pub use crate::morph_targets::*;
 pub use crate::skeleton::*;
 #[allow(unused_imports)]
 pub use crate::skinned_mesh::*;
+
+#[cfg(test)]
+mod tests {
+    //! The prelude must re-export every module's public items.
+    #![allow(clippy::assert_is_empty)]
+
+    use crate::prelude::*;
+
+    #[test]
+    fn anim_prelude_reexports() {
+        // Every core type is reachable through the prelude glob.
+        let _: Option<AnimationClip> = None;
+        let _: Option<AnimationMixer> = None;
+        let _: Option<AnimationAction> = None;
+        let _: Option<Bone> = None;
+        let _: Option<Skeleton> = None;
+        let _: Option<SkeletonStore> = None;
+        let _: Option<SkinnedMesh> = None;
+        let _: Option<InstancedMesh> = None;
+        let _: Option<Points> = None;
+        let _: Option<Line> = None;
+        let _: Option<Sprite> = None;
+        let _: Option<LOD> = None;
+        let _: Option<BatchedMesh> = None;
+        let _: Option<MorphTarget> = None;
+        let _: Option<MorphTargets> = None;
+        let _: Option<MorphNormals> = None;
+        let _: Option<BindMode> = None;
+    }
+
+    #[test]
+    fn prelude_constructs_objects() {
+        let skeleton = Skeleton::new(Vec::new());
+        assert!(skeleton.is_empty());
+        let bone = Bone::new();
+        assert!(bone.is_bone);
+        let mesh = SkinnedMesh::new();
+        assert!(mesh.is_skinned_mesh);
+        let instanced = InstancedMesh::new(1);
+        assert_eq!(instanced.count, 1);
+        let lod = LOD::new();
+        assert!(lod.is_lod);
+        let sprite = Sprite::new();
+        assert!(sprite.is_sprite);
+        let points = Points::new();
+        assert!(points.is_points);
+        let line = Line::new();
+        assert!(line.is_line);
+    }
+}

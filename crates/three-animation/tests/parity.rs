@@ -6,6 +6,12 @@
 //! file focuses on cross-module integration and numerical parity with the
 //! Three.js r188 reference.
 
+// Integration tests chain the JS-style `&mut Self` setters and discard the
+// result, and use `assert!(x.is_empty())` / `index * 16` idioms.
+#![allow(unused_results)]
+#![allow(clippy::assert_is_empty)]
+#![allow(clippy::identity_op)]
+
 use three_animation::prelude::*;
 use three_core::{Object3D, ObjectKind, World};
 use three_math::{Matrix4, Vector3, Vector4};

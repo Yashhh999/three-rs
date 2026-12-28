@@ -277,3 +277,9 @@ keep it, but **never commit harness code into the repo**.
 $ cargo check --workspace
 exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
 ```
+
+### Gate result — gate1 (2026-12-28T16:03:52Z)
+```
+$ cargo test -p three-math -p three-core -p three-geometries -p three-materials -p three-lights -p three-animation
+exit=0 warnings=0 tests_passed=1770 tests_failed=0 tests_ignored=17
+```

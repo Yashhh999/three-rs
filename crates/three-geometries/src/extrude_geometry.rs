@@ -27,6 +27,7 @@
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_precision_loss)]
 #![allow(clippy::too_many_arguments)]
+#![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better in tests than `assert_eq!(x.len(), 0)`.
 
 use std::f32::consts::FRAC_PI_2;
 use std::fmt::Debug;
@@ -34,7 +35,7 @@ use std::ops::{Deref, DerefMut};
 
 use three_math::{Vector2, Vector3};
 
-use crate::shape::{Curve, FrenetFrames, Shape, ShapeUtils};
+use crate::shape::{Curve, CurvePoint, FrenetFrames, Shape, ShapeUtils};
 use crate::{Attribute, BufferAttribute, BufferGeometry};
 
 /// Generates the UV coordinates of an extruded geometry.
@@ -548,7 +549,7 @@ impl ShapeExtruder {
                 extrude_path
                     .get_spaced_points(steps)
                     .into_iter()
-                    .map(|point| point.to_vector3())
+                    .map(CurvePoint::to_vector3)
                     .collect(),
             );
 
@@ -581,14 +582,14 @@ impl ShapeExtruder {
         }
 
         // Holes must wind opposite to the shape, whatever direction the shape was drawn in
-        for ahole in holes.iter_mut() {
+        for ahole in &mut holes {
             if ShapeUtils::is_clock_wise(ahole) {
                 ahole.reverse();
             }
         }
 
         merge_overlapping_points(&mut vertices);
-        for hole in holes.iter_mut() {
+        for hole in &mut holes {
             merge_overlapping_points(hole);
         }
 
@@ -631,10 +632,8 @@ impl ShapeExtruder {
             vertices_movements.extend_from_slice(&one_hole_movements);
         }
 
-        let faces: Vec<[u32; 3]>;
-
-        if bevel_segments == 0 {
-            faces = ShapeUtils::triangulate_shape(&contour, &holes);
+        let faces: Vec<[u32; 3]> = if bevel_segments == 0 {
+            ShapeUtils::triangulate_shape(&contour, &holes)
         } else {
             let mut contracted_contour_vertices: Vec<Vector2> = Vec::new();
             let mut expanded_hole_vertices: Vec<Vec<Vector2>> = Vec::new();
@@ -671,8 +670,8 @@ impl ShapeExtruder {
                 }
             }
 
-            faces = ShapeUtils::triangulate_shape(&contracted_contour_vertices, &expanded_hole_vertices);
-        }
+            ShapeUtils::triangulate_shape(&contracted_contour_vertices, &expanded_hole_vertices)
+        };
 
         let flen = faces.len();
 
@@ -686,15 +685,15 @@ impl ShapeExtruder {
                 vertices[i]
             };
 
-            if !extrude_by_path {
-                self.v(vert.x, vert.y, 0.0);
-            } else {
+            if extrude_by_path {
                 let tube = spline_tube.as_ref().expect("frenet frames");
                 let pts = extrude_pts.as_ref().expect("extrude points");
                 let normal = tube.normals[0].multiply_scalar(vert.x);
                 let binormal = tube.binormals[0].multiply_scalar(vert.y);
                 let position2 = pts[0] + normal + binormal;
                 self.v(position2.x, position2.y, position2.z);
+            } else {
+                self.v(vert.x, vert.y, 0.0);
             }
         }
 
@@ -708,15 +707,15 @@ impl ShapeExtruder {
                     vertices[i]
                 };
 
-                if !extrude_by_path {
-                    self.v(vert.x, vert.y, depth / steps as f32 * s as f32);
-                } else {
+                if extrude_by_path {
                     let tube = spline_tube.as_ref().expect("frenet frames");
                     let pts = extrude_pts.as_ref().expect("extrude points");
                     let normal = tube.normals[s as usize].multiply_scalar(vert.x);
                     let binormal = tube.binormals[s as usize].multiply_scalar(vert.y);
                     let position2 = pts[s as usize] + normal + binormal;
                     self.v(position2.x, position2.y, position2.z);
+                } else {
+                    self.v(vert.x, vert.y, depth / steps as f32 * s as f32);
                 }
             }
         }
@@ -738,12 +737,12 @@ impl ShapeExtruder {
                 let one_hole_movements = &holes_movements[h];
                 for i in 0..ahole.len() {
                     let vert = scale_pt2(ahole[i], one_hole_movements[i], bs);
-                    if !extrude_by_path {
-                        self.v(vert.x, vert.y, depth + z);
-                    } else {
+                    if extrude_by_path {
                         let pts = extrude_pts.as_ref().expect("extrude points");
                         let last = &pts[steps as usize - 1];
                         self.v(vert.x, vert.y + last.y, last.x + z);
+                    } else {
+                        self.v(vert.x, vert.y, depth + z);
                     }
                 }
             }
@@ -1122,10 +1121,12 @@ mod tests {
         let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
         let uvs = uvs(&geometry.geometry);
         assert!(!uvs.is_empty());
-        // World UVs: every UV equals the x/y coordinates of its vertex
-        // (the geometry is non-indexed, so UVs are parallel to positions).
+        // The lid faces come first (buildLidFaces precedes buildSideFaces) and
+        // use world-space UVs: uv == (position.x, position.y). With bevels
+        // disabled a square contributes 2 bottom + 2 top triangles = 12
+        // vertices. The side walls use the (x, 1 - z) / (y, 1 - z) rule.
         let positions = positions(&geometry.geometry);
-        for (uv, position) in uvs.iter().zip(positions.iter()) {
+        for (uv, position) in uvs.iter().take(12).zip(positions.iter()) {
             assert_close(uv[0], position[0], "uv x == position x");
             assert_close(uv[1], position[1], "uv y == position y");
         }

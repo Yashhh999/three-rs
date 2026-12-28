@@ -60,6 +60,8 @@
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_precision_loss)]
+#![allow(clippy::manual_midpoint)] // JS parity: `(a + b) / 2` must not become `a + (b - a) * 0.5`.
+#![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better in tests than `assert_eq!(x.len(), 0)`.
 
 use std::ops::{Deref, DerefMut};
 
@@ -171,7 +173,7 @@ impl CurvePoint {
     /// Returns `self - other`.
     #[must_use]
     #[inline]
-    pub fn sub(self, other: &CurvePoint) -> CurvePoint {
+    pub fn sub_point(self, other: &CurvePoint) -> CurvePoint {
         match (self, *other) {
             (Self::V2(a), Self::V2(b)) => Self::V2(a - b),
             (Self::V3(a), Self::V3(b)) => Self::V3(a - b),
@@ -718,7 +720,7 @@ impl SplineCurve {
 
     /// Copies the values of `source` into this curve.
     pub fn copy(&mut self, source: &Self) {
-        self.points = source.points.clone();
+        self.points.clone_from(&source.points);
     }
 }
 
@@ -836,7 +838,7 @@ impl CatmullRomCurve3 {
         }
         let l = points.len();
 
-        let p = (l - if self.closed { 0 } else { 1 }) as f32 * t;
+        let p = (l - usize::from(!self.closed)) as f32 * t;
         let mut int_point = p.floor() as i64;
         let mut weight = p - int_point as f32;
 
@@ -854,25 +856,22 @@ impl CatmullRomCurve3 {
         let int_point = int_point as usize;
         let l = l as i64;
 
-        let p0: Vector3;
-        let p3: Vector3;
-
-        if self.closed || int_point > 0 {
-            p0 = points[(int_point as i64 - 1).rem_euclid(l) as usize];
+        let p0 = if self.closed || int_point > 0 {
+            points[(int_point as i64 - 1).rem_euclid(l) as usize]
         } else {
             // extrapolate first point
-            p0 = (points[0] - points[1]) + points[0];
-        }
+            (points[0] - points[1]) + points[0]
+        };
 
         let p1 = points[int_point % l as usize];
         let p2 = points[(int_point + 1) % l as usize];
 
-        if self.closed || int_point as i64 + 2 < l {
-            p3 = points[(int_point + 2) % l as usize];
+        let p3 = if self.closed || int_point as i64 + 2 < l {
+            points[(int_point + 2) % l as usize]
         } else {
             // extrapolate last point
-            p3 = (points[l as usize - 1] - points[l as usize - 2]) + points[l as usize - 1];
-        }
+            (points[l as usize - 1] - points[l as usize - 2]) + points[l as usize - 1]
+        };
 
         let mut px = CubicPoly::default();
         let mut py = CubicPoly::default();
@@ -1317,7 +1316,7 @@ fn curve_get_tangent(get_point: &dyn Fn(f32) -> CurvePoint, t: f32) -> CurvePoin
     let t2 = (t + delta).min(1.0);
     let pt1 = get_point(t1);
     let pt2 = get_point(t2);
-    pt2.sub(&pt1).normalize()
+    pt2.sub_point(&pt1).normalize()
 }
 
 /// Shared `computeFrenetFrames` machinery, ported once from `Curve.js`.
@@ -1681,7 +1680,7 @@ impl CurvePath {
 
     /// Copies the values of `source` into this curve path.
     pub fn copy(&mut self, source: &Self) {
-        self.curves = source.curves.clone();
+        self.curves.clone_from(&source.curves);
         self.auto_close = source.auto_close;
         self.arc_length_divisions = source.arc_length_divisions;
         self.needs_update = source.needs_update;
@@ -2095,8 +2094,8 @@ impl Shape {
     /// Copies the values of `source` into this shape.
     pub fn copy(&mut self, source: &Self) {
         self.path.copy(&source.path);
-        self.uuid = source.uuid.clone();
-        self.holes = source.holes.clone();
+        self.uuid.clone_from(&source.uuid);
+        self.holes.clone_from(&source.holes);
     }
 }
 
@@ -2333,7 +2332,7 @@ impl Earcut {
 
             // minX, minY and invSize are later used to transform coords into integers for z-order calculation
             inv_size = (max_x - min_x).max(max_y - min_y);
-            inv_size = if inv_size != 0.0 { 32767.0 / inv_size } else { 0.0 };
+            inv_size = if inv_size == 0.0 { 0.0 } else { 32767.0 / inv_size };
         }
 
         state.earcut_linked(Some(outer_node), &mut triangles, min_x, min_y, inv_size, 0);
@@ -2398,7 +2397,7 @@ impl Earcut {
         let dimensions = data
             .first()
             .and_then(|ring| ring.first())
-            .map_or(0, |point| point.len());
+            .map_or(0, Vec::len);
         let mut hole_index = 0usize;
         let mut prev_len = 0usize;
 
@@ -2479,7 +2478,7 @@ struct EarcutState<'a> {
     nodes: Vec<EarcutNode>,
 }
 
-impl<'a> EarcutState<'a> {
+impl EarcutState<'_> {
     /// Creates a node and optionally links it with the previous one (in a
     /// circular doubly linked list).
     fn create_node(&mut self, i: u32, x: f32, y: f32) -> usize {
@@ -2629,10 +2628,10 @@ impl<'a> EarcutState<'a> {
             let prev = self.nodes[ear].prev;
             let next = self.nodes[ear].next;
 
-            let is_ear = if inv_size != 0.0 {
-                self.is_ear_hashed(ear, min_x, min_y, inv_size)
-            } else {
+            let is_ear = if inv_size == 0.0 {
                 self.is_ear(ear)
+            } else {
+                self.is_ear_hashed(ear, min_x, min_y, inv_size)
             };
 
             if is_ear {
@@ -3131,10 +3130,10 @@ impl<'a> EarcutState<'a> {
                         q_size -= 1;
                     }
 
-                    if tail != NIL {
-                        self.nodes[tail].next_z = e;
-                    } else {
+                    if tail == NIL {
                         list = e;
+                    } else {
+                        self.nodes[tail].next_z = e;
                     }
                     self.nodes[e].prev_z = tail;
                     tail = e;
@@ -3278,6 +3277,8 @@ impl<'a> EarcutState<'a> {
     fn middle_inside(&self, a: usize, b: usize) -> bool {
         let mut p = a;
         let mut inside = false;
+        // JavaScript parity: `(a.x + b.x) / 2` must not be rewritten as
+        // `f32::midpoint` (which uses `a + (b - a) * 0.5`).
         let px = (self.nodes[a].x + self.nodes[b].x) / 2.0;
         let py = (self.nodes[a].y + self.nodes[b].y) / 2.0;
         loop {
@@ -3526,7 +3527,7 @@ fn add_shape(
         shape_vertices.reverse();
     }
 
-    for shape_hole in shape_holes.iter_mut() {
+    for shape_hole in &mut shape_holes {
         if ShapeUtils::is_clock_wise(shape_hole) {
             shape_hole.reverse();
         }

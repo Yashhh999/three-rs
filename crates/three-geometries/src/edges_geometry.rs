@@ -17,6 +17,7 @@
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_precision_loss)]
+#![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better in tests than `assert_eq!(x.len(), 0)`.
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -214,17 +215,14 @@ fn build_edges_geometry(source: &BufferGeometry, threshold_angle: f32) -> Buffer
                     vertices.push([v1.x, v1.y, v1.z]);
                 }
                 edge_data.insert(reverse_hash, None);
-            } else if !edge_data.contains_key(&hash) {
+            } else if let std::collections::hash_map::Entry::Vacant(entry) = edge_data.entry(hash) {
                 // if we've already got an edge here then skip adding a new one
-                edge_order.push(hash.clone());
-                edge_data.insert(
-                    hash,
-                    Some(EdgeData {
-                        index0: triangle_indices[j],
-                        index1: triangle_indices[j_next],
-                        normal,
-                    }),
-                );
+                edge_order.push(entry.key().clone());
+                entry.insert(Some(EdgeData {
+                    index0: triangle_indices[j],
+                    index1: triangle_indices[j_next],
+                    normal,
+                }));
             }
         }
 

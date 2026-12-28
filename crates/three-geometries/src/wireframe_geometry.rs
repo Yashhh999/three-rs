@@ -15,6 +15,7 @@
 #![allow(clippy::needless_range_loop)] // Grid indexing mirrors the JS loops.
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_sign_loss)]
+#![allow(clippy::assert_is_empty)] // `assert!(x.is_empty())` reads better in tests than `assert_eq!(x.len(), 0)`.
 
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
