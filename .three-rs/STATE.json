@@ -219,7 +219,7 @@
     },
     "three-addons": {
       "status": "complete",
-      "loc": 27128,
+      "loc": 33492,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -290,8 +290,8 @@
     }
   },
   "storage": {
-    "source_loc": 247564,
-    "source_code_loc": 181211,
+    "source_loc": 253928,
+    "source_code_loc": 186234,
     "test_loc": 90085,
     "notes": "Updated by .three-rs/tools/loc.py"
   },

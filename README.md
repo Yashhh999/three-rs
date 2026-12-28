@@ -17,12 +17,15 @@ three-rs
 │   ├── three-lights      # Directional/Point/Spot/Hemisphere/RectArea/Ambient
 │   ├── three-animation   # AnimationClip/Action/Mixer, Skeleton, SkinnedMesh
 │   ├── three-tsl         # TSL AST -> WGSL compiler, naga-validated
-│   ├── three-wgpu        # WebGPU renderer: pipelines, bind groups, shadows
-│   ├── three-loaders     # GLTF/OBJ/FBX/HDR/EXR loaders
-│   └── three-addons      # Controls, post-processing, helpers, headless harness
-├── examples/             # 15 headless reference scenes (visual parity)
+│   ├── three-wgpu        # WebGPU renderer: pipelines, bind groups, shadows, winit
+│   ├── three-loaders     # GLTF/OBJ/FBX/STL/PLY/HDR/EXR loaders
+│   ├── three-addons      # Controls, post-processing, helpers, headless harness
+│   └── three-cuda        # Optional CUDA compute (sm_89), rayon CPU fallback
 └── .three-rs/            # Orchestration control plane (state, contracts, tasks)
 ```
+
+The 15 reference examples live in
+[`crates/three-addons/examples/`](crates/three-addons/examples/).
 
 ## Status — v0.1.0 RELEASED 🎉
 
@@ -148,13 +151,16 @@ Scene + Camera
 | Materials (17 types) | ✅ | ✅ |
 | Textures (Texture/Data/Cube/Canvas/Video) | ✅ | ✅ |
 | Lights (7 types + shadows + CSM) | ✅ | ✅ |
-| Animation (Clip/Track/Mixer/Skeleton/SkinnedMesh) | ✅ | ✅ |
-| TSL shading language | ✅ | ✅ naga-validated |
-| WebGPU renderer | ✅ | ✅ |
-| GLTF/OBJ/FBX/STL/PLY/HDR/EXR loaders | ✅ | 🔄 |
-| Controls / post-processing / helpers | ✅ | 🔄 |
+| Animation (Clip/Track/Mixer/Skeleton/SkinnedMesh) | ✅ | ✅ `Send + Sync` mixer |
+| TSL shading language | ✅ | ✅ naga-validated PBR/IBL/clearcoat/transmission/fog/shadows |
+| WebGPU renderer | ✅ | ✅ MSAA, HDR, tone-mapping, multi-draw-indirect |
+| Windowing (`winit` surface + input) | ✅ | ✅ `WindowedRenderer` |
+| GLTF/OBJ/FBX/STL/PLY/HDR/EXR loaders | ✅ | ✅ |
+| Controls / post-processing / helpers | ✅ | ✅ Orbit/Trackball/Fly/Transform, Bloom/SSAO/SMAA/Output |
+| CUDA compute backend (optional) | ❌ | ✅ `three-cuda` (`sm_89`, rayon fallback) |
 | Headless PNG export + visual parity | ❌ | ✅ (extension) |
 | Deterministic rendering | ❌ | ✅ (extension) |
+| Reference examples | ❌ | ✅ 15 (interactive + `--headless`) |
 
 ## Building
 
@@ -196,11 +202,18 @@ assert!(report.deterministic);
 
 ## Examples
 
-15 headless reference scenes are planned (see [`examples/README.md`](examples/README.md)):
+15 headless reference scenes are **delivered** (see
+[`crates/three-addons/examples/README.md`](crates/three-addons/examples/README.md)):
 `damaged_helmet_gltf`, `pbr_spheres_ibl`, `instanced_cubes_100k`,
 `skinned_animation`, `cascaded_shadows`, `bloom_postprocessing`, `fog_tonemapping`,
 `morph_targets`, `raycaster_picking`, `text_geometry`, `points_particles`,
 `lines_dashed`, `cube_camera_refraction`, `room_environment`, `headless_triangle`.
+
+```bash
+cargo run -p three-addons --example <name>            # interactive (winit)
+cargo run -p three-addons --example <name> -- --headless   # PNG export
+cargo test -p three-addons --examples                 # 46 acceptance tests
+```
 
 ## Development
 
