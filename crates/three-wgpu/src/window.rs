@@ -579,7 +579,6 @@ impl KeyboardState {
 
     /// Iterates over the physically pressed keys.
     #[inline]
-    #[must_use]
     pub fn pressed_keys(&self) -> impl Iterator<Item = PhysicalKey> + '_ {
         self.pressed.iter().copied()
     }
@@ -2315,7 +2314,7 @@ impl Window {
     /// Returns [`WindowError::InvalidState`] if the window has been closed.
     pub fn set_size(&mut self, width: u32, height: u32) -> WindowResult<()> {
         let inner = self.inner()?;
-        inner.request_surface_size(Size::Physical(PhysicalSize::new(width, height)));
+        let _ = inner.request_surface_size(Size::Physical(PhysicalSize::new(width, height)));
         self.width = width.max(1);
         self.height = height.max(1);
         Ok(())
@@ -4530,7 +4529,7 @@ mod tests {
     /// registered at dispatch time are all called in registration order, and a
     /// listener removed before dispatch is skipped.
     #[test]
-    fn parity_EventDispatcher_dispatch_snapshot() {
+    fn parity_event_dispatcher_dispatch_snapshot() {
         let mut dispatcher = EventDispatcher::new();
         let calls = Arc::new(Mutex::new(Vec::new()));
 
@@ -4645,7 +4644,7 @@ mod tests {
     /// Three.js `KeyboardEvent`: `key='a'`, `code='KeyA'`, `keyCode=65`,
     /// `which=65`, `repeat=false`, `location=0` (`DOM_KEY_LOCATION_STANDARD`).
     #[test]
-    fn parity_KeyEvent_translation() {
+    fn parity_key_event_translation() {
         let mut state = InputState::new(800, 600, 1.0);
         let events = state.handle_window_event(keyboard_input(
             key_event(KeyCode::KeyA, ElementState::Pressed, false),
@@ -4666,7 +4665,7 @@ mod tests {
     /// Three.js `PointerEvent`: `clientX=100`, `clientY=200`, `movementX=0`,
     /// `buttons=1` while the left button is held, `pointerType='mouse'`.
     #[test]
-    fn parity_PointerEvent_translation() {
+    fn parity_pointer_event_translation() {
         let mut state = InputState::new(800, 600, 1.0);
         let events = state.handle_window_event(pointer_moved(100.0, 200.0));
         let InputEvent::PointerMove(pointer) = &events[0] else {

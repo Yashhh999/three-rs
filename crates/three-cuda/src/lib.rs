@@ -22,6 +22,7 @@
 //! assert!(matches!(backend, CudaBackend::Cpu | CudaBackend::Cuda));
 //! ```
 
+/// Crate version, mirrored from `CARGO_PKG_VERSION`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod backend;

@@ -212,10 +212,10 @@ fn view_z_to_orthographic_depth(view_z : f32, near : f32, far : f32) -> f32 {
 }
 fn get_depth(screenPosition : vec2<f32>) -> f32 {
     // A `texture_depth_2d` samples to a scalar `f32` (not a vec4).
-    return textureSampleLevel(tDepth, sDepth, screenPosition, 0.0);
+    return textureSampleLevel(tDepth, sDepth, screenPosition, 0u);
 }
 fn get_linear_depth(screenPosition : vec2<f32>) -> f32 {
-    let fragCoordZ = textureSampleLevel(tDepth, sDepth, screenPosition, 0.0);
+    let fragCoordZ = textureSampleLevel(tDepth, sDepth, screenPosition, 0u);
     let viewZ = perspective_depth_to_view_z(fragCoordZ, params.camera_near, params.camera_far);
     return view_z_to_orthographic_depth(viewZ, params.camera_near, params.camera_far);
 }
@@ -307,7 +307,7 @@ fn view_z_to_orthographic_depth(view_z : f32, near : f32, far : f32) -> f32 {
 }
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
-    let fragCoordZ = textureSampleLevel(tDepth, tSampler, uv, 0.0);
+    let fragCoordZ = textureSampleLevel(tDepth, tSampler, uv, 0u);
     let viewZ = perspective_depth_to_view_z(fragCoordZ, params.camera_near, params.camera_far);
     let depth = view_z_to_orthographic_depth(viewZ, params.camera_near, params.camera_far);
     return vec4<f32>(vec3<f32>(1.0 - depth), 1.0);

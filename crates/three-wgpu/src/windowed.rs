@@ -1300,16 +1300,22 @@ mod tests {
                 surface_config.usage.contains(TextureUsages::COPY_DST),
                 "swapchain must allow the present blit"
             );
+            eprintln!("PHASE create: copy_dst ok");
             let inner = renderer.renderer().expect("inner renderer");
+            eprintln!("PHASE create: inner {}x{}", inner.width, inner.height);
             assert_eq!(inner.width, 320);
             assert_eq!(inner.height, 200);
             assert_eq!(inner.pixel_ratio, 1.0);
             assert_eq!(inner.render_target.width, 320);
             assert_eq!(inner.render_target.height, 200);
+            eprintln!("PHASE create: rt ok");
             assert_eq!(inner.msaa.samples, 4);
+            eprintln!("PHASE create: msaa ok");
             assert_eq!(renderer.size(), (320, 200));
             assert_eq!(renderer.frames_rendered(), 0);
+            eprintln!("PHASE create: size ok 2");
             let physical = window.surface_size();
+            eprintln!("PHASE create: physical {physical:?}");
             WindowReport {
                 size: renderer.size(),
                 physical: (physical.width, physical.height),
@@ -1323,6 +1329,7 @@ mod tests {
             eprintln!("SKIP window_create: no display server available");
             return;
         };
+        eprintln!("PHASE create: report {:?}", report.size);
         assert_eq!(report.size, (320, 200));
         assert_eq!(report.physical, (320, 200));
         assert!(report.resizable);
