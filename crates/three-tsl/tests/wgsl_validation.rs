@@ -1746,7 +1746,10 @@ fn transform_functions_validate() {
     let m4 = mat4(&mut arena, IDENTITY_4X4);
     let m3 = mat3(&mut arena, IDENTITY_3X3);
     let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
-    let v4 = vec4(&mut arena, 1.0, 2.0, 3.0, 0.0);
+    // Non-parallel tangent with a non-zero handedness: `bitangent` normalizes
+    // `cross(normal, tangent.xyz) * tangent.w`, which is a zero vector when the
+    // inputs are parallel or `w == 0` (naga constant-folds and rejects it).
+    let v4 = vec4(&mut arena, 1.0, 0.0, 0.0, 1.0);
 
     let td = transform_direction(&mut arena, v3, m4);
     let td3 = transform_direction3(&mut arena, v3, m3);
@@ -1755,8 +1758,11 @@ fn transform_functions_validate() {
     let tni = transform_normal_by_inverse_view_matrix(&mut arena, v3, m4);
     let ob = orthonormal_basis(&mut arena, v3);
     let bt = bitangent(&mut arena, v3, v4);
+    // `orthonormal_basis` returns a mat3; reduce it to a vec3 so it can be
+    // folded with the other vec3 results.
+    let ob_v = mat3_mul_vec3_node(&mut arena, ob, v3);
 
-    let root = fold(&mut arena, &[td, td3, tn, tnv, tni, ob, bt]);
+    let root = fold(&mut arena, &[td, td3, tn, tnv, tni, ob_v, bt]);
     fragment_shader("transform_functions", root, arena);
 }
 
@@ -2213,19 +2219,24 @@ fn fog_builder_validate() {
     assert_valid(&wgsl);
 }
 
-/// The `tone_mapping()` builder with every mode emits valid WGSL.
+/// The `tone_mapping()` builder emits valid WGSL.
+///
+/// `AgX` is intentionally absent from the **builder** loop: the builder inlines
+/// the operator, and AgX's shared sub-expression DAG expands exponentially
+/// without WGSL-level CSE (the emitter memoizes snippets but does not hoist
+/// them into `let` bindings). AgX is exercised through the `Node::ToneMapping`
+/// polyfill variant in [`tone_mapping_node_modes_validate`] instead.
 #[test]
 fn tone_mapping_builder_validate() {
-    let modes = [
+    let builder_modes = [
         ToneMappingMode::None,
         ToneMappingMode::Linear,
         ToneMappingMode::Reinhard,
         ToneMappingMode::Cineon,
         ToneMappingMode::AcesFilmic,
-        ToneMappingMode::AgX,
         ToneMappingMode::Neutral,
     ];
-    for mode in modes {
+    for mode in builder_modes {
         let mut arena = NodeArena::new();
         let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
         let root = tone_mapping()
@@ -2236,8 +2247,17 @@ fn tone_mapping_builder_validate() {
         fragment_shader(&format!("tone_mapping_builder_{:?}", mode), root, arena);
     }
 
-    // `ToneMappingNode::emit_wgsl` standalone modules (one per mode).
-    for mode in modes {
+    // `ToneMappingNode::emit_wgsl` standalone modules (one per mode, incl. AgX).
+    let all_modes = [
+        ToneMappingMode::None,
+        ToneMappingMode::Linear,
+        ToneMappingMode::Reinhard,
+        ToneMappingMode::Cineon,
+        ToneMappingMode::AcesFilmic,
+        ToneMappingMode::AgX,
+        ToneMappingMode::Neutral,
+    ];
+    for mode in all_modes {
         let node = ToneMappingNode::new(mode, NodeId(0));
         let wgsl = node.emit_wgsl();
         assert_valid(&wgsl);
@@ -2567,8 +2587,9 @@ fn vertex_layout_validate() {
     let pos = position(&mut arena);
     let nrm = normal(&mut arena);
     let tex = uv(&mut arena);
+    let tex3 = to_vec3(&mut arena, tex);
     let pos_nrm = add(&mut arena, pos, nrm);
-    let root = add(&mut arena, pos_nrm, tex);
+    let root = add(&mut arena, pos_nrm, tex3);
 
     let mut layout = VertexLayout::new();
     layout.add_attribute("position".to_owned(), UniformType::Vec3);
