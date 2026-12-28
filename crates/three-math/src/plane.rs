@@ -33,7 +33,11 @@ impl Default for Plane {
     /// `new Plane()` in Three.js.
     fn default() -> Self {
         Self {
-            normal: Vector3 { x: 1.0, y: 0.0, z: 0.0 },
+            normal: Vector3 {
+                x: 1.0,
+                y: 0.0,
+                z: 0.0,
+            },
             constant: 0.0,
         }
     }
@@ -65,7 +69,10 @@ impl Plane {
 
     /// Sets the plane components by copying the given values.
     pub fn set(&self, normal: &Vector3, constant: f32) -> Self {
-        Self { normal: *normal, constant }
+        Self {
+            normal: *normal,
+            constant,
+        }
     }
 
     /// Sets the plane components by defining `x`, `y`, `z` as the plane normal
@@ -80,7 +87,10 @@ impl Plane {
     /// Sets the plane from a normal and a coplanar point.
     pub fn set_from_normal_and_coplanar_point(&self, normal: &Vector3, point: &Vector3) -> Self {
         let constant = -(point.x * normal.x + point.y * normal.y + point.z * normal.z);
-        Self { normal: *normal, constant }
+        Self {
+            normal: *normal,
+            constant,
+        }
     }
 
     /// Sets the plane from three coplanar points. The winding order is assumed
@@ -98,9 +108,17 @@ impl Plane {
         let nz = cbx * aby - cby * abx;
         let len = (nx * nx + ny * ny + nz * nz).sqrt();
         let normal = if len > 0.0 {
-            Vector3 { x: nx / len, y: ny / len, z: nz / len }
+            Vector3 {
+                x: nx / len,
+                y: ny / len,
+                z: nz / len,
+            }
         } else {
-            Vector3 { x: 0.0, y: 0.0, z: 0.0 }
+            Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            }
         };
         self.set_from_normal_and_coplanar_point(&normal, a)
     }
@@ -165,9 +183,8 @@ impl Plane {
     /// `true` (the Three.js default) the intersection is clamped to the segment.
     pub fn intersect_line(&self, line: &Line3, clamp_to_line: bool) -> Option<Vector3> {
         let direction = line.delta();
-        let denominator = self.normal.x * direction.x
-            + self.normal.y * direction.y
-            + self.normal.z * direction.z;
+        let denominator =
+            self.normal.x * direction.x + self.normal.y * direction.y + self.normal.z * direction.z;
 
         if denominator == 0.0 {
             // line is coplanar, return origin
@@ -252,7 +269,11 @@ impl Plane {
     ///
     /// The optional normal matrix can be pre-computed with
     /// `Matrix3::get_normal_matrix(matrix)`.
-    pub fn apply_matrix4(&self, matrix: &Matrix4, optional_normal_matrix: Option<&Matrix3>) -> Self {
+    pub fn apply_matrix4(
+        &self,
+        matrix: &Matrix4,
+        optional_normal_matrix: Option<&Matrix3>,
+    ) -> Self {
         let normal_matrix = match optional_normal_matrix {
             Some(m) => *m,
             None => normal_matrix_from_matrix4(matrix),
@@ -272,10 +293,15 @@ impl Plane {
     pub fn translate(&self, offset: &Vector3) -> Self {
         let constant = self.constant
             - (offset.x * self.normal.x + offset.y * self.normal.y + offset.z * self.normal.z);
-        Self { normal: self.normal, constant }
+        Self {
+            normal: self.normal,
+            constant,
+        }
     }
 
     /// Returns `true` if this plane is equal to `plane` (exact comparison).
+    // Exact `==` is intentional: it mirrors JavaScript's `===` for numerical parity.
+    #[allow(clippy::float_cmp)]
     pub fn equals(&self, plane: &Plane) -> bool {
         self.normal == plane.normal && self.constant == plane.constant
     }
@@ -367,7 +393,11 @@ fn normalize_vec3(v: Vector3) -> Vector3 {
     let len = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
     if len > 0.0 {
         let inv = 1.0 / len;
-        Vector3 { x: v.x * inv, y: v.y * inv, z: v.z * inv }
+        Vector3 {
+            x: v.x * inv,
+            y: v.y * inv,
+            z: v.z * inv,
+        }
     } else {
         v
     }
@@ -425,7 +455,8 @@ mod tests {
 
     #[test]
     fn plane_set_from_normal_and_coplanar_point() {
-        let p = Plane::default().set_from_normal_and_coplanar_point(&v3(0.0, 1.0, 0.0), &v3(0.0, 3.0, 0.0));
+        let p = Plane::default()
+            .set_from_normal_and_coplanar_point(&v3(0.0, 1.0, 0.0), &v3(0.0, 3.0, 0.0));
         assert_eq!(p.normal, v3(0.0, 1.0, 0.0));
         assert!((p.constant - -3.0).abs() < 1e-6);
         // The coplanar point lies on the plane.
@@ -435,12 +466,20 @@ mod tests {
     #[test]
     fn plane_set_from_coplanar_points() {
         // Counter-clockwise triangle in the z = 0 plane -> normal +z.
-        let p = Plane::default().set_from_coplanar_points(&v3(0.0, 0.0, 0.0), &v3(1.0, 0.0, 0.0), &v3(0.0, 1.0, 0.0));
+        let p = Plane::default().set_from_coplanar_points(
+            &v3(0.0, 0.0, 0.0),
+            &v3(1.0, 0.0, 0.0),
+            &v3(0.0, 1.0, 0.0),
+        );
         assert_close(p.normal, v3(0.0, 0.0, 1.0), 1e-6);
         assert!((p.constant - 0.0).abs() < 1e-6);
 
         // Clockwise winding flips the normal.
-        let p2 = Plane::default().set_from_coplanar_points(&v3(0.0, 0.0, 0.0), &v3(0.0, 1.0, 0.0), &v3(1.0, 0.0, 0.0));
+        let p2 = Plane::default().set_from_coplanar_points(
+            &v3(0.0, 0.0, 0.0),
+            &v3(0.0, 1.0, 0.0),
+            &v3(1.0, 0.0, 0.0),
+        );
         assert_close(p2.normal, v3(0.0, 0.0, -1.0), 1e-6);
     }
 
@@ -467,7 +506,10 @@ mod tests {
     #[test]
     fn plane_distance_to_sphere() {
         let p = Plane::new(v3(0.0, 1.0, 0.0), 0.0); // y = 0
-        let s = Sphere { center: v3(0.0, 5.0, 0.0), radius: 2.0 };
+        let s = Sphere {
+            center: v3(0.0, 5.0, 0.0),
+            radius: 2.0,
+        };
         assert!((p.distance_to_sphere(&s) - 3.0).abs() < 1e-6);
     }
 
@@ -495,11 +537,19 @@ mod tests {
         let l2 = Line3::new(v3(0.0, 1.0, 0.0), v3(0.0, 2.0, 0.0));
         assert!(p.intersect_line(&l2, true).is_none());
         // Unclamped -> intersection behind the start.
-        assert_close(p.intersect_line(&l2, false).unwrap(), v3(0.0, 0.0, 0.0), 1e-6);
+        assert_close(
+            p.intersect_line(&l2, false).unwrap(),
+            v3(0.0, 0.0, 0.0),
+            1e-6,
+        );
 
         // Coplanar line returns the start point.
         let l3 = Line3::new(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0));
-        assert_close(p.intersect_line(&l3, true).unwrap(), v3(0.0, 0.0, 0.0), 1e-6);
+        assert_close(
+            p.intersect_line(&l3, true).unwrap(),
+            v3(0.0, 0.0, 0.0),
+            1e-6,
+        );
 
         // Parallel, non-coplanar -> None.
         let l4 = Line3::new(v3(0.0, 1.0, 0.0), v3(1.0, 1.0, 0.0));
@@ -518,22 +568,40 @@ mod tests {
     #[test]
     fn plane_intersects_box() {
         let p = Plane::new(v3(0.0, 1.0, 0.0), 0.0); // y = 0
-        let box_cross = Box3 { min: v3(-1.0, -1.0, -1.0), max: v3(1.0, 1.0, 1.0) };
+        let box_cross = Box3 {
+            min: v3(-1.0, -1.0, -1.0),
+            max: v3(1.0, 1.0, 1.0),
+        };
         assert!(p.intersects_box(&box_cross));
-        let box_above = Box3 { min: v3(-1.0, 1.0, -1.0), max: v3(1.0, 2.0, 1.0) };
+        let box_above = Box3 {
+            min: v3(-1.0, 1.0, -1.0),
+            max: v3(1.0, 2.0, 1.0),
+        };
         assert!(!p.intersects_box(&box_above));
-        let box_below = Box3 { min: v3(-1.0, -2.0, -1.0), max: v3(1.0, -1.0, 1.0) };
+        let box_below = Box3 {
+            min: v3(-1.0, -2.0, -1.0),
+            max: v3(1.0, -1.0, 1.0),
+        };
         assert!(!p.intersects_box(&box_below));
     }
 
     #[test]
     fn plane_intersects_sphere() {
         let p = Plane::new(v3(0.0, 1.0, 0.0), 0.0);
-        let s_cross = Sphere { center: v3(0.0, 0.5, 0.0), radius: 1.0 };
+        let s_cross = Sphere {
+            center: v3(0.0, 0.5, 0.0),
+            radius: 1.0,
+        };
         assert!(p.intersects_sphere(&s_cross));
-        let s_above = Sphere { center: v3(0.0, 5.0, 0.0), radius: 1.0 };
+        let s_above = Sphere {
+            center: v3(0.0, 5.0, 0.0),
+            radius: 1.0,
+        };
         assert!(!p.intersects_sphere(&s_above));
-        let s_touch = Sphere { center: v3(0.0, 1.0, 0.0), radius: 1.0 };
+        let s_touch = Sphere {
+            center: v3(0.0, 1.0, 0.0),
+            radius: 1.0,
+        };
         assert!(p.intersects_sphere(&s_touch));
     }
 
@@ -555,11 +623,13 @@ mod tests {
     fn plane_apply_matrix4_rotation() {
         // Rotate the plane x = 0 by +90 degrees around z -> plane y = 0.
         let p = Plane::new(v3(1.0, 0.0, 0.0), 0.0);
-        let c = 0.0_f32.cos();
+        let c = (std::f32::consts::FRAC_PI_2).cos();
         let s = (std::f32::consts::FRAC_PI_2).sin();
         // Row-major R = [[c, -s, 0], [s, c, 0], [0, 0, 1]]; column-major elements:
         let rotation = Matrix4 {
-            elements: [c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            elements: [
+                c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
         };
         let r = p.apply_matrix4(&rotation, None);
         assert_close(r.normal, v3(0.0, 1.0, 0.0), 1e-5);
@@ -575,7 +645,9 @@ mod tests {
             ],
         };
         // Pre-computed normal matrix for a translation is the identity.
-        let normal = Matrix3 { elements: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+        let normal = Matrix3 {
+            elements: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        };
         let t = p.apply_matrix4(&translation, Some(&normal));
         assert_close(t.normal, v3(0.0, 1.0, 0.0), 1e-5);
         assert!((t.constant - -1.0).abs() < 1e-5);

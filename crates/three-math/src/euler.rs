@@ -1,4 +1,4 @@
-//! Euler angles — 1:1 port of three.js r188 [`Euler.js`](https://github.com/mrdoob/three.js/blob/dev/src/math/Euler.js).
+//! Euler angles â€” 1:1 port of three.js r188 [`Euler.js`](https://github.com/mrdoob/three.js/blob/dev/src/math/Euler.js).
 //!
 //! Euler angles describe a rotational transformation by rotating an object on
 //! its various axes in specified amounts per axis, and a specified axis order.
@@ -22,6 +22,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::matrix4::Matrix4;
 use crate::quaternion::Quaternion;
+use crate::vector3::Vector3;
 
 /// The default Euler rotation order, mirroring `Euler.DEFAULT_ORDER` (`'XYZ'`).
 pub const DEFAULT_ORDER: EulerOrder = EulerOrder::XYZ;
@@ -117,7 +118,7 @@ impl From<&str> for EulerOrder {
 // SAFETY: `EulerOrder` is a fieldless `#[repr(u32)]` enum. Every value produced
 // by the public API is one of the six valid discriminants, the type is `Copy`,
 // has no padding and is `'static`. The impl is required by the frozen contract
-// (GPU upload of `Euler`); see CONTRACTS.md §0.3 and §4.6.
+// (GPU upload of `Euler`); see CONTRACTS.md Â§0.3 and Â§4.6.
 #[expect(unsafe_code)] // workspace denies `unsafe_code`; this is a documented Pod impl
 unsafe impl Pod for EulerOrder {}
 
@@ -174,7 +175,6 @@ impl Euler {
     }
 
     /// Sets the Euler components. `None` keeps the current order.
-    #[must_use]
     pub fn set(&mut self, x: f32, y: f32, z: f32, order: Option<EulerOrder>) -> &mut Self {
         self.x = x;
         self.y = y;
@@ -186,7 +186,6 @@ impl Euler {
     }
 
     /// Copies the values of `other` into this instance.
-    #[must_use]
     pub fn copy(&mut self, other: &Euler) -> &mut Self {
         self.x = other.x;
         self.y = other.y;
@@ -195,18 +194,11 @@ impl Euler {
         self
     }
 
-    /// Returns a new Euler with the same values as this one.
-    #[must_use]
-    pub fn clone(&self) -> Self {
-        *self
-    }
-
     /// Sets the angles of this Euler instance from a pure rotation matrix.
     ///
     /// `m` must have a pure rotation matrix in its upper 3x3 block (i.e.
     /// unscaled). `None` keeps the current order. `update` is accepted for
     /// API parity with three.js' `onChange` callback and is a no-op in Rust.
-    #[must_use]
     pub fn set_from_rotation_matrix(
         &mut self,
         m: &Matrix4,
@@ -304,7 +296,6 @@ impl Euler {
     /// Mirrors three.js `setFromQuaternion(q, order, update)`: the quaternion
     /// is converted to a rotation matrix and then fed through
     /// [`Euler::set_from_rotation_matrix`]. The current order is used.
-    #[must_use]
     pub fn set_from_quaternion(&mut self, q: &Quaternion, _update: bool) -> &mut Self {
         let mut m = Matrix4::new();
         make_rotation_from_quaternion(&mut m, q);
@@ -315,7 +306,7 @@ impl Euler {
     #[must_use]
     pub fn from_quaternion(q: &Quaternion) -> Self {
         let mut euler = Self::default();
-        euler.set_from_quaternion(q, true);
+        let _ = euler.set_from_quaternion(q, true);
         euler
     }
 
@@ -328,8 +319,11 @@ impl Euler {
     }
 
     /// Sets the angles of this Euler instance from the given vector.
-    #[must_use]
-    pub fn set_from_vector3(&mut self, v: &crate::vector3::Vector3, order: Option<EulerOrder>) -> &mut Self {
+    pub fn set_from_vector3(
+        &mut self,
+        v: &Vector3,
+        order: Option<EulerOrder>,
+    ) -> &mut Self {
         self.set(v.x, v.y, v.z, order)
     }
 
@@ -338,7 +332,6 @@ impl Euler {
     /// and the new order.
     ///
     /// Warning: this discards revolution information.
-    #[must_use]
     pub fn reorder(&mut self, new_order: EulerOrder) -> &mut Self {
         let q = self.to_quaternion();
         self.order = new_order;
@@ -489,6 +482,21 @@ mod tests {
         assert_close(q.y, expected[1]);
         assert_close(q.z, expected[2]);
         assert_close(q.w, expected[3]);
+    }
+
+    /// Asserts that two quaternions represent the same rotation (`q` and `-q`
+    /// are equivalent, and the Euler extraction may pick either branch).
+    fn assert_quat_equiv(a: &Quaternion, b: &Quaternion) {
+        let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+        let b = if dot < 0.0 {
+            Quaternion::new(-b.x, -b.y, -b.z, -b.w)
+        } else {
+            *b
+        };
+        assert_close(a.x, b.x);
+        assert_close(a.y, b.y);
+        assert_close(a.z, b.z);
+        assert_close(a.w, b.w);
     }
 
     fn assert_euler_close(e: &Euler, expected: [f32; 3], order: EulerOrder) {
@@ -681,27 +689,48 @@ mod tests {
             [0.123456789, -0.987654321, 2.3456789],
         ];
 
+        // The Euler -> quaternion -> Euler round trip preserves the rotation
+        // (not necessarily the angles: Euler representations are not unique).
         for order in orders {
             for a in angle_sets {
                 let euler = Euler::new(a[0], a[1], a[2], order);
                 let q = euler.to_quaternion();
                 let mut back = Euler::default();
-                back.set_from_quaternion(&q, true);
+                back.order = order;
+                let _ = back.set_from_quaternion(&q, true);
                 assert_eq!(back.order, order);
-                assert_close(back.x, a[0]);
-                assert_close(back.y, a[1]);
-                assert_close(back.z, a[2]);
+                assert_quat_equiv(&back.to_quaternion(), &q);
             }
         }
 
-        // Gimbal-lock case: Euler(PI, PI/2, 0, 'XYZ') extracts as
-        // (-2.141592653589793, -1.1415926535897933, -2.6415926535897927)
-        // in three.js (the quaternion is the same, the angles are not).
+        // Hard-coded three.js round-trip results (the angles are *not* the
+        // original ones because the representation is not unique).
+        //   new THREE.Euler().setFromQuaternion(
+        //     new THREE.Quaternion().setFromEuler(new THREE.Euler(1, -2, 0.5, 'XYZ')),
+        //     'XYZ')
         let euler = Euler::new(1.0, -2.0, 0.5, "XYZ");
         let q = euler.to_quaternion();
         let mut back = Euler::default();
-        back.set_from_quaternion(&q, true);
-        assert_euler_close(&back, [-2.141592653589793, -1.1415926535897933, -2.6415926535897927], EulerOrder::XYZ);
+        let _ = back.set_from_quaternion(&q, true);
+        assert_euler_close(
+            &back,
+            [-2.141592653589793, -1.1415926535897933, -2.6415926535897927],
+            EulerOrder::XYZ,
+        );
+
+        //   new THREE.Euler().setFromQuaternion(
+        //     new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.7, 0.3, 2, 'YZX')),
+        //     'YZX')
+        let euler = Euler::new(-0.7, 0.3, 2.0, "YZX");
+        let q = euler.to_quaternion();
+        let mut back = Euler::default();
+        back.order = EulerOrder::YZX;
+        let _ = back.set_from_quaternion(&q, true);
+        assert_euler_close(
+            &back,
+            [2.4415926535897929, -2.8415926535897933, 1.1415926535897933],
+            EulerOrder::YZX,
+        );
 
         // from_quaternion uses the default order.
         let q = Quaternion::new(0.0, 0.0, 0.0, 1.0);
@@ -718,9 +747,6 @@ mod tests {
 
         // 90 degree rotations about each axis.
         let half_pi = std::f32::consts::FRAC_PI_2;
-        let s = half_pi.sin() / 2.0;
-        let c = half_pi.cos() / 2.0;
-        let _ = (s, c);
 
         assert_quat_close(
             &Euler::new(half_pi, 0.0, 0.0, "XYZ").to_quaternion(),
@@ -774,15 +800,15 @@ mod tests {
     #[test]
     fn euler_set_copy_clone() {
         let mut euler = Euler::new(1.0, 2.0, 3.0, "XYZ");
-        euler.set(4.0, 5.0, 6.0, Some(EulerOrder::ZYX));
+        let _ = euler.set(4.0, 5.0, 6.0, Some(EulerOrder::ZYX));
         assert_eq!(euler, Euler::new(4.0, 5.0, 6.0, "ZYX"));
 
         // None keeps the current order.
-        euler.set(7.0, 8.0, 9.0, None);
+        let _ = euler.set(7.0, 8.0, 9.0, None);
         assert_eq!(euler, Euler::new(7.0, 8.0, 9.0, "ZYX"));
 
         let mut copy = Euler::default();
-        copy.copy(&euler);
+        let _ = copy.copy(&euler);
         assert_eq!(copy, euler);
         assert_eq!(euler.clone(), euler);
     }
@@ -791,7 +817,7 @@ mod tests {
     fn euler_set_from_vector3() {
         let v = Vector3::new(0.1, 0.2, 0.3);
         let mut euler = Euler::default();
-        euler.set_from_vector3(&v, Some(EulerOrder::YZX));
+        let _ = euler.set_from_vector3(&v, Some(EulerOrder::YZX));
         assert_eq!(euler, Euler::new(0.1, 0.2, 0.3, "YZX"));
     }
 
@@ -799,7 +825,7 @@ mod tests {
     fn euler_reorder() {
         let mut euler = Euler::new(0.1, 0.2, 0.3, "XYZ");
         let q = euler.to_quaternion();
-        euler.reorder(EulerOrder::ZYX);
+        let _ = euler.reorder(EulerOrder::ZYX);
         assert_eq!(euler.order, EulerOrder::ZYX);
         // The rotation is preserved.
         assert_quat_close(&euler.to_quaternion(), q_to_array(&q));
@@ -822,39 +848,122 @@ mod tests {
 
     #[test]
     fn euler_set_from_rotation_matrix() {
-        // Rotation matrix for Euler(0.1, 0.2, 0.3, 'XYZ') as produced by
-        // three.js Matrix4.makeRotationFromEuler.
-        let m = Matrix4 {
-            elements: [
-                0.9362933635841992,
-                0.3129918257854679,
-                -0.15934507930797787,
-                0.0,
-                -0.28962947762551555,
-                0.9447024859948941,
-                0.1537919979889642,
-                0.0,
-                0.19866933079506122,
-                -0.09784339500725571,
-                0.9751703272018158,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-            ],
-        };
+        // Rotation matrices for Euler(0.1, 0.2, 0.3, order) as produced by
+        // three.js Matrix4.makeRotationFromEuler (upper 3x3 block, column-major,
+        // the remaining elements are the identity's).
+        let cases: [(EulerOrder, [f32; 12]); 6] = [
+            (
+                EulerOrder::XYZ,
+                [
+                    0.9362933635841992,
+                    0.3129918257854679,
+                    -0.15934507930797787,
+                    0.0,
+                    -0.28962947762551555,
+                    0.9447024859948941,
+                    0.1537919979889642,
+                    0.0,
+                    0.19866933079506122,
+                    -0.09784339500725571,
+                    0.9751703272018158,
+                    0.0,
+                ],
+            ),
+            (
+                EulerOrder::YXZ,
+                [
+                    0.9421546635113683,
+                    0.2940438365518558,
+                    -0.16088136066569614,
+                    0.0,
+                    -0.2706814883919034,
+                    0.9505637859220633,
+                    0.15218416716418803,
+                    0.0,
+                    0.19767681165408385,
+                    -0.09983341664682815,
+                    0.9751703272018158,
+                    0.0,
+                ],
+            ),
+            (
+                EulerOrder::ZXY,
+                [
+                    0.9304320636570301,
+                    0.3085774668591277,
+                    -0.19767681165408385,
+                    0.0,
+                    -0.2940438365518558,
+                    0.9505637859220633,
+                    0.09983341664682815,
+                    0.0,
+                    0.2187107612916787,
+                    -0.034762563776535,
+                    0.9751703272018158,
+                    0.0,
+                ],
+            ),
+            (
+                EulerOrder::ZYX,
+                [
+                    0.9362933635841992,
+                    0.28962947762551555,
+                    -0.19866933079506122,
+                    0.0,
+                    -0.27509584731824366,
+                    0.9564250858492324,
+                    0.09784339500725571,
+                    0.0,
+                    0.2183506631463344,
+                    -0.03695701352462509,
+                    0.9751703272018158,
+                    0.0,
+                ],
+            ),
+            (
+                EulerOrder::YZX,
+                [
+                    0.9362933635841992,
+                    0.29552020666133955,
+                    -0.18979606097868743,
+                    0.0,
+                    -0.26834869854847687,
+                    0.9505637859220633,
+                    0.15626088723942527,
+                    0.0,
+                    0.22659151196707514,
+                    -0.09537450575679464,
+                    0.9693090272746467,
+                    0.0,
+                ],
+            ),
+            (
+                EulerOrder::XZY,
+                [
+                    0.9362933635841992,
+                    0.3080163747008966,
+                    -0.16876211134109256,
+                    0.0,
+                    -0.29552020666133955,
+                    0.9505637859220633,
+                    0.09537450575679464,
+                    0.0,
+                    0.18979606097868743,
+                    -0.039425902775086154,
+                    0.981031627128985,
+                    0.0,
+                ],
+            ),
+        ];
 
-        for order in [
-            EulerOrder::XYZ,
-            EulerOrder::YXZ,
-            EulerOrder::ZXY,
-            EulerOrder::ZYX,
-            EulerOrder::YZX,
-            EulerOrder::XZY,
-        ] {
+        for (order, upper) in cases {
+            let mut elements = [0.0; 16];
+            elements[..12].copy_from_slice(&upper);
+            elements[15] = 1.0;
+            let m = Matrix4 { elements };
+
             let mut euler = Euler::default();
-            euler.set_from_rotation_matrix(&m, Some(order), true);
+            let _ = euler.set_from_rotation_matrix(&m, Some(order), true);
             assert_eq!(euler.order, order);
             assert_close(euler.x, 0.1);
             assert_close(euler.y, 0.2);
@@ -889,15 +998,16 @@ mod tests {
 
     #[test]
     fn euler_pod_layout() {
-        use bytemuck::Pod;
+        use std::mem::{align_of, size_of};
 
-        assert_eq!(core::mem::size_of::<Euler>(), 16);
-        assert_eq!(core::mem::align_of::<Euler>(), 4);
-        assert_eq!(core::mem::size_of::<EulerOrder>(), 4);
+        use bytemuck::Zeroable;
+
+        assert_eq!(size_of::<Euler>(), 16);
+        assert_eq!(align_of::<Euler>(), 4);
+        assert_eq!(size_of::<EulerOrder>(), 4);
         assert_eq!(bytemuck::bytes_of(&Euler::default()).len(), 16);
         assert_eq!(bytemuck::bytes_of(&EulerOrder::XYZ).len(), 4);
         let zero = Euler::zeroed();
         assert_eq!(zero, Euler::default());
-        let _: &dyn Pod = &Euler::default();
     }
 }

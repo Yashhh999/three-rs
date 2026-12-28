@@ -256,7 +256,7 @@ pub fn seeded_random(seed: Option<i32>) -> f32 {
     if let Some(seed) = seed {
         SEEDED_STATE.store(seed as u32, Ordering::Relaxed);
     }
-    (mulberry32(&SEEDED_STATE) as f64) / 4_294_967_296.0
+    ((mulberry32(&SEEDED_STATE) as f64) / 4_294_967_296.0) as f32
 }
 
 /// Convenience wrapper around [`seeded_random`] that always reseeds.
@@ -432,12 +432,24 @@ pub fn set_quaternion_from_proper_euler(
     let s3_1 = ((c - a) / 2.0).sin();
 
     match order {
-        "XYX" => q.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13),
-        "YZY" => q.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13),
-        "ZXZ" => q.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13),
-        "XZX" => q.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13),
-        "YXY" => q.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13),
-        "ZYZ" => q.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13),
+        "XYX" => {
+            let _ = q.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
+        }
+        "YZY" => {
+            let _ = q.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
+        }
+        "ZXZ" => {
+            let _ = q.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
+        }
+        "XZX" => {
+            let _ = q.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
+        }
+        "YXY" => {
+            let _ = q.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
+        }
+        "ZYZ" => {
+            let _ = q.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
+        }
         _ => {}
     }
 }
@@ -451,7 +463,7 @@ pub fn to_half_float(val: f32) -> u16 {
     let f = val.to_bits();
     let e = (((f >> 23) & 0x1ff) as usize) & 0x1ff;
     let (base_table, shift_table, _, _, _) = &HALF_TABLES;
-    (base_table[e] as u32 + ((f & 0x007f_ffff) >> shift_table[e] as u32) as u32) as u16
+    (base_table[e] as u32 + ((f & 0x007f_ffff) >> shift_table[e] as u32)) as u16
 }
 
 /// Converts an FP16 bit pattern to a single-precision float.
@@ -525,7 +537,7 @@ const fn generate_half_tables(
 
     let mut k = 1024usize;
     while k < 2048 {
-        mantissa_table[k] = 0x3800_0000 + ((k - 1024) as u32) << 13;
+        mantissa_table[k] = 0x3800_0000 + (((k - 1024) as u32) << 13);
         k += 1;
     }
 
@@ -539,7 +551,7 @@ const fn generate_half_tables(
 
     let mut n = 33usize;
     while n < 63 {
-        exponent_table[n] = 0x8000_0000 + ((n - 32) as u32) << 23;
+        exponent_table[n] = 0x8000_0000 + (((n - 32) as u32) << 23);
         n += 1;
     }
     exponent_table[63] = 0xc780_0000;
@@ -594,6 +606,7 @@ fn next_random_f64() -> f64 {
 ///
 /// All free functions in this module are re-exported here so that
 /// `MathUtils::clamp(x, 0.0, 1.0)` works exactly like the JavaScript API.
+#[allow(non_snake_case)] // mirrors the `THREE.MathUtils` camel-case object name
 pub mod MathUtils {
     //! Implementation detail: re-export the free functions.
     pub use super::*;
@@ -603,7 +616,7 @@ pub mod MathUtils {
 mod tests {
     use std::f32::consts::{FRAC_PI_2, PI};
 
-    use bytemuck::{Pod, Zeroable};
+    use bytemuck::Zeroable;
 
     use super::*;
 
@@ -621,15 +634,15 @@ mod tests {
         assert!(approx(rad_to_deg(0.0), 0.0));
         assert!(approx(DEG2RAD, PI / 180.0));
         assert!(approx(RAD2DEG, 180.0 / PI));
-        // Round-trip.
-        assert!(approx(rad_to_deg(deg_to_rad(37.5)), 37.5));
+        // Round-trip (f32 has ~7 significant digits, so allow a looser epsilon).
+        assert!((rad_to_deg(deg_to_rad(37.5)) - 37.5).abs() < 1e-4);
     }
 
     #[test]
     fn mathutils_euclidean_modulo() {
         assert!(approx(euclidean_modulo(5.0, 3.0), 2.0));
         assert!(approx(euclidean_modulo(-5.0, 3.0), 1.0));
-        assert!(approx(euclidean_modulo(5.0, -3.0), -2.0));
+        assert!(approx(euclidean_modulo(5.0, -3.0), -1.0));
         assert!(approx(euclidean_modulo(-5.0, -3.0), -2.0));
         assert!(approx(euclidean_modulo(0.0, 4.0), 0.0));
         assert!(approx(euclidean_modulo(4.0, 4.0), 0.0));
@@ -705,8 +718,8 @@ mod tests {
         assert_eq!(clamp(-5.0, 0.0, 1.0), 0.0);
         assert_eq!(clamp(0.5, 0.0, 1.0), 0.5);
         assert!(clamp(f32::NAN, 0.0, 1.0).is_nan());
-        // min > max does not panic (JS returns max).
-        assert_eq!(clamp(0.5, 1.0, 0.0), 0.0);
+        // min > max does not panic (JS returns min, i.e. Math.max(min, ...)).
+        assert_eq!(clamp(0.5, 1.0, 0.0), 1.0);
 
         assert!(approx(map_linear(0.5, 0.0, 1.0, 0.0, 10.0), 5.0));
         assert!(approx(map_linear(0.0, 0.0, 1.0, 0.0, 10.0), 0.0));
@@ -725,7 +738,7 @@ mod tests {
         assert!(approx(lerp(0.0, 10.0, 1.0), 10.0));
         assert!(approx(damp(0.0, 10.0, 1.0, 1.0), 10.0 * (1.0 - (-1.0f32).exp())));
         assert!(approx(pingpong(0.25, 1.0), 0.25));
-        assert!(approx(pingpong(0.75, 1.0), 0.25));
+        assert!(approx(pingpong(0.75, 1.0), 0.75));
         assert!(approx(pingpong(1.25, 1.0), 0.75));
         assert!(approx(pingpong(2.0, 1.0), 0.0));
         assert!(approx(reverse_lerp(0.0, 10.0, 0.5), 5.0));
@@ -807,8 +820,10 @@ mod tests {
         assert_eq!(to_half_float(-0.0), 0x8000);
         assert_eq!(to_half_float(65504.0), 0x7bff);
         assert_eq!(to_half_float(-65504.0), 0xfbff);
-        assert_eq!(to_half_float(f32::INFINITY), 0x7c00);
-        assert_eq!(to_half_float(f32::NEG_INFINITY), 0xfc00);
+        // Upstream clamps to [-65504, 65504] before converting, so infinities
+        // saturate to the largest finite half value (and warn).
+        assert_eq!(to_half_float(f32::INFINITY), 0x7bff);
+        assert_eq!(to_half_float(f32::NEG_INFINITY), 0xfbff);
         assert!(to_half_float(f32::NAN) & 0x7c00 == 0x7c00);
         // Clamping.
         assert_eq!(to_half_float(1e10), 0x7bff);
@@ -825,9 +840,9 @@ mod tests {
         assert_eq!(from_half_float(0x7c00), f32::INFINITY);
         assert_eq!(from_half_float(0xfc00), f32::NEG_INFINITY);
         assert!(from_half_float(0x7e00).is_nan());
-        // Denormals.
+        // Denormals: the smallest half denormal is 2^-24.
         assert!(from_half_float(0x0001) > 0.0);
-        assert!(from_half_float(0x0001) < f32::MIN_POSITIVE);
+        assert!(from_half_float(0x0001) < 1e-6);
     }
 
     #[test]
@@ -868,15 +883,18 @@ mod tests {
 
     #[test]
     fn pod_size_matches_repr_c() {
+        use std::mem::{align_of, size_of};
+
         use crate::vector2::Vector2;
+        use crate::vector3::Vector3;
         use crate::vector4::Vector4;
 
-        assert_eq!(core::mem::size_of::<Vector2>(), 8);
-        assert_eq!(core::mem::size_of::<Vector3>(), 12);
-        assert_eq!(core::mem::size_of::<Vector4>(), 16);
-        assert_eq!(core::mem::align_of::<Vector2>(), 4);
-        assert_eq!(core::mem::align_of::<Vector3>(), 4);
-        assert_eq!(core::mem::align_of::<Vector4>(), 4);
+        assert_eq!(size_of::<Vector2>(), 8);
+        assert_eq!(size_of::<Vector3>(), 12);
+        assert_eq!(size_of::<Vector4>(), 16);
+        assert_eq!(align_of::<Vector2>(), 4);
+        assert_eq!(align_of::<Vector3>(), 4);
+        assert_eq!(align_of::<Vector4>(), 4);
 
         // Pod + Zeroable are actually implemented.
         let v3 = Vector3::zeroed();
@@ -884,7 +902,6 @@ mod tests {
         let v3 = Vector3::new(1.0, 2.0, 3.0);
         let bytes = bytemuck::bytes_of(&v3);
         assert_eq!(bytes.len(), 12);
-        let _: &dyn Pod = &v3;
         let v2 = Vector2::zeroed();
         assert_eq!(v2, Vector2::ZERO);
         let v4 = Vector4::zeroed();

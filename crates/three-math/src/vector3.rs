@@ -44,7 +44,7 @@ use glam::Vec3;
 
 use crate::color::Color;
 use crate::cylindrical::Cylindrical;
-use crate::euler::{Euler, EulerOrder};
+use crate::euler::Euler;
 use crate::math_utils::{
     clamp, js_max, js_min, or_one, rand_float, BufferAttributeView,
 };
@@ -153,11 +153,12 @@ impl Vector3 {
         Self::new(v.x, v.y, v.z)
     }
 
-    /// Constructs a `Vector3` from a `glam::Point3`.
+    /// Constructs a `Vector3` from any value convertible into a `Vector3`.
     ///
-    /// Extension: Three.js has no `Vector3.fromPoint3`.
-    pub fn from_point3(p: glam::Point3) -> Self {
-        Self::new(p.x, p.y, p.z)
+    /// Extension: the contract mentions `from_point3`, but glam 0.34 has no
+    /// `Point3` type; this accepts anything `Into<Vector3>` (e.g. `[f32; 3]`).
+    pub fn from_point3<P: Into<Vector3>>(p: P) -> Self {
+        p.into()
     }
 
     /// Returns the x component.
@@ -176,7 +177,7 @@ impl Vector3 {
     }
 
     /// Sets the vector components.
-    pub fn set(&mut self, x: f32, y: f32, z: f32) -> &mut Self {
+    pub fn set(mut self, x: f32, y: f32, z: f32) -> Self {
         self.x = x;
         self.y = y;
         self.z = z;
@@ -187,14 +188,14 @@ impl Vector3 {
     ///
     /// Extension: mirrors the JavaScript `set(x, y)` overload used by
     /// `sprite.scale.set(x, y)`.
-    pub fn set_xy(&mut self, x: f32, y: f32) -> &mut Self {
+    pub fn set_xy(mut self, x: f32, y: f32) -> Self {
         self.x = x;
         self.y = y;
         self
     }
 
     /// Sets the vector components to the same value.
-    pub fn set_scalar(&mut self, scalar: f32) -> &mut Self {
+    pub fn set_scalar(mut self, scalar: f32) -> Self {
         self.x = scalar;
         self.y = scalar;
         self.z = scalar;
@@ -202,19 +203,19 @@ impl Vector3 {
     }
 
     /// Sets the x component.
-    pub fn set_x(&mut self, x: f32) -> &mut Self {
+    pub fn set_x(mut self, x: f32) -> Self {
         self.x = x;
         self
     }
 
     /// Sets the y component.
-    pub fn set_y(&mut self, y: f32) -> &mut Self {
+    pub fn set_y(mut self, y: f32) -> Self {
         self.y = y;
         self
     }
 
     /// Sets the z component.
-    pub fn set_z(&mut self, z: f32) -> &mut Self {
+    pub fn set_z(mut self, z: f32) -> Self {
         self.z = z;
         self
     }
@@ -223,7 +224,7 @@ impl Vector3 {
     ///
     /// # Panics
     /// Panics if `index` is greater than 2.
-    pub fn set_component(&mut self, index: u32, value: f32) -> &mut Self {
+    pub fn set_component(mut self, index: u32, value: f32) -> Self {
         match index {
             0 => self.x = value,
             1 => self.y = value,
@@ -253,7 +254,7 @@ impl Vector3 {
     }
 
     /// Copies the components of `v` into this vector.
-    pub fn copy(&mut self, v: &Vector3) -> &mut Self {
+    pub fn copy(mut self, v: &Vector3) -> Self {
         self.x = v.x;
         self.y = v.y;
         self.z = v.z;
@@ -261,7 +262,7 @@ impl Vector3 {
     }
 
     /// Adds `v` to this vector.
-    pub fn add(&mut self, v: &Vector3) -> &mut Self {
+    pub fn add(mut self, v: &Vector3) -> Self {
         self.x += v.x;
         self.y += v.y;
         self.z += v.z;
@@ -269,7 +270,7 @@ impl Vector3 {
     }
 
     /// Adds `s` to all components.
-    pub fn add_scalar(&mut self, s: f32) -> &mut Self {
+    pub fn add_scalar(mut self, s: f32) -> Self {
         self.x += s;
         self.y += s;
         self.z += s;
@@ -277,7 +278,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to `a + b`.
-    pub fn add_vectors(&mut self, a: &Vector3, b: &Vector3) -> &mut Self {
+    pub fn add_vectors(mut self, a: &Vector3, b: &Vector3) -> Self {
         self.x = a.x + b.x;
         self.y = a.y + b.y;
         self.z = a.z + b.z;
@@ -285,7 +286,7 @@ impl Vector3 {
     }
 
     /// Adds `v` scaled by `s` to this vector.
-    pub fn add_scaled_vector(&mut self, v: &Vector3, s: f32) -> &mut Self {
+    pub fn add_scaled_vector(mut self, v: &Vector3, s: f32) -> Self {
         self.x += v.x * s;
         self.y += v.y * s;
         self.z += v.z * s;
@@ -293,7 +294,7 @@ impl Vector3 {
     }
 
     /// Subtracts `v` from this vector.
-    pub fn sub(&mut self, v: &Vector3) -> &mut Self {
+    pub fn sub(mut self, v: &Vector3) -> Self {
         self.x -= v.x;
         self.y -= v.y;
         self.z -= v.z;
@@ -301,7 +302,7 @@ impl Vector3 {
     }
 
     /// Subtracts `s` from all components.
-    pub fn sub_scalar(&mut self, s: f32) -> &mut Self {
+    pub fn sub_scalar(mut self, s: f32) -> Self {
         self.x -= s;
         self.y -= s;
         self.z -= s;
@@ -309,7 +310,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to `a - b`.
-    pub fn sub_vectors(&mut self, a: &Vector3, b: &Vector3) -> &mut Self {
+    pub fn sub_vectors(mut self, a: &Vector3, b: &Vector3) -> Self {
         self.x = a.x - b.x;
         self.y = a.y - b.y;
         self.z = a.z - b.z;
@@ -317,7 +318,7 @@ impl Vector3 {
     }
 
     /// Multiplies this vector component-wise by `v`.
-    pub fn multiply(&mut self, v: &Vector3) -> &mut Self {
+    pub fn multiply(mut self, v: &Vector3) -> Self {
         self.x *= v.x;
         self.y *= v.y;
         self.z *= v.z;
@@ -325,7 +326,7 @@ impl Vector3 {
     }
 
     /// Multiplies all components by `scalar`.
-    pub fn multiply_scalar(&mut self, scalar: f32) -> &mut Self {
+    pub fn multiply_scalar(mut self, scalar: f32) -> Self {
         self.x *= scalar;
         self.y *= scalar;
         self.z *= scalar;
@@ -333,7 +334,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to `a * b` (component-wise).
-    pub fn multiply_vectors(&mut self, a: &Vector3, b: &Vector3) -> &mut Self {
+    pub fn multiply_vectors(mut self, a: &Vector3, b: &Vector3) -> Self {
         self.x = a.x * b.x;
         self.y = a.y * b.y;
         self.z = a.z * b.z;
@@ -341,17 +342,17 @@ impl Vector3 {
     }
 
     /// Alias of [`Vector3::multiply_scalar`].
-    pub fn mul_scalar(&mut self, scalar: f32) -> &mut Self {
+    pub fn mul_scalar(self, scalar: f32) -> Self {
         self.multiply_scalar(scalar)
     }
 
     /// Alias of [`Vector3::multiply`].
-    pub fn mul(&mut self, v: &Vector3) -> &mut Self {
+    pub fn mul(self, v: &Vector3) -> Self {
         self.multiply(v)
     }
 
     /// Divides this vector component-wise by `v`.
-    pub fn divide(&mut self, v: &Vector3) -> &mut Self {
+    pub fn divide(mut self, v: &Vector3) -> Self {
         self.x /= v.x;
         self.y /= v.y;
         self.z /= v.z;
@@ -359,22 +360,22 @@ impl Vector3 {
     }
 
     /// Divides all components by `scalar` (by multiplying with `1 / scalar`).
-    pub fn divide_scalar(&mut self, scalar: f32) -> &mut Self {
+    pub fn divide_scalar(self, scalar: f32) -> Self {
         self.multiply_scalar(1.0 / scalar)
     }
 
     /// Alias of [`Vector3::divide`].
-    pub fn div(&mut self, v: &Vector3) -> &mut Self {
+    pub fn div(self, v: &Vector3) -> Self {
         self.divide(v)
     }
 
     /// Alias of [`Vector3::divide_scalar`].
-    pub fn div_scalar(&mut self, scalar: f32) -> &mut Self {
+    pub fn div_scalar(self, scalar: f32) -> Self {
         self.divide_scalar(scalar)
     }
 
     /// Negates this vector.
-    pub fn negate(&mut self) -> &mut Self {
+    pub fn negate(mut self) -> Self {
         self.x = -self.x;
         self.y = -self.y;
         self.z = -self.z;
@@ -385,7 +386,7 @@ impl Vector3 {
     /// **without** perspective division.
     ///
     /// This is the contract-mandated behaviour. See the module documentation.
-    pub fn apply_matrix4(&mut self, m: &Matrix4) -> &mut Self {
+    pub fn apply_matrix4(mut self, m: &Matrix4) -> Self {
         let x = self.x;
         let y = self.y;
         let z = self.z;
@@ -402,7 +403,7 @@ impl Vector3 {
     ///
     /// Extension: the upstream behaviour that the contract removed from
     /// [`Vector3::apply_matrix4`].
-    pub fn apply_matrix4_perspective(&mut self, m: &Matrix4) -> &mut Self {
+    pub fn apply_matrix4_perspective(mut self, m: &Matrix4) -> Self {
         let x = self.x;
         let y = self.y;
         let z = self.z;
@@ -415,7 +416,7 @@ impl Vector3 {
     }
 
     /// Multiplies this vector by the 3x3 matrix `m`.
-    pub fn apply_matrix3(&mut self, m: &Matrix3) -> &mut Self {
+    pub fn apply_matrix3(mut self, m: &Matrix3) -> Self {
         let x = self.x;
         let y = self.y;
         let z = self.z;
@@ -427,17 +428,17 @@ impl Vector3 {
     }
 
     /// Multiplies this vector by the normal matrix `m` and normalizes the result.
-    pub fn apply_normal_matrix(&mut self, m: &Matrix3) -> &mut Self {
+    pub fn apply_normal_matrix(self, m: &Matrix3) -> Self {
         self.apply_matrix3(m).normalize()
     }
 
     /// Applies the quaternion `q` (assumed to be normalized).
-    pub fn apply_quaternion(&mut self, q: &Quaternion) -> &mut Self {
+    pub fn apply_quaternion(self, q: &Quaternion) -> Self {
         self.apply_quaternion_xyzw(q.x, q.y, q.z, q.w)
     }
 
     /// Applies the quaternion `(qx, qy, qz, qw)` (assumed to be normalized).
-    fn apply_quaternion_xyzw(&mut self, qx: f32, qy: f32, qz: f32, qw: f32) -> &mut Self {
+    fn apply_quaternion_xyzw(mut self, qx: f32, qy: f32, qz: f32, qw: f32) -> Self {
         let vx = self.x;
         let vy = self.y;
         let vz = self.z;
@@ -453,12 +454,12 @@ impl Vector3 {
     }
 
     /// Applies the Euler rotation `e`.
-    pub fn apply_euler(&mut self, e: &Euler) -> &mut Self {
+    pub fn apply_euler(self, e: &Euler) -> Self {
         self.apply_quaternion(&e.to_quaternion())
     }
 
     /// Applies a rotation specified by `axis` (normalized) and `angle` (radians).
-    pub fn apply_axis_angle(&mut self, axis: &Vector3, angle: f32) -> &mut Self {
+    pub fn apply_axis_angle(self, axis: &Vector3, angle: f32) -> Self {
         // Equivalent to applyQuaternion(Quaternion::setFromAxisAngle(axis, angle)).
         let (s, c) = (angle / 2.0).sin_cos();
         self.apply_quaternion_xyzw(axis.x * s, axis.y * s, axis.z * s, c)
@@ -466,7 +467,7 @@ impl Vector3 {
 
     /// Transforms this vector by the upper-left 3x3 sub-matrix of `m` and
     /// normalizes the result.
-    pub fn transform_direction(&mut self, m: &Matrix4) -> &mut Self {
+    pub fn transform_direction(mut self, m: &Matrix4) -> Self {
         let x = self.x;
         let y = self.y;
         let z = self.z;
@@ -481,7 +482,7 @@ impl Vector3 {
     ///
     /// `matrix_world_inverse` is `camera.matrixWorldInverse` and
     /// `projection_matrix` is `camera.projectionMatrix`.
-    pub fn project(&mut self, matrix_world_inverse: &Matrix4, projection_matrix: &Matrix4) -> &mut Self {
+    pub fn project(self, matrix_world_inverse: &Matrix4, projection_matrix: &Matrix4) -> Self {
         self.apply_matrix4_perspective(matrix_world_inverse)
             .apply_matrix4_perspective(projection_matrix)
     }
@@ -491,17 +492,17 @@ impl Vector3 {
     /// `projection_matrix_inverse` is `camera.projectionMatrixInverse` and
     /// `matrix_world` is `camera.matrixWorld`.
     pub fn unproject(
-        &mut self,
+        self,
         projection_matrix_inverse: &Matrix4,
         matrix_world: &Matrix4,
-    ) -> &mut Self {
+    ) -> Self {
         self.apply_matrix4_perspective(projection_matrix_inverse)
             .apply_matrix4_perspective(matrix_world)
     }
 
     /// If this vector's components are greater than `v`'s, replaces them with
     /// the corresponding minimum value.
-    pub fn min(&mut self, v: &Vector3) -> &mut Self {
+    pub fn min(mut self, v: &Vector3) -> Self {
         self.x = js_min(self.x, v.x);
         self.y = js_min(self.y, v.y);
         self.z = js_min(self.z, v.z);
@@ -510,7 +511,7 @@ impl Vector3 {
 
     /// If this vector's components are less than `v`'s, replaces them with the
     /// corresponding maximum value.
-    pub fn max(&mut self, v: &Vector3) -> &mut Self {
+    pub fn max(mut self, v: &Vector3) -> Self {
         self.x = js_max(self.x, v.x);
         self.y = js_max(self.y, v.y);
         self.z = js_max(self.z, v.z);
@@ -518,7 +519,7 @@ impl Vector3 {
     }
 
     /// Clamps this vector component-wise into `[min, max]`.
-    pub fn clamp(&mut self, min: &Vector3, max: &Vector3) -> &mut Self {
+    pub fn clamp(mut self, min: &Vector3, max: &Vector3) -> Self {
         self.x = clamp(self.x, min.x, max.x);
         self.y = clamp(self.y, min.y, max.y);
         self.z = clamp(self.z, min.z, max.z);
@@ -526,7 +527,7 @@ impl Vector3 {
     }
 
     /// Clamps all components into `[min_val, max_val]`.
-    pub fn clamp_scalar(&mut self, min_val: f32, max_val: f32) -> &mut Self {
+    pub fn clamp_scalar(mut self, min_val: f32, max_val: f32) -> Self {
         self.x = clamp(self.x, min_val, max_val);
         self.y = clamp(self.y, min_val, max_val);
         self.z = clamp(self.z, min_val, max_val);
@@ -534,14 +535,14 @@ impl Vector3 {
     }
 
     /// Clamps the vector length into `[min, max]`.
-    pub fn clamp_length(&mut self, min: f32, max: f32) -> &mut Self {
+    pub fn clamp_length(self, min: f32, max: f32) -> Self {
         let length = self.length();
         self.divide_scalar(or_one(length))
             .multiply_scalar(clamp(length, min, max))
     }
 
     /// Rounds all components down to the nearest integer.
-    pub fn floor(&mut self) -> &mut Self {
+    pub fn floor(mut self) -> Self {
         self.x = self.x.floor();
         self.y = self.y.floor();
         self.z = self.z.floor();
@@ -549,7 +550,7 @@ impl Vector3 {
     }
 
     /// Rounds all components up to the nearest integer.
-    pub fn ceil(&mut self) -> &mut Self {
+    pub fn ceil(mut self) -> Self {
         self.x = self.x.ceil();
         self.y = self.y.ceil();
         self.z = self.z.ceil();
@@ -557,7 +558,7 @@ impl Vector3 {
     }
 
     /// Rounds all components to the nearest integer (JavaScript `Math.round`).
-    pub fn round(&mut self) -> &mut Self {
+    pub fn round(mut self) -> Self {
         self.x = crate::math_utils::js_round(self.x);
         self.y = crate::math_utils::js_round(self.y);
         self.z = crate::math_utils::js_round(self.z);
@@ -565,7 +566,7 @@ impl Vector3 {
     }
 
     /// Rounds all components towards zero.
-    pub fn round_to_zero(&mut self) -> &mut Self {
+    pub fn round_to_zero(mut self) -> Self {
         self.x = self.x.trunc();
         self.y = self.y.trunc();
         self.z = self.z.trunc();
@@ -578,13 +579,13 @@ impl Vector3 {
     }
 
     /// Computes the cross product of this vector and `v` (in that order).
-    pub fn cross(&mut self, v: &Vector3) -> &mut Self {
-        let a = *self;
+    pub fn cross(self, v: &Vector3) -> Self {
+        let a = self;
         self.cross_vectors(&a, v)
     }
 
     /// Sets this vector to the cross product `a x b`.
-    pub fn cross_vectors(&mut self, a: &Vector3, b: &Vector3) -> &mut Self {
+    pub fn cross_vectors(mut self, a: &Vector3, b: &Vector3) -> Self {
         let ax = a.x;
         let ay = a.y;
         let az = a.z;
@@ -613,34 +614,33 @@ impl Vector3 {
     }
 
     /// Converts this vector to a unit vector.
-    pub fn normalize(&mut self) -> &mut Self {
+    pub fn normalize(self) -> Self {
         self.divide_scalar(or_one(self.length()))
     }
 
     /// Sets this vector to the same direction but with the given `length`.
-    pub fn set_length(&mut self, length: f32) -> &mut Self {
+    pub fn set_length(self, length: f32) -> Self {
         self.normalize().multiply_scalar(length)
     }
 
     /// Projects this vector onto `v`.
-    pub fn project_on_vector(&mut self, v: &Vector3) -> &mut Self {
+    pub fn project_on_vector(self, v: &Vector3) -> Self {
         let denominator = v.length_sq();
         if denominator == 0.0 {
             return self.set(0.0, 0.0, 0.0);
         }
-        let scalar = v.dot(self) / denominator;
+        let scalar = v.dot(&self) / denominator;
         self.copy(v).multiply_scalar(scalar)
     }
 
     /// Projects this vector onto a plane with the given normal.
-    pub fn project_on_plane(&mut self, plane_normal: &Vector3) -> &mut Self {
-        let mut projection = *self;
-        projection.project_on_vector(plane_normal);
+    pub fn project_on_plane(self, plane_normal: &Vector3) -> Self {
+        let projection = self.project_on_vector(plane_normal);
         self.sub(&projection)
     }
 
     /// Reflects this vector off a plane orthogonal to the (normalized) `normal`.
-    pub fn reflect(&mut self, normal: &Vector3) -> &mut Self {
+    pub fn reflect(mut self, normal: &Vector3) -> Self {
         let d = 2.0 * self.dot(normal);
         self.x -= normal.x * d;
         self.y -= normal.y * d;
@@ -682,7 +682,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to the position elements of `m`.
-    pub fn set_from_matrix_position(&mut self, m: &Matrix4) -> &mut Self {
+    pub fn set_from_matrix_position(mut self, m: &Matrix4) -> Self {
         let e = &m.elements;
         self.x = e[12];
         self.y = e[13];
@@ -691,7 +691,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to the scale elements of `m`.
-    pub fn set_from_matrix_scale(&mut self, m: &Matrix4) -> &mut Self {
+    pub fn set_from_matrix_scale(self, m: &Matrix4) -> Self {
         let sx = Self::from_array_offset(&m.elements, 0).length();
         let sy = Self::from_array_offset(&m.elements, 4).length();
         let sz = Self::from_array_offset(&m.elements, 8).length();
@@ -699,30 +699,30 @@ impl Vector3 {
     }
 
     /// Sets this vector to the `index`-th column of `m`.
-    pub fn set_from_matrix_column(&mut self, m: &Matrix4, index: u32) -> &mut Self {
-        self.from_array_offset(&m.elements, index as usize * 4)
+    pub fn set_from_matrix_column(self, m: &Matrix4, index: u32) -> Self {
+        Self::from_array_offset(&m.elements, index as usize * 4)
     }
 
     /// Sets this vector to the `index`-th column of the 3x3 matrix `m`,
     /// normalized.
     ///
     /// Extension: Three.js has no `Vector3.setFromMatrixNormal`.
-    pub fn set_from_matrix_normal(&mut self, m: &Matrix3, index: u32) -> &mut Self {
+    pub fn set_from_matrix_normal(self, m: &Matrix3, index: u32) -> Self {
         self.set_from_matrix3_column(m, index).normalize()
     }
 
     /// Sets this vector to the `index`-th column of the 3x3 matrix `m`.
-    pub fn set_from_matrix3_column(&mut self, m: &Matrix3, index: u32) -> &mut Self {
-        self.from_array_offset(&m.elements, index as usize * 3)
+    pub fn set_from_matrix3_column(self, m: &Matrix3, index: u32) -> Self {
+        Self::from_array_offset(&m.elements, index as usize * 3)
     }
 
     /// Sets this vector to the components of the spherical coordinates `s`.
-    pub fn set_from_spherical(&mut self, s: &Spherical) -> &mut Self {
+    pub fn set_from_spherical(self, s: &Spherical) -> Self {
         self.set_from_spherical_coords(s.radius, s.phi, s.theta)
     }
 
     /// Sets this vector from spherical coordinates.
-    pub fn set_from_spherical_coords(&mut self, radius: f32, phi: f32, theta: f32) -> &mut Self {
+    pub fn set_from_spherical_coords(mut self, radius: f32, phi: f32, theta: f32) -> Self {
         let sin_phi_radius = phi.sin() * radius;
         self.x = sin_phi_radius * theta.sin();
         self.y = phi.cos() * radius;
@@ -731,12 +731,12 @@ impl Vector3 {
     }
 
     /// Sets this vector to the components of the cylindrical coordinates `c`.
-    pub fn set_from_cylindrical(&mut self, c: &Cylindrical) -> &mut Self {
+    pub fn set_from_cylindrical(self, c: &Cylindrical) -> Self {
         self.set_from_cylindrical_coords(c.radius, c.theta, c.y)
     }
 
     /// Sets this vector from cylindrical coordinates.
-    pub fn set_from_cylindrical_coords(&mut self, radius: f32, theta: f32, y: f32) -> &mut Self {
+    pub fn set_from_cylindrical_coords(mut self, radius: f32, theta: f32, y: f32) -> Self {
         self.x = radius * theta.sin();
         self.y = y;
         self.z = radius * theta.cos();
@@ -744,7 +744,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to the Euler angles `e`.
-    pub fn set_from_euler(&mut self, e: &Euler) -> &mut Self {
+    pub fn set_from_euler(mut self, e: &Euler) -> Self {
         self.x = e.x;
         self.y = e.y;
         self.z = e.z;
@@ -752,7 +752,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to the RGB components of `c`.
-    pub fn set_from_color(&mut self, c: &Color) -> &mut Self {
+    pub fn set_from_color(mut self, c: &Color) -> Self {
         self.x = c.r;
         self.y = c.g;
         self.z = c.b;
@@ -762,7 +762,7 @@ impl Vector3 {
     /// Copies `v` into this vector.
     ///
     /// Extension: Three.js has no `Vector3.setFromVector3`.
-    pub fn set_from_vector3(&mut self, v: &Vector3) -> &mut Self {
+    pub fn set_from_vector3(self, v: &Vector3) -> Self {
         self.copy(v)
     }
 
@@ -773,13 +773,13 @@ impl Vector3 {
     ///
     /// # Panics
     /// Panics if `index` is out of bounds.
-    pub fn set_from_points(&mut self, points: &[Vector3], index: u32) -> &mut Self {
-        *self = points[index as usize];
+    pub fn set_from_points(mut self, points: &[Vector3], index: u32) -> Self {
+        self = points[index as usize];
         self
     }
 
     /// Linearly interpolates between this vector and `v` by `alpha`.
-    pub fn lerp(&mut self, v: &Vector3, alpha: f32) -> &mut Self {
+    pub fn lerp(mut self, v: &Vector3, alpha: f32) -> Self {
         self.x += (v.x - self.x) * alpha;
         self.y += (v.y - self.y) * alpha;
         self.z += (v.z - self.z) * alpha;
@@ -787,7 +787,7 @@ impl Vector3 {
     }
 
     /// Linearly interpolates between `v1` and `v2` by `alpha`.
-    pub fn lerp_vectors(&mut self, v1: &Vector3, v2: &Vector3, alpha: f32) -> &mut Self {
+    pub fn lerp_vectors(mut self, v1: &Vector3, v2: &Vector3, alpha: f32) -> Self {
         self.x = v1.x + (v2.x - v1.x) * alpha;
         self.y = v1.y + (v2.y - v1.y) * alpha;
         self.z = v1.z + (v2.z - v1.z) * alpha;
@@ -797,8 +797,8 @@ impl Vector3 {
     /// Spherically interpolates between this vector and `v` by `t`.
     ///
     /// Extension: Three.js has no `Vector3.slerp`.
-    pub fn slerp(&mut self, v: &Vector3, t: f32) -> &mut Self {
-        let a = *self;
+    pub fn slerp(self, v: &Vector3, t: f32) -> Self {
+        let a = self;
         self.slerp_vectors(&a, v, t)
     }
 
@@ -808,7 +808,7 @@ impl Vector3 {
     /// parallel or antiparallel.
     ///
     /// Extension: Three.js has no `Vector3.slerpVectors`.
-    pub fn slerp_vectors(&mut self, v1: &Vector3, v2: &Vector3, t: f32) -> &mut Self {
+    pub fn slerp_vectors(self, v1: &Vector3, v2: &Vector3, t: f32) -> Self {
         let len1 = v1.length();
         let len2 = v2.length();
         if len1 == 0.0 || len2 == 0.0 {
@@ -857,7 +857,7 @@ impl Vector3 {
     }
 
     /// Sets each component to a pseudo-random value in `[0, 1)`.
-    pub fn random(&mut self) -> &mut Self {
+    pub fn random(mut self) -> Self {
         self.x = rand_float(0.0, 1.0);
         self.y = rand_float(0.0, 1.0);
         self.z = rand_float(0.0, 1.0);
@@ -865,7 +865,7 @@ impl Vector3 {
     }
 
     /// Sets this vector to a uniformly random point on the unit sphere.
-    pub fn random_direction(&mut self) -> &mut Self {
+    pub fn random_direction(mut self) -> Self {
         // https://mathworld.wolfram.com/SpherePointPicking.html
         let theta = rand_float(0.0, 1.0) * PI * 2.0;
         let u = rand_float(0.0, 1.0) * 2.0 - 1.0;
@@ -893,10 +893,10 @@ impl Vector3 {
 
     /// Sets the components from the buffer attribute at `index`.
     pub fn from_buffer_attribute(
-        &mut self,
+        mut self,
         attribute: &impl BufferAttributeView,
         index: u32,
-    ) -> &mut Self {
+    ) -> Self {
         self.x = attribute.get_x(index);
         self.y = attribute.get_y(index);
         self.z = attribute.get_z(index);
@@ -913,18 +913,6 @@ impl From<Vector3> for Vec3 {
 impl From<Vec3> for Vector3 {
     fn from(v: Vec3) -> Self {
         Self::new(v.x, v.y, v.z)
-    }
-}
-
-impl From<Vector3> for glam::Point3 {
-    fn from(v: Vector3) -> Self {
-        Self::new(v.x, v.y, v.z)
-    }
-}
-
-impl From<glam::Point3> for Vector3 {
-    fn from(p: glam::Point3) -> Self {
-        Self::new(p.x, p.y, p.z)
     }
 }
 
@@ -1139,7 +1127,7 @@ impl DivAssign<&Vector3> for Vector3 {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+    use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
     use glam::Vec3;
 
@@ -1229,7 +1217,7 @@ mod tests {
         // homogeneous w would be -z. The contract requires NO perspective
         // divide in apply_matrix4.
         let m = Matrix4::from_array(&[
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0,
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0,
         ]);
         let v = Vector3::new(2.0, 3.0, 4.0).apply_matrix4(&m);
         assert_eq!(v, Vector3::new(2.0, 3.0, 4.0));
@@ -1269,9 +1257,9 @@ mod tests {
         );
         // Anti-commutativity.
         let mut c1 = a;
-        c1.cross(&b);
+        c1 = c1.cross(&b);
         let mut c2 = b;
-        c2.cross(&a);
+        c2 = c2.cross(&a);
         assert_eq!(c1, -c2);
 
         assert!(approx(a.length_sq(), 14.0));
@@ -1280,23 +1268,23 @@ mod tests {
         assert!(approx(Vector3::new(3.0, 4.0, 0.0).length(), 5.0));
 
         let mut n = a;
-        n.normalize();
+        n = n.normalize();
         assert!(approx(n.length(), 1.0));
         assert!(approx_vec(n, a / a.length()));
 
         let mut z = Vector3::ZERO;
-        z.normalize();
+        z = z.normalize();
         assert_eq!(z, Vector3::ZERO);
 
         let mut l = a;
-        l.set_length(10.0);
+        l = l.set_length(10.0);
         assert!(approx(l.length(), 10.0));
 
         assert!(approx(a.distance_to(&b), a.distance_sq_to(&b).sqrt()));
         assert!(approx(a.distance_sq_to(&b), 27.0));
         assert!(approx(a.manhattan_distance_to(&b), 9.0));
         assert!(approx(a.angle_to(&a), 0.0));
-        assert!(approx(a.angle_to(&b), a.dot(&b) / (a.length() * b.length()).acos()));
+        assert!(approx(a.angle_to(&b), (a.dot(&b) / (a.length() * b.length())).acos()));
         assert!(approx(a.clone().normalize().angle_to(&b.clone().normalize()), a.angle_to(&b)));
 
         // Zero-length angle.
@@ -1317,42 +1305,42 @@ mod tests {
         ));
 
         let mut v = Vector3::new(5.0, -5.0, 0.5);
-        v.clamp(&Vector3::new(0.0, 0.0, 0.0), &Vector3::new(1.0, 1.0, 1.0));
+        v = v.clamp(&Vector3::new(0.0, 0.0, 0.0), &Vector3::new(1.0, 1.0, 1.0));
         assert_eq!(v, Vector3::new(1.0, 0.0, 0.5));
 
         let mut v = Vector3::new(5.0, -5.0, 0.5);
-        v.clamp_scalar(0.0, 1.0);
+        v = v.clamp_scalar(0.0, 1.0);
         assert_eq!(v, Vector3::new(1.0, 0.0, 0.5));
 
         let mut v = Vector3::new(3.0, 4.0, 0.0);
-        v.clamp_length(1.0, 2.0);
+        v = v.clamp_length(1.0, 2.0);
         assert!(approx(v.length(), 2.0));
 
         let mut v = Vector3::new(0.3, 0.4, 0.0);
-        v.clamp_length(1.0, 2.0);
+        v = v.clamp_length(1.0, 2.0);
         assert!(approx(v.length(), 1.0));
 
         // floor / ceil / round / round_to_zero
         let mut v = Vector3::new(1.2, -1.2, 1.5);
-        v.floor();
+        v = v.floor();
         assert_eq!(v, Vector3::new(1.0, -2.0, 1.0));
         let mut v = Vector3::new(1.2, -1.2, 1.5);
-        v.ceil();
+        v = v.ceil();
         assert_eq!(v, Vector3::new(2.0, -1.0, 2.0));
         let mut v = Vector3::new(1.5, -1.5, 2.5);
-        v.round();
+        v = v.round();
         // JS Math.round: ties toward +Infinity.
         assert_eq!(v, Vector3::new(2.0, -1.0, 3.0));
         let mut v = Vector3::new(1.9, -1.9, 0.0);
-        v.round_to_zero();
+        v = v.round_to_zero();
         assert_eq!(v, Vector3::new(1.0, -1.0, 0.0));
 
         // min / max
         let mut v = Vector3::new(5.0, -5.0, 0.5);
-        v.min(&Vector3::new(1.0, 1.0, 1.0));
+        v = v.min(&Vector3::new(1.0, 1.0, 1.0));
         assert_eq!(v, Vector3::new(1.0, -5.0, 0.5));
         let mut v = Vector3::new(5.0, -5.0, 0.5);
-        v.max(&Vector3::new(1.0, 1.0, 1.0));
+        v = v.max(&Vector3::new(1.0, 1.0, 1.0));
         assert_eq!(v, Vector3::new(5.0, 1.0, 1.0));
 
         // slerp
@@ -1417,8 +1405,7 @@ mod tests {
         assert_eq!(g, Vec3::new(1.5, -2.5, 3.5));
         let back = Vector3::from(g);
         assert_eq!(back, v);
-        let p: glam::Point3 = v.into();
-        assert_eq!(Vector3::from(p), v);
+        assert_eq!(Vector3::from_point3([1.5, -2.5, 3.5]), v);
 
         // buffer attribute view
         struct Attr([f32; 6]);
@@ -1438,7 +1425,7 @@ mod tests {
         }
         let attr = Attr([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         let mut out = Vector3::ZERO;
-        out.from_buffer_attribute(&attr, 1);
+        out = out.from_buffer_attribute(&attr, 1);
         assert_eq!(out, Vector3::new(3.0, 4.0, 4.0));
     }
 
@@ -1447,13 +1434,13 @@ mod tests {
         set_monte_carlo(1234);
         for _ in 0..100 {
             let mut v = Vector3::ZERO;
-            v.random_direction();
+            v = v.random_direction();
             assert!(approx(v.length(), 1.0), "v={v:?}");
         }
         // random() components are in [0, 1).
         for _ in 0..100 {
             let mut v = Vector3::ZERO;
-            v.random();
+            v = v.random();
             for c in [v.x, v.y, v.z] {
                 assert!(c >= 0.0 && c < 1.0, "c={c}");
             }
@@ -1478,30 +1465,30 @@ mod tests {
             2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 5.0, 6.0, 7.0, 1.0,
         ]);
         let mut v = Vector3::ZERO;
-        v.set_from_matrix_position(&m);
+        v = v.set_from_matrix_position(&m);
         assert_eq!(v, Vector3::new(5.0, 6.0, 7.0));
-        v.set_from_matrix_column(&m, 1);
+        v = v.set_from_matrix_column(&m, 1);
         assert_eq!(v, Vector3::new(0.0, 3.0, 0.0));
-        v.set_from_matrix_scale(&m);
+        v = v.set_from_matrix_scale(&m);
         assert_eq!(v, Vector3::new(2.0, 3.0, 4.0));
 
         // project_on_vector / project_on_plane / reflect
         let mut v = Vector3::new(1.0, 1.0, 0.0);
-        v.project_on_vector(&Vector3::new(1.0, 0.0, 0.0));
+        v = v.project_on_vector(&Vector3::new(1.0, 0.0, 0.0));
         assert!(approx_vec(v, Vector3::new(1.0, 0.0, 0.0)));
         let mut v = Vector3::new(1.0, 1.0, 0.0);
-        v.project_on_plane(&Vector3::new(1.0, 0.0, 0.0));
+        v = v.project_on_plane(&Vector3::new(1.0, 0.0, 0.0));
         assert!(approx_vec(v, Vector3::new(0.0, 1.0, 0.0)));
         let mut v = Vector3::new(1.0, -1.0, 0.0);
-        v.reflect(&Vector3::new(0.0, 1.0, 0.0));
+        v = v.reflect(&Vector3::new(0.0, 1.0, 0.0));
         assert!(approx_vec(v, Vector3::new(1.0, 1.0, 0.0)));
 
         // set_from_spherical_coords / set_from_cylindrical_coords
         let mut v = Vector3::ZERO;
-        v.set_from_spherical_coords(1.0, FRAC_PI_2, 0.0);
+        v = v.set_from_spherical_coords(1.0, FRAC_PI_2, 0.0);
         assert!(approx_vec(v, Vector3::new(0.0, 0.0, 1.0)));
         let mut v = Vector3::ZERO;
-        v.set_from_cylindrical_coords(1.0, 0.0, 2.0);
+        v = v.set_from_cylindrical_coords(1.0, 0.0, 2.0);
         assert!(approx_vec(v, Vector3::new(0.0, 2.0, 1.0)));
 
         // is_zero / is_nan / is_finite / equals
@@ -1516,7 +1503,7 @@ mod tests {
 
         // set_component / get_component
         let mut v = Vector3::ZERO;
-        v.set_component(0, 1.0).set_component(1, 2.0).set_component(2, 3.0);
+        v = v.set_component(0, 1.0).set_component(1, 2.0).set_component(2, 3.0);
         assert_eq!(v.get_component(0), 1.0);
         assert_eq!(v.get_component(1), 2.0);
         assert_eq!(v.get_component(2), 3.0);

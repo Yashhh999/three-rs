@@ -78,22 +78,20 @@ impl Matrix2 {
     /// Sets this matrix to the 2x2 identity matrix.
     ///
     /// Three.js parity: `m.identity()`.
-    pub fn set_identity(&mut self) -> &mut Self {
+    pub fn set_identity(&mut self) {
         self.elements = Self::IDENTITY.elements;
-        self
     }
 
     /// Sets the elements of the matrix.
     ///
     /// The arguments are in **row-major** order; the storage is column-major.
     /// Three.js parity: `m.set(n11, n12, n21, n22)`.
-    pub fn set(&mut self, n11: f32, n12: f32, n21: f32, n22: f32) -> &mut Self {
+    pub fn set(&mut self, n11: f32, n12: f32, n21: f32, n22: f32) {
         let te = &mut self.elements;
         te[0] = n11;
         te[2] = n12;
         te[1] = n21;
         te[3] = n22;
-        self
     }
 
     /// Creates a matrix from row-major arguments.
@@ -156,6 +154,7 @@ impl Matrix2 {
     ///
     /// Three.js parity: `m.equals(matrix)` — exact component-wise comparison
     /// (`===` in JS, `==` on `f32` here; `NaN != NaN` in both).
+    #[allow(clippy::float_cmp)]
     pub fn equals(&self, matrix: &Matrix2) -> bool {
         self.elements == matrix.elements
     }
@@ -184,6 +183,11 @@ impl From<glam::Mat2> for Matrix2 {
 
 #[cfg(test)]
 mod tests {
+    // Exact `f32` comparisons are intentional in these tests: the expected
+    // values are small integers / exact binary fractions, and JS-parity
+    // `equals` is defined as an exact comparison.
+    #![allow(clippy::float_cmp)]
+
     use super::*;
 
     /// Helper: float comparison with a 1e-6 tolerance.
@@ -214,9 +218,7 @@ mod tests {
     #[test]
     fn matrix2_set_identity() {
         let mut m = Matrix2::from_row_major(1.0, 2.0, 3.0, 4.0);
-        let m_raw: *const Matrix2 = &m;
-        let r = m.set_identity();
-        assert!(std::ptr::eq(r, m_raw));
+        m.set_identity();
         assert_eq!(m.elements, [1.0, 0.0, 0.0, 1.0]);
     }
 

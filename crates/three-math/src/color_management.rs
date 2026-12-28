@@ -29,7 +29,10 @@
 //! The upstream constants are copied verbatim from `ColorManagement.js` and are
 //! deliberately written with full precision, so the two clippy lints below are
 //! allowed for this module.
-#![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+//!
+//! Mutating methods return `&mut Color` for Three.js-style chaining; the return
+//! value is frequently discarded on purpose, so `unused_results` is allowed.
+#![allow(clippy::unreadable_literal, clippy::excessive_precision, unused_results)]
 
 use crate::color::Color;
 use std::collections::BTreeMap;
@@ -655,6 +658,13 @@ impl ColorManagement {
     }
 }
 
+/// Serializes every test that touches the global color-management state.
+///
+/// Shared with [`crate::color`]'s tests so that color tests cannot observe a
+/// transient working space while another test mutates it.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Multiplies two column-major 3×3 matrices (`a * b`).
 #[must_use]
 fn matrix3_multiply(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
@@ -674,10 +684,6 @@ fn matrix3_multiply(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// Serializes every test that touches the global color-management state.
-    pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -749,10 +755,12 @@ mod tests {
         let c = ColorManagement::convert(Color::new_rgb(0.2, 0.4, 0.6), ColorSpace::Srgb, ColorSpace::LinearSrgb);
         assert!(near(c.r, 0.033104766, 1e-6));
 
-        // working-space helpers
+        // working-space helpers. The sRGB round-trip uses the truncated
+        // 0.41666 exponent, so 0x808080 comes back as 0.5019665 (matching the
+        // JS reference) rather than 0.5019608.
         let mut c = Color::new_hex(0x808080);
         ColorManagement::from_working_color_space(&mut c, ColorSpace::Srgb);
-        assert!(near(c.r, 0.5019608, 1e-6));
+        assert!(near(c.r, 0.5019665, 1e-5));
         let mut c = Color::new_rgb(0.5019608, 0.5019608, 0.5019608);
         ColorManagement::to_working_color_space(&mut c, ColorSpace::Srgb);
         assert!(near(c.r, 0.2158605, 1e-6));
@@ -839,7 +847,9 @@ mod tests {
         let _g = lock();
         for &c in &[0.0_f32, 0.0031308, 0.04045, 0.5, 1.0, 2.0] {
             let back = linear_to_srgb(srgb_to_linear(c));
-            assert!(near(back, c, 1e-5), "c = {c}: back = {back}");
+            // The truncated 0.41666 exponent is not the exact inverse of 2.4,
+            // so the round-trip error grows with the magnitude of `c`.
+            assert!(near(back, c, 1e-4), "c = {c}: back = {back}");
         }
         assert_eq!(srgb_to_linear(0.0), 0.0);
         assert_eq!(srgb_to_linear(1.0), 1.0);
@@ -868,28 +878,23 @@ mod tests {
 
     #[test]
     fn pod_and_zeroable() {
-        assert_eq!(std::mem::size_of::<ColorSpace>(), 1);
-        assert_eq!(std::mem::size_of::<TransferFunction>(), 1);
-        assert_eq!(std::mem::align_of::<ColorSpaceDefinition>(), 4);
-        assert_eq!(
-            std::mem::size_of::<ColorSpaceDefinition>(),
-            std::mem::size_of::<[f32; 6]>()
-                + std::mem::size_of::<[f32; 2]>()
-                + 1
-                + std::mem::size_of::<[f32; 9]>() * 2
-                + std::mem::size_of::<[f32; 3]>()
-                + 2
-                + 3
-        );
-        let z = bytemuck::Zeroable::zeroed::<ColorSpace>();
+        assert_eq!(size_of::<ColorSpace>(), 1);
+        assert_eq!(size_of::<TransferFunction>(), 1);
+        assert_eq!(align_of::<ColorSpaceDefinition>(), 4);
+        // 24 (primaries) + 8 (white point) + 1 (transfer) + 3 (padding)
+        // + 36 (to_xyz) + 36 (from_xyz) + 12 (luminance) + 1 + 1 + 2 (padding)
+        assert_eq!(size_of::<ColorSpaceDefinition>(), 124);
+        let z = <ColorSpace as bytemuck::Zeroable>::zeroed();
         assert_eq!(z, ColorSpace::LinearSrgb);
-        let z = bytemuck::Zeroable::zeroed::<TransferFunction>();
+        let z = <TransferFunction as bytemuck::Zeroable>::zeroed();
         assert_eq!(z, TransferFunction::Linear);
-        let z = bytemuck::Zeroable::zeroed::<ColorSpaceDefinition>();
+        let z = <ColorSpaceDefinition as bytemuck::Zeroable>::zeroed();
         assert_eq!(z.transfer, TransferFunction::Linear);
-        let bytes = bytemuck::bytes_of(&ColorSpace::Srgb);
-        assert_eq!(bytes, &[1]);
-        let bytes = bytemuck::bytes_of(&ColorConversion::default());
-        assert_eq!(bytes.len(), std::mem::size_of::<ColorConversion>());
+        let z = <ColorConversion as bytemuck::Zeroable>::zeroed();
+        assert_eq!(z.source_transfer, TransferFunction::Linear);
+        assert!(!z.same_gamut);
+        // `ColorSpace` is `#[repr(u8)]` with `Srgb = 1`.
+        assert_eq!(ColorSpace::Srgb as u8, 1);
+        assert_eq!(ColorSpace::LinearSrgb as u8, 0);
     }
 }

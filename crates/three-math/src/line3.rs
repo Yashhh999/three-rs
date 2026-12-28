@@ -39,7 +39,10 @@ impl Line3 {
 
     /// Sets the start and end values by copying the given vectors.
     pub fn set(&self, start: &Vector3, end: &Vector3) -> Self {
-        Self { start: *start, end: *end }
+        Self {
+            start: *start,
+            end: *end,
+        }
     }
 
     /// Copies the values of the given line segment.
@@ -48,6 +51,9 @@ impl Line3 {
     }
 
     /// Returns the center of the line segment.
+    // `(a + b) * 0.5` is intentional: it mirrors JavaScript's `addVectors(...).multiplyScalar(0.5)`
+    // exactly, rather than using `f32::midpoint` which may round differently.
+    #[allow(clippy::manual_midpoint)]
     pub fn get_center(&self) -> Vector3 {
         Vector3 {
             x: (self.start.x + self.end.x) * 0.5,
@@ -182,10 +188,10 @@ impl Line3 {
 
                 // If segments not parallel, compute closest point on L1 to L2 and
                 // clamp to segment S1. Else pick arbitrary s (here 0).
-                s = if denom != 0.0 {
-                    clamp_f32((b * f - c * e) / denom, 0.0, 1.0)
-                } else {
+                s = if denom == 0.0 {
                     0.0
+                } else {
+                    clamp_f32((b * f - c * e) / denom, 0.0, 1.0)
                 };
 
                 // Compute point on L2 closest to S1(s) using t = (b * s + f) / e.
@@ -324,14 +330,30 @@ mod tests {
     fn line3_closest_point_to_point() {
         let l = Line3::new(v3(0.0, 0.0, 0.0), v3(10.0, 0.0, 0.0));
         // Perpendicular projection onto the middle.
-        assert_close(l.closest_point_to_point(&v3(5.0, 5.0, 0.0), true), v3(5.0, 0.0, 0.0), 1e-6);
+        assert_close(
+            l.closest_point_to_point(&v3(5.0, 5.0, 0.0), true),
+            v3(5.0, 0.0, 0.0),
+            1e-6,
+        );
         // Behind the start clamps to the start when clamping.
-        assert_close(l.closest_point_to_point(&v3(-5.0, 0.0, 0.0), true), v3(0.0, 0.0, 0.0), 1e-6);
+        assert_close(
+            l.closest_point_to_point(&v3(-5.0, 0.0, 0.0), true),
+            v3(0.0, 0.0, 0.0),
+            1e-6,
+        );
         // Without clamping the projection is outside the segment.
-        assert_close(l.closest_point_to_point(&v3(-5.0, 0.0, 0.0), false), v3(-5.0, 0.0, 0.0), 1e-6);
+        assert_close(
+            l.closest_point_to_point(&v3(-5.0, 0.0, 0.0), false),
+            v3(-5.0, 0.0, 0.0),
+            1e-6,
+        );
         // Degenerate segment returns the start point.
         let d = Line3::new(v3(1.0, 1.0, 1.0), v3(1.0, 1.0, 1.0));
-        assert_close(d.closest_point_to_point(&v3(9.0, 9.0, 9.0), true), v3(1.0, 1.0, 1.0), 1e-6);
+        assert_close(
+            d.closest_point_to_point(&v3(9.0, 9.0, 9.0), true),
+            v3(1.0, 1.0, 1.0),
+            1e-6,
+        );
     }
 
     #[test]
@@ -339,10 +361,17 @@ mod tests {
         let l = Line3::new(v3(0.0, 0.0, 0.0), v3(10.0, 0.0, 0.0));
         assert!((l.closest_point_to_point_parameter(&v3(5.0, 3.0, 0.0), false) - 0.5).abs() < 1e-6);
         assert!((l.closest_point_to_point_parameter(&v3(20.0, 0.0, 0.0), true) - 1.0).abs() < 1e-6);
-        assert!((l.closest_point_to_point_parameter(&v3(-20.0, 0.0, 0.0), true) - 0.0).abs() < 1e-6);
-        assert!((l.closest_point_to_point_parameter(&v3(-20.0, 0.0, 0.0), false) - -2.0).abs() < 1e-6);
+        assert!(
+            (l.closest_point_to_point_parameter(&v3(-20.0, 0.0, 0.0), true) - 0.0).abs() < 1e-6
+        );
+        assert!(
+            (l.closest_point_to_point_parameter(&v3(-20.0, 0.0, 0.0), false) - -2.0).abs() < 1e-6
+        );
         let d = Line3::new(v3(2.0, 0.0, 0.0), v3(2.0, 0.0, 0.0));
-        assert_eq!(d.closest_point_to_point_parameter(&v3(0.0, 0.0, 0.0), true), 0.0);
+        assert_eq!(
+            d.closest_point_to_point_parameter(&v3(0.0, 0.0, 0.0), true),
+            0.0
+        );
     }
 
     #[test]

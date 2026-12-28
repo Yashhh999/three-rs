@@ -58,7 +58,7 @@ use std::time::Instant;
 /// let delta = clock.get_delta(); // time since the auto-start
 /// assert!(delta >= 0.0);
 /// ```
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clock {
     /// Whether the clock starts automatically when [`Clock::get_delta`] is
     /// called for the first time.
@@ -195,7 +195,7 @@ impl Default for Clock {
 /// When `None` is passed, the timer uses its internal [`Instant`] epoch.
 /// Mixing the two sources is supported but discouraged: all explicit
 /// timestamps should come from the same monotonic clock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Timer {
     /// Previous frame time, in milliseconds relative to the start time.
     previous_time: f64,
@@ -372,6 +372,10 @@ impl Default for Timer {
 
 #[cfg(test)]
 mod tests {
+    // Builder-style `update` / `set_timescale` / `connect` return `&mut Self`
+    // and are routinely discarded in tests.
+    #![allow(unused_results)]
+
     use super::*;
     use std::thread::sleep;
     use std::time::Duration;

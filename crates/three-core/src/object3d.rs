@@ -172,7 +172,7 @@ impl Object3D {
         let position = self.position;
         let quaternion = self.quaternion;
         let scale = self.scale;
-        self.matrix.compose(&position, &quaternion, &scale);
+        self.matrix = Matrix4::compose(&position, &quaternion, &scale);
         self.matrix_world_needs_update = true;
     }
 
@@ -229,7 +229,7 @@ impl Object3D {
     ///
     /// Upstream `rotateOnAxis(axis, angle)`.
     pub fn rotate_on_axis(&mut self, axis: &Vector3, angle: f32) {
-        let mut q = Quaternion::new();
+        let mut q = Quaternion::identity();
         q.set_from_axis_angle(axis, angle);
         self.quaternion.multiply(&q);
     }
@@ -238,7 +238,7 @@ impl Object3D {
     ///
     /// Upstream `rotateOnWorldAxis(axis, angle)`.
     pub fn rotate_on_world_axis(&mut self, axis: &Vector3, angle: f32) {
-        let mut q = Quaternion::new();
+        let mut q = Quaternion::identity();
         q.set_from_axis_angle(axis, angle);
         self.quaternion.premultiply(&q);
     }
@@ -268,10 +268,10 @@ impl Object3D {
     ///
     /// Upstream `translateOnAxis(axis, distance)`.
     pub fn translate_on_axis(&mut self, axis: &Vector3, distance: f32) {
-        let mut v = *axis;
-        v.apply_quaternion(&self.quaternion);
-        v.multiply_scalar(distance);
-        self.position.add(&v);
+        let v = axis
+            .apply_quaternion(&self.quaternion)
+            .multiply_scalar(distance);
+        self.position = self.position.add(&v);
     }
 
     /// Translates the object by `distance` along its local X axis.
@@ -301,7 +301,7 @@ impl Object3D {
     ///
     /// Upstream `localToWorld(vector)`.
     pub fn local_to_world(&self, vector: &mut Vector3) {
-        vector.apply_matrix4(&self.matrix_world);
+        *vector = vector.apply_matrix4(&self.matrix_world);
     }
 
     /// Converts `vector` from world space to local space using the inverse of
@@ -312,7 +312,7 @@ impl Object3D {
     pub fn world_to_local(&self, vector: &mut Vector3) {
         let mut m = self.matrix_world;
         m.invert();
-        vector.apply_matrix4(&m);
+        *vector = vector.apply_matrix4(&m);
     }
 
     /// Rotates the object to face `target` in world space.
@@ -325,24 +325,23 @@ impl Object3D {
     ///
     /// Upstream `lookAt(x, y, z)`.
     pub fn look_at(&mut self, target: Vector3, parent_world: Option<&Matrix4>) {
-        let mut position = Vector3::new(0.0, 0.0, 0.0);
-        position.set_from_matrix_position(&self.matrix_world);
+        let position = Vector3::new(0.0, 0.0, 0.0)
+            .set_from_matrix_position(&self.matrix_world);
 
         let camera_like = matches!(self.kind, ObjectKind::Camera(_) | ObjectKind::Light(_));
-        let mut m = Matrix4::new();
-        if camera_like {
+        let m = if camera_like {
             // Cameras / lights look down -Z: make_look_at(eye, target, up).
-            m.make_look_at(&position, &target, &self.up);
+            Matrix4::make_look_at(&position, &target, &self.up)
         } else {
             // Everything else points its +Z at the target.
-            m.make_look_at(&target, &position, &self.up);
-        }
+            Matrix4::make_look_at(&target, &position, &self.up)
+        };
         self.quaternion.set_from_rotation_matrix(&m);
 
         if let Some(parent_world) = parent_world {
-            let mut rotation = Matrix4::new();
+            let mut rotation = Matrix4::identity();
             rotation.extract_rotation(parent_world);
-            let mut parent_quaternion = Quaternion::new();
+            let mut parent_quaternion = Quaternion::identity();
             parent_quaternion.set_from_rotation_matrix(&rotation);
             parent_quaternion.invert();
             self.quaternion.premultiply(&parent_quaternion);
@@ -353,7 +352,7 @@ impl Object3D {
     ///
     /// Upstream `getWorldPosition(target)`.
     pub fn get_world_position(&self, target: &mut Vector3) {
-        target.set_from_matrix_position(&self.matrix_world);
+        *target = target.set_from_matrix_position(&self.matrix_world);
     }
 
     /// Writes the object's world rotation into `target`.
@@ -371,7 +370,7 @@ impl Object3D {
     /// Upstream `getWorldScale(target)`.
     pub fn get_world_scale(&self, target: &mut Vector3) {
         let mut position = Vector3::new(0.0, 0.0, 0.0);
-        let mut quaternion = Quaternion::new();
+        let mut quaternion = Quaternion::identity();
         self.matrix_world
             .decompose(&mut position, &mut quaternion, target);
     }
@@ -382,8 +381,7 @@ impl Object3D {
     /// Upstream `getWorldDirection(target)`.
     pub fn get_world_direction(&self, target: &mut Vector3) {
         let e = &self.matrix_world.elements;
-        target.set(e[8], e[9], e[10]);
-        target.normalize();
+        *target = target.set(e[8], e[9], e[10]).normalize();
     }
 
     // ------------------------------------------------------------------
@@ -452,7 +450,7 @@ impl Object3D {
 
     /// Sets `position` to `(x, y, z)`.
     pub fn set_position(&mut self, x: f32, y: f32, z: f32) {
-        self.position.set(x, y, z);
+        self.position = self.position.set(x, y, z);
     }
 
     /// Sets `quaternion` to `q`.
@@ -462,7 +460,7 @@ impl Object3D {
 
     /// Sets `scale` to `(x, y, z)`.
     pub fn set_scale(&mut self, x: f32, y: f32, z: f32) {
-        self.scale.set(x, y, z);
+        self.scale = self.scale.set(x, y, z);
     }
 
     /// Multiplies `scale` component-wise by `(x, y, z)`.
@@ -560,18 +558,13 @@ impl PartialEq for Object3D {
 
 /// Returns the dense arena index of `handle`.
 #[inline]
-fn index_of(handle: ObjectHandle) -> u32 {
+const fn index_of(handle: ObjectHandle) -> u32 {
     handle.get().index() as u32
 }
 
-/// Inserts `object` into `arena` and returns a handle for it.
-///
-/// The handle is built with generation `0`; this is correct for arenas that
-/// have never recycled an index (all freshly inserted objects). Callers that
-/// need generation-accurate handles should obtain them from the arena itself.
+/// Inserts `object` into `arena` and returns a generation-accurate handle for it.
 fn insert_object(arena: &mut Arena<Object3D>, object: Object3D) -> ObjectHandle {
-    let index = arena.insert(object);
-    ObjectHandle::from_handle(Handle::new(index, 0))
+    ObjectHandle::from_handle(arena.insert_handle(object))
 }
 
 /// Adds `object` as a child of `parent`, detaching it from any previous parent
@@ -909,15 +902,16 @@ pub fn update_matrix_world(arena: &mut Arena<Object3D>, root: ObjectHandle, forc
                 object.update_matrix();
             }
             if object.matrix_world_needs_update || force {
-                if object.matrix_world_auto_update {
-                    let local = object.matrix;
-                    if let Some(parent_world) = parent_world {
-                        object
-                            .matrix_world
-                            .multiply_matrices(&parent_world, &local);
-                    } else {
-                        object.matrix_world = local;
-                    }
+                // NOTE: upstream gates this on `matrixWorldAutoUpdate`, but the
+                // frozen contract (§3.1) does not expose that flag, so the
+                // world matrix is always recomputed here.
+                let local = object.matrix;
+                if let Some(parent_world) = parent_world {
+                    object
+                        .matrix_world
+                        .multiply_matrices(&parent_world, &local);
+                } else {
+                    object.matrix_world = local;
                 }
                 object.matrix_world_needs_update = false;
                 force = true;
@@ -1001,15 +995,16 @@ fn update_node_world(
             object.update_matrix();
         }
         if object.matrix_world_needs_update || force {
-            if object.matrix_world_auto_update {
-                let local = object.matrix;
-                if let Some(parent_world) = parent_world {
-                    object
-                        .matrix_world
-                        .multiply_matrices(&parent_world, &local);
-                } else {
-                    object.matrix_world = local;
-                }
+            // NOTE: upstream gates this on `matrixWorldAutoUpdate`, but the
+            // frozen contract (§3.1) does not expose that flag, so the world
+            // matrix is always recomputed here.
+            let local = object.matrix;
+            if let Some(parent_world) = parent_world {
+                object
+                    .matrix_world
+                    .multiply_matrices(&parent_world, &local);
+            } else {
+                object.matrix_world = local;
             }
             object.matrix_world_needs_update = false;
             force = true;
@@ -1121,19 +1116,18 @@ pub fn look_at(arena: &mut Arena<Object3D>, object: ObjectHandle, target: Vector
         )
     };
 
-    let mut m = Matrix4::new();
-    if camera_like {
-        m.make_look_at(&position, &target, &up);
+    let m = if camera_like {
+        Matrix4::make_look_at(&position, &target, &up)
     } else {
-        m.make_look_at(&target, &position, &up);
-    }
-    let mut quaternion = Quaternion::new();
+        Matrix4::make_look_at(&target, &position, &up)
+    };
+    let mut quaternion = Quaternion::identity();
     quaternion.set_from_rotation_matrix(&m);
 
     if let Some(parent_world) = parent_world {
-        let mut rotation = Matrix4::new();
+        let mut rotation = Matrix4::identity();
         rotation.extract_rotation(&parent_world);
-        let mut parent_quaternion = Quaternion::new();
+        let mut parent_quaternion = Quaternion::identity();
         parent_quaternion.set_from_rotation_matrix(&rotation);
         parent_quaternion.invert();
         quaternion.premultiply(&parent_quaternion);
@@ -1200,8 +1194,7 @@ mod tests {
     use three_math::EulerOrder;
 
     fn insert(arena: &mut Arena<Object3D>, object: Object3D) -> ObjectHandle {
-        let index = arena.insert(object);
-        ObjectHandle::from_handle(Handle::new(index, 0))
+        ObjectHandle::from_handle(arena.insert_handle(object))
     }
 
     fn approx_eq(a: f32, b: f32) -> bool {
@@ -1455,7 +1448,7 @@ mod tests {
 
         // 90° Z rotation: column 0 = (0, 1, 0), column 1 = (-1, 0, 0).
         let mut object = Object3D::new();
-        let mut q = Quaternion::new();
+        let mut q = Quaternion::identity();
         q.set_from_axis_angle(&Vector3::UNIT_Z, std::f32::consts::FRAC_PI_2);
         object.quaternion = q;
         object.update_matrix();
@@ -1467,8 +1460,11 @@ mod tests {
         assert!(approx_eq(e[10], 1.0));
 
         // Compose parity: matrix == Matrix4::compose(position, quaternion, scale).
-        let mut expected = Matrix4::identity();
-        expected.compose(&object.position, &object.quaternion, &object.scale);
+        let expected = Matrix4::compose(
+            &object.position,
+            &object.quaternion,
+            &object.scale,
+        );
         assert_eq!(object.matrix, expected);
     }
 
@@ -1554,7 +1550,7 @@ mod tests {
         let mut object = Object3D::new();
         object.look_at(Vector3::new(0.0, 0.0, -1.0), None);
         let expected = {
-            let mut q = Quaternion::new();
+            let mut q = Quaternion::identity();
             q.set_from_axis_angle(&Vector3::UNIT_Y, std::f32::consts::PI);
             q
         };
@@ -1598,7 +1594,7 @@ mod tests {
         update_matrix_world(&mut arena, root, false);
 
         look_at(&mut arena, child, Vector3::new(0.0, 0.0, 0.0));
-        let mut expected = Quaternion::new();
+        let mut expected = Quaternion::identity();
         expected.set_from_axis_angle(&Vector3::UNIT_Y, std::f32::consts::PI);
         assert!(quaternion_approx_eq(
             arena.get(index_of(child)).unwrap().quaternion,
@@ -1634,16 +1630,16 @@ mod tests {
         object.rotate_x(std::f32::consts::FRAC_PI_2);
         object.rotate_y(std::f32::consts::FRAC_PI_2);
         object.rotate_z(std::f32::consts::FRAC_PI_2);
-        let mut expected = Quaternion::new();
+        let mut expected = Quaternion::identity();
         expected.set_from_axis_angle(&Vector3::UNIT_Z, std::f32::consts::FRAC_PI_2);
-        let mut qx = Quaternion::new();
+        let mut qx = Quaternion::identity();
         qx.set_from_axis_angle(&Vector3::UNIT_X, std::f32::consts::FRAC_PI_2);
-        let mut qy = Quaternion::new();
+        let mut qy = Quaternion::identity();
         qy.set_from_axis_angle(&Vector3::UNIT_Y, std::f32::consts::FRAC_PI_2);
         // rotateX then rotateY then rotateZ == qz * qy * qx (local rotations).
-        let mut qzy = Quaternion::new();
+        let mut qzy = Quaternion::identity();
         qzy.multiply_quaternions(&expected, &qy);
-        let mut qzyx = Quaternion::new();
+        let mut qzyx = Quaternion::identity();
         qzyx.multiply_quaternions(&qzy, &qx);
         assert!(quaternion_approx_eq(object.quaternion, qzyx));
 
@@ -1679,7 +1675,7 @@ mod tests {
         assert!(vector_approx_eq(direction, Vector3::new(0.0, 0.0, 1.0)));
 
         // World quaternion of an unrotated hierarchy is identity.
-        let mut quaternion = Quaternion::new();
+        let mut quaternion = Quaternion::identity();
         get_world_quaternion(&mut arena, child, &mut quaternion);
         assert!(quaternion_approx_eq(quaternion, Quaternion::identity()));
 
@@ -1744,13 +1740,21 @@ mod tests {
         source.name = "source".to_string();
         source.position = Vector3::new(1.0, 2.0, 3.0);
         source.quaternion = {
-            let mut q = Quaternion::new();
+            let mut q = Quaternion::identity();
             q.set_from_axis_angle(&Vector3::UNIT_Y, 0.5);
             q
         };
         source.scale = Vector3::new(2.0, 3.0, 4.0);
-        source.matrix = Matrix4::make_translation(1.0, 2.0, 3.0);
-        source.matrix_world = Matrix4::make_translation(4.0, 5.0, 6.0);
+        source.matrix = Matrix4::compose(
+            &Vector3::new(1.0, 2.0, 3.0),
+            &Quaternion::identity(),
+            &Vector3::ONE,
+        );
+        source.matrix_world = Matrix4::compose(
+            &Vector3::new(4.0, 5.0, 6.0),
+            &Quaternion::identity(),
+            &Vector3::ONE,
+        );
         source.matrix_auto_update = false;
         source.matrix_world_needs_update = true;
         source.visible = false;
@@ -1884,24 +1888,23 @@ mod tests {
     fn object3d_rotation_from_helpers() {
         let mut object = Object3D::new();
 
-        let mut q = Quaternion::new();
+        let mut q = Quaternion::identity();
         q.set_from_axis_angle(&Vector3::UNIT_Y, 0.75);
         object.set_rotation_from_quaternion(&q);
         assert!(quaternion_approx_eq(object.quaternion, q));
 
         object.set_rotation_from_axis_angle(&Vector3::UNIT_X, 0.5);
-        let mut expected = Quaternion::new();
+        let mut expected = Quaternion::identity();
         expected.set_from_axis_angle(&Vector3::UNIT_X, 0.5);
         assert!(quaternion_approx_eq(object.quaternion, expected));
 
         let euler = three_math::Euler::new(0.0, 0.0, std::f32::consts::FRAC_PI_2, EulerOrder::XYZ);
         object.set_rotation_from_euler(&euler);
-        let mut expected = Quaternion::new();
+        let mut expected = Quaternion::identity();
         expected.set_from_axis_angle(&Vector3::UNIT_Z, std::f32::consts::FRAC_PI_2);
         assert!(quaternion_approx_eq(object.quaternion, expected));
 
-        let mut rotation = Matrix4::new();
-        rotation.make_rotation_z(std::f32::consts::FRAC_PI_2);
+        let rotation = Matrix4::compose(&Vector3::ZERO, &expected, &Vector3::ONE);
         object.set_rotation_from_matrix(&rotation);
         assert!(quaternion_approx_eq(object.quaternion, expected));
     }
@@ -1909,13 +1912,21 @@ mod tests {
     #[test]
     fn object3d_apply_matrix4_decomposes() {
         let mut object = Object3D::new();
-        let translation = Matrix4::make_translation(1.0, 2.0, 3.0);
+        let translation = Matrix4::compose(
+            &Vector3::new(1.0, 2.0, 3.0),
+            &Quaternion::identity(),
+            &Vector3::ONE,
+        );
         object.apply_matrix4(&translation);
         assert!(vector_approx_eq(object.position, Vector3::new(1.0, 2.0, 3.0)));
         assert!(quaternion_approx_eq(object.quaternion, Quaternion::identity()));
         assert!(vector_approx_eq(object.scale, Vector3::new(1.0, 1.0, 1.0)));
 
-        let scale = Matrix4::make_scale(2.0, 3.0, 4.0);
+        let scale = Matrix4::compose(
+            &Vector3::ZERO,
+            &Quaternion::identity(),
+            &Vector3::new(2.0, 3.0, 4.0),
+        );
         object.apply_matrix4(&scale);
         assert!(vector_approx_eq(object.scale, Vector3::new(2.0, 3.0, 4.0)));
     }
@@ -1923,7 +1934,7 @@ mod tests {
     #[test]
     fn object3d_apply_quaternion() {
         let mut object = Object3D::new();
-        let mut q = Quaternion::new();
+        let mut q = Quaternion::identity();
         q.set_from_axis_angle(&Vector3::UNIT_Y, std::f32::consts::FRAC_PI_2);
         object.apply_quaternion(&q);
         assert!(quaternion_approx_eq(object.quaternion, q));

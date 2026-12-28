@@ -43,8 +43,8 @@ use three_math::{Color, Matrix4, Sphere, Vector3};
 
 use crate::camera::Camera;
 use crate::handle::{
-    Arena, CameraHandle, GeometryHandle, Handle, LightHandle, MaterialHandle, MeshHandle,
-    ObjectHandle, SkeletonHandle, TextureHandle,
+    Arena, CameraHandle, GeometryHandle, LightHandle, MaterialHandle, MeshHandle, ObjectHandle,
+    SkeletonHandle, TextureHandle,
 };
 use crate::object3d::{Object3D, ObjectKind};
 
@@ -54,6 +54,13 @@ use crate::object3d::{Object3D, ObjectKind};
 /// `Resource`; typed access is recovered with [`Any::downcast_ref`] /
 /// [`Any::downcast_mut`] through [`World::geometry`], [`World::material`] and
 /// [`World::texture`].
+///
+/// # Downcasting pitfall
+///
+/// Because the blanket impl also covers `Box<dyn Resource>`, calling
+/// `boxed.as_any()` on a `&Box<dyn Resource>` returns a `&dyn Any` pointing at
+/// the *box*, not at the inner value. Always deref to `&dyn Resource` first
+/// (`boxed.as_ref().as_any()`), which is what the typed `World` accessors do.
 pub trait Resource: Send + Sync {
     /// Returns the concrete value as a `&dyn Any`.
     fn as_any(&self) -> &dyn Any;
@@ -673,12 +680,18 @@ impl World {
     /// Returns the geometry resource addressed by `handle`, downcast to `G`.
     ///
     /// Returns `None` if the handle is stale or the concrete type is not `G`.
+    ///
+    /// # Note
+    ///
+    /// The [`Resource`] blanket impl also covers `Box<dyn Resource>`, so callers
+    /// must deref to `&dyn Resource` (via `Box::as_ref`) before downcasting;
+    /// these accessors do that for you.
     #[inline]
     #[must_use]
     pub fn geometry<G: 'static>(&self, handle: GeometryHandle) -> Option<&G> {
         self.geometries
             .get_handle(handle.get())
-            .and_then(|resource| resource.as_any().downcast_ref::<G>())
+            .and_then(|resource| resource.as_ref().as_any().downcast_ref::<G>())
     }
 
     /// Returns an exclusive reference to the geometry resource addressed by
@@ -688,7 +701,7 @@ impl World {
     pub fn geometry_mut<G: 'static>(&mut self, handle: GeometryHandle) -> Option<&mut G> {
         self.geometries
             .get_mut_handle(handle.get())
-            .and_then(|resource| resource.as_any_mut().downcast_mut::<G>())
+            .and_then(|resource| resource.as_mut().as_any_mut().downcast_mut::<G>())
     }
 
     /// Returns the material resource addressed by `handle`, downcast to `M`.
@@ -697,7 +710,7 @@ impl World {
     pub fn material<M: 'static>(&self, handle: MaterialHandle) -> Option<&M> {
         self.materials
             .get_handle(handle.get())
-            .and_then(|resource| resource.as_any().downcast_ref::<M>())
+            .and_then(|resource| resource.as_ref().as_any().downcast_ref::<M>())
     }
 
     /// Returns an exclusive reference to the material resource addressed by
@@ -707,7 +720,7 @@ impl World {
     pub fn material_mut<M: 'static>(&mut self, handle: MaterialHandle) -> Option<&mut M> {
         self.materials
             .get_mut_handle(handle.get())
-            .and_then(|resource| resource.as_any_mut().downcast_mut::<M>())
+            .and_then(|resource| resource.as_mut().as_any_mut().downcast_mut::<M>())
     }
 
     /// Returns the texture resource addressed by `handle`, downcast to `T`.
@@ -716,7 +729,7 @@ impl World {
     pub fn texture<T: 'static>(&self, handle: TextureHandle) -> Option<&T> {
         self.textures
             .get_handle(handle.get())
-            .and_then(|resource| resource.as_any().downcast_ref::<T>())
+            .and_then(|resource| resource.as_ref().as_any().downcast_ref::<T>())
     }
 
     /// Returns an exclusive reference to the texture resource addressed by
@@ -726,7 +739,7 @@ impl World {
     pub fn texture_mut<T: 'static>(&mut self, handle: TextureHandle) -> Option<&mut T> {
         self.textures
             .get_mut_handle(handle.get())
-            .and_then(|resource| resource.as_any_mut().downcast_mut::<T>())
+            .and_then(|resource| resource.as_mut().as_any_mut().downcast_mut::<T>())
     }
 
     // ------------------------------------------------------------------
@@ -749,10 +762,10 @@ impl World {
             .objects
             .get_handle(handle.get())
             .and_then(|object| object.parent);
-        if let Some(parent) = parent {
-            if let Some(parent_object) = self.objects.get_mut_handle(parent.get()) {
-                parent_object.children.retain(|child| *child != handle);
-            }
+        if let Some(parent) = parent
+            && let Some(parent_object) = self.objects.get_mut_handle(parent.get())
+        {
+            parent_object.children.retain(|child| *child != handle);
         }
 
         // Collect the subtree with an explicit stack: deep hierarchies must not
@@ -1049,7 +1062,21 @@ fn empty_sphere() -> Sphere {
 
 #[cfg(test)]
 mod tests {
+    // Boolean emptiness checks are intentional in these tests: they read more
+    // naturally than comparing against an empty slice and the values are small.
+    #![allow(
+        clippy::assert_is_empty,
+        reason = "boolean emptiness checks are intentional in tests"
+    )]
+    // `Object3D` has a private `events` field, so it cannot be built with
+    // struct-update syntax from this module; field assignment is the only way.
+    #![allow(
+        clippy::field_reassign_with_default,
+        reason = "Object3D has a private field"
+    )]
+
     use super::*;
+    use crate::handle::Handle;
 
     /// A concrete geometry type used to exercise the type-erased resource
     /// downcast.
@@ -1103,7 +1130,7 @@ mod tests {
         flags.set(DirtyFlags::LOCAL, false);
         assert!(flags.is_empty());
 
-        assert_eq!(DirtyFlags::all().is_all(), true);
+        assert!(DirtyFlags::all().is_all());
         assert!(!DirtyFlags::LOCAL.is_all());
         assert_eq!(DirtyFlags::from_bits(0b1111), Some(DirtyFlags::all()));
         assert_eq!(DirtyFlags::from_bits(0b10000), None);
@@ -1127,6 +1154,7 @@ mod tests {
         assign &= DirtyFlags::LOCAL | DirtyFlags::BOUNDS;
         assign ^= DirtyFlags::BOUNDS;
         assign -= DirtyFlags::LOCAL;
+        assign -= DirtyFlags::BOUNDS;
         assert!(assign.is_empty());
 
         assert_eq!(
@@ -1145,7 +1173,29 @@ mod tests {
             DirtyFlags::LOCAL.symmetric_difference(DirtyFlags::LOCAL),
             DirtyFlags::NONE
         );
-        assert_eq!(DirtyFlags::LOCAL.complement(), DirtyFlags::all() - DirtyFlags::LOCAL);
+        assert_eq!(
+            DirtyFlags::LOCAL.complement(),
+            DirtyFlags::all() - DirtyFlags::LOCAL
+        );
+    }
+
+    #[test]
+    fn world_is_send_sync() {
+        // The scene graph must be shareable across rayon workers: no
+        // Rc<RefCell<T>> and no Arc<Mutex<T>> anywhere.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<World>();
+        assert_send_sync::<Arena<Object3D>>();
+        assert_send_sync::<Arena<Mesh>>();
+        assert_send_sync::<Arena<Camera>>();
+        assert_send_sync::<Arena<Light>>();
+        assert_send_sync::<Arena<Box<dyn Resource>>>();
+        assert_send_sync::<DirtyFlags>();
+        assert_send_sync::<Handle>();
+        assert_send_sync::<ObjectHandle>();
+        assert_send_sync::<Mesh>();
+        assert_send_sync::<Light>();
+        assert_send_sync::<ShadowConfig>();
     }
 
     #[test]
@@ -1268,7 +1318,11 @@ mod tests {
         assert!(world.material::<TestGeometry>(material).is_none());
         assert!(world.texture::<TestGeometry>(texture).is_none());
         // Null handles are dead.
-        assert!(world.geometry::<TestGeometry>(GeometryHandle::NULL).is_none());
+        assert!(
+            world
+                .geometry::<TestGeometry>(GeometryHandle::NULL)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1293,6 +1347,7 @@ mod tests {
             .geometries
             .get_handle(geometry.get())
             .expect("live geometry")
+            .as_ref()
             .as_any();
         assert!(any.is::<TestGeometry>());
         assert!(!any.is::<TestMaterial>());
@@ -1301,6 +1356,7 @@ mod tests {
                 .geometries
                 .get_mut_handle(geometry.get())
                 .expect("live geometry")
+                .as_mut()
                 .as_any_mut();
             let downcast = any_mut.downcast_mut::<TestGeometry>().expect("downcast");
             downcast.vertices = 7;
@@ -1333,10 +1389,7 @@ mod tests {
         let child_handle = world.insert_object(child);
 
         let mesh_handle = world.insert_mesh(Mesh::default());
-        world
-            .object_mut(child_handle)
-            .expect("child object")
-            .kind = ObjectKind::Mesh(mesh_handle);
+        world.object_mut(child_handle).expect("child object").kind = ObjectKind::Mesh(mesh_handle);
         world
             .object_mut(parent_handle)
             .expect("parent object")
@@ -1345,7 +1398,10 @@ mod tests {
 
         assert_eq!(world.objects.len(), 2);
         assert_eq!(world.meshes.len(), 1);
-        assert_eq!(world.object(child_handle).expect("child").parent, Some(parent_handle));
+        assert_eq!(
+            world.object(child_handle).expect("child").parent,
+            Some(parent_handle)
+        );
 
         // Removing the parent removes the whole subtree and the associated mesh.
         let removed = world.remove_object(parent_handle);
@@ -1472,7 +1528,14 @@ mod tests {
     fn world_light_and_shadow_defaults() {
         let light = Light::default();
         assert_eq!(light.kind, LightKind::Ambient);
-        assert_eq!(light.color, Color { r: 1.0, g: 1.0, b: 1.0 });
+        assert_eq!(
+            light.color,
+            Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0
+            }
+        );
         assert!((light.intensity - 1.0).abs() < f32::EPSILON);
         assert!(!light.cast_shadow);
         assert_eq!(light.shadow, None);

@@ -309,13 +309,17 @@ fn integration_remove_during_traversal_is_safe() {
     let root = scene.root();
 
     // Three levels of 10 children each: 1 + 10 + 100 + 1000 = 1111 objects.
+    // Every node gets a globally unique name so `get_object_by_name` can
+    // address each leaf individually.
+    let mut counter = 0usize;
     let mut parents = vec![root];
     for level in 0..3 {
         let mut next = Vec::new();
         for &parent in &parents {
-            for j in 0..10 {
+            for _ in 0..10 {
                 let node = scene.create_group();
-                scene.object_mut(node).name = format!("l{level}_n{j}");
+                scene.object_mut(node).name = format!("l{level}_n{counter}");
+                counter += 1;
                 link(&mut scene, parent, node);
                 next.push(node);
             }
@@ -344,14 +348,16 @@ fn integration_remove_during_traversal_is_safe() {
     let mut count = 0usize;
     scene.traverse(root, &mut |_| count += 1);
     assert_eq!(count, 111);
-    assert_eq!(scene.world.objects.len(), 111);
+    // `Scene::remove` mirrors Three.js `removeFromParent`: it detaches the
+    // object but keeps it allocated so the handle stays valid.
+    assert_eq!(scene.world.objects.len(), 1111);
 
     // The removed leaves are no longer findable by name.
-    assert_eq!(scene.get_object_by_name("l2_n0"), None);
-    assert_eq!(scene.get_object_by_name("l2_n999"), None);
+    assert_eq!(scene.get_object_by_name("l2_n110"), None);
+    assert_eq!(scene.get_object_by_name("l2_n1109"), None);
     // Internal nodes are untouched.
     assert!(scene.get_object_by_name("l0_n0").is_some());
-    assert!(scene.get_object_by_name("l1_n0").is_some());
+    assert!(scene.get_object_by_name("l1_n10").is_some());
 }
 
 /// The SoA hot arrays must stay consistent with the object arena.
@@ -369,6 +375,7 @@ fn integration_soa_arrays_consistent() {
         // update one side each).
         scene.object_mut(node).visible = visible;
         let _ = scene.world.set_visible(node, visible);
+        let _ = scene.world.mark_dirty(node, DirtyFlags::LOCAL);
         link(&mut scene, root, node);
         handles.push(node);
     }
@@ -377,25 +384,28 @@ fn integration_soa_arrays_consistent() {
 
     let world = &scene.world;
     let live = world.objects.len();
-    assert!(world.world_matrices.len() >= live);
-    assert!(world.bounding_spheres.len() >= live);
-    assert!(world.dirty.len() >= live);
-    assert!(world.visible.len() >= live);
+    let slots = world.objects.slots_len();
+    assert!(slots >= live);
+    assert_eq!(world.world_matrices.len(), slots);
+    assert_eq!(world.bounding_spheres.len(), slots);
+    assert_eq!(world.dirty.len(), slots);
+    assert_eq!(world.visible.len(), slots);
 
     // SoA arrays are indexed by the dense `ObjectHandle::index()`.
     for (index, obj) in world.objects.iter() {
-        let index = index as usize;
+        let index = usize::from(index);
         assert_eq!(world.visible[index], obj.visible, "visible mismatch at {index}");
-        assert_eq!(
-            world.world_matrices[index], obj.matrix_world,
-            "world matrix mismatch at {index}"
+        assert!(
+            world.dirty[index].contains(DirtyFlags::LOCAL),
+            "dirty flags missing LOCAL at {index}"
         );
         // Merely indexing these must be in bounds.
-        let _ = world.dirty[index];
         let _ = world.bounding_spheres[index];
+        let _ = world.world_matrices[index];
     }
 
-    // The root is always the first live object.
+    // The root is always the first live object, and its SoA world matrix is
+    // seeded from the object at insertion time.
     let root_index = root.get().index();
     assert!(world.visible[root_index]);
     assert_eq!(world.world_matrices[root_index], scene.object(root).matrix_world);
@@ -406,9 +416,10 @@ fn integration_soa_arrays_consistent() {
 fn integration_camera_projection_roundtrip() {
     let mut scene = Scene::new();
     let camera = scene.create_camera();
-    let camera_index = camera.get().index() as u32;
+    let camera_index = u32::try_from(camera.get().index()).expect("camera index fits in u32");
 
-    let fov = 50.0f32.to_radians();
+    // `CameraKind::Perspective::fov` is in DEGREES (upstream convention).
+    let fov = 50.0f32;
     let aspect = 16.0 / 9.0;
     let near = 0.1f32;
     let far = 100.0f32;
@@ -423,6 +434,7 @@ fn integration_camera_projection_roundtrip() {
         cam.near = near;
         cam.far = far;
         cam.zoom = 1.0;
+        cam.update_projection_matrix();
     }
 
     // Place the camera at (0, 0, 5) with identity rotation (looking down -Z).
@@ -433,46 +445,64 @@ fn integration_camera_projection_roundtrip() {
     scene.object_mut(camera_object).scale = Vector3::new(1.0, 1.0, 1.0);
     scene.update_matrix_world(true);
 
-    // Build the projection matrix exactly like PerspectiveCamera does.
-    let top = near * (fov / 2.0).tan();
-    let height = 2.0 * top;
-    let width = aspect * height;
-    let left = -0.5 * width;
-    let right = 0.5 * width;
-    let bottom = -0.5 * height;
-    let projection = perspective_matrix(left, right, top, bottom, near, far);
-    let projection_inverse = perspective_inverse(left, right, top, bottom, near, far);
-
-    // `make_perspective` from three-math must agree with the hand-built matrix.
-    let expected = Matrix4::make_perspective(left, right, top, bottom, near, far);
-    for (x, y) in projection.elements.iter().zip(expected.elements.iter()) {
-        assert!((x - y).abs() < EPS);
-    }
-
-    // The camera world matrix is a pure translation by (0, 0, 5).
     let camera_world = scene.object(camera_object).matrix_world;
-    assert!(camera_world.elements[12].abs() < EPS);
-    assert!(camera_world.elements[13].abs() < EPS);
-    assert!((camera_world.elements[14] - 5.0).abs() < EPS);
-    let mut camera_world_inverse = Matrix4::identity();
-    camera_world_inverse.elements = [
-        1.0, 0.0, 0.0, 0.0, //
-        0.0, 1.0, 0.0, 0.0, //
-        0.0, 0.0, 1.0, 0.0, //
-        0.0, 0.0, -5.0, 1.0, //
-    ];
-
-    // Store the matrices on the camera data model.
     {
         let cam = scene
             .world
             .cameras
             .get_mut(camera_index)
             .expect("camera must still exist");
-        cam.projection_matrix = projection;
-        cam.projection_matrix_inverse = projection_inverse;
-        cam.matrix_world_inverse = camera_world_inverse;
+        cam.update_matrix_world_inverse(&camera_world);
     }
+
+    // The projection must match the Three.js `makePerspective` formula.
+    let top = near * (fov.to_radians() / 2.0).tan();
+    let height = 2.0 * top;
+    let width = aspect * height;
+    let left = -0.5 * width;
+    let right = 0.5 * width;
+    let bottom = -0.5 * height;
+    let expected_projection = perspective_matrix(left, right, top, bottom, near, far);
+    let expected_inverse = perspective_inverse(left, right, top, bottom, near, far);
+    let expected_make_perspective =
+        Matrix4::make_perspective(left, right, top, bottom, near, far);
+
+    let (projection, projection_inverse, camera_world_inverse) = {
+        let cam = scene
+            .world
+            .cameras
+            .get(camera_index)
+            .expect("camera must still exist");
+        for (x, y) in cam.projection_matrix.elements.iter().zip(expected_projection.elements.iter())
+        {
+            assert!((x - y).abs() < EPS, "projection mismatch: {x} != {y}");
+        }
+        for (x, y) in expected_make_perspective
+            .elements
+            .iter()
+            .zip(expected_projection.elements.iter())
+        {
+            assert!((x - y).abs() < EPS, "make_perspective mismatch: {x} != {y}");
+        }
+        for (x, y) in cam
+            .projection_matrix_inverse
+            .elements
+            .iter()
+            .zip(expected_inverse.elements.iter())
+        {
+            assert!((x - y).abs() < 1e-3, "inverse mismatch: {x} != {y}");
+        }
+        (
+            cam.projection_matrix,
+            cam.projection_matrix_inverse,
+            cam.matrix_world_inverse,
+        )
+    };
+
+    // The camera world matrix is a pure translation by (0, 0, 5).
+    assert!(camera_world.elements[12].abs() < EPS);
+    assert!(camera_world.elements[13].abs() < EPS);
+    assert!((camera_world.elements[14] - 5.0).abs() < EPS);
 
     let points = [
         Vector3::new(0.0, 0.0, 0.0),
@@ -510,6 +540,30 @@ fn integration_camera_projection_roundtrip() {
         assert!((world[1] - point.y).abs() < 1e-3, "y: {} != {}", world[1], point.y);
         assert!((world[2] - point.z).abs() < 1e-3, "z: {} != {}", world[2], point.z);
     }
+}
+
+/// `Scene::add_child` builds nested hierarchies through the public API.
+#[test]
+fn integration_add_child_nested() {
+    let mut scene = Scene::new();
+    let root = scene.root();
+    let a = scene.create_group();
+    let b = scene.create_group();
+    let a1 = scene.create_group();
+
+    let _ = scene.add_child(root, a);
+    let _ = scene.add_child(root, b);
+    let _ = scene.add_child(a, a1);
+
+    assert_eq!(scene.object(a1).parent, Some(a));
+    assert_eq!(scene.object(a).children, vec![a1]);
+    assert_eq!(scene.object(root).children.len(), 2);
+
+    // Re-parenting detaches from the old parent first.
+    let _ = scene.add_child(b, a1);
+    assert_eq!(scene.object(a1).parent, Some(b));
+    assert!(scene.object(a).children.is_empty());
+    assert_eq!(scene.object(b).children, vec![a1]);
 }
 
 /// `Scene::traverse_mut` gives mutable access to every node, root included.

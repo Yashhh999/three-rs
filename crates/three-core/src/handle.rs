@@ -36,8 +36,8 @@ use std::fmt;
 ///
 /// `index` is the SoA array index; `generation` prevents ABA reuse.
 ///
-/// The layout is `#[repr(C)]` so a handle can be uploaded to the GPU or stored
-/// in a `bytemuck::Pod` buffer without padding surprises.
+/// The layout is `#[repr(C)]` (two `u32`s) so a handle can be stored in a
+/// contiguous buffer without padding surprises.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 #[repr(C)]
 pub struct Handle {
@@ -52,7 +52,10 @@ impl Handle {
     ///
     /// `u32::MAX` is reserved and can never be handed out by [`Arena::insert`],
     /// so a null handle is always invalid.
-    pub const NULL: Handle = Handle { index: u32::MAX, generation: 0 };
+    pub const NULL: Handle = Handle {
+        index: u32::MAX,
+        generation: 0,
+    };
 
     /// Creates a new handle from a dense `index` and `generation`.
     #[inline]
@@ -425,7 +428,6 @@ impl<T> Arena<T> {
     }
 
     /// Iterates over live `(dense index, value)` pairs in dense-index order.
-    #[must_use]
     pub fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
         self.slots
             .iter()
@@ -435,7 +437,6 @@ impl<T> Arena<T> {
 
     /// Iterates mutably over live `(dense index, value)` pairs in dense-index
     /// order.
-    #[must_use]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (u32, &mut T)> {
         self.slots
             .iter_mut()
@@ -506,7 +507,7 @@ mod tests {
         // An arena whose slot sits at u32::MAX wraps to generation 0 on reuse.
         let mut arena: Arena<u32> = Arena::new();
         let index = arena.insert(1);
-        arena.remove(index);
+        let _ = arena.remove(index);
         arena.slots[index as usize].generation = u32::MAX;
         let reused = arena.insert_handle(2);
         assert_eq!(reused.index, index);
@@ -521,7 +522,7 @@ mod tests {
         assert_eq!(Handle::NULL.index, u32::MAX);
         assert_eq!(Handle::NULL.generation, 0);
         assert!(Handle::NULL.is_null());
-        assert_eq!(Handle::NULL.index(), usize::MAX);
+        assert_eq!(Handle::NULL.index(), u32::MAX as usize);
 
         // Index u32::MAX with a non-zero generation is *not* null.
         assert!(!Handle::new(u32::MAX, 1).is_null());
@@ -555,6 +556,20 @@ mod tests {
             Handle::new(1, 2).to_string(),
             "Handle(index=1, generation=2)"
         );
+    }
+
+    #[test]
+    fn handle_repr_c_layout() {
+        // Two u32s, no padding: the handle is 8 bytes with 4-byte alignment.
+        assert_eq!(std::mem::size_of::<Handle>(), 8);
+        assert_eq!(std::mem::align_of::<Handle>(), 4);
+        assert_eq!(std::mem::size_of::<ObjectHandle>(), 8);
+        assert_eq!(std::mem::size_of::<MeshHandle>(), 8);
+        assert_eq!(std::mem::size_of::<GeometryHandle>(), 8);
+        // Copy + Eq + Hash are required by the arena hot path.
+        fn assert_copy<T: Copy>() {}
+        assert_copy::<Handle>();
+        assert_copy::<ObjectHandle>();
     }
 
     #[test]
@@ -649,12 +664,12 @@ mod tests {
     fn arena_iter() {
         let mut arena: Arena<u32> = Arena::new();
         for value in 0..5 {
-            arena.insert(value);
+            let _ = arena.insert(value);
         }
-        arena.remove(1);
-        arena.remove(3);
-        arena.insert(50); // reuses index 3
-        arena.insert(60); // reuses index 1
+        let _ = arena.remove(1);
+        let _ = arena.remove(3);
+        let _ = arena.insert(50); // reuses index 3
+        let _ = arena.insert(60); // reuses index 1
 
         let pairs: Vec<(u32, u32)> = arena.iter().map(|(index, value)| (index, *value)).collect();
         assert_eq!(pairs, vec![(0, 0), (1, 60), (2, 2), (3, 50), (4, 4)]);
@@ -664,11 +679,11 @@ mod tests {
     #[test]
     fn arena_iter_mut() {
         let mut arena: Arena<u32> = Arena::new();
-        arena.insert(1);
-        arena.insert(2);
-        arena.insert(3);
-        arena.remove(1);
-        arena.insert(4); // reuses index 1
+        let _ = arena.insert(1);
+        let _ = arena.insert(2);
+        let _ = arena.insert(3);
+        let _ = arena.remove(1);
+        let _ = arena.insert(4); // reuses index 1
 
         let mut sum = 0;
         for (index, value) in arena.iter_mut() {
@@ -687,7 +702,7 @@ mod tests {
         let mut arena: Arena<u32> = Arena::with_capacity(4);
         assert_eq!(arena.capacity(), 4);
         for value in 0..4 {
-            arena.insert(value);
+            let _ = arena.insert(value);
         }
         arena.reserve(8);
         assert!(arena.capacity() >= 12);

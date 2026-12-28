@@ -230,7 +230,9 @@ impl EventDispatcher {
     /// Removes every listener for `event_type` and returns how many were
     /// removed. Returns `0` when the event type is unknown.
     pub fn remove_all_listeners(&mut self, event_type: &str) -> usize {
-        self.listeners.remove(event_type).map_or(0, Vec::len)
+        self.listeners
+            .remove(event_type)
+            .map_or(0, |listeners| listeners.len())
     }
 
     /// Returns the number of listeners registered for `event_type`.

@@ -18,6 +18,12 @@
 //! assert_eq!(MOUSE::LEFT, 0);
 //! ```
 
+// Three.js constants are PascalCase (`FrontSide`, `RGBAFormat`, ...). Rust's
+// `non_upper_case_globals` lint would fire on every one of them, so it is
+// allowed for this module to preserve 1:1 naming parity with
+// `src/constants.js`.
+#![allow(non_upper_case_globals)]
+
 /// The Three.js revision string (`REVISION` in `src/constants.js`).
 pub const REVISION: &str = "189dev";
 
@@ -697,6 +703,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one assertion per upstream constant")]
     fn constants_default_values() {
         // Revision.
         assert_eq!(REVISION, "189dev");
@@ -1013,10 +1020,16 @@ mod tests {
 
     #[test]
     fn constants_string_values() {
-        assert!(REVISION.chars().all(|c| c.is_ascii_digit() || c == 'd' || c == 'e' || c == 'v'));
-        assert!(SRGBColorSpace
-            .chars()
-            .all(|character| character.is_ascii_lowercase()));
+        assert!(
+            REVISION
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == 'd' || c == 'e' || c == 'v')
+        );
+        assert!(
+            SRGBColorSpace
+                .chars()
+                .all(|character| character.is_ascii_lowercase())
+        );
         assert!(LinearSRGBColorSpace.contains('-'));
         assert!(GLSL3.contains(' '));
         assert_eq!(NoColorSpace.len(), 0);

@@ -70,7 +70,9 @@ fn parity_object3d_defaults() {
     assert!(obj.matrix_auto_update);
     assert!(!obj.matrix_world_needs_update);
     assert!(obj.visible);
-    assert_eq!(obj.layers.mask, 1);
+    // `Object3D.js` defaults `layers` to `Layers::all()` (every channel).
+    assert_eq!(obj.layers, Layers::ALL);
+    assert_eq!(obj.layers.mask, u32::MAX);
     assert_eq!(obj.render_order, 0);
     assert!(obj.frustum_culled);
     assert_eq!(obj.up, Vector3::UNIT_Y);
@@ -239,10 +241,11 @@ fn parity_scene_root_add_remove_clear() {
     assert_eq!(scene.object(root).children.len(), 1);
     assert_eq!(scene.world.objects.len(), 2);
 
-    // `clear` empties the graph; the root may or may not survive depending on
-    // the arena implementation, so only assert that it is empty or just root.
+    // `clear` detaches every child but (like Three.js) keeps the objects
+    // allocated in the arena.
     scene.clear();
-    assert!(scene.world.objects.len() <= 1);
+    assert!(scene.object(root).children.is_empty());
+    assert_eq!(scene.world.objects.len(), 3);
 }
 
 /// `Scene.js` `getObjectByName` searches the graph.
@@ -360,6 +363,10 @@ fn parity_perspective_camera_projection_matrix_matches_js() {
 
 /// `PerspectiveCamera.js` projection * inverse is the identity.
 #[test]
+#[allow(
+    clippy::needless_range_loop,
+    reason = "deliberate 4x4 column-major matrix multiplication"
+)]
 fn parity_camera_projection_matrix_inverse_roundtrip() {
     let fov = 60.0f32.to_radians();
     let aspect = 1.5f32;

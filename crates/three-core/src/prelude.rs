@@ -23,19 +23,20 @@
 //! ## Modules re-exported
 //!
 //! * [`array_camera`] — `ArrayCamera`
-//! * [`camera`] — `Camera`, `CameraKind`
+//! * [`camera`] — `Camera`, `CameraKind`, `ViewOffset`, `CoordinateSystem`,
+//!   `StereoCamera`
 //! * [`clock`] — `Clock`, `Timer`
 //! * [`constants`] — engine-wide default constants
-//! * [`cube_camera`] — `CubeCamera`, `StereoCamera`
-//! * [`event`] — `Event`, `EventDispatcher`
+//! * [`cube_camera`] — `CubeCamera`, `CubeCameraRenderer`
+//! * [`event`] — `Event`, `EventDispatcher`, `ListenerId`
 //! * [`handle`] — `Handle`, the typed handles and [`Arena`]
 //! * [`layers`] — [`Layers`]
 //! * [`object3d`] — [`Object3D`], [`ObjectKind`]
 //! * [`orthographic_camera`] — `OrthographicCamera`
 //! * [`perspective_camera`] — `PerspectiveCamera`
-//! * [`raycaster`] — `Raycaster`, `Intersection`
+//! * [`raycaster`] — `Raycaster`, `Intersection`, `Face`, `GeometryRaycast`
 //! * [`scene`] — [`Scene`], [`Background`], [`Fog`], `FogExp2`
-//! * [`world`] — [`World`], [`DirtyFlags`]
+//! * [`world`] — [`World`], [`DirtyFlags`], [`Resource`], `Mesh`, `Light`
 
 // NOTE: `prelude` itself is intentionally NOT re-exported (that would be a
 // self-referential glob). Every other public module is.
