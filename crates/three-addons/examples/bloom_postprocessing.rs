@@ -1045,11 +1045,33 @@ mod tests {
         ));
         let knot = scene.create_mesh(knot_geometry, material);
         scene.add(knot);
+        // Add the ground plane.
+        let ground_geometry = scene.world.insert_geometry(
+            PlaneGeometry::new(PlaneGeometryParameters {
+                width: 24.0,
+                height: 24.0,
+                width_segments: 1,
+                height_segments: 1,
+            })
+            .into_buffer_geometry(),
+        );
+        let ground_material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::new_hex(0x0a_0a_12),
+                roughness: 0.95,
+                metalness: 0.0,
+                ..MeshStandardMaterialParameters::default()
+            },
+        ));
+        let ground = scene.create_mesh(ground_geometry, ground_material);
+        scene.add(ground);
+        scene.set_position(ground, 0.0, -2.2, 0.0);
+        scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
         scene.update_matrix_world(true);
         let mut renderer = make_renderer(320, 180)?;
         renderer.render(&scene, &camera)?;
         let frame = renderer.capture_frame()?;
-        println!("DEBUG minimal: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
+        println!("DEBUG minimal+ground: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
         std::fs::create_dir_all(output_dir())?;
         std::fs::write(output_dir().join("debug_minimal.png"), frame.to_png()?)?;
         Ok(())
