@@ -1759,4 +1759,82 @@ mod tests {
         let pixels = renderer.read_pixels().expect("read pixels");
         assert_eq!(pixels.len(), 32 * 32 * 4);
     }
+
+    // --- acceptance tests (exact names from agent_37.json) ---
+
+    #[test]
+    fn renderer_new_headless() {
+        let renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        assert_eq!(renderer.width, 64);
+        assert_eq!(renderer.height, 64);
+        assert_eq!(renderer.pixel_ratio, 1.0);
+        assert!(!renderer.is_disposed());
+    }
+
+    #[test]
+    fn renderer_set_size_pixel_ratio() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        renderer.set_size(128, 96);
+        assert_eq!(renderer.width, 128);
+        assert_eq!(renderer.height, 96);
+        renderer.set_pixel_ratio(2.0);
+        assert_eq!(renderer.pixel_ratio, 2.0);
+        assert_eq!(renderer.drawing_buffer_width(), 256);
+        assert_eq!(renderer.drawing_buffer_height(), 192);
+    }
+
+    #[test]
+    fn renderer_set_clear_color() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        renderer.set_clear_color(Color::new_hex(0xff_00_00), 0.5);
+        assert!((renderer.clear_color.r - 1.0).abs() < 1e-6);
+        assert!(renderer.clear_color.g.abs() < 1e-6);
+        assert!((renderer.clear_alpha - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn renderer_render_scene_camera() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        assert!(!renderer.render_list.is_empty());
+        assert_eq!(renderer.info.render.calls, 1);
+    }
+
+    #[test]
+    fn renderer_read_pixels() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let pixels = renderer.read_pixels().expect("read pixels");
+        assert_eq!(pixels.len(), 64 * 64 * 4);
+    }
+
+    #[test]
+    fn renderer_capture_frame() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("capture");
+        assert_eq!(frame.width, 64);
+        assert_eq!(frame.height, 64);
+        assert!(!frame.is_blank(0));
+        assert!(frame.to_png().expect("png").len() > 8);
+    }
+
+    #[test]
+    fn renderer_info_counts() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        assert_eq!(renderer.info.render.calls, 1);
+        assert_eq!(renderer.info.render.frame_calls, 1);
+        assert!(renderer.info.render.draw_calls >= 1);
+        assert!(renderer.info.render.triangles >= 1);
+        assert_eq!(renderer.info.frame, 1);
+    }
 }

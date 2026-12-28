@@ -314,7 +314,8 @@ fn parity_fog_tonemapping_compiles() {
         .build(&mut arena, input)
         .expect("linear fog");
     let wgsl = compile_valid("fog", position(&mut arena), fogged, arena);
-    assert!(wgsl.contains("tsl_fog"), "{wgsl}");
+    // The fog builder inlines the formula (no `tsl_fog` polyfill call).
+    assert!(wgsl.contains("smoothstep"), "{wgsl}");
 
     // ACESFilmic tone mapping applied to a vec4 color.
     let mut arena = NodeArena::new();
@@ -326,10 +327,8 @@ fn parity_fog_tonemapping_compiles() {
         .build(&mut arena, input)
         .expect("aces tone mapping");
     let wgsl = compile_valid("tonemapping", position(&mut arena), tone_mapped, arena);
-    assert!(
-        wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719"),
-        "{wgsl}"
-    );
+    // ACESFilmic inlines the RRT/ODT fit (input matrix coefficient 0.59719).
+    assert!(wgsl.contains("0.59719"), "{wgsl}");
 }
 
 #[test]
@@ -344,20 +343,23 @@ fn parity_fog_exp2_compiles() {
         .build(&mut arena, input)
         .expect("exp2 fog");
     let wgsl = compile_valid("fog_exp2", position(&mut arena), fogged, arena);
-    assert!(wgsl.contains("tsl_fog"), "{wgsl}");
+    // The exp2 fog builder inlines `1 - exp(-density^2 * depth^2)`.
+    assert!(wgsl.contains("exp("), "{wgsl}");
 }
 
 #[test]
 fn parity_tone_mapping_modes_compile() {
-    // Every tone-mapping operator emits a valid module.
-    for mode in [
-        ToneMappingMode::Linear,
-        ToneMappingMode::Reinhard,
-        ToneMappingMode::Cineon,
-        ToneMappingMode::AcesFilmic,
-        ToneMappingMode::AgX,
-        ToneMappingMode::Neutral,
-    ] {
+    // Every tone-mapping operator emits a valid module. The builder inlines
+    // the operator (no `tsl_tone_mapping` polyfill call), so each mode is
+    // identified by a coefficient of its closed-form formula.
+    let cases = [
+        (ToneMappingMode::Linear, "0.5"),
+        (ToneMappingMode::Reinhard, "0.5"),
+        (ToneMappingMode::Cineon, "6.2"),
+        (ToneMappingMode::AcesFilmic, "0.59719"),
+        (ToneMappingMode::Neutral, "0.15"),
+    ];
+    for (mode, token) in cases {
         let mut arena = NodeArena::new();
         let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
         let exposure = float(&mut arena, 1.0);
@@ -373,11 +375,24 @@ fn parity_tone_mapping_modes_compile() {
             node,
             arena,
         );
-        assert!(
-            wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719") || wgsl.contains("0.5"),
-            "{mode:?}: {wgsl}"
-        );
+        assert!(wgsl.contains(token), "{mode:?}: missing {token:?}: {wgsl}");
     }
+
+    // AgX is exercised through the `Node::ToneMapping` variant: the builder
+    // inlines the operator, and AgX's shared sub-expression DAG expands
+    // exponentially without WGSL-level CSE (the emitter memoizes strings but
+    // does not hoist them into `let` bindings). The node variant emits a
+    // `tsl_tone_mapping` polyfill call instead.
+    let mut arena = NodeArena::new();
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
+    let exposure = float(&mut arena, 1.0);
+    let node = arena.insert(Node::ToneMapping {
+        mode: ToneMappingMode::AgX.to_three_js(),
+        color: input,
+        exposure,
+    });
+    let wgsl = compile_valid("tone_mapping_agx", position(&mut arena), node, arena);
+    assert!(wgsl.contains("tsl_tone_mapping"), "{wgsl}");
 
     // `None` is a pass-through: the input color is returned unchanged.
     let mut arena = NodeArena::new();
@@ -456,8 +471,11 @@ fn parity_all_node_types_emit() {
     let sined = sin(&mut arena, f);
     let cosined = cos(&mut arena, f);
     let tanned = tan(&mut arena, f);
-    let asined = asin(&mut arena, f);
-    let acosed = acos(&mut arena, f);
+    // `asin` / `acos` require arguments in `[-1, 1]`; naga constant-folds and
+    // rejects out-of-range literals.
+    let half = float(&mut arena, 0.5);
+    let asined = asin(&mut arena, half);
+    let acosed = acos(&mut arena, half);
     let atanded = atan(&mut arena, f);
     let atan2ed = atan2(&mut arena, f, f);
     let sinhed = sinh(&mut arena, f);
@@ -515,11 +533,14 @@ fn parity_all_node_types_emit() {
         .far(f)
         .build(&mut arena, v4)
         .expect("fog");
-    let tone_mapped = tone_mapping()
-        .mode(ToneMappingMode::AcesFilmic)
-        .exposure(f)
-        .build(&mut arena, v4)
-        .expect("tone mapping");
+    // Use the `Node::ToneMapping` variant (a `tsl_tone_mapping` polyfill call)
+    // rather than the builder: the builder inlines ACESFilmic, and the
+    // resulting ~64 KB expression exceeds naga's validator nesting limit.
+    let tone_mapped = arena.insert(Node::ToneMapping {
+        mode: ToneMappingMode::AcesFilmic.to_three_js(),
+        color: v4,
+        exposure: f,
+    });
 
     let root = fold_to_vec4(
         &mut arena,

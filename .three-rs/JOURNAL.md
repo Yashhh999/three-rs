@@ -569,6 +569,19 @@ trailer to every future commit automatically. Verified via `gh api`.
 81. **No workspace zlib crate** — FBX binary parser carries its own
     RFC 1950/1951 zlib/DEFLATE decompressor (`mod zlib`, ~470 LoC, tested).
 
+**WGPU (from agent 37) — `three-wgpu` is now GREEN: 368/368 tests**
+82. **Agent 37 performed the critical integration**: removed all scaffold
+    duplicates of `PipelineCache`/`BindGroupCache`/`RenderList`/`RenderTarget`/
+    `Msaa`/`ShadowPass`/`HeadlessDevice`/`Frame`/uniforms from `renderer.rs` and
+    re-pointed at the canonical sibling modules. The crate now compiles as a whole.
+83. Two real integration bugs fixed: pipeline depth format must match
+    `RenderTarget`'s default (`Depth24Plus`, not `Depth32Float`); `read_pixels`
+    must pad `bytes_per_row` to 256.
+84. `WebGpuRenderer` has an extra `clear_alpha: f32` field (Color is RGB-only).
+85. Remaining crate warnings: `hash_string` ambiguous glob (pipeline_cache vs
+    shader), `unnecessary qualification` (render_list:949), `trivial cast`
+    (render_list:1702).
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

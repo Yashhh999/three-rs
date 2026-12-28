@@ -10,8 +10,8 @@
 //! Native `wgpu` has no browser: instead we enumerate the compiled-in
 //! backends (Vulkan, D3D12, Metal, OpenGL) and pick the first that can
 //! provide a device. Headless operation (no display) is supported by
-//! requesting a *fallback* adapter â€” D3D12 WARP, Vulkan `llvmpipe` /
-//! `lavapipe`, or the OpenGL software rasteriser â€” in that order.
+//! requesting a *fallback* adapter Ã¢â‚¬â€ D3D12 WARP, Vulkan `llvmpipe` /
+//! `lavapipe`, or the OpenGL software rasteriser Ã¢â‚¬â€ in that order.
 //!
 //! ## Device bundle
 //!
@@ -42,7 +42,7 @@ use crate::renderer::RendererConfig;
 
 /// Errors produced by the renderer.
 ///
-/// The first five variants are the frozen contract (CONTRACTS.md Â§13);
+/// The first five variants are the frozen contract (CONTRACTS.md Ã‚Â§13);
 /// the remaining variants are renderer-specific extensions needed to
 /// surface adapter, GPU, image, surface and state errors without losing
 /// the underlying message.
@@ -248,7 +248,7 @@ pub async fn request_device_async(
 ///
 /// Implements [`Deref`] / [`DerefMut`] to [`wgpu::Device`] so all
 /// resource-creation methods (`create_buffer`, `create_texture`,
-/// `create_render_pipeline`, â€¦) are available directly.
+/// `create_render_pipeline`, Ã¢â‚¬Â¦) are available directly.
 pub struct Device {
     /// The logical GPU device.
     pub inner: WgpuDevice,
@@ -696,7 +696,7 @@ mod tests {
     #[test]
     fn test_headless_device_auto() {
         // Headless auto-detection must either succeed or return a
-        // `NotSupported` error â€” never panic.
+        // `NotSupported` error Ã¢â‚¬â€ never panic.
         match HeadlessDevice::new_auto() {
             Ok(device) => {
                 assert_ne!(device.adapter.get_info().name, "");
@@ -716,6 +716,56 @@ mod tests {
             let adapter_features = device.adapter.features();
             let requested = device.features;
             assert_eq!((requested & adapter_features), requested);
+        }
+    }
+
+    // --- acceptance tests (exact names from agent_37.json) ---
+
+    #[test]
+    fn device_request_adapter() {
+        let backends = Backends::VULKAN | Backends::DX12 | Backends::GL;
+        let instance = create_instance(backends);
+        let adapter = request_adapter(&instance, backends, PowerPreference::LowPower);
+        assert!(adapter.is_ok(), "adapter request failed: {adapter:?}");
+    }
+
+    #[test]
+    fn device_request_device_features() {
+        let config = test_config();
+        let device = Device::new(&config).expect("device request must succeed");
+        // The adapter name is always populated; the feature set may be empty
+        // on minimal adapters.
+        assert_ne!(device.adapter_name(), "");
+        let _ = device.features;
+        let _ = device.limits;
+    }
+
+    #[test]
+    fn device_limits_defaults() {
+        let limits = default_limits();
+        assert_eq!(limits, Limits::defaults());
+        assert!(limits.max_texture_dimension_2d > 0);
+        assert!(limits.max_bind_groups > 0);
+        assert!(limits.max_uniform_buffer_binding_size > 0);
+    }
+
+    #[test]
+    fn headless_vulkan_llvmpipe() {
+        // Vulkan llvmpipe/lavapipe (Linux) or any Vulkan adapter (Windows).
+        match HeadlessDevice::new_sync(Backends::VULKAN) {
+            Ok(device) => assert_ne!(device.adapter.get_info().name, ""),
+            Err(RendererError::NotSupported(_)) => {} // Vulkan unavailable here
+            Err(error) => panic!("unexpected Vulkan error: {error}"),
+        }
+    }
+
+    #[test]
+    fn headless_dx12_warp() {
+        // D3D12 WARP software fallback (Windows).
+        match HeadlessDevice::new_sync(Backends::DX12) {
+            Ok(device) => assert_ne!(device.adapter.get_info().name, ""),
+            Err(RendererError::NotSupported(_)) => {} // DX12 unavailable here
+            Err(error) => panic!("unexpected DX12 error: {error}"),
         }
     }
 }
