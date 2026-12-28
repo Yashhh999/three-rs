@@ -1261,9 +1261,10 @@ mod tests {
         assert_eq!(composer.write_buffer_index, 0);
         assert!(composer.passes.is_empty());
         assert_eq!(composer.effective_size(), (16, 16));
-        // Half-float ping-pong pair with a depth buffer.
-        assert_eq!(composer.render_target1.format, TextureFormat::Rgba16Float);
-        assert_eq!(composer.render_target2.format, TextureFormat::Rgba16Float);
+        // Rgba8 ping-pong pair (matches the renderer's main pipeline) with a
+        // depth buffer.
+        assert_eq!(composer.render_target1.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(composer.render_target2.format, TextureFormat::Rgba8Unorm);
         assert!(composer.render_target1.has_depth());
         assert_eq!(composer.render_target1.width, 16);
         assert_eq!(composer.render_target1.height, 16);

@@ -15,10 +15,9 @@
     "version": "0.2.0",
     "wave": 1,
     "agents_dispatched": 50,
-    "agents_complete": 43,
+    "agents_complete": 44,
     "agents_running": [
       "18",
-      "19",
       "28",
       "40",
       "47",
