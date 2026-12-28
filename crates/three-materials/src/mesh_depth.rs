@@ -4,14 +4,14 @@
 //! A material for drawing geometry by depth. Depth is based off of the camera
 //! near and far plane. White is nearest, black is farthest.
 //!
-//! ## Task-specific default (`depth_packing`)
+//! ## `depth_packing` default
 //!
 //! Upstream r188 initialises `this.depthPacking = BasicDepthPacking` in the
-//! constructor, but the frozen task contract (`.three-rs/TASKS/agent_18.json`,
-//! note *"MeshDepthMaterial default depth_packing = RGBADepthPacking"*) and the
-//! dispatch rules both require `RGBADepthPacking`. This port follows the
-//! **task contract** and defaults to [`RGBADepthPacking`]; the upstream
-//! discrepancy is recorded in the agent report.
+//! constructor, and this port matches it exactly: [`MeshDepthMaterial`]
+//! defaults to [`BasicDepthPacking`] (3200). The v0.1.0 task spec pinned
+//! `RGBADepthPacking` (3201); that was a spec error, corrected in the v0.2.0
+//! repair pass (`.three-rs/JOURNAL.md`, Wave-1 repair plan item 2 and known
+//! divergences #3).
 //!
 //! ## Storage
 //!
@@ -27,7 +27,7 @@ use std::any::Any;
 
 use serde_json::Value;
 
-use three_core::{RGBADepthPacking, TextureHandle};
+use three_core::{BasicDepthPacking, TextureHandle};
 
 use crate::material::{
     Blending, BlendingEquation, BlendingFactor, Material, Precision, Side, Uuid,
@@ -43,8 +43,8 @@ pub struct MeshDepthMaterialParameters {
     /// Type for depth packing (`BasicDepthPacking`, `RGBADepthPacking`,
     /// `RGBDepthPacking` or `RGDepthPacking`).
     ///
-    /// Defaults to [`RGBADepthPacking`] per the task contract (upstream r188
-    /// uses `BasicDepthPacking`).
+    /// Defaults to [`BasicDepthPacking`], matching the upstream r188
+    /// constructor (`this.depthPacking = BasicDepthPacking`).
     pub depth_packing: u32,
     /// The color map (may carry an alpha channel for `alphaTest`).
     pub map: Option<TextureHandle>,
@@ -116,7 +116,7 @@ impl Default for MeshDepthMaterialParameters {
     /// Returns the JavaScript constructor defaults for `MeshDepthMaterial`.
     fn default() -> Self {
         Self {
-            depth_packing: RGBADepthPacking,
+            depth_packing: BasicDepthPacking,
             map: None,
             alpha_map: None,
             displacement_map: None,

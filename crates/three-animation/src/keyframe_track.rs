@@ -30,6 +30,9 @@
 //! * [`InterpolateMode`] is a typed Rust enum instead of the upstream numeric
 //!   constants (`InterpolateLinear = 2301`, ...). [`InterpolateMode::as_upstream`]
 //!   and [`InterpolateMode::from_upstream`] bridge the two representations.
+//!   [`InterpolateMode`] is the **canonical** name: the historical
+//!   [`crate::interpolant::InterpolationMode`] is a type alias for it, so both
+//!   names denote the same type.
 //! * Each track stores its [`InterpolateMode`] in a public `interpolation`
 //!   field (upstream stores a `createInterpolant` function pointer).
 //! * [`KeyframeTrack::sort_keyframes`] and [`AnimationClip::optimize`] sort

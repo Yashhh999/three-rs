@@ -11,6 +11,22 @@
   },
   "repo_url": "https://github.com/Yashhh999/three-rs",
   "workspace_root": "C:\\Users\\gupta\\Documents\\Qoder\\2026-12-14\\93ea4c3b\\three-rs",
+  "v020": {
+    "version": "0.2.0",
+    "wave": 1,
+    "agents_dispatched": 50,
+    "agents_complete": 0,
+    "objectives": [
+      "Thread-safe AnimationMixer (Send+Sync)",
+      "AnimationClip Uuid migration",
+      "Material default parity (depth_packing, shadow opacity)",
+      "Full TSL PBR/IBL/clearcoat/transmission WGSL codegen",
+      "winit windowing + Surface swapchain",
+      "Complete asset loaders",
+      "15 reference examples (interactive + headless)",
+      "Optional CUDA compute backend (three-cuda)"
+    ]
+  },
   "waves": {
     "current": 4,
     "completed": [
