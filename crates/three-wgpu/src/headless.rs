@@ -1019,7 +1019,7 @@ fn luma(r: u8, g: u8, b: u8) -> f64 {
 
 /// The solid-triangle smoke-test shader.
 ///
-/// Flat-shaded analogue of the 100 icosahedra in
+/// Solid-colour stand-in for the 100 matcap-shaded icosahedra in
 /// `examples/jsm/offscreen/scene.js`: a uniform `vec4<f32>` color, no
 /// lighting, no time input. Validated with naga in the unit tests.
 const TRIANGLE_WGSL: &str = r"
