@@ -108,7 +108,7 @@ use three_materials::{
     LineBasicMaterial, LineBasicMaterialParameters, MeshBasicMaterial, MeshBasicMaterialParameters,
     Side,
 };
-use three_math::{Color, Euler, EulerOrder, Matrix4, Quaternion, Vector2, Vector3, Vector4};
+use three_math::{Color, Euler, EulerOrder, Matrix4, Plane, Quaternion, Vector2, Vector3, Vector4};
 
 use crate::orbit_controls::{DomElement, InputEvent, InputKind};
 
@@ -1867,9 +1867,7 @@ impl TransformControls {
             // might have just changed the axis (upstream issue #31280).
             self.update_plane(world);
             let _ = update_world_matrix(&mut world.objects, self.plane.object, true, false, false);
-            if let Some(plane_intersect) =
-                self.intersect_object_with_ray(world, self.plane.object, true)
-            {
+            if let Some(plane_point) = self.intersect_plane(world) {
                 let _ = update_world_matrix(&mut world.objects, object, true, true, false);
                 if let Some(obj) = world.object(object) {
                     self.position_start = obj.position;
@@ -1881,7 +1879,7 @@ impl TransformControls {
                         &mut self.world_scale_start,
                     );
                 }
-                self.point_start = plane_intersect.point.sub(&self.world_position_start);
+                self.point_start = plane_point.sub(&self.world_position_start);
             }
             self.set_dragging(true);
             self.dispatch_event_by_type("mouseDown");
@@ -1914,11 +1912,10 @@ impl TransformControls {
         if let Some(pointer) = pointer {
             self.set_raycaster_from_pointer(world, pointer);
         }
-        let Some(plane_intersect) = self.intersect_object_with_ray(world, self.plane.object, true)
-        else {
+        let Some(plane_point) = self.intersect_plane(world) else {
             return;
         };
-        self.point_end = plane_intersect.point.sub(&self.world_position_start);
+        self.point_end = plane_point.sub(&self.world_position_start);
 
         match mode {
             TransformMode::Translate => {
@@ -2749,6 +2746,23 @@ impl TransformControls {
                 Some(self.camera),
             );
         }
+    }
+
+    /// Intersects the picking plane with the raycaster's ray.
+    ///
+    /// Upstream uses `raycaster.intersectObject(plane, true)`, which performs
+    /// triangle-level intersection. `three-rs`'s default raycast is broad-phase
+    /// only (it reports the bounding-sphere surface hit), which for the
+    /// `100000 x 100000` plane would return a far-away sphere point. The plane
+    /// is flat, so the exact hit is recovered from the plane equation instead
+    /// (normal = the plane's local +Z axis, point = its world position).
+    fn intersect_plane(&self, world: &World) -> Option<Vector3> {
+        let plane_object = world.object(self.plane.object)?;
+        let elements = &plane_object.matrix_world.elements;
+        let normal = Vector3::new(elements[8], elements[9], elements[10]).normalize();
+        let position = Vector3::new(elements[12], elements[13], elements[14]);
+        let plane = Plane::from_normal_and_coplanar_point(&normal, &position);
+        self.raycaster.ray.intersect_plane(&plane)
     }
 
     /// Upstream `intersectObjectWithRay`: the first intersection whose object

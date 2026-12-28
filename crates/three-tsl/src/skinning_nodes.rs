@@ -282,44 +282,21 @@ fn wgsl_mat4_const(name: &str, m: &Matrix4) -> String {
     format!("const {name}: mat4x4<f32> = {};\n", wgsl_mat4_expr(m))
 }
 
-/// Formats a `const` declaration holding an `array<vec4<f32>, N * 4>`.
+/// Formats a `const` declaration holding an `array<mat4x4<f32>, N>`.
 ///
-/// naga 31's constant evaluator rejects `array<mat4x4<f32>, N>` with nested
-/// `mat4x4<f32>(...)` constructors ("Constructor expects 4 components, found
-/// 7"), so the column-major matrices are flattened into four `vec4<f32>`
-/// columns each and reassembled by [`wgsl_mat4_array_getter`].
+/// Used for the previous-frame bone matrices (upstream
+/// `skeleton.previousBoneMatrices` / `previousBoneTexture`), which are
+/// immutable for the duration of one emitted module.
 #[inline]
 fn wgsl_mat4_array_const(name: &str, matrices: &[Matrix4]) -> String {
-    let column_count = matrices.len() * 4;
-    let columns = matrices
+    let count = matrices.len();
+    let expressions = matrices
         .iter()
-        .flat_map(|matrix| {
-            matrix.elements.chunks(4).map(|column| {
-                let elements = column
-                    .iter()
-                    .map(|element| wgsl_float(*element))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("vec4<f32>({elements})")
-            })
-        })
+        .map(wgsl_mat4_expr)
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "const {name}: array<vec4<f32>, {column_count}> = array<vec4<f32>, {column_count}>({columns});\n"
-    )
-}
-
-/// Formats the getter that reassembles a `mat4x4<f32>` from a flattened
-/// [`wgsl_mat4_array_const`] declaration.
-#[inline]
-fn wgsl_mat4_array_getter(name: &str) -> String {
-    format!(
-        r"fn {name}_matrix(index: u32) -> mat4x4<f32> {{
-    let base = index * 4u;
-    return mat4x4<f32>({name}[base], {name}[base + 1u], {name}[base + 2u], {name}[base + 3u]);
-}}
-"
+        "const {name}: array<mat4x4<f32>, {count}> = array<mat4x4<f32>, {count}>({expressions});\n"
     )
 }
 
@@ -700,9 +677,8 @@ impl SkinningNode {
                     "PREVIOUS_BONE_MATRICES",
                     &self.previous_bone_matrices,
                 ));
-                wgsl.push_str(&wgsl_mat4_array_getter("PREVIOUS_BONE_MATRICES"));
                 wgsl.push('\n');
-                Self::emit_previous_position(wgsl, "PREVIOUS_BONE_MATRICES_matrix({index})");
+                Self::emit_previous_position(wgsl, "PREVIOUS_BONE_MATRICES[{index}]");
             }
             wgsl.push_str(&wgsl_mat4_const(
                 "PREVIOUS_BIND_MATRIX_INVERSE",
@@ -2721,11 +2697,11 @@ mod tests {
         };
         let source = node.emit_wgsl();
         assert!(
-            source.contains("const PREVIOUS_BONE_MATRICES: array<vec4<f32>, 8>"),
+            source.contains("const PREVIOUS_BONE_MATRICES: array<mat4x4<f32>, 2>"),
             "{source}"
         );
         assert!(
-            source.contains("let bone_mat_x = PREVIOUS_BONE_MATRICES_matrix(skin_index.x);"),
+            source.contains("let bone_mat_x = PREVIOUS_BONE_MATRICES[skin_index.x];"),
             "{source}"
         );
         node.validate()
@@ -3670,15 +3646,12 @@ mod tests {
 
     #[test]
     fn wgsl_array_const_round_trip() {
-        // `array<f32, N>` (morph influences) and the flattened
-        // `array<vec4<f32>, N * 4>` (previous bone matrices) must both parse
-        // and validate. naga 31 rejects nested `mat4x4<f32>(...)`
-        // constructors inside arrays, hence the flattened form + getter.
+        // `array<f32, N>` (morph influences) and `array<mat4x4<f32>, N>`
+        // (previous bone matrices) must both parse and validate.
         let source = format!(
-            "{}\n{}\n{}\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(F[0] + M_matrix(0)[0][0], 0.0, 0.0, 1.0); }}\n",
+            "{}\n{}\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(F[0] + M[0][0][0], 0.0, 0.0, 1.0); }}\n",
             wgsl_f32_array_const("F", &[0.5, 0.25]),
-            wgsl_mat4_array_const("M", &[Matrix4::IDENTITY, Matrix4::IDENTITY]),
-            wgsl_mat4_array_getter("M")
+            wgsl_mat4_array_const("M", &[Matrix4::IDENTITY, Matrix4::IDENTITY])
         );
         if let Err(error) = validate_wgsl(&source) {
             panic!("{error}\n--- source ---\n{source}");

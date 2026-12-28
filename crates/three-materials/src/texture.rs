@@ -3449,12 +3449,16 @@ mod tests {
                 data[((y * width + x) * 3) as usize] = x as f32 / width as f32;
             }
         }
-        // Direction +X maps to u = 0.5 -> bilinear between columns 7 and 8.
+        // +X -> u = 0.5 -> bilinear between columns 7 and 8 = (7/16 + 8/16)/2.
         let color = sample_equirect(&data, width, height, &Vector3::new(1.0, 0.0, 0.0));
         assert!((color[0] - 0.46875).abs() < 1e-5);
-        // Direction -X maps to u = 0.0 (the atan2 wrap) -> column 0.
+        // -X -> atan2 returns +π -> u = 1.0, which wraps to the u = 0 seam and
+        // averages the last and first columns (the same 0.46875 for a ramp).
         let color = sample_equirect(&data, width, height, &Vector3::new(-1.0, 0.0, 0.0));
-        assert!(color[0].abs() < 1e-5);
+        assert!((color[0] - 0.46875).abs() < 1e-5);
+        // -Z -> u = 0.25 -> bilinear between columns 3 and 4 = (3/16 + 4/16)/2.
+        let color = sample_equirect(&data, width, height, &Vector3::new(0.0, 0.0, -1.0));
+        assert!((color[0] - 0.21875).abs() < 1e-5);
     }
 
     #[test]

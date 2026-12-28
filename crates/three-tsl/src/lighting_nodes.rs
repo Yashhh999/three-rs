@@ -6839,7 +6839,7 @@ mod tests {
             *seen_dp.borrow_mut() = Some(dp);
             1.0
         };
-        point_shadow_filter(compare, position, &sampler, Vector2::ZERO);
+        let _ = point_shadow_filter(compare, position, &sampler, Vector2::ZERO);
         assert!(seen_dp.borrow().is_some());
     }
 

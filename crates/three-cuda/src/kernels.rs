@@ -42,6 +42,9 @@
 use crate::ComputeError;
 use crate::ComputeResult;
 
+#[cfg(feature = "cuda")]
+use cudarc::driver::PushKernelArg;
+
 /// A 4x4 column-major transform matrix (16 f32).
 ///
 /// The layout matches three.js `Matrix4.elements`: `m[0..4]` is column 0,
@@ -1063,13 +1066,13 @@ impl CudaSkinningKernel {
         vertex_count: u32,
         bone_count: u32,
     ) -> Result<(), ComputeError> {
-        let vertices_needed = usize::from(vertex_count)
+        let vertices_needed = (vertex_count as usize)
             .checked_mul(3)
             .ok_or_else(|| ComputeError::Kernel("vertex count overflow".into()))?;
-        let influences_needed = usize::from(vertex_count)
+        let influences_needed = (vertex_count as usize)
             .checked_mul(SKIN_INFLUENCES)
             .ok_or_else(|| ComputeError::Kernel("vertex count overflow".into()))?;
-        let bones_needed = usize::from(bone_count)
+        let bones_needed = (bone_count as usize)
             .checked_mul(16)
             .ok_or_else(|| ComputeError::Kernel("bone count overflow".into()))?;
         if vertices.len() < vertices_needed {
@@ -4190,7 +4193,14 @@ mod morph_tests {
         let targets = vec![f32::NAN];
         let influences = vec![0.0f32];
         let mut out = vec![0.0f32; 1];
-        morph_blend(&base, &targets, &influences, &mut out).unwrap();
+        morph_blend_with(
+            &base,
+            &targets,
+            &influences,
+            MorphBlendConfig::absolute(1),
+            &mut out,
+        )
+        .unwrap();
         assert!(close(out[0], 1.0), "out[0] = {}", out[0]);
 
         // --- batched blend matches the per-batch CPU reference ---
@@ -4423,7 +4433,14 @@ mod morph_tests {
         let targets = vec![4.0f32];
         let influences = vec![0.5f32, 0.25];
         let mut out = vec![0.0f32; 1];
-        morph_blend(&base, &targets, &influences, &mut out).unwrap();
+        morph_blend_with(
+            &base,
+            &targets,
+            &influences,
+            MorphBlendConfig::absolute(1),
+            &mut out,
+        )
+        .unwrap();
         // base_influence = 1 - (0.5 + 0.25) = 0.25; out = 2 * 0.25 + 4 * 0.5 = 2.5
         assert!(close(out[0], 2.5), "out[0] = {}", out[0]);
     }

@@ -80,7 +80,7 @@ use winit::event::{
     TouchPhase, WindowEvent,
 };
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, ModifiersState, PhysicalKey};
 use winit::window::WindowId;
 
 use three_math::Vector2;
@@ -761,7 +761,7 @@ mod tests {
     use winit::event::{
         ElementState, KeyEvent, RawKeyEvent, ScrollSource, SurfaceSizeWriter, TouchPhase,
     };
-    use winit::keyboard::{KeyCode, KeyLocation, NativeKey, NativeKeyCode};
+    use winit::keyboard::{KeyCode, KeyLocation, NamedKey, NativeKey, NativeKeyCode};
 
     use three_math::Vector2;
 
@@ -1234,7 +1234,8 @@ mod tests {
         );
         assert!(!adapter.is_focused());
 
-        let weak = Arc::new(Mutex::new(PhysicalSize::new(800u32, 600u32))).downgrade();
+        let surface_size = Arc::new(Mutex::new(PhysicalSize::new(800u32, 600u32)));
+        let weak = Arc::downgrade(&surface_size);
         let event = WindowEvent::ScaleFactorChanged {
             scale_factor: 2.0,
             surface_size_writer: SurfaceSizeWriter::new(weak),

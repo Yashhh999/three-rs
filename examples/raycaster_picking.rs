@@ -430,29 +430,10 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
     );
 
     // Frame 2: highlight the picked cube.
-    eprintln!(
-        "DEBUG picked_index={picked_index} hits={} first_unique={} draw_calls={} triangles={} list_len={}",
-        hits.len(),
-        first.unique_colors(),
-        renderer.info.render.draw_calls,
-        renderer.info.render.triangles,
-        renderer.render_list.len(),
-    );
-    for (x, y) in [(0, 0), (320, 240), (320, 100), (320, 400), (100, 240), (540, 240)] {
-        eprintln!("DEBUG pixel({x},{y})={:?}", first.pixel(x, y));
-    }
-    let material_handle = world.scene.mesh(world.cubes[40]).material;
-    eprintln!(
-        "DEBUG cube40 material={:?}",
-        world.scene.world.material::<MeshBasicMaterial>(material_handle).map(|m| m.parameters.color)
-    );
+    write_png("raycaster_first", &first, &first.to_png()?)?;
     world.set_hovered(Some(picked_index));
-    eprintln!(
-        "DEBUG cube scale={:?}",
-        world.scene.object(ObjectHandle::from(world.cubes[picked_index])).scale
-    );
     let second = render_frame(&mut renderer, &mut world)?;
-    eprintln!("DEBUG second_unique={}", second.unique_colors());
+    write_png("raycaster_second", &second, &second.to_png()?)?;
     assert!(
         !second.is_blank(0),
         "raycaster_picking: highlighted frame is blank"

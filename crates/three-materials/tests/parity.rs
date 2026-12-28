@@ -1054,12 +1054,11 @@ fn parity_standard_env_map_intensity() {
 fn parity_standard_normal_map_type_scale() {
     let material = MeshStandardMaterial::new(MeshStandardMaterialParameters::default());
 
-    // `MeshStandardMaterialParameters::normal_map_type` is the upstream numeric
-    // constant (`u32`), unlike the Lambert/Phong parameter blocks which store
-    // the `NormalMapType` enum directly.
+    // v0.2.0: `normal_map_type` is now the `NormalMapType` enum across ALL
+    // materials (was `u32` in Standard/Physical). Upstream parity.
     assert_eq!(
         material.parameters.normal_map_type,
-        NormalMapType::TangentSpace.as_u32()
+        NormalMapType::TangentSpace
     );
     assert_eq!(material.parameters.normal_scale, Vector2::new(1.0, 1.0));
     assert!(material.parameters.normal_map.is_none());
