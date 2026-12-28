@@ -807,8 +807,8 @@ fn apply_fog_exp2(
             f32::from(pixel[2]) / 255.0,
         ];
         let fogged = fog_mix(linear, fog_rgb, factor);
-        for channel in 0..3 {
-            out.push((fogged[channel].clamp(0.0, 1.0) * 255.0).round() as u8);
+        for &channel in fogged.iter() {
+            out.push((channel.clamp(0.0, 1.0) * 255.0).round() as u8);
         }
         out.push(pixel[3]);
     }
@@ -829,8 +829,8 @@ fn tone_map_frame(rgba: &[u8], mode: ToneMappingMode, exposure: f32) -> Vec<u8> 
         ];
         let mapped = apply_tone_mapping(linear, exposure, mode);
         let display = srgb_transfer_oetf(mapped);
-        for channel in 0..3 {
-            out.push((display[channel].clamp(0.0, 1.0) * 255.0).round() as u8);
+        for &channel in display.iter() {
+            out.push((channel.clamp(0.0, 1.0) * 255.0).round() as u8);
         }
         out.push(pixel[3]);
     }

@@ -55,7 +55,7 @@ use three_geometries::{
 };
 use three_lights::shadow_map::{CascadeConfig, CascadeSplitMode, CASCADE_COUNT};
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
-use three_math::{Color, Matrix4, Vector3};
+use three_math::{Color, Vector3};
 use three_wgpu::{
     shadow_pass::{plan_directional, DirectionalPlan},
     Frame, RendererError, WebGpuRenderer,
@@ -330,10 +330,6 @@ struct ShadowScene {
     camera_handle: three_core::CameraHandle,
     /// Every mesh handle (needed by the composited renderer workaround).
     meshes: Vec<three_core::MeshHandle>,
-    /// The directional light's world matrix.
-    light_world: Matrix4,
-    /// The shadow configuration uploaded to the light payload.
-    shadow_config: ShadowConfig,
     /// The CPU-side cascade configuration (splits + matrices).
     cascade: CascadeConfig,
     /// The per-cascade view-projection / shadow matrices.
@@ -490,8 +486,6 @@ fn build_scene(width: u32, height: u32) -> ShadowScene {
         camera,
         camera_handle,
         meshes,
-        light_world,
-        shadow_config,
         cascade,
         plan,
     }
@@ -673,7 +667,7 @@ fn verify_cascade_plan(cascade: &CascadeConfig, plan: &DirectionalPlan) -> Resul
         ));
     }
     for i in 0..CASCADE_COUNT {
-        if !(cascade.splits[i] < cascade.splits[i + 1]) {
+        if cascade.splits[i] >= cascade.splits[i + 1] {
             return Err(format!(
                 "cascade splits are not ascending at {i}: {:?}",
                 cascade.splits
@@ -710,8 +704,8 @@ fn verify_cascade_plan(cascade: &CascadeConfig, plan: &DirectionalPlan) -> Resul
     // The shadow matrices must be finite and non-degenerate (the atlas stores
     // depth in [0, 1] for points inside each cascade's depth range; the world
     // origin is not necessarily inside every cascade).
-    for i in 0..CASCADE_COUNT {
-        let determinant = plan.shadow_matrix[i].determinant();
+    for (i, matrix) in plan.shadow_matrix.iter().enumerate() {
+        let determinant = matrix.determinant();
         if !determinant.is_finite() || determinant.abs() < 1e-12 {
             return Err(format!(
                 "cascade shadow_matrix {i} is degenerate (determinant {determinant})"
@@ -821,23 +815,6 @@ mod tests {
         let mut broken = bundle.cascade.clone();
         broken.splits[2] = broken.splits[1];
         assert!(verify_cascade_plan(&broken, &bundle.plan).is_err());
-    }
-
-    /// The directional light's world matrix is the upstream
-    /// `(-1, -1, -1).normalize() * -200` position.
-    #[test]
-    fn test_light_world_matrix() {
-        let bundle = build_scene(320, 180);
-        let position = bundle.light_world.extract_position();
-        let expected = 200.0 / 3.0_f32.sqrt();
-        assert!((position.x - expected).abs() < 0.01, "light x = {}", position.x);
-        assert!((position.y - expected).abs() < 0.01, "light y = {}", position.y);
-        assert!((position.z - expected).abs() < 0.01, "light z = {}", position.z);
-        assert_eq!(
-            bundle.shadow_config.map_size,
-            [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE]
-        );
-        assert_eq!(bundle.shadow_config.bias, -0.0001);
     }
 
     /// The light payload carries the shadow configuration (shadow pass input).

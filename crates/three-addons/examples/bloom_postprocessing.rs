@@ -767,20 +767,18 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
         for x in 0..width {
             let mut sum = [0.0f32; 4];
             for (offset, weight) in &taps {
-                for c in 0..4 {
+                for (c, accumulator) in sum.iter_mut().enumerate() {
                     let plus = sample_axis(src, width, height, (x) as f32 + offset, (y) as f32, true, c);
                     let minus = if *offset > 0.0 {
                         sample_axis(src, width, height, (x) as f32 - offset, (y) as f32, true, c)
                     } else {
                         0.0
                     };
-                    sum[c] += (plus + minus) * weight;
+                    *accumulator += (plus + minus) * weight;
                 }
             }
             let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
-            for c in 0..4 {
-                horizontal[offset_dst + c] = sum[c];
-            }
+            horizontal[offset_dst..offset_dst + 4].copy_from_slice(&sum);
         }
     }
 
@@ -789,20 +787,18 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
         for x in 0..width {
             let mut sum = [0.0f32; 4];
             for (offset, weight) in &taps {
-                for c in 0..4 {
+                for (c, accumulator) in sum.iter_mut().enumerate() {
                     let plus = sample_axis(&horizontal, width, height, (x) as f32, (y) as f32 + offset, false, c);
                     let minus = if *offset > 0.0 {
                         sample_axis(&horizontal, width, height, (x) as f32, (y) as f32 - offset, false, c)
                     } else {
                         0.0
                     };
-                    sum[c] += (plus + minus) * weight;
+                    *accumulator += (plus + minus) * weight;
                 }
             }
             let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
-            for c in 0..4 {
-                output[offset_dst + c] = sum[c];
-            }
+            output[offset_dst..offset_dst + 4].copy_from_slice(&sum);
         }
     }
     output
