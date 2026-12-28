@@ -627,6 +627,25 @@ impl Program {
 ///
 /// Port of `src/renderers/common/Pipelines.js`. See the module docs for the
 /// determinism and refcounting notes.
+///
+/// ## Typical renderer workflow
+///
+/// ```ignore
+/// // once, when a material's shader is compiled:
+/// let material_hash = hash_string(&wgsl_source);
+/// pipelines.register_program(
+///     material_hash,
+///     Program::render(vertex_module, fragment_module, Some(pipeline_layout)),
+/// );
+///
+/// // per draw:
+/// let key = PipelineKey::new(material_hash, vertex_layout, target_format,
+///     msaa_samples, depth_format, topology, cull_mode, blend);
+/// let pipeline = pipelines.get_or_create(&device, &key, "mesh")?;
+/// ```
+///
+/// `device` is `&wgpu::Device`; a `&crate::device::Device` (the renderer's
+/// device bundle) coerces via its `Deref<Target = wgpu::Device>` impl.
 pub struct PipelineCache {
     pipelines: HashMap<PipelineKey, RenderPipeline>,
     layouts: HashMap<LayoutKey, PipelineLayout>,
@@ -656,9 +675,8 @@ impl PipelineCache {
     /// * [`RendererError::PipelineMiss`] — no program registered for
     ///   `key.material_hash`.
     /// * [`RendererError::NotSupported`] — the key describes an invalid
-    ///   pipeline (zero/non-power-of-two MSAA, depth format that is not a
-    ///   depth/stencil format, undefined or depth color target with a
-    ///   fragment stage).
+    ///   pipeline (zero/non-power-of-two MSAA, or a depth/stencil
+    ///   `target_format` with a fragment stage).
     pub fn get_or_create(
         &mut self,
         device: &wgpu::Device,

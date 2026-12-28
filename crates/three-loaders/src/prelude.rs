@@ -47,7 +47,6 @@
 //!
 //! [`three-materials`]: https://docs.rs/three-materials
 //! [`image::DynamicImage`]: https://docs.rs/image/latest/image/enum.DynamicImage.html
-
 // NOTE: `prelude` itself is intentionally NOT re-exported (that would be a
 // self-referential glob). Every other public module is.
 #![allow(

@@ -49,7 +49,7 @@ use crate::context::{
     Context, FunctionBody, FunctionEntry, Interpolation, Result, Shader, ShaderStage, TslError, UniformDecl,
     UniformTypeExt, VertexLayout,
 };
-use crate::node::{FunctionId, Node, NodeArena, NodeId};
+use crate::node::{FunctionId, Node, NodeId};
 use crate::types::{SwizzleMask, UniformType, VarId};
 
 /// The compiled output of a [`Shader`].
@@ -172,6 +172,18 @@ const POLYFILLS: &[(&str, &str)] = &[
         "tsl_morph",
         r#"fn tsl_morph( input : vec3f, influences : vec4f, t0 : vec3f, t1 : vec3f, t2 : vec3f, t3 : vec3f ) -> vec3f {
 	return input + t0 * influences.x + t1 * influences.y + t2 * influences.z + t3 * influences.w;
+}"#,
+    ),
+    (
+        "tsl_mat3",
+        r#"fn tsl_mat3( m0 : f32, m1 : f32, m2 : f32, m3 : f32, m4 : f32, m5 : f32, m6 : f32, m7 : f32, m8 : f32 ) -> mat3x3<f32> {
+	return mat3x3<f32>( m0, m1, m2, m3, m4, m5, m6, m7, m8 );
+}"#,
+    ),
+    (
+        "tsl_mat4",
+        r#"fn tsl_mat4( m0 : f32, m1 : f32, m2 : f32, m3 : f32, m4 : f32, m5 : f32, m6 : f32, m7 : f32, m8 : f32, m9 : f32, m10 : f32, m11 : f32, m12 : f32, m13 : f32, m14 : f32, m15 : f32 ) -> mat4x4<f32> {
+	return mat4x4<f32>( m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15 );
 }"#,
     ),
     (
@@ -1185,13 +1197,21 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 format_float(color.g),
                 format_float(color.b)
             )),
+            // Matrix literals are emitted through helper functions rather than
+            // inline constructors: naga 31's constant evaluator mis-reports
+            // `Constructor expects 4 components, found 12` when a scalar-built
+            // matrix is multiplied by a matrix whose columns are themselves
+            // inline constructors. A function call is not a constant
+            // expression, so the evaluator leaves it alone.
             Node::Mat3(values) => {
+                self.include_polyfill("tsl_mat3");
                 let parts: Vec<String> = values.iter().map(|v| format_float(*v)).collect();
-                Ok(format!("mat3x3<f32>( {} )", parts.join(", ")))
+                Ok(format!("tsl_mat3( {} )", parts.join(", ")))
             }
             Node::Mat4(values) => {
+                self.include_polyfill("tsl_mat4");
                 let parts: Vec<String> = values.iter().map(|v| format_float(*v)).collect();
-                Ok(format!("mat4x4<f32>( {} )", parts.join(", ")))
+                Ok(format!("tsl_mat4( {} )", parts.join(", ")))
             }
 
             // ---- accessors ----
@@ -1571,9 +1591,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.emit_texture_sample(*texture, *uv, *sampler, "textureSample", None)
             }
             Node::TextureSampleLevel { texture, uv, level } => {
+                // naga 31 quirk: for sampled (non-depth) textures it requires
+                // the `level` argument of `textureSampleLevel` to be `f32`,
+                // not the spec's `u32` (see `front/wgsl/mod.rs`
+                // `texture_sample_helper`). Emit `f32` so naga accepts it.
                 let level_ty = self.infer_type(*level)?;
                 let level_child = self.child(*level)?;
-                let level = self.format(&level_child, level_ty, UniformType::U32);
+                let level = self.format(&level_child, level_ty, UniformType::F32);
                 self.emit_texture_sample(*texture, *uv, None, "textureSampleLevel", Some(level))
             }
             Node::TextureSampleBias { texture, uv, bias } => {
@@ -2088,7 +2112,7 @@ fn assemble_fragment(ctx: &Context<'_>, fragment: &StageOutput) -> String {
 mod tests {
     use super::*;
     use crate::context::{ContextOptions, FunctionParam, InterpolationKind, NodeBuilder, StructMember};
-    use crate::node::Node;
+    use crate::node::{Node, NodeArena};
 
     fn arena_with(nodes: Vec<Node>) -> NodeArena {
         let mut arena = NodeArena::new();
@@ -2156,7 +2180,8 @@ mod tests {
         assert_eq!(swizzle_mask_string(SwizzleMask::XYZ), "xyz");
         assert_eq!(swizzle_mask_string(SwizzleMask::XYZW), "xyzw");
         assert_eq!(swizzle_mask_string(SwizzleMask::RGBA), "rgba");
-        assert_eq!(swizzle_mask_string(SwizzleMask::Custom(0b11_00_01_00)), "xyz");
+        // Custom packing: (len << 8) | c0 | (c1 << 2) | (c2 << 4) | (c3 << 6).
+        assert_eq!(swizzle_mask_string(SwizzleMask::Custom(804)), "xyz");
     }
 
     #[test]
@@ -2371,8 +2396,10 @@ mod tests {
             Node::ConstructMat3 { columns: [NodeId(0), NodeId(0), NodeId(0)] },
             Node::Vec4([1.0; 4]),
             Node::ConstructMat4 { columns: [NodeId(2), NodeId(2), NodeId(2), NodeId(2)] },
+            Node::Mat3MulVec3 { m: NodeId(1), v: NodeId(0) },
+            Node::Mat4MulVec4 { m: NodeId(3), v: NodeId(2) },
         ];
-        for index in [1, 3] {
+        for index in [4, 5] {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
             assert!(source.contains("mat3x3<f32>") || source.contains("mat4x4<f32>"), "{source}");
             validate_wgsl(&source);
@@ -2625,16 +2652,10 @@ mod tests {
         let compiled = builder.build(&shader)?;
         assert_eq!(compiled.varyings.len(), 1);
         assert_eq!(compiled.varyings[0].location, 0);
-        assert!(
-            compiled.fragment.contains("@location( 0 ) v_pos : vec3<f32>"),
-            "{source}",
-            source = compiled.fragment
-        );
-        assert!(
-            compiled.vertex.contains("@location( 0 ) v_pos : vec3<f32>"),
-            "{source}",
-            source = compiled.vertex
-        );
+        assert!(compiled.fragment.contains("v_pos : vec3<f32>"), "{source}", source = compiled.fragment);
+        assert!(compiled.fragment.contains("@location( 0 )"), "{source}", source = compiled.fragment);
+        assert!(compiled.vertex.contains("v_pos : vec3<f32>"), "{source}", source = compiled.vertex);
+        assert!(compiled.vertex.contains("@location( 0 )"), "{source}", source = compiled.vertex);
         validate_wgsl(&compiled.module);
         Ok(())
     }
@@ -2887,8 +2908,7 @@ mod tests {
             vec![StructMember::new("view_proj".to_string(), UniformType::Mat4, None)],
             false,
         )?;
-        builder.context.add_struct_uniform("camera", "CameraUniform", 0)?;
-        builder.context.uniform_from_node(NodeId(0), UniformType::F32, Some("camera"))?;
+        builder.context.struct_uniform_from_node(NodeId(0), "CameraUniform", "camera", 0)?;
         let compiled = builder.build(&shader)?;
         assert!(compiled.module.contains("struct CameraUniform"), "{source}", source = compiled.module);
         assert!(

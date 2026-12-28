@@ -191,7 +191,7 @@ impl LoaderUtils {
     #[must_use]
     pub fn extract_url_base(url: &str) -> String {
         match url.rfind('/') {
-            Some(index) => url[..index + 1].to_string(),
+            Some(index) => url[..=index].to_string(),
             None => "./".to_string(),
         }
     }
@@ -252,10 +252,10 @@ impl LoaderUtils {
 
 /// Returns `true` for `http://` / `https://` prefixes (case-insensitive).
 fn is_http_url(s: &str) -> bool {
-    s.len() >= 7 && s.is_ascii() && {
-        let lower = s[..7].to_ascii_lowercase();
-        lower == "http://" || (s.len() >= 8 && s[..8].to_ascii_lowercase() == "https://")
-    }
+    s.len() >= 7
+        && s.is_ascii()
+        && (s[..7].eq_ignore_ascii_case("http://")
+            || (s.len() >= 8 && s[..8].eq_ignore_ascii_case("https://")))
 }
 
 /// Returns `true` for `http://`, `https://` and protocol-relative `//` URLs.
@@ -620,6 +620,7 @@ mod tests {
         }
 
         fn load_async(&self, url: &str) -> impl Future<Output = std::result::Result<Vec<u8>, Self::Error>> {
+            #[allow(clippy::manual_async_fn, reason = "the Loader trait freezes the RPITIT signature")]
             async move { self.load(url) }
         }
 

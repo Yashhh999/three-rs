@@ -986,6 +986,33 @@ impl<'a> Context<'a> {
         Ok(index)
     }
 
+    /// Allocates a struct-typed uniform bound to `node`.
+    ///
+    /// Unlike [`Self::add_struct_uniform`] the uniform is referenced from the
+    /// node graph, so the emitter marks it (and its struct) as used.
+    pub fn struct_uniform_from_node(
+        &mut self,
+        node: NodeId,
+        struct_name: &str,
+        name: &str,
+        binding: u32,
+    ) -> Result<usize> {
+        if let Some(index) = self.uniform_by_node.get(&node) {
+            return Ok(*index);
+        }
+        let name = self.register_declaration(name)?;
+        let index = self.uniforms.len();
+        self.uniforms.push(UniformEntry {
+            node: Some(node),
+            decl: UniformDecl::new(name, UniformType::F32, binding),
+            group: 0,
+            stage: self.stage,
+            wgsl_type: Some(struct_name.to_string()),
+        });
+        self.uniform_by_node.insert(node, index);
+        Ok(index)
+    }
+
     /// Allocates (or reuses) a uniform by name.
     ///
     /// Used by the emitter for the built-in uniforms (`modelMatrix`, ...).

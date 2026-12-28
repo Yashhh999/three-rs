@@ -44,7 +44,7 @@
 use std::f32::consts::PI;
 
 use three_core::{CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World};
-use three_math::{clamp, Euler, EulerOrder, Vector2, Vector3};
+use three_math::{clamp, Euler, EulerOrder, Vector3};
 
 use crate::orbit_controls::{DomElement, InputEvent, InputKind};
 
@@ -357,6 +357,8 @@ impl Default for PointerLockControls {
 
 #[cfg(test)]
 mod tests {
+    use three_math::Vector2;
+
     use super::*;
     use three_core::Scene;
 

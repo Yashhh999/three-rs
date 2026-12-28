@@ -129,7 +129,7 @@ impl HeadlessDevice {
                 ..DeviceDescriptor::default()
             })
             .await
-            .map_err(|error| RendererError::Wgpu(error))?;
+            .map_err(RendererError::Wgpu)?;
         let info = adapter.get_info();
         log::debug!(
             "three-rs headless device: adapter \"{}\" (backend {:?}, device type {:?}, driver \"{}\")",
@@ -154,6 +154,38 @@ impl HeadlessDevice {
     /// [`HeadlessDevice::new`] and `.await` it instead.
     pub fn new_sync(backends: Backends) -> Result<Self, RendererError> {
         pollster::block_on(Self::new(backends))
+    }
+
+    /// Creates a headless device by trying each compiled-in backend in order:
+    /// Vulkan, D3D12, OpenGL, Metal.
+    ///
+    /// This is the most robust entry point for headless CI: a machine with no
+    /// Vulkan driver but a working D3D12 (or GL) still gets a device. The
+    /// per-backend `GL` fallback inside [`HeadlessDevice::new`] is kept as a
+    /// second safety net.
+    ///
+    /// # Errors
+    ///
+    /// [`RendererError::NotSupported`] when no backend yields a device.
+    pub fn new_auto() -> Result<Self, RendererError> {
+        let mut last_error = None;
+        for backends in [
+            Backends::VULKAN,
+            Backends::DX12,
+            Backends::GL,
+            Backends::METAL,
+        ] {
+            match Self::new_sync(backends) {
+                Ok(device) => return Ok(device),
+                Err(error) => {
+                    log::debug!("three-rs headless: backend {backends:?} failed: {error}");
+                    last_error = Some(error);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            RendererError::NotSupported("no headless backend available".to_owned())
+        }))
     }
 
     /// Returns information about the adapter (name, backend, driver, ...).
@@ -290,8 +322,7 @@ impl Frame {
     pub fn timestamp_now() -> u128 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0)
+            .map_or(0, |duration| duration.as_nanos())
     }
 
     /// Returns `true` when the frame has no pixels (zero width, zero height or
@@ -999,7 +1030,7 @@ fn luma(r: u8, g: u8, b: u8) -> f64 {
 /// Flat-shaded analogue of the 100 icosahedra in
 /// `examples/jsm/offscreen/scene.js`: a uniform `vec4<f32>` color, no
 /// lighting, no time input. Validated with naga in the unit tests.
-const TRIANGLE_WGSL: &str = r#"
+const TRIANGLE_WGSL: &str = r"
 // three-rs headless solid triangle (parity: examples/jsm/offscreen/scene.js)
 struct Uniforms {
     color: vec4<f32>,
@@ -1023,7 +1054,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<
 fn fs_main() -> @location(0) vec4<f32> {
     return uniforms.color;
 }
-"#;
+";
 
 #[cfg(test)]
 mod tests {

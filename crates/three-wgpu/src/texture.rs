@@ -415,73 +415,72 @@ pub fn texture_format(
 /// byte count.
 #[must_use]
 pub fn bytes_per_texel(format: TextureFormat) -> Option<u32> {
-    use TextureFormat::*;
     // 8-bit formats
     if matches!(
         format,
-        R8Unorm | R8Snorm | R8Uint | R8Sint
+        TextureFormat::R8Unorm | TextureFormat::R8Snorm | TextureFormat::R8Uint | TextureFormat::R8Sint
     ) {
         return Some(1);
     }
     // 16-bit formats
     if matches!(
         format,
-        R16Uint
-            | R16Sint
-            | R16Float
-            | Rg8Unorm
-            | Rg8Snorm
-            | Rg8Uint
-            | Rg8Sint
-            | R16Unorm
-            | R16Snorm
+        TextureFormat::R16Uint
+            | TextureFormat::R16Sint
+            | TextureFormat::R16Float
+            | TextureFormat::Rg8Unorm
+            | TextureFormat::Rg8Snorm
+            | TextureFormat::Rg8Uint
+            | TextureFormat::Rg8Sint
+            | TextureFormat::R16Unorm
+            | TextureFormat::R16Snorm
     ) {
         return Some(2);
     }
     // 32-bit formats
     if matches!(
         format,
-        R32Uint
-            | R32Sint
-            | R32Float
-            | Rg16Uint
-            | Rg16Sint
-            | Rg16Float
-            | Rgba8Unorm
-            | Rgba8UnormSrgb
-            | Rgba8Snorm
-            | Rgba8Uint
-            | Rgba8Sint
-            | Bgra8Unorm
-            | Bgra8UnormSrgb
-            | Rg16Unorm
-            | Rg16Snorm
-            | Rgb9e5Ufloat
-            | Rgb10a2Unorm
-            | Rg11b10Ufloat
-            | Depth32Float
-            | Depth24Plus
-            | Depth24PlusStencil8
-            | Depth32FloatStencil8
+        TextureFormat::R32Uint
+            | TextureFormat::R32Sint
+            | TextureFormat::R32Float
+            | TextureFormat::Rg16Uint
+            | TextureFormat::Rg16Sint
+            | TextureFormat::Rg16Float
+            | TextureFormat::Rgba8Unorm
+            | TextureFormat::Rgba8UnormSrgb
+            | TextureFormat::Rgba8Snorm
+            | TextureFormat::Rgba8Uint
+            | TextureFormat::Rgba8Sint
+            | TextureFormat::Bgra8Unorm
+            | TextureFormat::Bgra8UnormSrgb
+            | TextureFormat::Rg16Unorm
+            | TextureFormat::Rg16Snorm
+            | TextureFormat::Rgb9e5Ufloat
+            | TextureFormat::Rgb10a2Unorm
+            | TextureFormat::Rg11b10Ufloat
+            | TextureFormat::Depth32Float
+            | TextureFormat::Depth24Plus
+            | TextureFormat::Depth24PlusStencil8
+            | TextureFormat::Depth32FloatStencil8
     ) {
         return Some(4);
     }
     // 64-bit formats
     if matches!(
         format,
-        Rg32Uint
-            | Rg32Sint
-            | Rg32Float
-            | Rgba16Uint
-            | Rgba16Sint
-            | Rgba16Float
-            | Rgba16Unorm
-            | Rgba16Snorm
+        TextureFormat::Rg32Uint
+            | TextureFormat::Rg32Sint
+            | TextureFormat::Rg32Float
+            | TextureFormat::Rgba16Uint
+            | TextureFormat::Rgba16Sint
+            | TextureFormat::Rgba16Float
+            | TextureFormat::Rgba16Unorm
+            | TextureFormat::Rgba16Snorm
     ) {
         return Some(8);
     }
     // 128-bit formats
-    if matches!(format, Rgba32Uint | Rgba32Sint | Rgba32Float) {
+    if matches!(format, TextureFormat::Rgba32Uint | TextureFormat::Rgba32Sint | TextureFormat::Rgba32Float) {
         return Some(16);
     }
     None
@@ -494,13 +493,12 @@ pub fn bytes_per_texel(format: TextureFormat) -> Option<u32> {
 /// other (unorm / snorm / float) format to `Float { filterable: true }`.
 #[must_use]
 pub fn format_sample_type(format: TextureFormat) -> TextureSampleType {
-    use TextureFormat::*;
     match format {
-        R8Uint | Rg8Uint | Rgba8Uint | R16Uint | Rg16Uint | Rgba16Uint | R32Uint | Rg32Uint
-        | Rgba32Uint => TextureSampleType::Uint,
-        R8Sint | Rg8Sint | Rgba8Sint | R16Sint | Rg16Sint | Rgba16Sint | R32Sint | Rg32Sint
-        | Rgba32Sint => TextureSampleType::Sint,
-        Depth16Unorm | Depth24Plus | Depth32Float | Depth24PlusStencil8 | Depth32FloatStencil8 => {
+        TextureFormat::R8Uint | TextureFormat::Rg8Uint | TextureFormat::Rgba8Uint | TextureFormat::R16Uint | TextureFormat::Rg16Uint | TextureFormat::Rgba16Uint | TextureFormat::R32Uint | TextureFormat::Rg32Uint
+        | TextureFormat::Rgba32Uint => TextureSampleType::Uint,
+        TextureFormat::R8Sint | TextureFormat::Rg8Sint | TextureFormat::Rgba8Sint | TextureFormat::R16Sint | TextureFormat::Rg16Sint | TextureFormat::Rgba16Sint | TextureFormat::R32Sint | TextureFormat::Rg32Sint
+        | TextureFormat::Rgba32Sint => TextureSampleType::Sint,
+        TextureFormat::Depth16Unorm | TextureFormat::Depth24Plus | TextureFormat::Depth32Float | TextureFormat::Depth24PlusStencil8 | TextureFormat::Depth32FloatStencil8 => {
             TextureSampleType::Depth
         }
         _ => TextureSampleType::Float { filterable: true },
@@ -700,13 +698,14 @@ impl GpuTexture {
     pub fn new(device: &wgpu::Device, descriptor: &GpuTextureDescriptor) -> Self {
         let texture = device.create_texture(&descriptor.to_wgpu());
         let view = texture.create_view(&TextureViewDescriptor::default());
-        let view_dimension = descriptor
-            .texture_binding_view_dimension
-            .unwrap_or_else(|| match (descriptor.dimension, descriptor.size.depth) {
-                (TextureDimension::D3, _) => TextureViewDimension::D3,
-                (_, depth) if depth > 1 => TextureViewDimension::D2Array,
-                _ => TextureViewDimension::D2,
-            });
+        let view_dimension = descriptor.texture_binding_view_dimension.unwrap_or(match (
+            descriptor.dimension,
+            descriptor.size.depth,
+        ) {
+            (TextureDimension::D3, _) => TextureViewDimension::D3,
+            (_, depth) if depth > 1 => TextureViewDimension::D2Array,
+            _ => TextureViewDimension::D2,
+        });
         Self {
             view_dimension,
             format: descriptor.format,
@@ -1098,7 +1097,7 @@ impl GpuTexture {
         let width = self.size.width;
         let height = self.size.height;
         let unpadded_bytes_per_row = width.saturating_mul(bytes_per_texel);
-        let bytes_per_row = (unpadded_bytes_per_row + 255) / 256 * 256;
+        let bytes_per_row = unpadded_bytes_per_row.div_ceil(256) * 256;
         let readback_size = bytes_per_row.saturating_mul(height);
         let readback = GpuBuffer::new(
             device,
@@ -1158,16 +1157,15 @@ const fn shift_max(value: u32, level: u32) -> u32 {
 /// Returns `true` for 8-bit RGBA / BGRA color formats.
 #[must_use]
 pub const fn is_rgba8_format(format: TextureFormat) -> bool {
-    use TextureFormat::*;
     matches!(
         format,
-        Rgba8Unorm
-            | Rgba8UnormSrgb
-            | Rgba8Snorm
-            | Rgba8Uint
-            | Rgba8Sint
-            | Bgra8Unorm
-            | Bgra8UnormSrgb
+        TextureFormat::Rgba8Unorm
+            | TextureFormat::Rgba8UnormSrgb
+            | TextureFormat::Rgba8Snorm
+            | TextureFormat::Rgba8Uint
+            | TextureFormat::Rgba8Sint
+            | TextureFormat::Bgra8Unorm
+            | TextureFormat::Bgra8UnormSrgb
     )
 }
 
@@ -1234,8 +1232,7 @@ pub fn get_mip_levels(mipmaps: &[Mipmap], width: u32, height: u32) -> u32 {
     }
     let max_dimension = width.max(height).max(1);
     // Upstream: Math.floor(Math.log2(Math.max(width, height))) + 1
-    let levels = f64::from(max_dimension).log2().floor() as u32 + 1;
-    levels
+    f64::from(max_dimension).log2().floor() as u32 + 1
 }
 
 /// Returns `true` when the texture requires mipmaps
@@ -1387,7 +1384,7 @@ pub struct Sampler {
     texture: Option<Uuid>,
     version: i64,
     generation: Option<u32>,
-    sampler_key: String,
+    key: String,
 }
 
 impl Sampler {
@@ -1401,7 +1398,7 @@ impl Sampler {
             texture: None,
             version: -1,
             generation: None,
-            sampler_key: String::new(),
+            key: String::new(),
         }
     }
 
@@ -1464,7 +1461,7 @@ impl Sampler {
     /// The binding's sampler key (upstream `samplerKey`).
     #[must_use]
     pub fn sampler_key(&self) -> &str {
-        &self.sampler_key
+        &self.key
     }
 
     /// Updates the binding from `texture`.
@@ -1493,7 +1490,7 @@ impl Sampler {
 
     /// Sets the sampler key (called by [`Textures::update_sampler`]).
     pub fn set_sampler_key(&mut self, key: &str) {
-        self.sampler_key = key.to_string();
+        self.key = key.to_string();
     }
 
     /// Type-testing flag (upstream `isSampler`). Always `true`.
@@ -1511,7 +1508,8 @@ impl std::fmt::Debug for Sampler {
             .field("texture", &self.texture)
             .field("version", &self.version)
             .field("generation", &self.generation)
-            .field("sampler_key", &self.sampler_key)
+            .field("visibility", &self.visibility)
+            .field("sampler_key", &self.key)
             .finish()
     }
 }
@@ -1922,10 +1920,10 @@ impl std::fmt::Debug for SamplerCache {
 /// per-format default (placeholder) textures. Mirrors upstream
 /// `Textures.updateTexture` / `updateSampler` / `_destroyTexture`.
 pub struct Textures {
-    textures: HashMap<Uuid, GpuTexture>,
+    entries: HashMap<Uuid, GpuTexture>,
     sampler_cache: SamplerCache,
-    default_textures: HashMap<TextureFormat, GpuTexture>,
-    default_cube_textures: HashMap<TextureFormat, GpuTexture>,
+    defaults: HashMap<TextureFormat, GpuTexture>,
+    cube_defaults: HashMap<TextureFormat, GpuTexture>,
 }
 
 impl Textures {
@@ -1933,10 +1931,10 @@ impl Textures {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            textures: HashMap::new(),
+            entries: HashMap::new(),
             sampler_cache: SamplerCache::new(),
-            default_textures: HashMap::new(),
-            default_cube_textures: HashMap::new(),
+            defaults: HashMap::new(),
+            cube_defaults: HashMap::new(),
         }
     }
 
@@ -1944,31 +1942,31 @@ impl Textures {
     /// created yet.
     #[must_use]
     pub fn get(&self, uuid: Uuid) -> Option<&GpuTexture> {
-        self.textures.get(&uuid)
+        self.entries.get(&uuid)
     }
 
     /// Returns an exclusive reference to the GPU texture for `uuid`.
     #[must_use]
     pub fn get_mut(&mut self, uuid: Uuid) -> Option<&mut GpuTexture> {
-        self.textures.get_mut(&uuid)
+        self.entries.get_mut(&uuid)
     }
 
     /// Whether a GPU texture exists for `uuid`.
     #[must_use]
     pub fn contains(&self, uuid: Uuid) -> bool {
-        self.textures.contains_key(&uuid)
+        self.entries.contains_key(&uuid)
     }
 
     /// The number of managed GPU textures.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.textures.len()
+        self.entries.len()
     }
 
     /// Whether no GPU textures are managed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.textures.is_empty()
+        self.entries.is_empty()
     }
 
     /// Creates or updates the GPU texture for an image-backed [`Texture`]
@@ -1989,7 +1987,7 @@ impl Textures {
         kind: TextureKind,
     ) -> Result<u32, TextureError> {
         let uuid = texture.uuid;
-        if let Some(existing) = self.textures.get(&uuid) {
+        if let Some(existing) = self.entries.get(&uuid) {
             if existing.version == texture.version && !existing.is_default {
                 return Ok(existing.generation);
             }
@@ -2010,7 +2008,7 @@ impl Textures {
         }
         gpu.version = texture.version;
         gpu.generation = texture.version;
-        self.textures.insert(uuid, gpu);
+        self.entries.insert(uuid, gpu);
         Ok(texture.version)
     }
 
@@ -2028,7 +2026,7 @@ impl Textures {
     ) -> Result<u32, TextureError> {
         let texture = &data_texture.texture;
         let uuid = texture.uuid;
-        if let Some(existing) = self.textures.get(&uuid) {
+        if let Some(existing) = self.entries.get(&uuid) {
             if existing.version == texture.version && !existing.is_default {
                 return Ok(existing.generation);
             }
@@ -2036,9 +2034,7 @@ impl Textures {
         let size = TextureSize::from_data_texture(data_texture);
         let kind = TextureKind::from_texture(texture);
         let mut gpu = build_gpu_texture(device, texture, size, kind)?;
-        if !texture.mipmaps.is_empty() {
-            gpu.write_mipmaps(queue, &texture.mipmaps, texture.flip_y)?;
-        } else {
+        if texture.mipmaps.is_empty() {
             let bytes_per_texel = bytes_per_texel(gpu.format)
                 .ok_or(TextureError::UnsupportedFormat(gpu.format))?;
             let bytes_per_row = data_texture.width.saturating_mul(bytes_per_texel);
@@ -2059,10 +2055,12 @@ impl Textures {
                 0,
                 0,
             )?;
+        } else {
+            gpu.write_mipmaps(queue, &texture.mipmaps, texture.flip_y)?;
         }
         gpu.version = texture.version;
         gpu.generation = texture.version;
-        self.textures.insert(uuid, gpu);
+        self.entries.insert(uuid, gpu);
         Ok(texture.version)
     }
 
@@ -2086,7 +2084,7 @@ impl Textures {
     ) -> Result<u32, TextureError> {
         let texture = &cube_texture.texture;
         let uuid = texture.uuid;
-        if let Some(existing) = self.textures.get(&uuid) {
+        if let Some(existing) = self.entries.get(&uuid) {
             if existing.version == texture.version && !existing.is_default {
                 return Ok(existing.generation);
             }
@@ -2101,7 +2099,7 @@ impl Textures {
         )?;
         gpu.version = texture.version;
         gpu.generation = texture.version;
-        self.textures.insert(uuid, gpu);
+        self.entries.insert(uuid, gpu);
         Ok(texture.version)
     }
 
@@ -2142,7 +2140,7 @@ impl Textures {
         device: &wgpu::Device,
         format: TextureFormat,
     ) -> GpuTexture {
-        self.default_textures
+        self.defaults
             .entry(format)
             .or_insert_with(|| {
                 let descriptor = GpuTextureDescriptor::new(format, TextureSize::one())
@@ -2162,7 +2160,7 @@ impl Textures {
         device: &wgpu::Device,
         format: TextureFormat,
     ) -> GpuTexture {
-        self.default_cube_textures
+        self.cube_defaults
             .entry(format)
             .or_insert_with(|| {
                 let descriptor = GpuTextureDescriptor::new(
@@ -2207,21 +2205,21 @@ impl Textures {
     /// Destroys every managed GPU texture and clears the caches
     /// (upstream `Textures.dispose`).
     pub fn dispose(&mut self) {
-        for texture in self.textures.values() {
+        for texture in self.entries.values() {
             if !texture.is_default {
                 texture.destroy();
             }
         }
-        self.textures.clear();
-        self.default_textures.clear();
-        self.default_cube_textures.clear();
+        self.entries.clear();
+        self.defaults.clear();
+        self.cube_defaults.clear();
         self.sampler_cache.clear();
     }
 
     /// Removes every managed GPU texture without destroying the GPU resources
     /// (the caller owns their lifetime).
     pub fn clear(&mut self) {
-        self.textures.clear();
+        self.entries.clear();
     }
 }
 
@@ -2232,13 +2230,14 @@ impl Default for Textures {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the counts are the useful ones")]
 impl std::fmt::Debug for Textures {
     /// Formats the texture manager without the GPU handles.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Textures")
-            .field("textures", &self.textures.len())
+            .field("textures", &self.entries.len())
             .field("sampler_cache", &self.sampler_cache)
-            .field("default_textures", &self.default_textures.len())
+            .field("default_textures", &self.defaults.len())
             .finish()
     }
 }
@@ -2298,7 +2297,7 @@ pub enum MipmapKind {
 
 /// The WGSL vertex stage shared by every mipmap blit shader
 /// (upstream `WebGPUTexturePassUtils` `mainVS`).
-const MIPMAP_VERTEX: &str = r#"
+const MIPMAP_VERTEX: &str = r"
 struct Varys {
     @builtin(position) position: vec4<f32>,
     @location(0) v_tex: vec2<f32>,
@@ -2324,7 +2323,7 @@ fn main_vs(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
 }
 
 @group(0) @binding(0) var img_sampler: sampler;
-"#;
+";
 
 /// Builds a complete mipmap blit shader from the shared vertex stage, a
 /// texture declaration and a fragment body.
@@ -2336,12 +2335,12 @@ fn mipmap_source(texture_decl: &str, fragment_body: &str) -> String {
 fn mipmap_source_2d() -> String {
     mipmap_source(
         "@group(0) @binding(1) var img: texture_2d<f32>;",
-        r#"
+        r"
 @fragment
 fn main_frag(varys: Varys) -> @location(0) vec4<f32> {
     return textureSample(img, img_sampler, varys.v_tex);
 }
-"#,
+",
     )
 }
 
@@ -2349,12 +2348,12 @@ fn main_frag(varys: Varys) -> @location(0) vec4<f32> {
 fn mipmap_source_2d_array() -> String {
     mipmap_source(
         "@group(0) @binding(1) var img: texture_2d_array<f32>;",
-        r#"
+        r"
 @fragment
 fn main_frag(varys: Varys) -> @location(0) vec4<f32> {
     return textureSample(img, img_sampler, varys.v_tex, varys.v_layer);
 }
-"#,
+",
     )
 }
 
@@ -2362,7 +2361,7 @@ fn main_frag(varys: Varys) -> @location(0) vec4<f32> {
 fn mipmap_source_cube() -> String {
     mipmap_source(
         "@group(0) @binding(1) var img: texture_cube<f32>;",
-        r#"
+        r"
 const face_mat = array<mat3x3<f32>, 6>(
     mat3x3<f32>(0.0, 0.0, -2.0, 0.0, -2.0, 0.0, 1.0, 1.0, 1.0),
     mat3x3<f32>(0.0, 0.0, 2.0, 0.0, -2.0, 0.0, -1.0, 1.0, -1.0),
@@ -2376,7 +2375,7 @@ const face_mat = array<mat3x3<f32>, 6>(
 fn main_frag(varys: Varys) -> @location(0) vec4<f32> {
     return textureSample(img, img_sampler, face_mat[varys.v_layer] * vec3<f32>(fract(varys.v_tex), 1.0));
 }
-"#,
+",
     )
 }
 
@@ -3085,7 +3084,7 @@ mod tests {
             return;
         };
         let mut cache = SamplerCache::new();
-        assert!(cache.is_empty());
+        assert_eq!(cache.len(), 0);
         let mut a = Texture::new();
         a.wrap_s = Wrapping::Repeat;
         let mut b = Texture::new();
@@ -3101,7 +3100,7 @@ mod tests {
         let _ = (sampler_a, sampler_b);
         assert!(cache.get(&key_a).is_some());
         cache.clear();
-        assert!(cache.is_empty());
+        assert_eq!(cache.len(), 0);
     }
 
     #[test]
@@ -3156,7 +3155,7 @@ mod tests {
             .unwrap();
         assert_eq!(generation2, generation);
         textures.dispose();
-        assert!(textures.is_empty());
+        assert_eq!(textures.len(), 0);
     }
 
     #[test]
@@ -3168,7 +3167,7 @@ mod tests {
         // Top row red, bottom row blue.
         let mut data = vec![0u8; 4 * 4 * 4];
         for x in 0..4 {
-            let top = ((0 * 4 + x) * 4) as usize;
+            let top = (x * 4) as usize;
             data[top..top + 4].copy_from_slice(&[255, 0, 0, 255]);
             let bottom = ((3 * 4 + x) * 4) as usize;
             data[bottom..bottom + 4].copy_from_slice(&[0, 0, 255, 255]);

@@ -65,6 +65,21 @@
 //! assert_eq!(document.scene, 0);
 //! ```
 
+// Lints that are either false positives or required for 1:1 JS parity.
+#![allow(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "the URI is lowercased before the extension check"
+)]
+#![allow(clippy::manual_midpoint, reason = "1:1 JS parity: (min + max) * 0.5")]
+#![allow(
+    clippy::field_reassign_with_default,
+    reason = "incremental glTF JSON definition parsing"
+)]
+#![allow(
+    clippy::manual_async_fn,
+    reason = "the frozen Loader trait uses the RPITIT signature"
+)]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
@@ -527,12 +542,12 @@ impl GltfLoader {
             self.path.join(url)
         };
         let data = read_file(&file_path)?;
-        let base = if !self.resource_path.as_os_str().is_empty() {
-            self.resource_path.clone()
-        } else {
+        let base = if self.resource_path.as_os_str().is_empty() {
             file_path
                 .parent()
                 .map_or_else(PathBuf::new, Path::to_path_buf)
+        } else {
+            self.resource_path.clone()
         };
         self.parse_with_base(&data, &base)
     }
@@ -547,10 +562,10 @@ impl GltfLoader {
     /// External resources are resolved against [`GltfLoader::resource_path`]
     /// (or [`GltfLoader::path`] when `resource_path` is empty).
     pub fn parse(&self, data: &[u8]) -> Result<GltfDocument> {
-        let base = if !self.resource_path.as_os_str().is_empty() {
-            self.resource_path.clone()
-        } else {
+        let base = if self.resource_path.as_os_str().is_empty() {
             self.path.clone()
+        } else {
+            self.resource_path.clone()
         };
         self.parse_with_base(data, &base)
     }
@@ -683,9 +698,10 @@ fn load_images(
             }
             gltf::image::Source::Uri { uri, mime_type } => {
                 let bytes = read_uri_bytes(uri, base)?;
-                let mime = mime_type
-                    .map(str::to_string)
-                    .unwrap_or_else(|| guess_mime_type(uri, &bytes));
+                let mime = mime_type.map_or_else(
+                    || guess_mime_type(uri, &bytes),
+                    str::to_string,
+                );
                 images.push(GltfImage { bytes, mime_type: mime });
             }
         }
@@ -709,10 +725,10 @@ fn read_uri_bytes(uri: &str, base: &Path) -> Result<Vec<u8>> {
                 "THREE.GLTFLoader: non-base64 data URI.".to_string(),
             ));
         }
-        return Ok(base64_decode(payload)?);
+        return base64_decode(payload);
     }
     let path = resolve_path(base, uri)?;
-    Ok(read_file(&path)?)
+    read_file(&path)
 }
 
 /// Guesses a MIME type from the URI extension or the image magic bytes.
@@ -959,7 +975,7 @@ impl GltfParser {
         let mut animations = Vec::new();
 
         for scene_index in 0..scene_count {
-            let mut builder = SceneBuilder::new(self, &mut skeletons);
+            let builder = SceneBuilder::new(self, &mut skeletons);
             let (scene, textures, node_cache) = builder.build(scene_index)?;
             if scene_index == default_scene {
                 default_textures = textures;
@@ -1014,7 +1030,7 @@ impl GltfParser {
                     .get(channel.sampler)
                     .ok_or_else(|| LoaderError::InvalidData(format!("animation sampler {} out of range", channel.sampler)))?;
                 let times = self.accessor_f32(sampler.input)?;
-                let mut values = self.accessor_f32(sampler.output)?;
+                let values = self.accessor_f32(sampler.output)?;
                 let item_size = self.accessor_multiplicity(sampler.output)?;
                 let raw_value_size = if times.is_empty() {
                     item_size
@@ -1094,7 +1110,7 @@ impl GltfParser {
                         fov: yfov.to_degrees(),
                         aspect: aspect_ratio.unwrap_or(1.0),
                     });
-                    camera.near = if znear != 0.0 { znear } else { 1.0 };
+                    camera.near = if znear == 0.0 { 1.0 } else { znear };
                     camera.far = zfar.filter(|&v| v != 0.0).unwrap_or(2e6);
                     camera
                 }
@@ -1225,13 +1241,13 @@ impl GltfParser {
         def.extras = value.get("extras").cloned();
         if let Some(primitives) = value.get("primitives").and_then(Value::as_array) {
             for primitive in primitives {
-                def.primitives.push(self.primitive_def(primitive)?);
+                def.primitives.push(self.primitive_def(primitive));
             }
         }
         Ok(def)
     }
 
-    fn primitive_def(&self, value: &Value) -> Result<PrimitiveDef> {
+    fn primitive_def(&self, value: &Value) -> PrimitiveDef {
         let mut def = PrimitiveDef::default();
         if let Some(attributes) = value.get("attributes").and_then(Value::as_object) {
             for (semantic, accessor) in attributes {
@@ -1273,7 +1289,7 @@ impl GltfParser {
                 }
             }
         }
-        Ok(def)
+        def
     }
 
     fn material_def(&self, index: usize) -> Result<MaterialDef> {
@@ -1845,7 +1861,7 @@ impl MaterialKind {
     pub fn from_mode(mode: Option<u32>) -> Self {
         match mode.unwrap_or(4) {
             0 => Self::Point,
-            1 | 2 | 3 => Self::Line,
+            1..=3 => Self::Line,
             _ => Self::Triangle,
         }
     }
@@ -2159,7 +2175,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 create_mesh_object(&mut self.world, geometry_handle, material);
             if let Some(mesh) = self.world.mesh_mut(mesh_handle) {
                 if let Some(weights) = &mesh_def.weights {
-                    mesh.morph_target_influences = weights.clone();
+                    mesh.morph_target_influences.clone_from(weights);
                 }
                 if let Some(extras) = &mesh_def.extras {
                     if let Some(target_names) = extras
@@ -2903,7 +2919,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         if texture.name.is_empty() {
             if let Some(uri) = self.parser.image_uri(texture_def.source) {
                 if !uri.starts_with("data:image/") {
-                    texture.name = uri.clone();
+                    texture.name.clone_from(&uri);
                 }
             }
         }
@@ -2954,7 +2970,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     fov: yfov.to_degrees(),
                     aspect: aspect_ratio.unwrap_or(1.0),
                 });
-                camera.near = if znear != 0.0 { znear } else { 1.0 };
+                camera.near = if znear == 0.0 { 1.0 } else { znear };
                 camera.far = zfar.filter(|&v| v != 0.0).unwrap_or(2e6);
                 camera
             }
@@ -3086,7 +3102,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
 }
 
 /// A parsed glTF light definition.
+///
+/// `range`, `spot_inner` and `spot_outer` are parsed for completeness but are
+/// not stored on [`three_core::Light`] (which only carries kind / color /
+/// intensity); the renderer instantiates the concrete `three-lights` types
+/// from [`LightKind`].
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
 struct LightDef {
     name: Option<String>,
     type_: String,
@@ -3422,7 +3444,7 @@ fn create_mesh_object(
 
 /// Deep-clones an object subtree (mirrors `Object3D.clone(true)`).
 fn clone_object_subtree(world: &mut World, handle: ObjectHandle) -> ObjectHandle {
-    let (mut clone, kind, children) = {
+    let (clone, kind, children) = {
         let Some(source) = world.object(handle) else {
             return handle;
         };
@@ -3741,7 +3763,7 @@ fn collect_morph_target_names(world: &World, root: ObjectHandle, names: &mut Vec
         let has_morph = match object.kind {
             ObjectKind::Mesh(mesh_handle) => world
                 .mesh(mesh_handle)
-                .map_or(false, |mesh| !mesh.morph_target_influences.is_empty()),
+                .is_some_and(|mesh| !mesh.morph_target_influences.is_empty()),
             _ => false,
         };
         if has_morph && !object.name.is_empty() {
@@ -5251,7 +5273,6 @@ mod tests {
                 json,
                 buffers,
                 images,
-                base: PathBuf::new(),
                 draco_decoder: None,
                 ktx2_decoder: None,
                 meshopt_decoder: None,

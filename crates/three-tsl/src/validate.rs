@@ -232,6 +232,10 @@ fn main() {
 ";
 
     /// The frozen CONTRACTS.md §9.4 bind-group layout, exercised end to end.
+    ///
+    /// Struct sizes follow the amended contract (WGSL rounds a struct's size up
+    /// to its 16-byte alignment): CameraUniform 224, ObjectUniform 224,
+    /// MaterialUniform 64.
     const FROZEN_LAYOUT: &str = r"
 @binding(0) @group(0) var<uniform> camera: CameraUniform;
 @binding(1) @group(0) var<uniform> object: ObjectUniform;
@@ -264,6 +268,7 @@ struct ObjectUniform {
     normal: mat4x4<f32>,
     color: vec4<f32>,
     _pad: vec2<f32>,
+    pad2: vec2<f32>,
 }
 struct MaterialUniform {
     color: vec4<f32>,
@@ -271,6 +276,7 @@ struct MaterialUniform {
     roughness_metalness: vec2<f32>,
     opacity_alpha_test: vec2<f32>,
     _pad: vec2<f32>,
+    pad2: vec2<f32>,
 }
 struct LightsUniform {
     intensity: f32,

@@ -292,7 +292,7 @@ mod tests {
         }
 
         // Every accepted count round-trips.
-        for &samples in SUPPORTED_SAMPLE_COUNTS.iter() {
+        for &samples in &SUPPORTED_SAMPLE_COUNTS {
             let msaa = Msaa::new(samples);
             assert_eq!(msaa.samples, samples);
             assert_eq!(msaa.resolve, samples > 1);
@@ -485,7 +485,7 @@ mod tests {
             "supported = {supported}"
         );
         let counts = Msaa::supported_counts_for_format(&adapter, DEFAULT_COLOR_FORMAT);
-        assert!(!counts.is_empty());
+        assert_ne!(counts.len(), 0);
         assert!(counts.contains(&1));
         assert!(counts.windows(2).all(|w| w[0] < w[1]));
         let _resolve = Msaa::resolve_supported_for_format(&adapter, DEFAULT_COLOR_FORMAT);
@@ -499,6 +499,6 @@ mod tests {
     fn msaa_constants() {
         assert_eq!(MAX_SAMPLE_COUNT, 16);
         assert_eq!(SUPPORTED_SAMPLE_COUNTS, [1, 2, 4, 8, 16]);
-        assert_eq!(DEFAULT_COLOR_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
+        assert_eq!(DEFAULT_COLOR_FORMAT, TextureFormat::Rgba8Unorm);
     }
 }

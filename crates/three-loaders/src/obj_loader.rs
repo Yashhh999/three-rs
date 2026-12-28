@@ -1980,4 +1980,22 @@ mod tests {
         assert!(!index.is_u32());
         assert_eq!(index.to_vec(), vec![0, 1, 2]);
     }
+
+    #[test]
+    fn obj_loader_trait_impl() {
+        use crate::loader::Loader;
+
+        let loader = <ObjLoader as Loader<ObjDocument>>::new();
+        let document = <ObjLoader as Loader<ObjDocument>>::parse(
+            &loader,
+            b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        assert_eq!(document.objects.len(), 1);
+
+        let mtl = MtlLoader::new();
+        let creator =
+            <MtlLoader as Loader<MaterialCreator>>::parse(&mtl, b"newmtl A\nKd 1 0 0\n").unwrap();
+        assert_eq!(creator.materials.len(), 1);
+    }
 }

@@ -41,7 +41,6 @@
 //! [`LoaderError`]: crate::LoaderError
 //! [`LoaderUtils`]: crate::LoaderUtils
 //! [`Loader`]: crate::Loader
-
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
@@ -60,7 +59,6 @@ use crate::loader::base64_decode;
 /// Browsers may ignore the hint; it is preserved for 1:1 parity and forwarded
 /// to every internally-created loader.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-
 pub enum RequestPriority {
     /// The browser decides (upstream `'auto'`, the default).
     #[default]
@@ -74,9 +72,7 @@ pub enum RequestPriority {
 impl RequestPriority {
     /// Returns the upstream string (`"auto"`, `"high"`, `"low"`).
     #[must_use]
-
     pub fn as_str(self) -> &'static str {
-
         match self {
             Self::Auto => "auto",
             Self::High => "high",
@@ -87,7 +83,6 @@ impl RequestPriority {
 
 impl fmt::Display for RequestPriority {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-
         f.write_str(self.as_str())
     }
 }
@@ -96,7 +91,6 @@ impl FromStr for RequestPriority {
     type Err = LoaderError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-
         match value {
             "auto" => Ok(Self::Auto),
             "high" => Ok(Self::High),
@@ -113,7 +107,6 @@ impl FromStr for RequestPriority {
 /// This does **not** affect [`cache::Cache`] or loaders that read local files;
 /// it is preserved for 1:1 parity with the upstream field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-
 pub enum HttpCacheMode {
     /// The browser's default HTTP cache behaviour (the default).
     #[default]
@@ -131,9 +124,7 @@ pub enum HttpCacheMode {
 impl HttpCacheMode {
     /// Returns the upstream string (`"default"`, `"no-store"`, ...).
     #[must_use]
-
     pub fn as_str(self) -> &'static str {
-
         match self {
             Self::Default => "default",
             Self::NoStore => "no-store",
@@ -146,7 +137,6 @@ impl HttpCacheMode {
 
 impl fmt::Display for HttpCacheMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-
         f.write_str(self.as_str())
     }
 }
@@ -155,7 +145,6 @@ impl FromStr for HttpCacheMode {
     type Err = LoaderError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-
         match value {
             "default" => Ok(Self::Default),
             "no-store" => Ok(Self::NoStore),
@@ -175,7 +164,6 @@ impl FromStr for HttpCacheMode {
 /// empty response type means "decode as text" (or charset-sniffed text when a
 /// mime type is set).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-
 pub enum ResponseType {
     /// `''` — decode as text (the default).
     #[default]
@@ -193,9 +181,7 @@ pub enum ResponseType {
 impl ResponseType {
     /// Returns the upstream string (`""`, `"arraybuffer"`, ...).
     #[must_use]
-
     pub fn as_str(self) -> &'static str {
-
         match self {
             Self::Text => "",
             Self::ArrayBuffer => "arraybuffer",
@@ -208,7 +194,6 @@ impl ResponseType {
 
 impl fmt::Display for ResponseType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-
         f.write_str(self.as_str())
     }
 }
@@ -217,7 +202,6 @@ impl FromStr for ResponseType {
     type Err = LoaderError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-
         match value {
             "" | "text" => Ok(Self::Text),
             "arraybuffer" => Ok(Self::ArrayBuffer),
@@ -239,7 +223,6 @@ impl FromStr for ResponseType {
 /// Rust uses composition, so each loader exposes a `pub config: LoaderConfig`
 /// and delegates the `set_*` builders to it.
 #[derive(Debug, Clone, PartialEq)]
-
 pub struct LoaderConfig {
     /// The `crossOrigin` string used for CORS requests (default `"anonymous"`).
     pub cross_origin: String,
@@ -259,9 +242,7 @@ pub struct LoaderConfig {
 
 impl Default for LoaderConfig {
     /// Returns the upstream `Loader` constructor defaults.
-
     fn default() -> Self {
-
         Self {
             cross_origin: "anonymous".to_string(),
             with_credentials: false,
@@ -277,16 +258,12 @@ impl Default for LoaderConfig {
 impl LoaderConfig {
     /// Creates a config with the upstream `Loader` constructor defaults.
     #[must_use]
-
     pub fn new() -> Self {
-
         Self::default()
     }
 
     /// Sets the `crossOrigin` string (upstream `Loader.setCrossOrigin`).
-
     pub fn set_cross_origin(&mut self, cross_origin: impl Into<String>) -> &mut Self {
-
         self.cross_origin = cross_origin.into();
 
         self
@@ -294,67 +271,53 @@ impl LoaderConfig {
 
     /// Sets whether cross-origin requests include credentials
     /// (upstream `Loader.setWithCredentials`).
-
     pub fn set_with_credentials(&mut self, value: bool) -> &mut Self {
-
         self.with_credentials = value;
 
         self
     }
 
     /// Sets the base path for the asset (upstream `Loader.setPath`).
-
     pub fn set_path(&mut self, path: impl Into<String>) -> &mut Self {
-
         self.path = path.into();
 
         self
     }
 
     /// Sets the base path for dependent resources (upstream `Loader.setResourcePath`).
-
     pub fn set_resource_path(&mut self, resource_path: impl Into<String>) -> &mut Self {
-
         self.resource_path = resource_path.into();
 
         self
     }
 
     /// Replaces the request headers (upstream `Loader.setRequestHeader`).
-
     pub fn set_request_header(&mut self, request_header: HashMap<String, String>) -> &mut Self {
-
         self.request_header = request_header;
 
         self
     }
 
     /// Adds or replaces a single request header.
-
     pub fn add_request_header(
         &mut self,
         name: impl Into<String>,
         value: impl Into<String>,
     ) -> &mut Self {
-
         self.request_header.insert(name.into(), value.into());
 
         self
     }
 
     /// Sets the request priority hint (upstream `Loader.setPriority`).
-
     pub fn set_priority(&mut self, priority: RequestPriority) -> &mut Self {
-
         self.priority = priority;
 
         self
     }
 
     /// Sets the HTTP cache mode (upstream `Loader.setCache`).
-
     pub fn set_cache(&mut self, cache: HttpCacheMode) -> &mut Self {
-
         self.cache = cache;
 
         self
@@ -366,15 +329,12 @@ impl LoaderConfig {
 ///
 /// Invoked inside each `impl <Loader> { ... }` block so every concrete loader
 /// exposes the same builder surface as upstream `Loader`.
-
 macro_rules! impl_loader_config_setters {
     () => {
         /// Sets the `crossOrigin` string used for CORS requests.
         ///
         /// Upstream `Loader.setCrossOrigin(crossOrigin)`.
-
         pub fn set_cross_origin(&mut self, cross_origin: impl Into<String>) -> &mut Self {
-
             self.config.set_cross_origin(cross_origin);
 
             self
@@ -383,9 +343,7 @@ macro_rules! impl_loader_config_setters {
         /// Sets whether cross-origin requests include credentials.
         ///
         /// Upstream `Loader.setWithCredentials(value)`.
-
         pub fn set_with_credentials(&mut self, value: bool) -> &mut Self {
-
             self.config.set_with_credentials(value);
 
             self
@@ -394,9 +352,7 @@ macro_rules! impl_loader_config_setters {
         /// Sets the base path for the asset.
         ///
         /// Upstream `Loader.setPath(path)`.
-
         pub fn set_path(&mut self, path: impl Into<String>) -> &mut Self {
-
             self.config.set_path(path);
 
             self
@@ -405,9 +361,7 @@ macro_rules! impl_loader_config_setters {
         /// Sets the base path for dependent resources like textures.
         ///
         /// Upstream `Loader.setResourcePath(resourcePath)`.
-
         pub fn set_resource_path(&mut self, resource_path: impl Into<String>) -> &mut Self {
-
             self.config.set_resource_path(resource_path);
 
             self
@@ -416,12 +370,10 @@ macro_rules! impl_loader_config_setters {
         /// Replaces the request headers.
         ///
         /// Upstream `Loader.setRequestHeader(requestHeader)`.
-
         pub fn set_request_header(
             &mut self,
             request_header: std::collections::HashMap<String, String>,
         ) -> &mut Self {
-
             self.config.set_request_header(request_header);
 
             self
@@ -430,9 +382,7 @@ macro_rules! impl_loader_config_setters {
         /// Sets the request priority hint.
         ///
         /// Upstream `Loader.setPriority(value)`.
-
         pub fn set_priority(&mut self, priority: crate::RequestPriority) -> &mut Self {
-
             self.config.set_priority(priority);
 
             self
@@ -441,9 +391,7 @@ macro_rules! impl_loader_config_setters {
         /// Sets the HTTP cache mode.
         ///
         /// Upstream `Loader.setCache(value)`.
-
         pub fn set_cache(&mut self, cache: crate::HttpCacheMode) -> &mut Self {
-
             self.config.set_cache(cache);
 
             self
@@ -467,7 +415,6 @@ pub(crate) use impl_loader_config_setters;
 /// See the [module documentation](self) for the native adaptation of
 /// `fetch()`.
 #[derive(Debug, Clone, PartialEq)]
-
 pub struct FileLoader {
     /// Base loader configuration (path, cross-origin, headers, ...).
     pub config: LoaderConfig,
@@ -483,9 +430,7 @@ pub struct FileLoader {
 
 impl Default for FileLoader {
     /// Returns [`FileLoader::new`].
-
     fn default() -> Self {
-
         Self::new()
     }
 }
@@ -494,9 +439,7 @@ impl FileLoader {
     /// Creates a file loader with the upstream defaults: empty `path`,
     /// empty `mime_type`, [`ResponseType::Text`], enabled caching flag.
     #[must_use]
-
     pub fn new() -> Self {
-
         Self {
             config: LoaderConfig::new(),
             mime_type: String::new(),
@@ -508,9 +451,7 @@ impl FileLoader {
     /// Returns `true` when the loader has been aborted and the next load will
     /// fail with [`LoaderError::UnsupportedFeature`].
     #[must_use]
-
     pub fn is_aborted(&self) -> bool {
-
         self.aborted.get()
     }
 
@@ -529,11 +470,8 @@ impl FileLoader {
     /// * [`LoaderError::InvalidData`] — a malformed `data:` URI.
     /// * [`LoaderError::Base64`] — invalid base64 in a `data:` URI.
     /// * [`LoaderError::Io`] — the file does not exist or cannot be read.
-
     pub fn load(&self, url: &str) -> Result<Vec<u8>, LoaderError> {
-
         if self.aborted.get() {
-
             self.aborted.set(false);
 
             return Err(LoaderError::UnsupportedFeature(format!(
@@ -546,7 +484,6 @@ impl FileLoader {
         let cache_key = format!("file:{resolved}");
 
         if let Some(cached) = cache::global_get(&cache_key) {
-
             return Ok(cached);
         }
 
@@ -563,9 +500,7 @@ impl FileLoader {
     /// [`std::future::ready`]: this crate has no async runtime dependency, so
     /// the future is immediately ready. The signature still matches the
     /// contract's `Loader::load_async` shape.
-
     pub fn load_async(&self, url: &str) -> impl Future<Output = Result<Vec<u8>, LoaderError>> {
-
         std::future::ready(self.load(url))
     }
 
@@ -575,9 +510,7 @@ impl FileLoader {
     /// When [`FileLoader::mime_type`] carries a `charset=...` label the label
     /// is honoured for `utf-8` / `utf8` / `ascii`; every other charset falls
     /// back to UTF-8 (no `encoding_rs` dependency).
-
     pub fn load_text(&self, url: &str) -> Result<String, LoaderError> {
-
         let data = self.load(url)?;
 
         self.parse_text(&data)
@@ -586,12 +519,10 @@ impl FileLoader {
     /// Loads `url` and parses the bytes as JSON.
     ///
     /// This is the native equivalent of the upstream `json` response type.
-
     pub fn load_json<T>(&self, url: &str) -> Result<T, LoaderError>
     where
         T: DeserializeOwned,
     {
-
         let data = self.load(url)?;
 
         self.parse_json(&data)
@@ -602,24 +533,18 @@ impl FileLoader {
     /// This is the native equivalent of the `arraybuffer` / `blob` response
     /// types and is what a caller should use after downloading a network URL
     /// themselves.
-
     pub fn parse(&self, data: &[u8]) -> Result<Vec<u8>, LoaderError> {
-
         Ok(data.to_vec())
     }
 
     /// Parses already-loaded bytes as UTF-8 text.
     ///
     /// See [`FileLoader::load_text`] for the charset rules.
-
     pub fn parse_text(&self, data: &[u8]) -> Result<String, LoaderError> {
-
         let charset = mime_charset(&self.mime_type);
 
         if let Some(label) = charset {
-
             if !matches!(label.as_str(), "utf-8" | "utf8" | "ascii") {
-
                 log::debug!(
                     "FileLoader: charset '{label}' is not supported natively; decoding as UTF-8"
                 );
@@ -631,12 +556,10 @@ impl FileLoader {
     }
 
     /// Parses already-loaded bytes as JSON.
-
     pub fn parse_json<T>(&self, data: &[u8]) -> Result<T, LoaderError>
     where
         T: DeserializeOwned,
     {
-
         serde_json::from_slice(data).map_err(LoaderError::Json)
     }
 
@@ -646,27 +569,21 @@ impl FileLoader {
     ///
     /// Always returns [`LoaderError::UnsupportedFeature`]: a native build has
     /// no `DOMParser`.
-
     pub fn parse_document(&self, _data: &[u8]) -> Result<String, LoaderError> {
-
         Err(LoaderError::UnsupportedFeature(
             "the 'document' response type requires a DOM parser".to_string(),
         ))
     }
 
     /// Sets the expected response type (upstream `FileLoader.setResponseType`).
-
     pub fn set_response_type(&mut self, value: ResponseType) -> &mut Self {
-
         self.response_type = value;
 
         self
     }
 
     /// Sets the expected mime type (upstream `FileLoader.setMimeType`).
-
     pub fn set_mime_type(&mut self, value: impl Into<String>) -> &mut Self {
-
         self.mime_type = value.into();
 
         self
@@ -678,9 +595,7 @@ impl FileLoader {
     /// so that the next [`FileLoader::load`] fails with
     /// [`LoaderError::UnsupportedFeature`] (and clears the flag, like
     /// upstream's fresh `AbortController`).
-
     pub fn abort(&mut self) -> &mut Self {
-
         self.aborted.set(true);
 
         self
@@ -688,13 +603,10 @@ impl FileLoader {
 
     /// Resolves `url` against [`LoaderConfig::path`] and
     /// [`LoaderUtils::resolve_url`].
-
     fn resolve_url(&self, url: &str) -> String {
-
         let mut resolved = url.to_string();
 
         if !self.config.path.is_empty() {
-
             resolved = format!("{}{}", self.config.path, resolved);
         }
 
@@ -709,50 +621,37 @@ impl FileLoader {
 
 impl Loader<Vec<u8>> for FileLoader {
     /// The crate-wide error type.
-
     type Error = LoaderError;
 
     /// Constructs a new loader (upstream `Loader` constructor).
-
     fn new() -> Self {
-
         Self::new()
     }
 
     /// Loads and parses the asset at `url` (delegates to [`FileLoader::load`]).
-
     fn load(&self, url: &str) -> Result<Vec<u8>, LoaderError> {
-
         FileLoader::load(self, url)
     }
 
     /// Asynchronous version of [`FileLoader::load`].
-
     fn load_async(&self, url: &str) -> impl Future<Output = Result<Vec<u8>, LoaderError>> {
-
         FileLoader::load_async(self, url)
     }
 
     /// Parses an already-loaded byte buffer (delegates to [`FileLoader::parse`]).
-
     fn parse(&self, data: &[u8]) -> Result<Vec<u8>, LoaderError> {
-
         FileLoader::parse(self, data)
     }
 }
 
 /// Reads `url` into bytes: local file, `data:` URI, or an unsupported network
 /// URL.
-
 pub(crate) fn read_url_bytes(url: &str) -> Result<Vec<u8>, LoaderError> {
-
     if is_data_uri(url) {
-
         return decode_data_uri(url);
     }
 
     if is_network_url(url) {
-
         return Err(LoaderError::UnsupportedFeature(format!(
             "network fetching is not available in native builds: {url}"
         )));
@@ -763,9 +662,7 @@ pub(crate) fn read_url_bytes(url: &str) -> Result<Vec<u8>, LoaderError> {
 
 /// Returns `true` when `url` must be fetched over the network (or is a blob
 /// URL), and therefore cannot be read natively.
-
 fn is_network_url(url: &str) -> bool {
-
     let bytes = url.as_bytes();
 
     let http = bytes.len() >= 7
@@ -778,9 +675,7 @@ fn is_network_url(url: &str) -> bool {
 }
 
 /// Returns `true` when `url` is a data URI, matching `/^data:.*,.*$/i`.
-
 fn is_data_uri(url: &str) -> bool {
-
     let bytes = url.as_bytes();
 
     bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"data:") && bytes[5..].contains(&b',')
@@ -790,18 +685,14 @@ fn is_data_uri(url: &str) -> bool {
 ///
 /// Supports both `;base64` payloads and percent-encoded payloads. The mediatype
 /// is ignored (the caller decides how to interpret the bytes).
-
 fn decode_data_uri(url: &str) -> Result<Vec<u8>, LoaderError> {
-
     let Some(comma) = url.find(',') else {
-
         return Err(LoaderError::InvalidData(format!(
             "data URI without a comma separator: {url}"
         )));
     };
 
     if comma < 5 {
-
         return Err(LoaderError::InvalidData(format!(
             "malformed data URI: {url}"
         )));
@@ -812,10 +703,8 @@ fn decode_data_uri(url: &str) -> Result<Vec<u8>, LoaderError> {
     let payload = &url[comma + 1..];
 
     if metadata.to_ascii_lowercase().ends_with(";base64") {
-
         base64_decode(payload)
     } else {
-
         Ok(percent_decode_bytes(payload))
     }
 }
@@ -825,9 +714,7 @@ fn decode_data_uri(url: &str) -> Result<Vec<u8>, LoaderError> {
 /// Invalid escapes are preserved verbatim, matching browser behaviour. Unlike
 /// [`crate::loader::percent_decode`] (which returns a lossy `String`), this
 /// keeps binary payloads intact.
-
 fn percent_decode_bytes(input: &str) -> Vec<u8> {
-
     let bytes = input.as_bytes();
 
     let mut output = Vec::with_capacity(bytes.len());
@@ -835,13 +722,10 @@ fn percent_decode_bytes(input: &str) -> Vec<u8> {
     let mut index = 0;
 
     while index < bytes.len() {
-
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-
             if let (Some(high), Some(low)) =
                 (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
             {
-
                 output.push((high << 4) | low);
 
                 index += 3;
@@ -859,9 +743,7 @@ fn percent_decode_bytes(input: &str) -> Vec<u8> {
 }
 
 /// Returns the value of a single hexadecimal digit.
-
 fn hex_value(byte: u8) -> Option<u8> {
-
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -872,9 +754,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 /// Extracts the `charset=...` label from a mime type, matching the upstream
 /// `/charset="?([^;"\s]*)"?/i` regex.
-
 fn mime_charset(mime_type: &str) -> Option<String> {
-
     let lower = mime_type.to_ascii_lowercase();
 
     let start = lower.find("charset=")? + "charset=".len();
@@ -892,16 +772,13 @@ fn mime_charset(mime_type: &str) -> Option<String> {
     let label = &rest[..end];
 
     if label.is_empty() {
-
         None
     } else {
-
         Some(label.to_string())
     }
 }
 
 #[cfg(test)]
-
 mod tests {
 
     use std::io::Write;
@@ -911,20 +788,16 @@ mod tests {
     use super::*;
 
     /// Monotonic counter for unique temporary file names.
-
     static NEXT_TEMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn lock_global_test() -> std::sync::MutexGuard<'static, ()> {
-
         GLOBAL_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Creates a uniquely-named temporary file with `contents`.
-
     fn temp_file(extension: &str, contents: &[u8]) -> std::path::PathBuf {
-
         let unique = NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         let mut path = std::env::temp_dir();
@@ -935,7 +808,6 @@ mod tests {
         ));
 
         let mut file = std::fs::File::create(&path).unwrap_or_else(|error| {
-
             panic!(
                 "failed to create temporary file {}: {error}",
                 path.display()
@@ -953,9 +825,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-
     fn request_priority_round_trip() {
-
         assert_eq!(RequestPriority::default(), RequestPriority::Auto);
 
         assert_eq!(RequestPriority::Auto.as_str(), "auto");
@@ -985,9 +855,7 @@ mod tests {
     }
 
     #[test]
-
     fn http_cache_mode_round_trip() {
-
         assert_eq!(HttpCacheMode::default(), HttpCacheMode::Default);
 
         for (mode, text) in [
@@ -997,7 +865,6 @@ mod tests {
             (HttpCacheMode::NoCache, "no-cache"),
             (HttpCacheMode::ForceCache, "force-cache"),
         ] {
-
             assert_eq!(mode.as_str(), text);
 
             assert_eq!(text.parse::<HttpCacheMode>().unwrap(), mode);
@@ -1009,9 +876,7 @@ mod tests {
     }
 
     #[test]
-
     fn response_type_round_trip() {
-
         assert_eq!(ResponseType::default(), ResponseType::Text);
 
         assert_eq!(ResponseType::Text.as_str(), "");
@@ -1050,9 +915,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-
     fn loader_config_defaults() {
-
         let config = LoaderConfig::new();
 
         assert_eq!(config.cross_origin, "anonymous");
@@ -1073,9 +936,7 @@ mod tests {
     }
 
     #[test]
-
     fn loader_config_setters_chain() {
-
         let mut config = LoaderConfig::new();
 
         let mut headers = HashMap::new();
@@ -1127,9 +988,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-
     fn file_loader_new_defaults() {
-
         let loader = FileLoader::new();
 
         assert_eq!(loader.config, LoaderConfig::default());
@@ -1144,9 +1003,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_setters_chain() {
-
         let mut loader = FileLoader::new();
 
         let returned = loader
@@ -1167,9 +1024,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_abort_marks_next_load() {
-
         let mut loader = FileLoader::new();
 
         loader.abort();
@@ -1186,9 +1041,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_implements_loader_trait() {
-
         fn assert_loader<T: Loader<Vec<u8>>>() {}
 
         assert_loader::<FileLoader>();
@@ -1205,9 +1058,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-
     fn file_loader_load_array_buffer() {
-
         let path = temp_file("bin", &[0u8, 1, 2, 255]);
 
         let loader = FileLoader::new();
@@ -1220,9 +1071,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_load_text_and_json() {
-
         let path = temp_file("json", br#"{"name":"triangle","vertices":3}"#);
 
         let loader = FileLoader::new();
@@ -1230,7 +1079,6 @@ mod tests {
         let url = path.to_str().unwrap_or_default();
 
         let text = loader.load_text(url).unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("load_text failed: {error}")
@@ -1239,14 +1087,12 @@ mod tests {
         assert_eq!(text, r#"{"name":"triangle","vertices":3}"#);
 
         #[derive(serde::Deserialize, PartialEq, Debug)]
-
         struct Payload {
             name: String,
             vertices: u32,
         }
 
         let payload: Payload = loader.load_json(url).unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("load_json failed: {error}")
@@ -1264,9 +1110,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_parse_helpers() {
-
         let loader = FileLoader::new();
 
         assert_eq!(loader.parse(&[1, 2, 3]).unwrap(), vec![1, 2, 3]);
@@ -1276,7 +1120,6 @@ mod tests {
         assert!(loader.parse_text(&[0xFF, 0xFE]).is_err());
 
         #[derive(serde::Deserialize, PartialEq, Debug)]
-
         struct Payload {
             value: u32,
         }
@@ -1294,9 +1137,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_missing_file_is_io_error() {
-
         let loader = FileLoader::new();
 
         let error = loader
@@ -1310,9 +1151,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_network_url_is_unsupported() {
-
         let loader = FileLoader::new();
 
         for url in [
@@ -1321,7 +1160,6 @@ mod tests {
             "//example.com/a.bin",
             "blob:http://example.com/uuid",
         ] {
-
             let error = loader.load(url).unwrap_err();
 
             assert!(
@@ -1332,9 +1170,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_path_prefix() {
-
         let path = temp_file("txt", b"contents");
 
         let directory = path
@@ -1364,9 +1200,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_data_uri_percent_encoded() {
-
         let loader = FileLoader::new();
 
         let data = loader.load("data:text/plain,hello%20world%21").unwrap();
@@ -1375,9 +1209,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_data_uri_base64() {
-
         let loader = FileLoader::new();
 
         // base64("hello") == "aGVsbG8="
@@ -1403,9 +1235,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_data_uri_invalid() {
-
         let loader = FileLoader::new();
 
         // A `data:` URI without a comma is not a data URI (upstream
@@ -1428,9 +1258,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_cache_round_trip() {
-
         let _guard = lock_global_test();
 
         let path = temp_file("cache", b"cached-bytes");
@@ -1444,7 +1272,6 @@ mod tests {
         let loader = FileLoader::new();
 
         let first = loader.load(&url).unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("first load failed: {error}")
@@ -1460,7 +1287,6 @@ mod tests {
         std::fs::remove_file(&path).ok();
 
         let second = loader.load(&url).unwrap_or_else(|error| {
-
             cache::set_global_enabled(false);
 
             panic!("cached load failed: {error}")
@@ -1474,9 +1300,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_cache_disabled_by_default() {
-
         let _guard = lock_global_test();
 
         cache::set_global_enabled(false);
@@ -1497,9 +1321,7 @@ mod tests {
     }
 
     #[test]
-
     fn file_loader_load_async_is_ready() {
-
         let path = temp_file("async", b"async-bytes");
 
         let loader = FileLoader::new();
@@ -1516,9 +1338,7 @@ mod tests {
     }
 
     /// Minimal `block_on` for immediately-ready futures (no runtime dependency).
-
     fn block_on<F: Future>(future: F) -> F::Output {
-
         use std::task::Context;
         use std::task::Poll;
 
@@ -1529,7 +1349,6 @@ mod tests {
         let mut future = Box::pin(future);
 
         loop {
-
             match future.as_mut().poll(&mut context) {
                 Poll::Ready(output) => return output,
                 Poll::Pending => std::thread::yield_now(),
@@ -1542,9 +1361,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-
     fn percent_decode_cases() {
-
         assert_eq!(percent_decode_bytes("hello"), b"hello");
 
         assert_eq!(percent_decode_bytes("hello%20world"), b"hello world");
@@ -1564,9 +1381,7 @@ mod tests {
     }
 
     #[test]
-
     fn mime_charset_cases() {
-
         assert_eq!(
             mime_charset("text/plain; charset=utf-8"),
             Some("utf-8".to_string())
@@ -1593,9 +1408,7 @@ mod tests {
     }
 
     #[test]
-
     fn loader_error_is_send_sync_static() {
-
         fn assert_send_sync_static<T: Send + Sync + 'static>() {}
 
         assert_send_sync_static::<LoaderError>();

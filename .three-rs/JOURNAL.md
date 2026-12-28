@@ -408,7 +408,36 @@ trailer to every future commit automatically. Verified via `gh api`.
     `PipelineKey`, `RenderItem`, `RenderList`, `RenderTarget(Handle)`, `ShadowPass`).
 12. `naga` should declare `features = ["wgsl-in"]` explicitly in `three-wgpu/Cargo.toml`.
 
-**Loaders / Addons** — pending agent reports.
+**TSL (additional, from agent 32)**
+13. `math_nodes.rs` (agent 31): `math_node_math_trait` test **stack-overflows**
+    (`0xC00000FD`), 4 other tests fail, 19 warnings (trivial `f32 as f32` casts,
+    unused `drain_global_arena`, never-used `math_add_sub_mul_div`).
+14. `pbr_nodes.rs` (agent 33): 117 test-build errors (closure→fn-pointer
+    coercions, `Node::Neg` missing).
+15. Glob re-export ambiguity `math_nodes` ↔ `pbr_nodes`: `one_minus`,
+    `reciprocal`, `saturate`, `pow2`, `pow4`, `smoothstep`.
+16. `LightingModel` trait (lighting_nodes) vs `LightingModel` enum (pbr_nodes)
+    — rename pbr's enum to `LightingModelKind`.
+
+**WGSL 2.0 / naga 31 compatibility (from agent 35 — affects ALL TSL agents)**
+17. `uvec4`/`ivec4` are unrecognized — use `vec4<u32>`/`vec4<i32>`.
+18. `inverse()` is **not** a builtin — emit a manual cofactor `mat3_inverse`.
+19. `mat3x3<f32>(mat4x4<f32>)` is not a cast — use `m[0].xyz, m[1].xyz, m[2].xyz`.
+20. Array constructors need the size: `array<T,N>(...)`.
+21. `target` is a reserved keyword.
+22. `ValidatorFlags` does not exist — use
+    `Validator::new(ValidationFlags::all(), Capabilities::all())`.
+23. Entry-point functions live in `Module::entry_points`, not `Module::functions`.
+24. Empty WGSL is valid; `let` type mismatches are front-end `ParseError`.
+
+**Loaders (from agent 45)**
+25. Per-module error types (`ObjError`/`StlError`/`PlyError`) vs `LoaderError`
+    (agent 44) — add `From` impls or unify.
+26. `fbx_loader.rs` (agent 46) has 23 errors: `[u8; 15]` vs 13 elements at
+    line 472, missing `GeometryHandle`/`GeometryParser`/`sanitize_node_name`,
+    `handle_property("Content", content)` type mismatch at line 1368.
+
+**Addons** — pending agent reports.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```

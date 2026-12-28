@@ -177,7 +177,7 @@ pub const DEFAULT_POINT_FOV: f32 = 90.0;
 ///
 /// A single vertex stage transforms the position by the per-draw uniform;
 /// there is deliberately **no fragment stage** so the pass writes depth only.
-pub const SHADOW_SHADER: &str = r#"// Depth-only shadow pass: no fragment stage, the rasterizer writes depth.
+pub const SHADOW_SHADER: &str = r"// Depth-only shadow pass: no fragment stage, the rasterizer writes depth.
 struct DrawUniform {
     model : mat4x4<f32>,
     view_proj : mat4x4<f32>,
@@ -189,7 +189,7 @@ struct DrawUniform {
 fn vs(@location(0) position : vec3<f32>) -> @builtin(position) vec4<f32> {
     return draw.view_proj * draw.model * vec4<f32>(position, 1.0);
 }
-"#;
+";
 
 /// The per-draw uniform block (128 bytes, `#[repr(C)]`).
 ///
@@ -846,9 +846,12 @@ impl ShadowPass {
     /// Returns whether the object's bounding sphere intersects the light
     /// frustum.
     ///
-    /// Falls back to the geometry's bounding sphere transformed by the model
-    /// matrix when the SoA sphere is empty, and to `true` (no culling) when
-    /// neither is available.
+    /// The SoA [`three_core::World::bounding_spheres`] slots are seeded with a
+    /// **zero-radius** sphere (not `Sphere::make_empty()`'s negative radius)
+    /// and are only valid once the render list computes them, so a
+    /// zero-radius sphere is treated as "uncomputed" and falls back to the
+    /// geometry's bounding sphere transformed by the model matrix. When
+    /// neither is available the object is not culled.
     fn is_visible(
         &self,
         scene: &Scene,
@@ -858,7 +861,7 @@ impl ShadowPass {
         frustum: &Frustum,
     ) -> bool {
         if let Some(sphere) = scene.world.bounding_sphere(handle) {
-            if !sphere.is_empty() {
+            if sphere.radius > 0.0 {
                 return frustum.intersects_sphere(sphere);
             }
         }
@@ -940,8 +943,7 @@ impl ShadowPass {
     ) -> Option<wgpu::DynamicOffset> {
         if self.uniform_draw_count >= MAX_DRAWS_PER_FRAME {
             log::warn!(
-                "shadow_pass: uniform pool exhausted ({} draws), skipping draws",
-                MAX_DRAWS_PER_FRAME
+                "shadow_pass: uniform pool exhausted ({MAX_DRAWS_PER_FRAME} draws), skipping draws"
             );
             return None;
         }
@@ -1426,7 +1428,7 @@ const fn round_up(value: wgpu::BufferAddress, alignment: wgpu::BufferAddress) ->
     if alignment == 0 {
         return value;
     }
-    ((value + alignment - 1) / alignment) * alignment
+    value.div_ceil(alignment) * alignment
 }
 
 /// Returns the adapter used by the test helpers, or `None`.
@@ -1503,9 +1505,10 @@ mod tests {
 
     /// A default shadow config with a 512x512 map.
     fn test_config() -> ShadowConfig {
-        let mut config = ShadowConfig::default();
-        config.map_size = [512, 512];
-        config
+        ShadowConfig {
+            map_size: [512, 512],
+            ..ShadowConfig::default()
+        }
     }
 
     /// Builds a scene with one triangle mesh, one directional light above it
@@ -1831,7 +1834,7 @@ mod tests {
             CascadeSplitMode::Practical,
             512,
         );
-        for i in 0..CASCADE_COUNT + 1 {
+        for i in 0..=CASCADE_COUNT {
             assert_near(
                 practical.splits[i],
                 f32::midpoint(uniform.splits[i], logarithmic.splits[i]),
@@ -2415,8 +2418,10 @@ mod tests {
         geometry.set_draw_range(1, 3);
         assert_eq!(draw_range(&geometry, &mesh), (1, 3));
         // Mesh draw range intersects (start = max(1, 2) = 2, count = 3).
-        let mut mesh = Mesh::default();
-        mesh.draw_range = (2, u32::MAX);
+        let mesh = Mesh {
+            draw_range: (2, u32::MAX),
+            ..Mesh::default()
+        };
         assert_eq!(draw_range(&geometry, &mesh), (2, 3));
         // Out-of-bounds start clamps to zero count.
         geometry.set_draw_range(100, 10);

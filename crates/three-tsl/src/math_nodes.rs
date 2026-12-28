@@ -2283,6 +2283,85 @@ mod tests {
         from_comps(out, len)
     }
 
+    /// Converts a scalar `Val` (including integer / bool) to `f32`.
+    fn scalar_f32(v: Val) -> f32 {
+        match v {
+            Val::F(x) => x,
+            Val::I(x) => x as f32,
+            Val::U(x) => x as f32,
+            Val::B(x) => {
+                if x {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            other => panic!("expected scalar, got {other:?}"),
+        }
+    }
+
+    fn bin_add(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x.wrapping_add(y)),
+            (Val::U(x), Val::U(y)) => Val::U(x.wrapping_add(y)),
+            (a, b) => bin_f(a, b, |x, y| x + y),
+        }
+    }
+
+    fn bin_sub(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x.wrapping_sub(y)),
+            (Val::U(x), Val::U(y)) => Val::U(x.wrapping_sub(y)),
+            (a, b) => bin_f(a, b, |x, y| x - y),
+        }
+    }
+
+    fn bin_div(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x / y),
+            (Val::U(x), Val::U(y)) => Val::U(x / y),
+            (a, b) => bin_f(a, b, |x, y| x / y),
+        }
+    }
+
+    fn bin_mod(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x % y),
+            (Val::U(x), Val::U(y)) => Val::U(x % y),
+            (a, b) => bin_f(a, b, |x, y| {
+                let r = x % y;
+                if r != 0.0 && (r < 0.0) != (y < 0.0) {
+                    r + y
+                } else {
+                    r
+                }
+            }),
+        }
+    }
+
+    fn bin_pow(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x.pow(y as u32)),
+            (a, b) => bin_f(a, b, |x, y| x.powf(y)),
+        }
+    }
+
+    fn bin_min(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x.min(y)),
+            (Val::U(x), Val::U(y)) => Val::U(x.min(y)),
+            (a, b) => bin_f(a, b, |x, y| x.min(y)),
+        }
+    }
+
+    fn bin_max(a: Val, b: Val) -> Val {
+        match (a, b) {
+            (Val::I(x), Val::I(y)) => Val::I(x.max(y)),
+            (Val::U(x), Val::U(y)) => Val::U(x.max(y)),
+            (a, b) => bin_f(a, b, |x, y| x.max(y)),
+        }
+    }
+
     // ------------------------------------------------------------------------
     // Matrix reference helpers (column-major, matching WGSL / Three.js)
     // ------------------------------------------------------------------------
@@ -2484,21 +2563,21 @@ mod tests {
                 from_comps(out, len)
             }
             Node::ConstructVec2 { x, y } => {
-                let x = eval(arena, x).f();
-                let y = eval(arena, y).f();
+                let x = scalar_f32(eval(arena, x));
+                let y = scalar_f32(eval(arena, y));
                 Val::V2([x, y])
             }
             Node::ConstructVec3 { x, y, z } => {
-                let x = eval(arena, x).f();
-                let y = eval(arena, y).f();
-                let z = eval(arena, z).f();
+                let x = scalar_f32(eval(arena, x));
+                let y = scalar_f32(eval(arena, y));
+                let z = scalar_f32(eval(arena, z));
                 Val::V3([x, y, z])
             }
             Node::ConstructVec4 { x, y, z, w } => {
-                let x = eval(arena, x).f();
-                let y = eval(arena, y).f();
-                let z = eval(arena, z).f();
-                let w = eval(arena, w).f();
+                let x = scalar_f32(eval(arena, x));
+                let y = scalar_f32(eval(arena, y));
+                let z = scalar_f32(eval(arena, z));
+                let w = scalar_f32(eval(arena, w));
                 Val::V4([x, y, z, w])
             }
             Node::ConstructMat3 { columns } => {
@@ -2518,8 +2597,8 @@ mod tests {
                 ])
             }
 
-            Node::Add(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| x + y),
-            Node::Sub(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| x - y),
+            Node::Add(a, b) => bin_add(eval(arena, a), eval(arena, b)),
+            Node::Sub(a, b) => bin_sub(eval(arena, a), eval(arena, b)),
             Node::Mul(a, b) => {
                 let va = eval(arena, a);
                 let vb = eval(arena, b);
@@ -2529,21 +2608,16 @@ mod tests {
                     (Val::M4(a), Val::M4(b)) => Val::M4(m4_mul_m4(&a, &b)),
                     (Val::M3(a), Val::M3(b)) => Val::M3(m3_mul_m3(&a, &b)),
                     (Val::M4(a), Val::M3(b)) => Val::M4(m4_mul_m3(&a, &b)),
+                    (Val::I(x), Val::I(y)) => Val::I(x.wrapping_mul(y)),
+                    (Val::U(x), Val::U(y)) => Val::U(x.wrapping_mul(y)),
                     (a, b) => bin_f(a, b, |x, y| x * y),
                 }
             }
-            Node::Div(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| x / y),
-            Node::Mod(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| {
-                let r = x % y;
-                if r != 0.0 && (r < 0.0) != (y < 0.0) {
-                    r + y
-                } else {
-                    r
-                }
-            }),
-            Node::Pow(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| x.powf(y)),
-            Node::Min(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| x.min(y)),
-            Node::Max(a, b) => bin_f(eval(arena, a), eval(arena, b), |x, y| x.max(y)),
+            Node::Div(a, b) => bin_div(eval(arena, a), eval(arena, b)),
+            Node::Mod(a, b) => bin_mod(eval(arena, a), eval(arena, b)),
+            Node::Pow(a, b) => bin_pow(eval(arena, a), eval(arena, b)),
+            Node::Min(a, b) => bin_min(eval(arena, a), eval(arena, b)),
+            Node::Max(a, b) => bin_max(eval(arena, a), eval(arena, b)),
             Node::Step(edge, x) => bin_f(eval(arena, edge), eval(arena, x), |e, v| {
                 if v < e {
                     0.0
@@ -2777,10 +2851,39 @@ mod tests {
             }
 
             Node::Select { cond, if_true, if_false } => {
-                if eval(arena, cond).f() != 0.0 {
-                    eval(arena, if_true)
-                } else {
-                    eval(arena, if_false)
+                let c = eval(arena, cond);
+                let t = eval(arena, if_true);
+                let f = eval(arena, if_false);
+                match c {
+                    Val::F(cv) => {
+                        if cv != 0.0 {
+                            t
+                        } else {
+                            f
+                        }
+                    }
+                    Val::B(cb) => {
+                        if cb {
+                            t
+                        } else {
+                            f
+                        }
+                    }
+                    _ => {
+                        // Per-component select (vector condition).
+                        let (cc, lc) = comps(c);
+                        let (tc, lt) = comps(t);
+                        let (fc, lf) = comps(f);
+                        let len = lc.max(lt).max(lf);
+                        let mut out = [0.0f32; 4];
+                        for i in 0..len {
+                            let cvi = if lc == 1 { cc[0] } else { cc[i] };
+                            let tv = if lt == 1 { tc[0] } else { tc[i] };
+                            let fv = if lf == 1 { fc[0] } else { fc[i] };
+                            out[i] = if cvi != 0.0 { tv } else { fv };
+                        }
+                        from_comps(out, len)
+                    }
                 }
             }
             Node::If { cond, then, else_ } => {
@@ -3183,9 +3286,10 @@ mod tests {
     #[test]
     fn math_matrix_inverse_transpose() {
         let mut arena = NodeArena::new();
+        // Non-singular column-major mat4.
         let m = mat4(
             &mut arena,
-            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 17.0],
+            [2.0, 0.0, 1.0, 0.0, 0.0, 3.0, -1.0, 0.0, 1.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0],
         );
         let inv = inverse_mat4(&mut arena, m);
         let det = determinant_mat4(&mut arena, m);
@@ -3433,12 +3537,13 @@ mod tests {
     // ------------------------------------------------------------------------
 
     fn vec3_global(x: f32, y: f32, z: f32) -> NodeId {
-        let mut arena = NodeArena::new();
-        let v = vec3(&mut arena, x, y, z);
-        // Move the node into the global arena by re-minting a copy.
-        let node = arena.get(v).cloned().expect("vec3 node");
-        let _ = drain_global_arena();
-        mint_global(node)
+        // Build directly in the global arena so child references stay valid.
+        with_global_arena(|arena| {
+            let x = float(arena, x);
+            let y = float(arena, y);
+            let z = float(arena, z);
+            vec3(arena, x, y, z)
+        })
     }
 
     #[test]

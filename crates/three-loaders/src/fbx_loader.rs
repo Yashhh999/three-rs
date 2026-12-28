@@ -766,3 +766,2403 @@ impl FbxNode {
         self.id.unwrap_or(0)
     }
 }
+
+// ===========================================================================
+// Binary parser
+// ===========================================================================
+
+/// The FBX binary magic (21 bytes checked by the upstream loader).
+const FBX_BINARY_MAGIC: &[u8; 21] = b"Kaydara FBX Binary  \0";
+
+/// Returns `true` when the buffer starts with the FBX binary magic.
+///
+/// Upstream `isFbxFormatBinary`.
+#[must_use]
+pub fn is_fbx_format_binary(buffer: &[u8]) -> bool {
+    buffer.len() >= FBX_BINARY_MAGIC.len() && &buffer[..FBX_BINARY_MAGIC.len()] == FBX_BINARY_MAGIC
+}
+
+/// A little/big-endian binary reader over a byte slice.
+struct BinaryReader<'a> {
+    data: &'a [u8],
+    offset: usize,
+    little_endian: bool,
+}
+
+impl<'a> BinaryReader<'a> {
+    /// Creates a little-endian reader at offset 0.
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, offset: 0, little_endian: true }
+    }
+
+    /// Returns the current byte offset.
+    fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Returns the buffer size.
+    fn size(&self) -> usize {
+        self.data.len()
+    }
+
+    /// Advances the offset by `n` (clamped to the buffer end).
+    fn skip(&mut self, n: usize) {
+        self.offset = self.offset.saturating_add(n).min(self.data.len());
+    }
+
+    fn read_exact<const N: usize>(&mut self) -> FbxResult<[u8; N]> {
+        let start = self.offset;
+        let end = start.saturating_add(N);
+        let slice = self
+            .data
+            .get(start..end)
+            .ok_or_else(|| FbxError::Parse("unexpected end of binary FBX".to_string()))?;
+        self.offset = end;
+        let mut array = [0u8; N];
+        array.copy_from_slice(slice);
+        Ok(array)
+    }
+
+    /// Reads a `u8`.
+    fn read_u8(&mut self) -> FbxResult<u8> {
+        Ok(self.read_exact::<1>()?[0])
+    }
+
+    /// Reads an `i16`.
+    fn read_i16(&mut self) -> FbxResult<i16> {
+        let bytes = self.read_exact::<2>()?;
+        Ok(if self.little_endian { i16::from_le_bytes(bytes) } else { i16::from_be_bytes(bytes) })
+    }
+
+    /// Reads a `u16`.
+    fn read_u16(&mut self) -> FbxResult<u16> {
+        let bytes = self.read_exact::<2>()?;
+        Ok(if self.little_endian { u16::from_le_bytes(bytes) } else { u16::from_be_bytes(bytes) })
+    }
+
+    /// Reads an `i32`.
+    fn read_i32(&mut self) -> FbxResult<i32> {
+        let bytes = self.read_exact::<4>()?;
+        Ok(if self.little_endian { i32::from_le_bytes(bytes) } else { i32::from_be_bytes(bytes) })
+    }
+
+    /// Reads a `u32`.
+    fn read_u32(&mut self) -> FbxResult<u32> {
+        let bytes = self.read_exact::<4>()?;
+        Ok(if self.little_endian { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) })
+    }
+
+    /// Reads an `i64`.
+    fn read_i64(&mut self) -> FbxResult<i64> {
+        let bytes = self.read_exact::<8>()?;
+        Ok(if self.little_endian { i64::from_le_bytes(bytes) } else { i64::from_be_bytes(bytes) })
+    }
+
+    /// Reads a `u64`.
+    fn read_u64(&mut self) -> FbxResult<u64> {
+        let bytes = self.read_exact::<8>()?;
+        Ok(if self.little_endian { u64::from_le_bytes(bytes) } else { u64::from_be_bytes(bytes) })
+    }
+
+    /// Reads an `f32`.
+    fn read_f32(&mut self) -> FbxResult<f32> {
+        let bytes = self.read_exact::<4>()?;
+        Ok(if self.little_endian { f32::from_le_bytes(bytes) } else { f32::from_be_bytes(bytes) })
+    }
+
+    /// Reads an `f64`.
+    fn read_f64(&mut self) -> FbxResult<f64> {
+        let bytes = self.read_exact::<8>()?;
+        Ok(if self.little_endian { f64::from_le_bytes(bytes) } else { f64::from_be_bytes(bytes) })
+    }
+
+    /// Reads a length-prefixed string (upstream `getString` truncates at NUL).
+    fn read_string(&mut self, len: usize) -> FbxResult<String> {
+        let start = self.offset;
+        let end = start.saturating_add(len);
+        let slice = self
+            .data
+            .get(start..end)
+            .ok_or_else(|| FbxError::Parse("unexpected end of binary FBX".to_string()))?;
+        self.offset = end;
+        let nul = slice.iter().position(|&b| b == 0).unwrap_or(len);
+        Ok(String::from_utf8_lossy(&slice[..nul]).into_owned())
+    }
+
+    /// Reads `len` raw bytes.
+    fn read_bytes(&mut self, len: usize) -> FbxResult<&'a [u8]> {
+        let start = self.offset;
+        let end = start.saturating_add(len);
+        let slice = self
+            .data
+            .get(start..end)
+            .ok_or_else(|| FbxError::Parse("unexpected end of binary FBX".to_string()))?;
+        self.offset = end;
+        Ok(slice)
+    }
+}
+
+/// Parses a binary FBX buffer into a root node whose children are the
+/// top-level nodes (`FBXHeader`, `Objects`, `Connections`, …).
+///
+/// Upstream `BinaryParser.parse`.
+pub fn parse_binary(buffer: &[u8]) -> FbxResult<FbxNode> {
+    let mut reader = BinaryReader::new(buffer);
+    reader.skip(23); // skip magic (23 bytes)
+    let version = reader.read_u32()?;
+    if version < 6400 {
+        return Err(FbxError::Parse(format!(
+            "FBX version not supported, FileVersion: {version}"
+        )));
+    }
+
+    let mut root = FbxNode { name: String::new(), ..Default::default() };
+    while !binary_end_of_content(&reader) {
+        if let Some(node) = parse_binary_node(&mut reader, version)? {
+            root.children.push(node);
+        }
+    }
+    Ok(root)
+}
+
+/// Upstream `BinaryParser.endOfContent`.
+fn binary_end_of_content(reader: &BinaryReader<'_>) -> bool {
+    let size = reader.size();
+    if size % 16 == 0 {
+        ((reader.offset() + 160 + 16) & !0xf) >= size
+    } else {
+        reader.offset() + 160 + 16 >= size
+    }
+}
+
+/// Parses one binary node (upstream `BinaryParser.parseNode`).
+fn parse_binary_node(reader: &mut BinaryReader<'_>, version: u32) -> FbxResult<Option<FbxNode>> {
+    let (end_offset, num_properties) = if version >= 7500 {
+        (reader.read_u64()?, reader.read_u64()?)
+    } else {
+        (u64::from(reader.read_u32()?), u64::from(reader.read_u32()?))
+    };
+    // propertyListLen is unused upstream.
+    if version >= 7500 {
+        let _ = reader.read_u64()?;
+    } else {
+        let _ = reader.read_u32()?;
+    }
+    let name_len = reader.read_u8()? as usize;
+    let name = reader.read_string(name_len)?;
+
+    // A zero end offset marks a NULL record.
+    if end_offset == 0 {
+        return Ok(None);
+    }
+
+    let mut property_list = Vec::with_capacity(usize::try_from(num_properties).unwrap_or(0));
+    for _ in 0..num_properties {
+        property_list.push(parse_property(reader)?);
+    }
+
+    let id = property_list.first().and_then(FbxValue::as_i64);
+    let attr_name = property_list.get(1).and_then(FbxValue::as_str).map(str::to_string);
+    let attr_type = property_list.get(2).and_then(FbxValue::as_str).map(str::to_string);
+
+    let single_property = num_properties == 1 && usize::try_from(end_offset).ok() == Some(reader.offset());
+
+    let mut node = FbxNode {
+        name: name.clone(),
+        id,
+        attr_name,
+        attr_type,
+        property_list,
+        single_property,
+        ..Default::default()
+    };
+
+    while usize::try_from(end_offset).unwrap_or(usize::MAX) > reader.offset() {
+        if let Some(sub_node) = parse_binary_node(reader, version)? {
+            parse_binary_sub_node(&mut node, sub_node);
+        }
+    }
+
+    Ok(Some(node))
+}
+
+/// Attaches a parsed sub-node to its parent (upstream `BinaryParser.parseSubNode`).
+fn parse_binary_sub_node(parent: &mut FbxNode, sub_node: FbxNode) {
+    if sub_node.single_property {
+        if let Some(value) = sub_node.property_list.first() {
+            if value.is_array() {
+                // `node[name] = subNode; subNode.a = value;`
+                parent.children.push(sub_node);
+            } else {
+                // `node[name] = value;`
+                parent
+                    .named
+                    .push((sub_node.name.clone(), value.clone()));
+            }
+        }
+        return;
+    }
+
+    if parent.name == "Connections" && sub_node.name == "C" {
+        // The first property is the FBX connection type ("OO", "OP", …).
+        let array: Vec<FbxValue> = sub_node.property_list.into_iter().skip(1).collect();
+        parent.connections.push(array);
+        return;
+    }
+
+    if sub_node.name == "Properties70" {
+        // Copy the flattened P properties into the parent.
+        parent.properties.extend(sub_node.properties.into_iter());
+        parent.named.extend(sub_node.named.into_iter());
+        return;
+    }
+
+    if parent.name == "Properties70" && sub_node.name == "P" {
+        let list = &sub_node.property_list;
+        let mut inner_prop_name = list
+            .first()
+            .and_then(FbxValue::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut inner_prop_type1 = list
+            .get(1)
+            .and_then(FbxValue::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let inner_prop_type2 = list
+            .get(2)
+            .and_then(FbxValue::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let inner_prop_flag = list
+            .get(3)
+            .and_then(FbxValue::as_str)
+            .unwrap_or_default()
+            .to_string();
+
+        if let Some(rest) = inner_prop_name.strip_prefix("Lcl ") {
+            inner_prop_name = format!("Lcl_{rest}");
+        }
+        if let Some(rest) = inner_prop_type1.strip_prefix("Lcl ") {
+            inner_prop_type1 = format!("Lcl_{rest}");
+        }
+
+        let is_vector = matches!(
+            inner_prop_type1.as_str(),
+            "Color" | "ColorRGB" | "Vector" | "Vector3D"
+        ) || inner_prop_type1.starts_with("Lcl_");
+        let inner_prop_value = if is_vector {
+            let mut values = Vec::with_capacity(3);
+            for index in 4..7 {
+                if let Some(value) = list.get(index) {
+                    if let Some(number) = value.as_f64() {
+                        values.push(number);
+                    }
+                }
+            }
+            FbxValue::F64Array(values)
+        } else {
+            list.get(4).cloned().unwrap_or(FbxValue::String(String::new()))
+        };
+
+        parent.properties.push((
+            inner_prop_name,
+            FbxProp {
+                type_: inner_prop_type1,
+                type2: inner_prop_type2,
+                flag: inner_prop_flag,
+                value: inner_prop_value,
+            },
+        ));
+        return;
+    }
+
+    parent.children.push(sub_node);
+}
+
+/// Parses one binary property (upstream `BinaryParser.parseProperty`).
+fn parse_property(reader: &mut BinaryReader<'_>) -> FbxResult<FbxValue> {
+    let type_char = char::from(reader.read_u8()?);
+    match type_char {
+        'C' => Ok(FbxValue::Bool((reader.read_u8()? & 1) == 1)),
+        'D' => Ok(FbxValue::F64(reader.read_f64()?)),
+        'F' => Ok(FbxValue::F32(reader.read_f32()?)),
+        'I' => Ok(FbxValue::I32(reader.read_i32()?)),
+        'L' => Ok(FbxValue::I64(reader.read_i64()?)),
+        'R' => {
+            let length = reader.read_u32()? as usize;
+            Ok(FbxValue::Bytes(reader.read_bytes(length)?.to_vec()))
+        }
+        'S' => {
+            let length = reader.read_u32()? as usize;
+            Ok(FbxValue::String(reader.read_string(length)?))
+        }
+        'Y' => Ok(FbxValue::I16(reader.read_i16()?)),
+        'b' | 'c' | 'd' | 'f' | 'i' | 'l' => {
+            let array_length = reader.read_u32()? as usize;
+            let encoding = reader.read_u32()?; // 0: uncompressed, 1: zlib
+            let compressed_length = reader.read_u32()? as usize;
+
+            if encoding == 0 {
+                return read_typed_array(reader, type_char, array_length);
+            }
+
+            let element_size = match type_char {
+                'b' | 'c' => 1,
+                'f' | 'i' => 4,
+                _ => 8,
+            };
+            let compressed = reader.read_bytes(compressed_length)?.to_vec();
+            let out = zlib::decompress(&compressed)
+                .map_err(FbxError::Parse)?;
+            let expected = array_length.saturating_mul(element_size);
+            if out.len() < expected {
+                return Err(FbxError::Parse(format!(
+                    "zlib: decompressed array too short ({}/{})",
+                    out.len(),
+                    expected
+                )));
+            }
+            let mut sub_reader = BinaryReader::new(&out);
+            read_typed_array(&mut sub_reader, type_char, array_length)
+        }
+        other => Err(FbxError::Parse(format!("Unknown property type {other}"))),
+    }
+}
+
+/// Reads a typed array from `reader`.
+fn read_typed_array(reader: &mut BinaryReader<'_>, type_char: char, length: usize) -> FbxResult<FbxValue> {
+    match type_char {
+        'b' | 'c' => {
+            let mut values = Vec::with_capacity(length);
+            for _ in 0..length {
+                values.push((reader.read_u8()? & 1) == 1);
+            }
+            Ok(FbxValue::BoolArray(values))
+        }
+        'd' => {
+            let mut values = Vec::with_capacity(length);
+            for _ in 0..length {
+                values.push(reader.read_f64()?);
+            }
+            Ok(FbxValue::F64Array(values))
+        }
+        'f' => {
+            let mut values = Vec::with_capacity(length);
+            for _ in 0..length {
+                values.push(reader.read_f32()?);
+            }
+            Ok(FbxValue::F32Array(values))
+        }
+        'i' => {
+            let mut values = Vec::with_capacity(length);
+            for _ in 0..length {
+                values.push(reader.read_i32()?);
+            }
+            Ok(FbxValue::I32Array(values))
+        }
+        'l' => {
+            let mut values = Vec::with_capacity(length);
+            for _ in 0..length {
+                values.push(reader.read_i64()?);
+            }
+            Ok(FbxValue::I64Array(values))
+        }
+        other => Err(FbxError::Parse(format!("Unknown array type {other}"))),
+    }
+}
+
+// ===========================================================================
+// ASCII parser
+// ===========================================================================
+
+/// Returns `true` when the text is FBX ASCII (upstream `isFbxFormatASCII`).
+///
+/// Upstream compares the first 20 characters against the binary magic pattern
+/// and returns `true` only when *none* of them match.
+#[must_use]
+pub fn is_fbx_format_ascii(text: &str) -> bool {
+    const CORRECT: [char; 20] = [
+        'K', 'a', 'y', 'd', 'a', 'r', 'a', '\\', 'F', 'B', 'X', '\\', 'B', 'i', 'n', 'a', 'r',
+        'y', '\\', '\\',
+    ];
+    let mut chars = text.chars();
+    for expected in CORRECT {
+        if chars.next() == Some(expected) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Extracts the `FBXVersion: <n>` header value (upstream `getFbxVersion`).
+///
+/// # Errors
+/// Returns [`FbxError::Parse`] when the version line is missing.
+pub fn get_fbx_version(text: &str) -> FbxResult<u32> {
+    if let Some(pos) = text.find("FBXVersion:") {
+        let rest = &text[pos + "FBXVersion:".len()..];
+        let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(version) = digits.parse::<u32>() {
+            return Ok(version);
+        }
+    }
+    Err(FbxError::Parse(
+        "Cannot find the version number for the file given.".to_string(),
+    ))
+}
+
+/// Splits text on runs of `\r` / `\n` (upstream `text.split(/[\r\n]+/)`).
+fn split_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' || bytes[i] == b'\n' {
+            lines.push(&text[start..i]);
+            while i < bytes.len() && (bytes[i] == b'\r' || bytes[i] == b'\n') {
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    lines.push(&text[start..]);
+    lines
+}
+
+/// Counts leading tab characters.
+fn count_leading_tabs(line: &str) -> usize {
+    line.bytes().take_while(|&b| b == b'\t').count()
+}
+
+/// Returns `true` for blank lines and `;` comments.
+fn is_comment_or_empty(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    trimmed.is_empty() || trimmed.starts_with(';')
+}
+
+/// Strips one leading and one trailing double quote (upstream
+/// `.replace(/^"/, '').replace(/"$/, '')`).
+fn strip_quotes(s: &str) -> &str {
+    let s = s.strip_prefix('"').unwrap_or(s);
+    s.strip_suffix('"').unwrap_or(s)
+}
+
+/// Strips a leading `\w+::` prefix (upstream `attrs[1].replace(/^(\w+)::/, '')`).
+fn strip_word_colon(s: &str) -> String {
+    if let Some(pos) = s.find("::") {
+        let prefix = &s[..pos];
+        if !prefix.is_empty() && prefix.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return s[pos + 2..].to_string();
+        }
+    }
+    s.to_string()
+}
+
+/// Parses a node-begin line (`Name: attrs {`) into name + attributes.
+fn parse_node_begin_line(rest: &str) -> Option<(String, Vec<String>)> {
+    let colon = rest.find(':')?;
+    let name = &rest[..colon];
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let after = &rest[colon + 1..];
+    let brace = after.rfind('{')?;
+    let attrs_str = &after[..brace];
+    let attrs = attrs_str
+        .split(',')
+        .map(|attr| strip_quotes(attr.trim()).to_string())
+        .collect();
+    Some((name.to_string(), attrs))
+}
+
+/// Parses a property line (`propName: propValue`).
+fn parse_property_line(rest: &str) -> Option<(String, String)> {
+    let colon = rest.find(':')?;
+    let name = &rest[..colon];
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let after = &rest[colon + 1..];
+    // Upstream requires at least one whitespace character after the colon.
+    let mut chars = after.char_indices();
+    let (idx, first) = chars.next()?;
+    if !first.is_whitespace() {
+        return None;
+    }
+    let value = after[idx + first.len_utf8()..].trim();
+    Some((name.to_string(), strip_quotes(value).to_string()))
+}
+
+/// Parses `parseFloat`-style numbers from a comma-separated list.
+fn parse_number_array(value: &str) -> Vec<f64> {
+    value
+        .split(',')
+        .map(|item| item.trim().parse::<f64>().unwrap_or(f64::NAN))
+        .collect()
+}
+
+/// The ASCII FBX parser (upstream `TextParser`).
+struct TextParser {
+    root: FbxNode,
+    node_stack: Vec<FbxNode>,
+    current_indent: usize,
+    pending_a: Option<String>,
+}
+
+impl TextParser {
+    /// Parses an ASCII FBX document into a root node.
+    fn parse(text: &str) -> FbxResult<FbxNode> {
+        let mut parser = Self {
+            root: FbxNode { name: String::new(), ..Default::default() },
+            node_stack: Vec::new(),
+            current_indent: 0,
+            pending_a: None,
+        };
+
+        let lines = split_lines(text);
+        let mut i = 0usize;
+        while i < lines.len() {
+            let line = lines[i];
+            if is_comment_or_empty(line) {
+                i += 1;
+                continue;
+            }
+
+            let indent = count_leading_tabs(line);
+            let rest = &line[indent.min(line.len())..];
+
+            // matchEnd: ^\t{currentIndent-1}}
+            if parser.current_indent > 0
+                && indent + 1 == parser.current_indent
+                && rest.starts_with('}')
+            {
+                parser.pop_node();
+                i += 1;
+                continue;
+            }
+
+            // matchBeginning: ^\t{currentIndent}(\w+):(.*){
+            if indent == parser.current_indent {
+                if let Some((name, attrs)) = parse_node_begin_line(rest) {
+                    let node = parser.make_node(name, attrs);
+                    parser.push_node(node);
+                    i += 1;
+                    continue;
+                }
+            }
+
+            // matchProperty: ^\t{currentIndent}(\w+):[\s\t\r\n](.*)
+            if indent == parser.current_indent {
+                if let Some((prop_name, prop_value)) = parse_property_line(rest) {
+                    if prop_name == "Content" && prop_value == "," {
+                        // The base64 payload follows on the next line.
+                        i += 1;
+                        let content = lines
+                            .get(i)
+                            .map(|line| line.replace('"', "").trim_end_matches(',').trim().to_string())
+                            .unwrap_or_default();
+                        parser.handle_property("Content".to_string(), content);
+                    } else {
+                        parser.handle_property(prop_name, prop_value);
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+
+            // Continued array line: /^[^\s\t}]/
+            if !line.starts_with(|c: char| c.is_whitespace() || c == '}') {
+                parser.handle_continued(line);
+            }
+            i += 1;
+        }
+
+        Ok(parser.root)
+    }
+
+    /// Creates a node from its name and constructor attributes.
+    fn make_node(&self, name: String, attrs: Vec<String>) -> FbxNode {
+        let id_str = attrs.first().map(String::as_str).unwrap_or("");
+        let id = if id_str.is_empty() {
+            None
+        } else {
+            id_str.parse::<i64>().ok()
+        };
+        let (attr_name, attr_type) = if attrs.len() > 1 {
+            (
+                Some(strip_word_colon(&attrs[1])),
+                attrs.get(2).cloned().filter(|type_| !type_.is_empty()),
+            )
+        } else {
+            (None, None)
+        };
+        FbxNode {
+            name,
+            id,
+            attr_name,
+            attr_type,
+            ..Default::default()
+        }
+    }
+
+    /// Pushes a new node onto the stack. Attachment happens at pop time so the
+    /// parent sees its fully-built children.
+    fn push_node(&mut self, node: FbxNode) {
+        self.node_stack.push(node);
+        self.current_indent += 1;
+    }
+
+    /// Pops the current node and attaches it to its parent (or the root).
+    ///
+    /// `Properties70` containers are discarded: their `P` entries were
+    /// flattened into the parent while parsing.
+    fn pop_node(&mut self) {
+        if let Some(node) = self.node_stack.pop() {
+            if self.node_stack.is_empty() {
+                self.root.children.push(node);
+            } else if node.name != "Properties70" {
+                if let Some(parent) = self.node_stack.last_mut() {
+                    parent.children.push(node);
+                }
+            }
+        }
+        self.current_indent = self.current_indent.saturating_sub(1);
+    }
+
+    /// Handles a property line inside the current node.
+    fn handle_property(&mut self, prop_name: String, prop_value: String) {
+        if self.node_stack.is_empty() {
+            return;
+        }
+
+        // Properties70 P entries attach to the grandparent node.
+        if self.node_stack.last().map(FbxNode::name_is_properties70).unwrap_or(false)
+            && prop_name == "P"
+        {
+            let parent_index = self.node_stack.len().saturating_sub(2);
+            if let Some(parent) = self.node_stack.get_mut(parent_index) {
+                parse_special_property(parent, &prop_value);
+            }
+            return;
+        }
+
+        let current = self.node_stack.last_mut().unwrap();
+
+        if prop_name == "C" {
+            let parts: Vec<&str> = prop_value.split(',').collect();
+            let from = parts.get(1).and_then(|s| s.trim().parse::<i64>().ok());
+            let to = parts.get(2).and_then(|s| s.trim().parse::<i64>().ok());
+            let mut array = Vec::new();
+            if let Some(from) = from {
+                array.push(FbxValue::I64(from));
+            }
+            if let Some(to) = to {
+                array.push(FbxValue::I64(to));
+            }
+            for part in parts.iter().skip(3) {
+                array.push(FbxValue::String(strip_quotes(part.trim()).to_string()));
+            }
+            current.connections.push(array);
+            return;
+        }
+
+        if prop_name == "Node" {
+            if let Ok(id) = prop_value.parse::<i64>() {
+                current.id = Some(id);
+            }
+            return;
+        }
+
+        if prop_name == "a" {
+            if prop_value.ends_with(',') {
+                self.pending_a = Some(prop_value);
+            } else {
+                let array = parse_number_array(&prop_value);
+                current.property_list = vec![FbxValue::F64Array(array)];
+                current.single_property = true;
+                self.pending_a = None;
+            }
+            return;
+        }
+
+        current
+            .named
+            .push((prop_name, FbxValue::String(prop_value)));
+    }
+
+    /// Handles a continued array line.
+    fn handle_continued(&mut self, line: &str) {
+        let Some(pending) = self.pending_a.as_mut() else {
+            return;
+        };
+        pending.push_str(line);
+        if !line.ends_with(',') {
+            let array = parse_number_array(pending);
+            if let Some(current) = self.node_stack.last_mut() {
+                current.property_list = vec![FbxValue::F64Array(array)];
+                current.single_property = true;
+            }
+            self.pending_a = None;
+        }
+    }
+}
+
+/// Returns `true` when the node is a `Properties70` container.
+trait NameIsProperties70 {
+    fn name_is_properties70(&self) -> bool;
+}
+
+impl NameIsProperties70 for FbxNode {
+    fn name_is_properties70(&self) -> bool {
+        self.name == "Properties70"
+    }
+}
+
+/// Parses a `Properties70` `P:` line into a flattened property (upstream
+/// `TextParser.parseNodeSpecialProperty`).
+fn parse_special_property(node: &mut FbxNode, prop_value: &str) {
+    // Split on `",` and normalise each fragment.
+    let props: Vec<String> = prop_value
+        .split("\",")
+        .map(|prop| {
+            let trimmed = prop.trim();
+            let stripped = trimmed.strip_prefix('"').unwrap_or(trimmed);
+            // Upstream replaces only the FIRST whitespace character with '_'.
+            let mut result = String::new();
+            let mut replaced = false;
+            for c in stripped.chars() {
+                if !replaced && c.is_whitespace() {
+                    result.push('_');
+                    replaced = true;
+                } else {
+                    result.push(c);
+                }
+            }
+            result
+        })
+        .collect();
+
+    let inner_prop_name = props.first().cloned().unwrap_or_default();
+    let inner_prop_type1 = props.get(1).cloned().unwrap_or_default();
+    let inner_prop_type2 = props.get(2).cloned().unwrap_or_default();
+    let inner_prop_flag = props.get(3).cloned().unwrap_or_default();
+    let mut inner_prop_value = props.get(4).cloned().unwrap_or_default();
+
+    match inner_prop_type1.as_str() {
+        "int" | "enum" | "bool" | "ULongLong" | "double" | "Number" | "FieldOfView" => {
+            let value = inner_prop_value.trim().parse::<f64>().unwrap_or(f64::NAN);
+            node.properties.push((
+                inner_prop_name,
+                FbxProp {
+                    type_: inner_prop_type1,
+                    type2: inner_prop_type2,
+                    flag: inner_prop_flag,
+                    value: FbxValue::F64(value),
+                },
+            ));
+            return;
+        }
+        "Color" | "ColorRGB" | "Vector3D" | "Lcl_Translation" | "Lcl_Rotation"
+        | "Lcl_Scaling" => {
+            let array = parse_number_array(&inner_prop_value);
+            node.properties.push((
+                inner_prop_name,
+                FbxProp {
+                    type_: inner_prop_type1,
+                    type2: inner_prop_type2,
+                    flag: inner_prop_flag,
+                    value: FbxValue::F64Array(array),
+                },
+            ));
+            return;
+        }
+        _ => {
+            inner_prop_value = inner_prop_value.to_string();
+        }
+    }
+
+    node.properties.push((
+        inner_prop_name,
+        FbxProp {
+            type_: inner_prop_type1,
+            type2: inner_prop_type2,
+            flag: inner_prop_flag,
+            value: FbxValue::String(inner_prop_value),
+        },
+    ));
+}
+
+// ===========================================================================
+// Scene builder
+// ===========================================================================
+
+/// A connection edge (upstream `{ ID, relationship }`).
+#[derive(Debug, Clone, Default)]
+struct Connection {
+    /// The connected object id.
+    id: i64,
+    /// The relationship string (`"OO"`, `"DiffuseColor"`, …), if any.
+    relationship: Option<String>,
+}
+
+/// The parent/child connection lists of one object (upstream `connectionMap`).
+#[derive(Debug, Clone, Default)]
+struct Connections {
+    /// Connections where this object is the `from` (i.e. its parents).
+    parents: Vec<Connection>,
+    /// Connections where this object is the `to` (i.e. its children).
+    children: Vec<Connection>,
+}
+
+/// Parses `FBXTree.Connections` (upstream `FBXTreeParser.parseConnections`).
+fn parse_connections(tree: &FbxNode) -> HashMap<i64, Connections> {
+    let mut map: HashMap<i64, Connections> = HashMap::new();
+    if let Some(connections_node) = tree.child("Connections") {
+        for raw in &connections_node.connections {
+            let from = raw.first().and_then(FbxValue::as_i64).unwrap_or(0);
+            let to = raw.get(1).and_then(FbxValue::as_i64).unwrap_or(0);
+            let relationship = raw.get(2).and_then(FbxValue::as_str).map(str::to_string);
+
+            map.entry(from)
+                .or_default()
+                .parents
+                .push(Connection { id: to, relationship: relationship.clone() });
+            map.entry(to)
+                .or_default()
+                .children
+                .push(Connection { id: from, relationship });
+        }
+    }
+    map
+}
+
+/// A skin-cluster bone (upstream `rawBone`).
+#[derive(Debug, Clone, Default)]
+struct RawBone {
+    /// The bone object id.
+    id: i64,
+    /// Vertex indices influenced by this bone.
+    indices: Vec<i64>,
+    /// Weights parallel to `indices`.
+    weights: Vec<f64>,
+    /// The `TransformLink` bind matrix.
+    transform_link: Matrix4,
+}
+
+/// A parsed skin deformer (upstream `skeletons[nodeID]`).
+#[derive(Debug, Clone, Default)]
+struct SkeletonData {
+    /// The deformer object id.
+    id: i64,
+    /// The geometry this skeleton is attached to.
+    geometry_id: i64,
+    /// The raw bones, in cluster order.
+    raw_bones: Vec<RawBone>,
+    /// The created bone handles, filled during scene building.
+    bones: Vec<Option<ObjectHandle>>,
+}
+
+/// A blend-shape channel (upstream `rawMorphTarget`).
+#[derive(Debug, Clone, Default)]
+struct RawMorphTarget {
+    /// The channel name.
+    name: String,
+    /// The initial weight (`DeformPercent`).
+    initial_weight: f64,
+    /// The channel object id.
+    id: i64,
+    /// The full weight array.
+    full_weights: Vec<f64>,
+    /// The morph geometry object id.
+    geo_id: i64,
+}
+
+/// A parsed blend-shape deformer (upstream `morphTargets[nodeID]`).
+#[derive(Debug, Clone, Default)]
+struct MorphTargetData {
+    /// The deformer object id.
+    id: i64,
+    /// The raw channels.
+    raw_targets: Vec<RawMorphTarget>,
+}
+
+/// All deformers (upstream `{ skeletons, morphTargets }`).
+#[derive(Debug, Clone, Default)]
+struct Deformers {
+    /// Skin deformers keyed by object id.
+    skeletons: HashMap<i64, SkeletonData>,
+    /// Blend-shape deformers keyed by object id.
+    morph_targets: HashMap<i64, MorphTargetData>,
+}
+
+/// Parsed image entries (upstream `parseImages`).
+#[derive(Debug, Clone, Default)]
+struct Images {
+    /// Video id → filename.
+    by_id: HashMap<i64, String>,
+    /// Filename → decoded embedded texture.
+    embedded: HashMap<String, Texture>,
+}
+
+/// Transform data of a model (upstream `userData.transformData`).
+#[derive(Debug, Clone)]
+struct TransformData {
+    inherit_type: Option<i64>,
+    euler_order: EulerOrder,
+    translation: Option<Vec<f64>>,
+    pre_rotation: Option<Vec<f64>>,
+    rotation: Option<Vec<f64>>,
+    post_rotation: Option<Vec<f64>>,
+    scale: Option<Vec<f64>>,
+    scaling_offset: Option<Vec<f64>>,
+    scaling_pivot: Option<Vec<f64>>,
+    rotation_offset: Option<Vec<f64>>,
+    rotation_pivot: Option<Vec<f64>>,
+    parent_matrix: Option<Matrix4>,
+    parent_matrix_world: Option<Matrix4>,
+}
+
+impl Default for TransformData {
+    fn default() -> Self {
+        Self {
+            inherit_type: None,
+            euler_order: EulerOrder::XYZ,
+            translation: None,
+            pre_rotation: None,
+            rotation: None,
+            post_rotation: None,
+            scale: None,
+            scaling_offset: None,
+            scaling_pivot: None,
+            rotation_offset: None,
+            rotation_pivot: None,
+            parent_matrix: None,
+            parent_matrix_world: None,
+        }
+    }
+}
+
+/// A layer element (normals / UVs / colors / material indices).
+#[derive(Debug, Clone, Default)]
+struct LayerInfo {
+    data_size: usize,
+    buffer: Vec<f64>,
+    indices: Vec<usize>,
+    mapping_type: String,
+    reference_type: String,
+}
+
+/// A skin weight entry.
+#[derive(Debug, Clone, Copy, Default)]
+struct WeightEntry {
+    id: usize,
+    weight: f64,
+}
+
+/// Parsed geometry node information (upstream `geoInfo`).
+#[derive(Debug, Clone, Default)]
+struct GeoInfo {
+    vertex_positions: Vec<f64>,
+    vertex_indices: Vec<f64>,
+    color: Option<LayerInfo>,
+    material: Option<LayerInfo>,
+    normal: Option<LayerInfo>,
+    uv: Vec<LayerInfo>,
+    weight_table: HashMap<i64, Vec<WeightEntry>>,
+    skeleton: Option<usize>,
+    base_vertex_positions: Option<Vec<f64>>,
+}
+
+/// Per-face buffers (upstream `buffers`).
+#[derive(Debug, Clone, Default)]
+struct Buffers {
+    vertex: Vec<f64>,
+    normal: Vec<f64>,
+    colors: Vec<f64>,
+    uvs: Vec<Vec<f64>>,
+    material_index: Vec<i64>,
+    vertex_weights: Vec<f64>,
+    weights_indices: Vec<u16>,
+}
+
+/// An animation curve (upstream `{ id, times, values }`).
+#[derive(Debug, Clone, Default)]
+struct AnimationCurve {
+    id: i64,
+    times: Vec<f32>,
+    values: Vec<f32>,
+}
+
+/// An animation curve node (upstream `curveNode`).
+#[derive(Debug, Clone, Default)]
+struct CurveNode {
+    id: i64,
+    attr: String,
+    curves: HashMap<String, AnimationCurve>,
+}
+
+/// A layer curve node (upstream `layerCurveNodes[i]`).
+#[derive(Debug, Clone, Default)]
+struct LayerCurveNode {
+    model_name: String,
+    id: i64,
+    initial_position: [f32; 3],
+    initial_rotation: [f32; 3],
+    initial_scale: [f32; 3],
+    transform: Option<Matrix4>,
+    euler_order: Option<EulerOrder>,
+    pre_rotation: Option<Vec<f64>>,
+    post_rotation: Option<Vec<f64>>,
+    morph_name: Option<String>,
+    curves: HashMap<String, CurveNode>,
+}
+
+/// A raw animation clip (upstream `rawClips[nodeID]`).
+#[derive(Debug, Clone, Default)]
+struct RawClip {
+    name: String,
+    layer: Vec<LayerCurveNode>,
+    local_start: f32,
+    local_stop: f32,
+}
+
+/// The FBX loader. 1:1 port of `FBXLoader`.
+///
+/// ```
+/// use three_loaders::fbx_loader::FbxLoader;
+/// let loader = FbxLoader::new();
+/// assert!(!loader.trim_animation_clips);
+/// ```
+#[derive(Debug, Clone)]
+pub struct FbxLoader {
+    /// Whether to trim animation clips to their stack time range (upstream
+    /// `this.trimAnimationClips`, default `false`).
+    pub trim_animation_clips: bool,
+    /// The resource path used to resolve external textures (upstream `path`).
+    pub path: PathBuf,
+}
+
+impl FbxLoader {
+    /// Creates a loader with the upstream defaults.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { trim_animation_clips: false, path: PathBuf::new() }
+    }
+
+    /// Parses an FBX buffer (binary or ASCII) into an [`FbxDocument`].
+    ///
+    /// # Errors
+    /// Returns [`FbxError`] for unknown formats, unsupported versions,
+    /// malformed data, or image decode failures.
+    pub fn parse(&self, data: &[u8]) -> FbxResult<FbxDocument> {
+        let tree = if is_fbx_format_binary(data) {
+            parse_binary(data)?
+        } else {
+            let text = String::from_utf8_lossy(data);
+            if !is_fbx_format_ascii(&text) {
+                return Err(FbxError::Parse("Unknown format.".to_string()));
+            }
+            let version = get_fbx_version(&text)?;
+            if version < 7000 {
+                return Err(FbxError::Parse(format!(
+                    "FBX version not supported, FileVersion: {version}"
+                )));
+            }
+            TextParser::parse(&text)?
+        };
+
+        let mut scene = Scene::new();
+        let mut skeletons = SkeletonStore::new();
+        let parser = FbxTreeParser::new(&tree, self.trim_animation_clips);
+        let animations = parser.parse(&mut scene, &mut skeletons)?;
+
+        let global_settings = tree.child("GlobalSettings");
+        let unit_scale_factor = global_settings
+            .and_then(|g| g.number("UnitScaleFactor"))
+            .unwrap_or(1.0) as f32;
+        let up_axis = global_settings
+            .and_then(|g| g.integer("UpAxis"))
+            .unwrap_or(1) as i32;
+
+        Ok(FbxDocument {
+            scene,
+            skeletons,
+            animations,
+            unit_scale_factor,
+            up_axis,
+        })
+    }
+
+    /// Loads and parses an FBX file from `url`.
+    ///
+    /// # Errors
+    /// Returns [`FbxError::Io`] when the file cannot be read, or a parse error.
+    pub fn load(&self, url: &str) -> FbxResult<FbxDocument> {
+        let data = std::fs::read(Path::new(url))?;
+        self.parse(&data)
+    }
+}
+
+impl Default for FbxLoader {
+    /// Returns [`FbxLoader::new`].
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The result of [`FbxLoader::parse`].
+#[derive(Debug)]
+pub struct FbxDocument {
+    /// The parsed scene graph.
+    pub scene: Scene,
+    /// The skeletons referenced by skinned meshes.
+    pub skeletons: SkeletonStore,
+    /// The animation clips (upstream `sceneGraph.animations`).
+    pub animations: Vec<AnimationClip>,
+    /// The global unit scale factor (upstream `userData.unitScaleFactor`).
+    pub unit_scale_factor: f32,
+    /// The global up axis (`1` = Y-up, `2` = Z-up).
+    pub up_axis: i32,
+}
+
+impl FbxDocument {
+    /// Returns the scene root handle.
+    #[must_use]
+    pub fn root(&self) -> ObjectHandle {
+        self.scene.root()
+    }
+
+    /// Returns the number of objects in the scene graph.
+    #[must_use]
+    pub fn object_count(&self) -> usize {
+        self.scene.world.objects.len()
+    }
+}
+
+/// The tree parser (upstream `FBXTreeParser`).
+struct FbxTreeParser<'a> {
+    tree: &'a FbxNode,
+    connections: HashMap<i64, Connections>,
+    trim_animation_clips: bool,
+}
+
+impl<'a> FbxTreeParser<'a> {
+    /// Creates a parser for `tree`.
+    fn new(tree: &'a FbxNode, trim_animation_clips: bool) -> Self {
+        let connections = parse_connections(tree);
+        Self { tree, connections, trim_animation_clips }
+    }
+
+    /// Runs the full tree parse (upstream `FBXTreeParser.parse`).
+    fn parse(
+        &self,
+        scene: &mut Scene,
+        skeletons: &mut SkeletonStore,
+    ) -> FbxResult<Vec<AnimationClip>> {
+        let images = self.parse_images()?;
+        let textures = self.parse_textures(scene, &images)?;
+        let materials = self.parse_materials(scene, &textures)?;
+        let mut deformers = self.parse_deformers();
+        let geometry_map = self.parse_geometries(scene, &deformers)?;
+        self.parse_scene(scene, skeletons, &mut deformers, &geometry_map, &materials)
+    }
+
+    /// Returns the `Objects` node, if present.
+    fn objects(&self) -> Option<&'a FbxNode> {
+        self.tree.child("Objects")
+    }
+
+    /// Parses `FBXTree.Objects.Video` (upstream `parseImages`).
+    fn parse_images(&self) -> FbxResult<Images> {
+        let mut images = Images::default();
+        let Some(objects) = self.objects() else {
+            return Ok(images);
+        };
+        let Some(video_nodes) = objects.child("Video") else {
+            return Ok(images);
+        };
+
+        for video_node in &video_nodes.children {
+            let id = video_node.id.unwrap_or(0);
+            let filename = video_node
+                .string("RelativeFilename")
+                .or_else(|| video_node.string("Filename"))
+                .unwrap_or_default()
+                .to_string();
+            images.by_id.insert(id, filename.clone());
+
+            if let Some(bytes) = video_node.bytes("Content") {
+                if !bytes.is_empty() {
+                    if let Some(texture) = decode_embedded_image(bytes, &filename) {
+                        images.embedded.insert(filename, texture);
+                    }
+                }
+            }
+        }
+
+        Ok(images)
+    }
+
+    /// Parses `FBXTree.Objects.Texture` (upstream `parseTextures`).
+    fn parse_textures(
+        &self,
+        scene: &mut Scene,
+        images: &Images,
+    ) -> FbxResult<HashMap<i64, TextureHandle>> {
+        let mut texture_map = HashMap::new();
+        let Some(objects) = self.objects() else {
+            return Ok(texture_map);
+        };
+        let Some(texture_nodes) = objects.child("Texture") else {
+            return Ok(texture_map);
+        };
+
+        for texture_node in &texture_nodes.children {
+            let id = texture_node.id.unwrap_or(0);
+            let texture = self.parse_texture(scene, texture_node, images)?;
+            texture_map.insert(id, texture);
+        }
+        Ok(texture_map)
+    }
+
+    /// Parses one texture node (upstream `parseTexture`).
+    fn parse_texture(
+        &self,
+        scene: &mut Scene,
+        texture_node: &FbxNode,
+        images: &Images,
+    ) -> FbxResult<TextureHandle> {
+        let id = texture_node.id.unwrap_or(0);
+        let mut texture = if let Some(connections) = self.connections.get(&id) {
+            let image_filename = connections
+                .children
+                .first()
+                .and_then(|child| images.by_id.get(&child.id))
+                .cloned();
+            match image_filename {
+                Some(filename) => images
+                    .embedded
+                    .get(&filename)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let mut placeholder = Texture::new();
+                        placeholder.name = filename;
+                        placeholder
+                    }),
+                None => Texture::new(),
+            }
+        } else {
+            Texture::new()
+        };
+
+        texture.name = texture_node.attr_name.clone().unwrap_or_default();
+
+        let value_u = texture_node.number("WrapModeU").unwrap_or(0.0);
+        let value_v = texture_node.number("WrapModeV").unwrap_or(0.0);
+        texture.wrap_s = if value_u == 0.0 { Wrapping::Repeat } else { Wrapping::ClampToEdge };
+        texture.wrap_t = if value_v == 0.0 { Wrapping::Repeat } else { Wrapping::ClampToEdge };
+
+        if let Some(scaling) = texture_node.array("Scaling") {
+            if scaling.len() >= 2 {
+                texture.repeat = Vector2::new(scaling[0] as f32, scaling[1] as f32);
+            }
+        }
+        if let Some(translation) = texture_node.array("Translation") {
+            if translation.len() >= 2 {
+                texture.offset = Vector2::new(translation[0] as f32, translation[1] as f32);
+            }
+        }
+
+        Ok(scene.world.insert_texture(texture))
+    }
+
+    /// Parses `FBXTree.Objects.Material` (upstream `parseMaterials`).
+    fn parse_materials(
+        &self,
+        scene: &mut Scene,
+        texture_map: &HashMap<i64, TextureHandle>,
+    ) -> FbxResult<HashMap<i64, MaterialHandle>> {
+        let mut material_map = HashMap::new();
+        let Some(objects) = self.objects() else {
+            return Ok(material_map);
+        };
+        let Some(material_nodes) = objects.child("Material") else {
+            return Ok(material_map);
+        };
+
+        for material_node in &material_nodes.children {
+            let id = material_node.id.unwrap_or(0);
+            if let Some(material) = self.parse_material(scene, material_node, texture_map)? {
+                material_map.insert(id, material);
+            }
+        }
+        Ok(material_map)
+    }
+
+    /// Parses one material node (upstream `parseMaterial`).
+    fn parse_material(
+        &self,
+        scene: &mut Scene,
+        material_node: &FbxNode,
+        texture_map: &HashMap<i64, TextureHandle>,
+    ) -> FbxResult<Option<MaterialHandle>> {
+        let id = material_node.id.unwrap_or(0);
+        let name = material_node.attr_name.clone().unwrap_or_default();
+        let mut type_ = material_node
+            .string("ShadingModel")
+            .unwrap_or("phong")
+            .to_string();
+        if let Some(value) = material_node.prop_value("ShadingModel") {
+            if let Some(s) = value.as_str() {
+                type_ = s.to_string();
+            }
+        }
+
+        // Ignore unused materials which don't have any connections.
+        if !self.connections.contains_key(&id) {
+            return Ok(None);
+        }
+
+        let params = self.parse_parameters(scene, material_node, texture_map, id);
+
+        let handle = if type_.to_lowercase() == "lambert" {
+            let mut material = MeshLambertMaterial::new(MeshLambertMaterialParameters {
+                color: params.color.unwrap_or(Color::new_hex(0xff_ffff)),
+                map: params.map,
+                light_map: params.light_map,
+                ao_map: params.ao_map,
+                emissive: params.emissive.unwrap_or(Color::new_hex(0x00_0000)),
+                emissive_intensity: params.emissive_intensity.unwrap_or(1.0),
+                emissive_map: params.emissive_map,
+                bump_map: params.bump_map,
+                bump_scale: params.bump_scale.unwrap_or(1.0),
+                normal_map: params.normal_map,
+                displacement_map: params.displacement_map,
+                displacement_scale: params.displacement_scale.unwrap_or(1.0),
+                specular_map: params.specular_map,
+                alpha_map: params.alpha_map,
+                env_map: params.env_map,
+                reflectivity: params.reflectivity.unwrap_or(1.0),
+                transparent: params.transparent,
+                opacity: params.opacity,
+                ..Default::default()
+            });
+            material.name = name;
+            scene.world.insert_material(material)
+        } else {
+            let mut material = MeshPhongMaterial::new(MeshPhongMaterialParameters {
+                color: params.color.unwrap_or(Color::new_hex(0xff_ffff)),
+                specular: params.specular.unwrap_or(Color::new_hex(0x11_1111)),
+                shininess: params.shininess.unwrap_or(30.0),
+                map: params.map,
+                light_map: params.light_map,
+                ao_map: params.ao_map,
+                emissive: params.emissive.unwrap_or(Color::new_hex(0x00_0000)),
+                emissive_intensity: params.emissive_intensity.unwrap_or(1.0),
+                emissive_map: params.emissive_map,
+                bump_map: params.bump_map,
+                bump_scale: params.bump_scale.unwrap_or(1.0),
+                normal_map: params.normal_map,
+                displacement_map: params.displacement_map,
+                displacement_scale: params.displacement_scale.unwrap_or(1.0),
+                specular_map: params.specular_map,
+                alpha_map: params.alpha_map,
+                env_map: params.env_map,
+                reflectivity: params.reflectivity.unwrap_or(1.0),
+                transparent: params.transparent,
+                opacity: params.opacity,
+                ..Default::default()
+            });
+            material.name = name;
+            scene.world.insert_material(material)
+        };
+
+        // Apply the sRGB / equirectangular annotations to the shared textures.
+        for (handle, srgb, equirect) in [
+            (params.map, params.map_srgb, false),
+            (params.emissive_map, params.emissive_map_srgb, false),
+            (params.specular_map, params.specular_map_srgb, false),
+            (params.env_map, params.env_map_srgb, params.env_map_equirect),
+        ] {
+            if let Some(handle) = handle {
+                if let Some(texture) = scene.world.texture_mut::<Texture>(handle) {
+                    if srgb {
+                        texture.color_space = ColorSpace::Srgb;
+                    }
+                    if equirect {
+                        texture.mapping = TextureMapping::EquirectangularReflection;
+                    }
+                }
+            }
+        }
+
+        Ok(Some(handle))
+    }
+
+    /// Parses material parameters (upstream `parseParameters`).
+    fn parse_parameters(
+        &self,
+        _scene: &mut Scene,
+        material_node: &FbxNode,
+        texture_map: &HashMap<i64, TextureHandle>,
+        id: i64,
+    ) -> MaterialParams {
+        let mut params = MaterialParams::default();
+
+        if let Some(value) = material_node.prop_value("BumpFactor") {
+            if let Some(v) = value.as_f64() {
+                params.bump_scale = Some(v as f32);
+            }
+        }
+
+        if let Some(value) = material_node.prop_value("Diffuse") {
+            params.color = Some(color_from_prop(value));
+        } else if let Some(value) = material_node.prop_value("DiffuseColor") {
+            if matches!(
+                material_node.prop("DiffuseColor").map(|p| p.type_.as_str()),
+                Some("Color") | Some("ColorRGB")
+            ) {
+                params.color = Some(color_from_prop(value));
+            }
+        }
+
+        if let Some(value) = material_node.prop_value("DisplacementFactor") {
+            if let Some(v) = value.as_f64() {
+                params.displacement_scale = Some(v as f32);
+            }
+        }
+
+        if let Some(value) = material_node.prop_value("Emissive") {
+            params.emissive = Some(color_from_prop(value));
+        } else if let Some(value) = material_node.prop_value("EmissiveColor") {
+            if matches!(
+                material_node.prop("EmissiveColor").map(|p| p.type_.as_str()),
+                Some("Color") | Some("ColorRGB")
+            ) {
+                params.emissive = Some(color_from_prop(value));
+            }
+        }
+
+        if let Some(value) = material_node.prop_value("EmissiveFactor") {
+            if let Some(v) = value.as_f64() {
+                params.emissive_intensity = Some(v as f32);
+            }
+        }
+
+        // Transparency handling (Blender-compatible).
+        let transparency = material_node
+            .prop_value("TransparencyFactor")
+            .and_then(FbxValue::as_f64)
+            .unwrap_or(0.0);
+        params.opacity = 1.0 - transparency as f32;
+        if params.opacity == 1.0 || params.opacity == 0.0 {
+            params.opacity = material_node
+                .prop_value("Opacity")
+                .and_then(FbxValue::as_f64)
+                .map(|v| v as f32)
+                .unwrap_or(1.0);
+        }
+        params.transparent = params.opacity < 1.0;
+
+        if let Some(value) = material_node.prop_value("ReflectionFactor") {
+            if let Some(v) = value.as_f64() {
+                params.reflectivity = Some(v as f32);
+            }
+        }
+        if let Some(value) = material_node.prop_value("Shininess") {
+            if let Some(v) = value.as_f64() {
+                params.shininess = Some(v as f32);
+            }
+        }
+        if let Some(value) = material_node.prop_value("Specular") {
+            params.specular = Some(color_from_prop(value));
+        } else if let Some(value) = material_node.prop_value("SpecularColor") {
+            if material_node.prop("SpecularColor").map(|p| p.type_.as_str()) == Some("Color") {
+                params.specular = Some(color_from_prop(value));
+            }
+        }
+
+        if let Some(connections) = self.connections.get(&id) {
+            for child in &connections.children {
+                let relationship = child.relationship.as_deref().unwrap_or_default();
+                let texture = self.get_texture(texture_map, child.id);
+                match relationship {
+                    "Bump" => params.bump_map = texture,
+                    "Maya|TEX_ao_map" => params.ao_map = texture,
+                    "DiffuseColor" | "Maya|TEX_color_map" => {
+                        params.map = texture;
+                        params.map_srgb = true;
+                    }
+                    "DisplacementColor" => params.displacement_map = texture,
+                    "EmissiveColor" => {
+                        params.emissive_map = texture;
+                        params.emissive_map_srgb = true;
+                    }
+                    "NormalMap" | "Maya|TEX_normal_map" => params.normal_map = texture,
+                    "ReflectionColor" => {
+                        params.env_map = texture;
+                        params.env_map_srgb = true;
+                        params.env_map_equirect = true;
+                    }
+                    "SpecularColor" => {
+                        params.specular_map = texture;
+                        params.specular_map_srgb = true;
+                    }
+                    "TransparentColor" | "TransparencyFactor" => {
+                        params.alpha_map = texture;
+                        params.transparent = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        params
+    }
+
+    /// Returns the texture for a connection id, following layered textures.
+    fn get_texture(
+        &self,
+        texture_map: &HashMap<i64, TextureHandle>,
+        mut id: i64,
+    ) -> Option<TextureHandle> {
+        if let Some(objects) = self.objects() {
+            if let Some(layered) = objects.child("LayeredTexture") {
+                if layered.children.iter().any(|node| node.id == Some(id)) {
+                    if let Some(connections) = self.connections.get(&id) {
+                        if let Some(child) = connections.children.first() {
+                            id = child.id;
+                        }
+                    }
+                }
+            }
+        }
+        texture_map.get(&id).copied()
+    }
+
+    /// Parses `FBXTree.Objects.Deformer` (upstream `parseDeformers`).
+    fn parse_deformers(&self) -> Deformers {
+        let mut deformers = Deformers::default();
+        let Some(objects) = self.objects() else {
+            return deformers;
+        };
+        let Some(deformer_nodes) = objects.child("Deformer") else {
+            return deformers;
+        };
+
+        for deformer_node in &deformer_nodes.children {
+            let id = deformer_node.id.unwrap_or(0);
+            let relationships = self.connections.get(&id).cloned().unwrap_or_default();
+
+            if deformer_node.attr_type.as_deref() == Some("Skin") {
+                let mut skeleton = SkeletonData {
+                    id,
+                    geometry_id: relationships.parents.first().map(|p| p.id).unwrap_or(0),
+                    raw_bones: Vec::new(),
+                    bones: Vec::new(),
+                };
+                for child in &relationships.children {
+                    let Some(bone_node) = objects
+                        .child("Deformer")
+                        .and_then(|d| d.children.iter().find(|n| n.id == Some(child.id)))
+                    else {
+                        continue;
+                    };
+                    if bone_node.attr_type.as_deref() != Some("Cluster") {
+                        continue;
+                    }
+                    let mut raw_bone = RawBone {
+                        id: child.id,
+                        indices: Vec::new(),
+                        weights: Vec::new(),
+                        transform_link: Matrix4::from_array(
+                            &bone_node.array("TransformLink").unwrap_or_default(),
+                        ),
+                    };
+                    if let Some(indices) = bone_node.int_array("Indexes") {
+                        raw_bone.indices = indices;
+                        raw_bone.weights = bone_node.array("Weights").unwrap_or_default();
+                    }
+                    skeleton.raw_bones.push(raw_bone);
+                }
+                skeleton.bones = vec![None; skeleton.raw_bones.len()];
+                deformers.skeletons.insert(id, skeleton);
+            } else if deformer_node.attr_type.as_deref() == Some("BlendShape") {
+                let mut morph_target = MorphTargetData { id, raw_targets: Vec::new() };
+                for child in &relationships.children {
+                    let Some(channel_node) = objects
+                        .child("Deformer")
+                        .and_then(|d| d.children.iter().find(|n| n.id == Some(child.id)))
+                    else {
+                        continue;
+                    };
+                    if channel_node.attr_type.as_deref() != Some("BlendShapeChannel") {
+                        continue;
+                    }
+                    let geo_id = self
+                        .connections
+                        .get(&child.id)
+                        .map(|c| {
+                            c.children
+                                .iter()
+                                .find(|gc| gc.relationship.is_none())
+                                .map(|gc| gc.id)
+                                .unwrap_or(0)
+                        })
+                        .unwrap_or(0);
+                    morph_target.raw_targets.push(RawMorphTarget {
+                        name: channel_node.attr_name.clone().unwrap_or_default(),
+                        initial_weight: channel_node
+                            .prop_value("DeformPercent")
+                            .and_then(FbxValue::as_f64)
+                            .unwrap_or(0.0),
+                        id: channel_node.id.unwrap_or(0),
+                        full_weights: channel_node.array("FullWeights").unwrap_or_default(),
+                        geo_id,
+                    });
+                }
+                deformers.morph_targets.insert(id, morph_target);
+            }
+        }
+
+        deformers
+    }
+
+    /// Parses `FBXTree.Objects.Geometry` (upstream `GeometryParser.parse`).
+    fn parse_geometries(
+        &self,
+        scene: &mut Scene,
+        deformers: &Deformers,
+    ) -> FbxResult<HashMap<i64, GeometryHandle>> {
+        let mut geometry_map = HashMap::new();
+        let Some(objects) = self.objects() else {
+            return Ok(geometry_map);
+        };
+        let Some(geometry_nodes) = objects.child("Geometry") else {
+            return Ok(geometry_map);
+        };
+
+        let mut parser = GeometryParser {
+            tree: self.tree,
+            connections: &self.connections,
+            negative_material_indices: false,
+        };
+
+        for geometry_node in &geometry_nodes.children {
+            let id = geometry_node.id.unwrap_or(0);
+            let relationships = self.connections.get(&id).cloned().unwrap_or_default();
+            if let Some(geometry) = parser.parse_geometry(&relationships, geometry_node, deformers)? {
+                geometry_map.insert(id, scene.world.insert_geometry(geometry));
+            }
+        }
+        if parser.negative_material_indices {
+            log::warn!(
+                "THREE.FBXLoader: The FBX file contains invalid (negative) material indices. \
+                 The asset might not render as expected."
+            );
+        }
+        Ok(geometry_map)
+    }
+
+    /// Parses the scene graph and animations (upstream `parseScene`).
+    fn parse_scene(
+        &self,
+        scene: &mut Scene,
+        skeletons: &mut SkeletonStore,
+        deformers: &mut Deformers,
+        geometry_map: &HashMap<i64, GeometryHandle>,
+        material_map: &HashMap<i64, MaterialHandle>,
+    ) -> FbxResult<Vec<AnimationClip>> {
+        let mut transform_data: HashMap<ObjectHandle, TransformData> = HashMap::new();
+        let model_map = self.parse_models(
+            scene,
+            skeletons,
+            deformers,
+            geometry_map,
+            material_map,
+            &mut transform_data,
+        )?;
+
+        // Attach models to their parents.
+        for (id, handle) in &model_map {
+            if let Some(connections) = self.connections.get(id) {
+                for parent_connection in &connections.parents {
+                    if let Some(parent) = model_map.get(&parent_connection.id) {
+                        scene.add_child(*parent, *handle);
+                    }
+                }
+            }
+            if scene.world.object(*handle).and_then(|o| o.parent).is_none() {
+                scene.add(*handle);
+            }
+        }
+
+        self.add_global_scene_settings(scene);
+
+        // Apply transforms in hierarchy order.
+        let handles = collect_handles(scene, scene.root());
+        for handle in handles {
+            let Some(data) = transform_data.get(&handle).cloned() else {
+                continue;
+            };
+            let mut data = data;
+            if let Some(object) = scene.world.object(handle) {
+                if let Some(parent) = object.parent {
+                    if let Some(parent_object) = scene.world.object(parent) {
+                        data.parent_matrix = Some(parent_object.matrix);
+                        data.parent_matrix_world = Some(parent_object.matrix_world);
+                    }
+                }
+            }
+            let transform = generate_transform(&data);
+            if let Some(object) = scene.world.object_mut(handle) {
+                object.apply_matrix4(&transform);
+            }
+            three_core::object3d::update_world_matrix(
+                &mut scene.world.objects,
+                handle,
+                false,
+                true,
+                true,
+            );
+        }
+
+        // BindPose rest pose for bones that are not part of a skin cluster.
+        let bind_pose_matrices = self.parse_pose_nodes();
+        let mut cluster_bone_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        for skeleton in deformers.skeletons.values() {
+            for bone in &skeleton.bones {
+                if let Some(bone) = bone {
+                    if let Some((id, _)) = model_map.iter().find(|(_, h)| **h == *bone) {
+                        cluster_bone_ids.insert(*id);
+                    }
+                }
+            }
+        }
+
+        let mut temp_matrix = Matrix4::new();
+        for (id, handle) in &model_map {
+            if !cluster_bone_ids.contains(id) {
+                if let Some(bind_pose) = bind_pose_matrices.get(id) {
+                    if let Some(object) = scene.world.object(*handle) {
+                        if object.kind.is_bone() {
+                            if let Some(parent) = object.parent {
+                                if let Some(parent_object) = scene.world.object(parent) {
+                                    temp_matrix.copy(&parent_object.matrix_world);
+                                    temp_matrix.invert();
+                                    temp_matrix.multiply(bind_pose);
+                                }
+                            } else {
+                                temp_matrix.copy(bind_pose);
+                            }
+                            if let Some(object) = scene.world.object_mut(*handle) {
+                                temp_matrix.decompose(
+                                    &mut object.position,
+                                    &mut object.quaternion,
+                                    &mut object.scale,
+                                );
+                                object.update_matrix();
+                                object.matrix_world.copy(bind_pose);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bind skeletons after transforms are applied.
+        self.bind_skeleton(scene, skeletons, deformers, geometry_map, &model_map);
+
+        // Animations.
+        let animations = self.parse_animations(scene, &model_map);
+
+        // Z-up correction.
+        if let Some(global_settings) = self.tree.child("GlobalSettings") {
+            let up_axis = global_settings.integer("UpAxis").unwrap_or(1);
+            if up_axis == 2 {
+                log::warn!(
+                    "THREE.FBXLoader: You are loading an asset with a Z-UP coordinate system. \
+                     The loader just rotates the asset to transform it into Y-UP. \
+                     The vertex data are not converted."
+                );
+                if let Some(root) = scene.world.object_mut(scene.root()) {
+                    root.quaternion = Quaternion::from_axis_angle(
+                        &Vector3::UNIT_X,
+                        -std::f32::consts::FRAC_PI_2,
+                    );
+                    root.update_matrix();
+                }
+            }
+        }
+
+        Ok(animations)
+    }
+
+    /// Parses `FBXTree.Objects.Model` (upstream `parseModels`).
+    #[allow(clippy::too_many_arguments)]
+    fn parse_models(
+        &self,
+        scene: &mut Scene,
+        skeletons: &mut SkeletonStore,
+        deformers: &mut Deformers,
+        geometry_map: &HashMap<i64, GeometryHandle>,
+        material_map: &HashMap<i64, MaterialHandle>,
+        transform_data: &mut HashMap<ObjectHandle, TransformData>,
+    ) -> FbxResult<HashMap<i64, ObjectHandle>> {
+        let mut model_map = HashMap::new();
+        let Some(objects) = self.objects() else {
+            return Ok(model_map);
+        };
+        let Some(model_nodes) = objects.child("Model") else {
+            return Ok(model_map);
+        };
+
+        for model_node in &model_nodes.children {
+            let id = model_node.id.unwrap_or(0);
+            let relationships = self.connections.get(&id).cloned().unwrap_or_default();
+
+            let mut model = self.build_skeleton(
+                scene,
+                &relationships,
+                deformers,
+                id,
+                model_node.attr_name.as_deref(),
+            );
+
+            if model.is_none() {
+                let handle: ObjectHandle = match model_node.attr_type.as_deref() {
+                    Some("Camera") => scene.create_camera().into(),
+                    Some("Light") => scene.create_light().into(),
+                    Some("Mesh") => self
+                        .create_mesh(scene, &relationships, geometry_map, material_map)
+                        .into(),
+                    Some("NurbsCurve") => self
+                        .create_curve(scene, &relationships, geometry_map)
+                        .into(),
+                    Some("LimbNode") | Some("Root") => Bone::new().insert(&mut scene.world),
+                    _ => scene.create_group(),
+                };
+
+                let name = model_node
+                    .attr_name
+                    .as_deref()
+                    .map(sanitize_node_name)
+                    .unwrap_or_default();
+                if let Some(object) = scene.world.object_mut(handle) {
+                    object.name = name;
+                }
+                model = Some(handle);
+            }
+
+            let handle = model.unwrap_or_else(|| scene.create_group());
+            self.get_transform_data(handle, model_node, transform_data);
+            model_map.insert(id, handle);
+        }
+
+        Ok(model_map)
+    }
+
+    /// Builds a bone for a model that is a skin cluster (upstream `buildSkeleton`).
+    fn build_skeleton(
+        &self,
+        scene: &mut Scene,
+        relationships: &Connections,
+        deformers: &mut Deformers,
+        id: i64,
+        name: Option<&str>,
+    ) -> Option<ObjectHandle> {
+        let mut bone: Option<ObjectHandle> = None;
+
+        for parent in &relationships.parents {
+            for skeleton_id in deformers.skeletons.keys().copied().collect::<Vec<_>>() {
+                let raw_bone_index = deformers.skeletons.get(&skeleton_id).and_then(|skeleton| {
+                    skeleton
+                        .raw_bones
+                        .iter()
+                        .position(|raw_bone| raw_bone.id == parent.id)
+                });
+                let Some(raw_bone_index) = raw_bone_index else {
+                    continue;
+                };
+                let transform_link = deformers.skeletons.get(&skeleton_id)
+                    .and_then(|skeleton| skeleton.raw_bones.get(raw_bone_index))
+                    .map(|raw_bone| raw_bone.transform_link)
+                    .unwrap_or_else(Matrix4::new);
+
+                let sub_bone = bone;
+                let mut bone_object = Bone::new();
+                if let Some(name) = name {
+                    bone_object = bone_object.with_name(&sanitize_node_name(name));
+                }
+                let handle = bone_object.insert(&mut scene.world);
+                if let Some(object) = scene.world.object_mut(handle) {
+                    object.matrix_world = transform_link;
+                }
+                if let Some(skeleton) = deformers.skeletons.get_mut(&skeleton_id) {
+                    if raw_bone_index < skeleton.bones.len() {
+                        skeleton.bones[raw_bone_index] = Some(handle);
+                    }
+                }
+                if let Some(sub) = sub_bone {
+                    scene.add_child(handle, sub);
+                }
+                bone = Some(handle);
+                let _ = id;
+            }
+        }
+
+        bone
+    }
+
+    /// Creates a camera model (upstream `createCamera`).
+    fn create_camera(&self, scene: &mut Scene, relationships: &Connections) -> CameraHandle {
+        let mut camera_attribute: Option<&FbxNode> = None;
+        for child in &relationships.children {
+            if let Some(attr) = self
+                .objects()
+                .and_then(|o| o.child("NodeAttribute"))
+                .and_then(|n| n.children.iter().find(|node| node.id == Some(child.id)))
+            {
+                camera_attribute = Some(attr);
+            }
+        }
+
+        let Some(camera_attribute) = camera_attribute else {
+            return scene.create_camera();
+        };
+
+        let type_ = if camera_attribute.number("CameraProjectionType") == Some(1.0) {
+            1
+        } else {
+            0
+        };
+
+        let near_clipping_plane = camera_attribute
+            .number("NearPlane")
+            .map(|v| v as f32 / 1000.0)
+            .unwrap_or(1.0);
+        let far_clipping_plane = camera_attribute
+            .number("FarPlane")
+            .map(|v| v as f32 / 1000.0)
+            .unwrap_or(1000.0);
+
+        let mut width = 1920.0f32;
+        let mut height = 1080.0f32;
+        if let (Some(w), Some(h)) = (
+            camera_attribute.number("AspectWidth"),
+            camera_attribute.number("AspectHeight"),
+        ) {
+            width = w as f32;
+            height = h as f32;
+        }
+        let aspect = width / height;
+
+        let fov = camera_attribute
+            .number("FieldOfView")
+            .map(|v| v as f32)
+            .unwrap_or(45.0);
+
+        let camera_handle = scene.create_camera();
+        if let Some(camera) = scene.world.camera_mut(camera_handle) {
+            camera.near = near_clipping_plane;
+            camera.far = far_clipping_plane;
+            camera.kind = CameraKind::Perspective { fov, aspect };
+        }
+
+        if type_ == 1 {
+            log::warn!("THREE.FBXLoader: Orthographic cameras not supported yet.");
+        }
+
+        camera_handle
+    }
+
+    /// Creates a light model (upstream `createLight`).
+    ///
+    /// The core `Light` payload only stores `kind`, `color`, `intensity` and
+    /// `cast_shadow`; the typed light parameters (distance, decay, angle,
+    /// penumbra) are parsed but not represented in the arena payload.
+    fn create_light(&self, scene: &mut Scene, relationships: &Connections) -> LightHandle {
+        let mut light_attribute: Option<&FbxNode> = None;
+        for child in &relationships.children {
+            if let Some(attr) = self
+                .objects()
+                .and_then(|o| o.child("NodeAttribute"))
+                .and_then(|n| n.children.iter().find(|node| node.id == Some(child.id)))
+            {
+                light_attribute = Some(attr);
+            }
+        }
+
+        let Some(light_attribute) = light_attribute else {
+            return scene.create_light();
+        };
+
+        let type_ = light_attribute
+            .number("LightType")
+            .map(|v| v as i32)
+            .unwrap_or(0);
+
+        let mut color = Color::new_hex(0xff_ffff);
+        if let Some(value) = light_attribute.prop_value("Color") {
+            color = color_from_prop(value);
+        }
+
+        let mut intensity = light_attribute
+            .number("Intensity")
+            .map(|v| v as f32 / 100.0)
+            .unwrap_or(1.0);
+        if light_attribute.number("CastLightOnObject") == Some(0.0) {
+            intensity = 0.0;
+        }
+
+        let light_handle = scene.create_light();
+        if let Some(light) = scene.world.light_mut(light_handle) {
+            light.kind = match type_ {
+                1 => LightKind::Directional,
+                2 => LightKind::Spot,
+                _ => LightKind::Point,
+            };
+            light.color = color;
+            light.intensity = intensity;
+            if light_attribute.number("CastShadows") == Some(1.0) {
+                light.cast_shadow = true;
+            }
+        }
+
+        light_handle
+    }
+
+    /// Creates a mesh model (upstream `createMesh`).
+    fn create_mesh(
+        &self,
+        scene: &mut Scene,
+        relationships: &Connections,
+        geometry_map: &HashMap<i64, GeometryHandle>,
+        material_map: &HashMap<i64, MaterialHandle>,
+    ) -> MeshHandle {
+        let mut geometry: Option<GeometryHandle> = None;
+        let mut materials: Vec<MaterialHandle> = Vec::new();
+
+        for child in &relationships.children {
+            if let Some(geo) = geometry_map.get(&child.id) {
+                geometry = Some(*geo);
+            }
+            if let Some(material) = material_map.get(&child.id) {
+                materials.push(*material);
+            }
+        }
+
+        let material = materials.first().copied().unwrap_or_else(|| {
+            let default = MeshPhongMaterial::new(MeshPhongMaterialParameters {
+                color: Color::new_hex(0xcc_cccc),
+                ..Default::default()
+            });
+            scene.world.insert_material(default)
+        });
+
+        let geometry = geometry.unwrap_or_else(|| {
+            let geo = BufferGeometry::new();
+            scene.world.insert_geometry(geo)
+        });
+
+        let mesh_handle = scene.create_mesh(geometry, material);
+
+        // Vertex colors.
+        let has_colors = scene
+            .world
+            .geometry::<BufferGeometry>(geometry)
+            .map(|geo| geo.attributes.contains_key("color"))
+            .unwrap_or(false);
+        if has_colors {
+            if let Some(material) = scene.world.material_mut::<MeshPhongMaterial>(material) {
+                material.parameters.vertex_colors = true;
+            }
+            if let Some(material) = scene.world.material_mut::<MeshLambertMaterial>(material) {
+                material.parameters.vertex_colors = true;
+            }
+        }
+
+        mesh_handle
+    }
+
+    /// Creates a NURBS curve model (upstream `createCurve`).
+    fn create_curve(
+        &self,
+        scene: &mut Scene,
+        relationships: &Connections,
+        geometry_map: &HashMap<i64, GeometryHandle>,
+    ) -> ObjectHandle {
+        let geometry = relationships
+            .children
+            .iter()
+            .find_map(|child| geometry_map.get(&child.id).copied());
+
+        let material = LineBasicMaterial::new(LineBasicMaterialParameters {
+            color: Color::new_hex(0x33_00ff),
+            linewidth: 1.0,
+            ..Default::default()
+        });
+        let material_handle = scene.world.insert_material(material);
+
+        let geometry = geometry.unwrap_or_else(|| {
+            let geo = BufferGeometry::new();
+            scene.world.insert_geometry(geo)
+        });
+
+        // three-core has no Line payload; a NURBS curve is represented as a
+        // mesh with the line material (documented limitation).
+        let mesh_handle = scene.create_mesh(geometry, material_handle);
+        mesh_handle.into()
+    }
+
+    /// Parses the model transform data (upstream `getTransformData`).
+    fn get_transform_data(
+        &self,
+        handle: ObjectHandle,
+        model_node: &FbxNode,
+        transform_data: &mut HashMap<ObjectHandle, TransformData>,
+    ) {
+        let mut data = TransformData::default();
+        if let Some(value) = model_node.prop_value("InheritType") {
+            data.inherit_type = value.as_f64().map(|v| v as i64);
+        }
+        if let Some(value) = model_node.prop_value("RotationOrder") {
+            if let Some(order) = value.as_f64() {
+                data.euler_order = get_euler_order(order as i32);
+            }
+        }
+        data.translation = model_node.array("Lcl_Translation");
+        data.pre_rotation = model_node.array("PreRotation");
+        data.rotation = model_node.array("Lcl_Rotation");
+        data.post_rotation = model_node.array("PostRotation");
+        data.scale = model_node.array("Lcl_Scaling");
+        data.scaling_offset = model_node.array("ScalingOffset");
+        data.scaling_pivot = model_node.array("ScalingPivot");
+        data.rotation_offset = model_node.array("RotationOffset");
+        data.rotation_pivot = model_node.array("RotationPivot");
+        transform_data.insert(handle, data);
+    }
+
+    /// Adds global scene settings (upstream `addGlobalSceneSettings`).
+    fn add_global_scene_settings(&self, scene: &mut Scene) {
+        let Some(global_settings) = self.tree.child("GlobalSettings") else {
+            return;
+        };
+        if let Some(value) = global_settings.prop_value("AmbientColor") {
+            if let Some(array) = value.as_f64_array() {
+                if array.len() >= 3 && (array[0] != 0.0 || array[1] != 0.0 || array[2] != 0.0) {
+                    let mut color = Color::new();
+                    color.set_rgb(array[0] as f32, array[1] as f32, array[2] as f32);
+                    ColorManagement::to_working_color_space(&mut color, ColorSpace::Srgb);
+                    let handle = scene.create_light();
+                    if let Some(light_payload) = scene.world.light_mut(handle) {
+                        light_payload.kind = LightKind::Ambient;
+                        light_payload.color = color;
+                        light_payload.intensity = 1.0;
+                    }
+                    if let Some(object) = scene.world.object_mut(handle.into()) {
+                        object.name = "AmbientLight".to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Parses `FBXTree.Objects.Pose` (upstream `parsePoseNodes`).
+    fn parse_pose_nodes(&self) -> HashMap<i64, Matrix4> {
+        let mut bind_matrices = HashMap::new();
+        let Some(objects) = self.objects() else {
+            return bind_matrices;
+        };
+        let Some(pose_nodes) = objects.child("Pose") else {
+            return bind_matrices;
+        };
+
+        for pose_node in &pose_nodes.children {
+            if pose_node.attr_type.as_deref() != Some("BindPose") {
+                continue;
+            }
+            let count = pose_node.integer("NbPoseNodes").unwrap_or(0);
+            if count <= 0 {
+                continue;
+            }
+            let pose_children: Vec<&FbxNode> = pose_node
+                .children
+                .iter()
+                .filter(|node| node.name == "PoseNode")
+                .collect();
+            for pose_child in pose_children {
+                let node_id = pose_child.integer("Node").unwrap_or(0);
+                let matrix =
+                    Matrix4::from_array(&pose_child.array("Matrix").unwrap_or_default());
+                bind_matrices.insert(node_id, matrix);
+            }
+        }
+        bind_matrices
+    }
+
+    /// Binds skeletons to skinned meshes (upstream `bindSkeleton`).
+    fn bind_skeleton(
+        &self,
+        scene: &mut Scene,
+        skeletons: &mut SkeletonStore,
+        deformers: &Deformers,
+        geometry_map: &HashMap<i64, GeometryHandle>,
+        model_map: &HashMap<i64, ObjectHandle>,
+    ) {
+        for (skeleton_id, skeleton) in &deformers.skeletons {
+            let bone_inverses: Vec<Matrix4> = skeleton
+                .raw_bones
+                .iter()
+                .map(|raw_bone| {
+                    let mut inverse = raw_bone.transform_link;
+                    inverse.invert();
+                    inverse
+                })
+                .collect();
+
+            let Some(parents) = self.connections.get(skeleton_id) else {
+                continue;
+            };
+            for parent in &parents.parents {
+                if !geometry_map.contains_key(&parent.id) {
+                    continue;
+                }
+                let geo_relationships = self
+                    .connections
+                    .get(&parent.id)
+                    .cloned()
+                    .unwrap_or_default();
+                for geo_parent in &geo_relationships.parents {
+                    let Some(model) = model_map.get(&geo_parent.id).copied() else {
+                        continue;
+                    };
+                    let mesh_handle = scene
+                        .world
+                        .object(model)
+                        .and_then(|object| match object.kind {
+                            ObjectKind::Mesh(handle) => Some(handle),
+                            _ => None,
+                        });
+                    let Some(mesh_handle) = mesh_handle else {
+                        continue;
+                    };
+
+                    let bones: Vec<ObjectHandle> = skeleton
+                        .bones
+                        .iter()
+                        .filter_map(Option::copied)
+                        .collect();
+                    let skeleton_data =
+                        Skeleton::with_bone_inverses(bones, bone_inverses.clone());
+                    let skeleton_handle = skeletons.insert(skeleton_data);
+
+                    scene.update_matrix_world(true);
+                    let bind_matrix = scene
+                        .world
+                        .object(model)
+                        .map(|object| object.matrix_world)
+                        .unwrap_or_else(Matrix4::new);
+
+                    if let Some(mesh) = scene.world.mesh_mut(mesh_handle) {
+                        mesh.skeleton = Some(skeleton_handle);
+                        mesh.bind_matrix = bind_matrix;
+                        let mut inverse = bind_matrix;
+                        inverse.invert();
+                        mesh.bind_matrix_inverse = inverse;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Parses animations (upstream `AnimationParser.parse`).
+    fn parse_animations(
+        &self,
+        scene: &Scene,
+        model_map: &HashMap<i64, ObjectHandle>,
+    ) -> Vec<AnimationClip> {
+        let parser = AnimationParser {
+            tree: self.tree,
+            connections: &self.connections,
+            trim_animation_clips: self.trim_animation_clips,
+        };
+        parser.parse(scene, model_map)
+    }
+}
+
+/// Material parameters (upstream `parameters`).
+#[derive(Debug, Clone, Default)]
+struct MaterialParams {
+    bump_scale: Option<f32>,
+    color: Option<Color>,
+    displacement_scale: Option<f32>,
+    emissive: Option<Color>,
+    emissive_intensity: Option<f32>,
+    opacity: f32,
+    transparent: bool,
+    reflectivity: Option<f32>,
+    shininess: Option<f32>,
+    specular: Option<Color>,
+    bump_map: Option<TextureHandle>,
+    ao_map: Option<TextureHandle>,
+    map: Option<TextureHandle>,
+    displacement_map: Option<TextureHandle>,
+    emissive_map: Option<TextureHandle>,
+    normal_map: Option<TextureHandle>,
+    env_map: Option<TextureHandle>,
+    specular_map: Option<TextureHandle>,
+    alpha_map: Option<TextureHandle>,
+    map_srgb: bool,
+    emissive_map_srgb: bool,
+    env_map_srgb: bool,
+    env_map_equirect: bool,
+    specular_map_srgb: bool,
+}
+
+/// Converts an FBX color property to a working-space [`Color`].
+fn color_from_prop(value: &FbxValue) -> Color {
+    let array = value.as_f64_array().unwrap_or_default();
+    let mut color = Color::new();
+    if array.len() >= 3 {
+        color.set_rgb(array[0] as f32, array[1] as f32, array[2] as f32);
+    }
+    ColorManagement::to_working_color_space(&mut color, ColorSpace::Srgb);
+    color
+}
+
+/// Decodes an embedded image blob into a [`Texture`].
+fn decode_embedded_image(bytes: &[u8], filename: &str) -> Option<Texture> {
+    let extension = filename.rsplit('.').next().unwrap_or("").to_lowercase();
+    let image = match extension.as_str() {
+        "bmp" | "jpg" | "jpeg" | "png" | "tif" | "tiff" | "tga" | "webp" | "gif" => {
+            image::load_from_memory(bytes).ok()?
+        }
+        _ => return None,
+    };
+    let rgba = image.to_rgba8();
+    let (width, height) = (rgba.width(), rgba.height());
+    let mut texture = DataTexture::new(rgba.into_raw(), width, height);
+    texture.texture.color_space = ColorSpace::Srgb;
+    texture.texture.flip_y = true;
+    Some(texture.into_texture())
+}
+
+/// Collects object handles in pre-order depth-first order.
+fn collect_handles(scene: &Scene, root: ObjectHandle) -> Vec<ObjectHandle> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(handle) = stack.pop() {
+        out.push(handle);
+        if let Some(object) = scene.world.object(handle) {
+            for &child in object.children.iter().rev() {
+                stack.push(child);
+            }
+        }
+    }
+    out
+}

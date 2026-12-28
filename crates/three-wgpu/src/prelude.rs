@@ -93,7 +93,6 @@ mod tests {
         assert_type_exists::<HeadlessDevice>();
         assert_type_exists::<Frame>();
         assert_type_exists::<TriangleSpec>();
-        assert_type_exists::<HeadlessDevice>();
         let _ = HEADLESS_BACKENDS;
         let _ = resolve_samples;
         let _ = render_triangle;
@@ -105,9 +104,7 @@ mod tests {
         let frame = Frame::new(
             2,
             2,
-            vec![
-                255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-            ],
+            vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
         )
         .unwrap();
         assert!(!frame.is_blank(0));

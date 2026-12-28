@@ -217,16 +217,16 @@ fn parity_offscreen_js_worker_message_missing_field_errors() {
 /// (`Math.sin(seed++) * 10000`, fractional part). The constants were produced
 /// by running the upstream algorithm in a f64 JavaScript engine.
 const EXPECTED_PRNG: [f64; 12] = [
-    0.70984807896456914,
+    0.709_848_078_964_569_1,
     0.9742682568175951,
     0.20008059867222983,
-    0.97504692071834143,
-    0.75725336861614778,
+    0.975_046_920_718_341_4,
+    0.757_253_368_616_147_8,
     0.845018010741569,
-    0.86598718789082341,
-    0.58246623381819518,
+    0.865_987_187_890_823_4,
+    0.582_466_233_818_195_2,
     0.18485241756570758,
-    0.78889110630188952,
+    0.788_891_106_301_889_5,
     0.0979344929655781,
     0.27081999565052683,
 ];
@@ -298,8 +298,8 @@ fn parity_scene_js_fog() {
     // Color(0x444466) is stored in the linear working space (ColorManagement).
     let expected = Color::new_hex(0x444466);
     assert_eq!(linear.color, expected);
-    assert!((linear.color.r - 0.057805430191067229).abs() < 1e-6);
-    assert!((linear.color.g - 0.057805430191067229).abs() < 1e-6);
+    assert!((linear.color.r - 0.057_805_43).abs() < 1e-6);
+    assert!((linear.color.g - 0.057_805_43).abs() < 1e-6);
     assert!((linear.color.b - 0.13286832155381798).abs() < 1e-6);
     // sRGB round-trip.
     assert_eq!(linear.color.get_hex(), 0x444466);
@@ -310,9 +310,11 @@ fn parity_scene_js_fog() {
 fn parity_scene_js_background_color() {
     let background = Color::new_hex(0x444466);
     assert_eq!(background.get_hex(), 0x444466);
-    assert_eq!(background.get_hex_string(), "#444466");
+    // Upstream getHexString() returns the six-character hex WITHOUT a leading
+    // '#'.
+    assert_eq!(background.get_hex_string(), "444466");
     // Linear working-space components (sRGB 0x44/0x44/0x66 converted).
-    assert!((background.r - 0.057805430191067229).abs() < 1e-6);
+    assert!((background.r - 0.057_805_43).abs() < 1e-6);
     assert!((background.b - 0.13286832155381798).abs() < 1e-6);
 }
 
@@ -575,9 +577,7 @@ fn prelude_reexports() {
     let frame = Frame::new(
         2,
         2,
-        vec![
-            255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        ],
+        vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
     )
     .unwrap();
     assert!(!frame.is_blank(0));

@@ -40,7 +40,7 @@
 //! `wgpu` handles are `Arc`-backed, so dropping the cache entry releases the
 //! underlying GPU object; explicit refcounting is unnecessary.
 
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 use hashbrown::HashMap;
 use wgpu::{BindGroupLayout, BindGroupLayoutEntry};
@@ -360,6 +360,7 @@ mod tests {
     #[test]
     fn bind_group_key_std_hash_deterministic() {
         use std::collections::hash_map::DefaultHasher;
+        use std::hash::Hasher;
 
         let hash = |key: &BindGroupKey| {
             let mut hasher = DefaultHasher::new();

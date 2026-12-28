@@ -73,9 +73,7 @@
 use std::f32::consts::PI;
 
 use three_core::object3d::update_world_matrix as update_object_world_matrix;
-use three_core::{
-    Camera, CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World,
-};
+use three_core::{CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World};
 use three_math::{clamp, DEG2RAD, Matrix4, Plane, Quaternion, Ray, Spherical, Vector2, Vector3};
 
 /// `2 * Math.PI` (upstream `_twoPI`).
@@ -727,14 +725,10 @@ pub struct OrbitControls {
     rotate_start: Vector2,
     /// Upstream `_rotateEnd`.
     rotate_end: Vector2,
-    /// Upstream `_rotateDelta`.
-    rotate_delta: Vector2,
     /// Upstream `_panStart`.
     pan_start: Vector2,
     /// Upstream `_panEnd`.
     pan_end: Vector2,
-    /// Upstream `_panDelta`.
-    pan_delta: Vector2,
     /// Upstream `_dollyStart`.
     dolly_start: Vector2,
     /// Upstream `_dollyEnd`.
@@ -821,10 +815,8 @@ impl OrbitControls {
             pan_offset: Vector3::ZERO,
             rotate_start: Vector2::ZERO,
             rotate_end: Vector2::ZERO,
-            rotate_delta: Vector2::ZERO,
             pan_start: Vector2::ZERO,
             pan_end: Vector2::ZERO,
-            pan_delta: Vector2::ZERO,
             dolly_start: Vector2::ZERO,
             dolly_end: Vector2::ZERO,
             dolly_delta: Vector2::ZERO,
@@ -1466,7 +1458,9 @@ impl OrbitControls {
         } else if event.code == self.keys.left {
             if event.is_modifier() {
                 if self.enable_rotate {
-                    self.rotate_left_internal(TWO_PI * self.key_rotate_speed / self.client_height());
+                    self.rotate_left_internal(
+                        TWO_PI * self.key_rotate_speed / self.client_height(),
+                    );
                 }
             } else if self.enable_pan {
                 self.pan_internal(world, self.key_pan_speed, 0.0);
@@ -1475,7 +1469,9 @@ impl OrbitControls {
         } else if event.code == self.keys.right {
             if event.is_modifier() {
                 if self.enable_rotate {
-                    self.rotate_left_internal(-TWO_PI * self.key_rotate_speed / self.client_height());
+                    self.rotate_left_internal(
+                        -TWO_PI * self.key_rotate_speed / self.client_height(),
+                    );
                 }
             } else if self.enable_pan {
                 self.pan_internal(world, -self.key_pan_speed, 0.0);
@@ -1883,12 +1879,6 @@ impl OrbitControls {
 
     fn clamp_distance(&self, dist: f32) -> f32 {
         clamp(dist, self.min_distance, self.max_distance)
-    }
-
-    /// Upstream `_handleMouseMoveDolly`'s zoom-to-cursor refresh.
-    fn refresh_cursor_dolly(&mut self, world: &World) {
-        self.perform_cursor_zoom = true;
-        self.dolly_direction = self.dolly_direction_from_pointer(world);
     }
 
     // ------------------------------------------------------------------
@@ -2399,7 +2389,15 @@ mod tests {
         assert_eq!(default_element.client_height, 1.0);
         assert_eq!(default_element.rect, DomRect::default());
         assert_eq!(DomElement::new(640.0, 480.0).rect, DomRect::new(0.0, 0.0, 640.0, 480.0));
-        let explicit = DomElement::with_rect(2.0, 3.0, DomRect::new(1.0, 2.0, 3.0, 4.0), 5.0, 6.0, 7.0, 8.0);
+        let explicit = DomElement::with_rect(
+            2.0,
+            3.0,
+            DomRect::new(1.0, 2.0, 3.0, 4.0),
+            5.0,
+            6.0,
+            7.0,
+            8.0,
+        );
         assert_eq!(explicit.rect.left, 1.0);
         assert_eq!(explicit.page_x_offset, 5.0);
         assert_eq!(explicit.document_client_top, 8.0);
@@ -3033,7 +3031,12 @@ mod tests {
         // Two fingers 100px apart.
         let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&mut scene.world, &first);
-        let second = InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
+        let second = InputEvent::pointer(
+            InputKind::PointerDown,
+            2,
+            true,
+            Vector2::new(100.0, 50.0),
+        );
         controls.handle_event(&mut scene.world, &second);
         assert_eq!(controls.state, ControlState::TouchDollyPan);
 
@@ -3048,7 +3051,12 @@ mod tests {
         let first_up = InputEvent::pointer(InputKind::PointerUp, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&mut scene.world, &first_up);
         assert_eq!(controls.state, ControlState::TouchRotate);
-        let second_up = InputEvent::pointer(InputKind::PointerUp, 2, true, Vector2::new(200.0, 50.0));
+        let second_up = InputEvent::pointer(
+            InputKind::PointerUp,
+            2,
+            true,
+            Vector2::new(200.0, 50.0),
+        );
         controls.handle_event(&mut scene.world, &second_up);
         assert_eq!(controls.state, ControlState::None);
     }
@@ -3062,7 +3070,12 @@ mod tests {
 
         let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&mut scene.world, &first);
-        let second = InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
+        let second = InputEvent::pointer(
+            InputKind::PointerDown,
+            2,
+            true,
+            Vector2::new(100.0, 50.0),
+        );
         controls.handle_event(&mut scene.world, &second);
         assert_eq!(controls.state, ControlState::TouchDollyRotate);
 
@@ -3080,7 +3093,12 @@ mod tests {
 
         let down = InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&mut scene.world, &down);
-        let duplicate = InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
+        let duplicate = InputEvent::pointer(
+            InputKind::PointerDown,
+            1,
+            false,
+            Vector2::new(0.0, 0.0),
+        );
         controls.handle_event(&mut scene.world, &duplicate);
         assert_eq!(controls.pointers.len(), 1);
     }
@@ -3256,8 +3274,11 @@ mod tests {
             Some(element()),
             &mut scene.world,
         );
-        let mut fly =
-            crate::fly_controls::FlyControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut fly = crate::fly_controls::FlyControls::new_with_world(
+            camera,
+            Some(element()),
+            &mut scene.world,
+        );
 
         let changes = Arc::new(AtomicUsize::new(0));
         let orbit_changes = Arc::clone(&changes);

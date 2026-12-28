@@ -1,0 +1,918 @@
+//! Integration parity tests for `three-tsl`.
+//!
+//! Every test exercises the **public** API only (`three_tsl::prelude::*`) and
+//! asserts behavior taken from the Three.js r188 JavaScript reference
+//! (`C:\Users\gupta\AppData\Local\Temp\threejs-ref\src\nodes`) and the frozen
+//! contracts in `.three-rs/CONTRACTS.md` §9.
+//!
+//! The 14 test names below are the acceptance tests from
+//! `.three-rs/TASKS/agent_36.json`:
+//!
+//! * `prelude_reexports`
+//! * `parity_full_pbr_shader_compiles`
+//! * `parity_skinning_shader_compiles`
+//! * `parity_fog_tonemapping_compiles`
+//! * `parity_all_node_types_emit`
+//! * plus the supporting parity suite (operators, accessors, literals,
+//!   matrices, conversions, textures, stages, uniforms, arena, global arena).
+//!
+//! Run with:
+//!
+//! ```text
+//! cargo test -p three-tsl --test parity
+//! ```
+
+#![allow(
+    clippy::unreadable_literal,
+    clippy::excessive_precision,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    unused_results,
+    unused_qualifications,
+)]
+
+use three_math::Matrix4;
+use three_tsl::prelude::*;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Compiles a two-stage shader and panics with the compiler error on failure.
+fn compile(name: &str, vertex: NodeId, fragment: NodeId, arena: NodeArena) -> String {
+    let shader = Shader::new(name.to_owned(), vertex, fragment, arena);
+    shader.compile_to_wgsl().unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+/// Compiles a shader and asserts the result is a single valid WGSL module.
+fn compile_valid(name: &str, vertex: NodeId, fragment: NodeId, arena: NodeArena) -> String {
+    let wgsl = compile(name, vertex, fragment, arena);
+    assert_valid_wgsl(&wgsl);
+    wgsl
+}
+
+/// Asserts that `wgsl` parses and validates with naga.
+fn assert_valid_wgsl(wgsl: &str) {
+    if let Err(error) = validate_wgsl(wgsl) {
+        panic!("naga rejected WGSL:\n{error}\n--- source ---\n{wgsl}");
+    }
+}
+
+/// Identity 4x4 matrix in column-major order.
+const IDENTITY_4X4: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, //
+    0.0, 1.0, 0.0, 0.0, //
+    0.0, 0.0, 1.0, 0.0, //
+    0.0, 0.0, 0.0, 1.0, //
+];
+
+/// Identity 3x3 matrix in column-major order.
+const IDENTITY_3X3: [f32; 9] = [
+    1.0, 0.0, 0.0, //
+    0.0, 1.0, 0.0, //
+    0.0, 0.0, 1.0, //
+];
+
+// ---------------------------------------------------------------------------
+// Acceptance: prelude_reexports
+// ---------------------------------------------------------------------------
+
+#[test]
+fn prelude_reexports() {
+    // Every module's public types are reachable through `three_tsl::prelude`.
+    let _: Option<NodeId> = None;
+    let _: Option<NodeArena> = None;
+    let _: Option<Node> = None;
+    let _: Option<NodeExpr> = None;
+    let _: Option<NodeError> = None;
+    let _: Option<NodeType> = None;
+    let _: Option<Shader> = None;
+    let _: Option<UniformDecl> = None;
+    let _: Option<UniformType> = None;
+    let _: Option<VertexLayout> = None;
+    let _: Option<VertexAttribute> = None;
+    let _: Option<SwizzleMask> = None;
+    let _: Option<SwizzleParseError> = None;
+    let _: Option<PbrBuilder> = None;
+    let _: Option<PbrNode> = None;
+    let _: Option<PbrError> = None;
+    let _: Option<LightingBuilder> = None;
+    let _: Option<LightingNode> = None;
+    let _: Option<LightingModel> = None;
+    let _: Option<FogBuilder> = None;
+    let _: Option<FogNode> = None;
+    let _: Option<FogExp2Node> = None;
+    let _: Option<FogError> = None;
+    let _: Option<ToneMappingBuilder> = None;
+    let _: Option<ToneMappingNode> = None;
+    let _: Option<ToneMappingMode> = None;
+    let _: Option<ToneMappingError> = None;
+    let _: Option<ColorSpaceNode> = None;
+    let _: Option<SkinningBuilder> = None;
+    let _: Option<SkinningNode> = None;
+    let _: Option<MorphBuilder> = None;
+    let _: Option<MorphNode> = None;
+    let _: Option<BatchedMeshBuilder> = None;
+    let _: Option<InstancedMeshBuilder> = None;
+    let _: Option<TslError> = None;
+    let _: Option<ValidatedShader> = None;
+    let _: Option<NagaError> = None;
+    let _: Option<CompiledShader> = None;
+    let _: Option<VaryingDecl> = None;
+    let _: Option<FunctionId> = None;
+    let _: Option<VarId> = None;
+    let _: Option<Context<'_>> = None;
+    let _: Option<NodeBuilder<'_>> = None;
+    let _: Option<ShaderStage> = None;
+    let _: Option<BuildStage> = None;
+
+    // The `NodeMath` trait and the operator overloads are in scope.
+    let mut arena = NodeArena::new();
+    let a = float(&mut arena, 1.0);
+    let b = float(&mut arena, 2.0);
+    let _ = a.sin();
+    let _ = a.normalize();
+    let _ = a + b;
+    let _ = a - b;
+    let _ = a * b;
+    let _ = a / b;
+    let _ = a % b;
+    let _ = -a;
+
+    // The free functions from every module are in scope.
+    let _ = uv(&mut arena);
+    let _ = position(&mut arena);
+    let _ = vec3(&mut arena, 1.0, 1.0, 1.0);
+    let _ = pbr();
+    let _ = lighting();
+    let _ = fog();
+    let _ = tone_mapping();
+    let _ = skinning();
+    let _ = morph();
+    let _ = validate_wgsl("");
+    let _ = is_valid_wgsl("");
+
+    // The prelude and the crate root expose the same types.
+    let _: three_tsl::NodeId = NodeId(0);
+    let _: three_tsl::NodeArena = NodeArena::new();
+    let _: three_tsl::SwizzleMask = SwizzleMask::XY;
+    let _: three_tsl::ToneMappingMode = ToneMappingMode::AcesFilmic;
+}
+
+// ---------------------------------------------------------------------------
+// Acceptance: parity_full_pbr_shader_compiles
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_full_pbr_shader_compiles() {
+    let mut arena = NodeArena::new();
+
+    // Vertex stage: clip = proj * model_view * vec4(position, 1).
+    let position = position(&mut arena);
+    let model_view = model_view_matrix(&mut arena);
+    let projection = projection_matrix(&mut arena);
+    let one = float(&mut arena, 1.0);
+    let position4 = vec4_from_vec3(&mut arena, position, one);
+    let view_position = mat4_mul_vec4(&mut arena, model_view, position4);
+    let clip = mat4_mul_vec4(&mut arena, projection, view_position);
+
+    // Fragment stage: a full PBR evaluation with all optional lobes.
+    let normal = normal_view(&mut arena);
+    let view_direction = view_direction(&mut arena);
+    let diffuse = color(&mut arena);
+    let metalness = float(&mut arena, 0.0);
+    let roughness = float(&mut arena, 0.5);
+    let emissive = vec3(&mut arena, 0.0, 0.0, 0.0);
+    let environment = vec3(&mut arena, 0.1, 0.1, 0.1);
+    let occlusion = float(&mut arena, 1.0);
+    let pbr = pbr()
+        .diffuse_color(diffuse)
+        .metalness(metalness)
+        .roughness(roughness)
+        .normal(normal)
+        .view_direction(view_direction)
+        .emissive(emissive)
+        .environment(environment)
+        .occlusion(occlusion)
+        .into_node(&mut arena);
+
+    let wgsl = compile_valid("full_pbr", clip, pbr, arena);
+
+    // Both entry points are present.
+    assert!(wgsl.contains("@vertex"), "{wgsl}");
+    assert!(wgsl.contains("@fragment"), "{wgsl}");
+    assert!(wgsl.contains("fn vertex_main"), "{wgsl}");
+    assert!(wgsl.contains("fn fragment_main"), "{wgsl}");
+    // The PBR node is emitted as a helper call.
+    assert!(wgsl.contains("tsl_pbr"), "{wgsl}");
+    // The matrix chain is emitted.
+    assert!(wgsl.contains("mat4x4<f32>"), "{wgsl}");
+}
+
+// ---------------------------------------------------------------------------
+// Acceptance: parity_skinning_shader_compiles
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_skinning_shader_compiles() {
+    // The high-level `skinning()` builder emits a complete, self-contained
+    // vertex-stage WGSL module (bone matrices live in bind group 2).
+    let skin = skinning()
+        .bone_matrices(vec![Matrix4::IDENTITY, Matrix4::IDENTITY, Matrix4::IDENTITY])
+        .bind_matrix(Matrix4::IDENTITY)
+        .bind_matrix_inverse(Matrix4::IDENTITY)
+        .build();
+
+    let wgsl = skin.emit_wgsl();
+    assert!(wgsl.contains("skin_position"), "{wgsl}");
+    assert!(wgsl.contains("bone_matrices"), "{wgsl}");
+    assert_valid_wgsl(&wgsl);
+
+    let validated = skin.validate().expect("skinning shader must validate");
+    assert!(validated.entry_point_count() >= 1);
+    assert!(validated.has_entry_point("vertex_main", naga::ShaderStage::Vertex));
+
+    // The CPU-side skinning math matches the WGSL helper.
+    let bone = skin.bone_matrix(0);
+    assert_eq!(bone, Matrix4::IDENTITY);
+}
+
+#[test]
+fn parity_morph_shader_compiles() {
+    let morph = morph()
+        .position([0.0, 0.0, 0.0])
+        .normal([0.0, 1.0, 0.0])
+        .morph_positions(vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        .morph_normals(vec![[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
+        .influences(vec![0.5, 0.5])
+        .build();
+
+    let wgsl = morph.emit_wgsl();
+    assert!(wgsl.contains("morph_position"), "{wgsl}");
+    assert_valid_wgsl(&wgsl);
+
+    let validated = morph.validate().expect("morph shader must validate");
+    assert!(validated.entry_point_count() >= 1);
+
+    // CPU-side morph blending: 0.5 * (1,0,0) + 0.5 * (0,1,0) = (0.5,0.5,0).
+    let blended = morph.morphed_position();
+    assert!((blended[0] - 0.5).abs() < 1e-6, "{blended:?}");
+    assert!((blended[1] - 0.5).abs() < 1e-6, "{blended:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Acceptance: parity_fog_tonemapping_compiles
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_fog_tonemapping_compiles() {
+    let mut arena = NodeArena::new();
+
+    // Linear fog: mix(color, fog_color, smoothstep(near, far, depth)).
+    let input = color(&mut arena);
+    let fog_color = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let near = float(&mut arena, 1.0);
+    let far = float(&mut arena, 100.0);
+    let fogged = fog()
+        .color(fog_color)
+        .near(near)
+        .far(far)
+        .build(&mut arena, input)
+        .expect("linear fog");
+
+    // ACESFilmic tone mapping applied to the fogged color.
+    let exposure = float(&mut arena, 1.0);
+    let tone_mapped = tone_mapping()
+        .mode(ToneMappingMode::AcesFilmic)
+        .exposure(exposure)
+        .build(&mut arena, fogged)
+        .expect("aces tone mapping");
+
+    let wgsl = compile_valid("fog_tonemapping", position(&mut arena), tone_mapped, arena);
+    assert!(wgsl.contains("tsl_fog"), "{wgsl}");
+    assert!(wgsl.contains("tsl_tone_mapping"), "{wgsl}");
+}
+
+#[test]
+fn parity_fog_exp2_compiles() {
+    let mut arena = NodeArena::new();
+    let input = color(&mut arena);
+    let fog_color = vec3(&mut arena, 0.0, 0.0, 0.0);
+    let density = float(&mut arena, 0.05);
+    let fogged = fog()
+        .color(fog_color)
+        .density(density)
+        .build(&mut arena, input)
+        .expect("exp2 fog");
+    let wgsl = compile_valid("fog_exp2", position(&mut arena), fogged, arena);
+    assert!(wgsl.contains("tsl_fog"), "{wgsl}");
+}
+
+#[test]
+fn parity_tone_mapping_modes_compile() {
+    // Every tone-mapping operator emits a valid module.
+    for mode in [
+        ToneMappingMode::None,
+        ToneMappingMode::Linear,
+        ToneMappingMode::Reinhard,
+        ToneMappingMode::Cineon,
+        ToneMappingMode::AcesFilmic,
+        ToneMappingMode::AgX,
+        ToneMappingMode::Neutral,
+    ] {
+        let mut arena = NodeArena::new();
+        let input = vec3(&mut arena, 0.5, 0.5, 0.5);
+        let exposure = float(&mut arena, 1.0);
+        let node = tone_mapping()
+            .mode(mode)
+            .exposure(exposure)
+            .color(input)
+            .build(&mut arena, input)
+            .expect("tone mapping");
+        let wgsl = compile_valid(&format!("tone_mapping_{:?}", mode), position(&mut arena), node, arena);
+        assert!(wgsl.contains("tsl_tone_mapping"), "{mode:?}: {wgsl}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Acceptance: parity_all_node_types_emit
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_all_node_types_emit() {
+    // A single fragment expression that reaches every node family. Each
+    // sub-expression is asserted to appear in the emitted WGSL.
+    let mut arena = NodeArena::new();
+
+    // --- literals ---
+    let f = float(&mut arena, 1.5);
+    let i = int(&mut arena, -2);
+    let u = uint(&mut arena, 3);
+    let b = bool_node(&mut arena, true);
+    let v2 = vec2(&mut arena, 0.25, 0.75);
+    let v3 = vec3(&mut arena, 0.1, 0.2, 0.3);
+    let v4 = vec4(&mut arena, 0.1, 0.2, 0.3, 1.0);
+    let color_literal = arena.insert(Node::Color(three_math::Color::new_rgb(1.0, 0.5, 0.25)));
+    let m3 = mat3(&mut arena, IDENTITY_3X3);
+    let m4 = mat4(&mut arena, IDENTITY_4X4);
+
+    // --- accessors ---
+    let uv = uv(&mut arena);
+    let position_node = position(&mut arena);
+    let normal = normal(&mut arena);
+    let color = color(&mut arena);
+    let alpha = alpha(&mut arena);
+    let vertex_color = vertex_color(&mut arena);
+    let time = time(&mut arena);
+    let camera = camera_position(&mut arena);
+    let model = model_matrix(&mut arena);
+    let view = view_matrix(&mut arena);
+    let projection = projection_matrix(&mut arena);
+    let normal_matrix = normal_matrix(&mut arena);
+    let model_view = model_view_matrix(&mut arena);
+
+    // --- swizzle / constructors ---
+    let swizzled = swizzle(&mut arena, v4, SwizzleMask::XYZ);
+    let constructed2 = construct_vec2(&mut arena, f, f);
+    let constructed3 = construct_vec3(&mut arena, f, f, f);
+    let constructed4 = construct_vec4(&mut arena, f, f, f, f);
+
+    // --- arithmetic ---
+    let added = add(&mut arena, f, f);
+    let subbed = sub(&mut arena, f, f);
+    let muld = mul(&mut arena, f, f);
+    let divd = div(&mut arena, f, f);
+    let modd = mod_(&mut arena, u, u);
+    let powed = pow(&mut arena, f, f);
+    let mined = min(&mut arena, f, f);
+    let maxed = max(&mut arena, f, f);
+    let stepped = step(&mut arena, f, f);
+    let smoothed = three_tsl::math_nodes::smoothstep(&mut arena, f, f, f);
+
+    // --- unary math ---
+    let absd = abs(&mut arena, f);
+    let signed = sign(&mut arena, f);
+    let floored = floor(&mut arena, f);
+    let ceiled = ceil(&mut arena, f);
+    let fracted = fract(&mut arena, f);
+    let rounded = round(&mut arena, f);
+    let sined = sin(&mut arena, f);
+    let cosined = cos(&mut arena, f);
+    let tanned = tan(&mut arena, f);
+    let asined = asin(&mut arena, f);
+    let acosed = acos(&mut arena, f);
+    let atanded = atan(&mut arena, f);
+    let atan2ed = atan2(&mut arena, f, f);
+    let sinhed = sinh(&mut arena, f);
+    let coshed = cosh(&mut arena, f);
+    let tanhed = tanh(&mut arena, f);
+    let expd = exp(&mut arena, f);
+    let exp2ed = exp2(&mut arena, f);
+    let logd = log(&mut arena, f);
+    let log2ed = log2(&mut arena, f);
+    let sqrtd = sqrt(&mut arena, f);
+    let inv_sqrt = inversesqrt(&mut arena, f);
+
+    // --- vector / matrix ---
+    let dotted = dot(&mut arena, v3, v3);
+    let crossed = cross(&mut arena, v3, v3);
+    let normalized = normalize(&mut arena, v3);
+    let length = length(&mut arena, v3);
+    let distanced = distance(&mut arena, v3, v3);
+    let reflected = reflect(&mut arena, v3, v3);
+    let refracted = refract(&mut arena, v3, v3, f);
+    let m3v3 = mat3_mul_vec3_node(&mut arena, m3, v3);
+    let m4v4 = mat4_mul_vec4(&mut arena, m4, v4);
+    let m4m4 = mat4_mul_mat4(&mut arena, m4, m4);
+    let m4m3 = mat4_mul_mat3(&mut arena, m4, m3);
+    let m3m3 = mat3_mul_mat3(&mut arena, m3, m3);
+    let inv_m4 = inverse_mat4(&mut arena, m4);
+    let tr_m4 = transpose_mat4(&mut arena, m4);
+    let det_m4 = determinant_mat4(&mut arena, m4);
+    let m4_to_m3 = mat4_to_mat3(&mut arena, m4);
+
+    // --- conversions ---
+    let to_f = to_float(&mut arena, i);
+    let to_i = to_int(&mut arena, f);
+    let to_u = to_uint(&mut arena, f);
+    let to_b = to_bool(&mut arena, f);
+    let to_v2 = to_vec2(&mut arena, f);
+    let to_v3 = to_vec3(&mut arena, f);
+    let to_v4 = to_vec4(&mut arena, f);
+    let to_c = to_color(&mut arena, f);
+
+    // --- control flow ---
+    let selected = select(&mut arena, b, f, f);
+    let ifed = if_(&mut arena, b, f, Some(f));
+
+    // --- compound nodes ---
+    let pbr = pbr()
+        .diffuse_color(v3)
+        .metalness(f)
+        .roughness(f)
+        .normal(normal)
+        .view_direction(view_direction(&mut arena))
+        .into_node(&mut arena);
+    let lighting = lighting()
+        .model(LightingModel::Physical)
+        .diffuse(v3)
+        .specular(v3)
+        .normal(normal)
+        .view_direction(view_direction(&mut arena))
+        .light(v3)
+        .into_node(&mut arena);
+    let fogged = fog()
+        .color(v3)
+        .near(f)
+        .far(f)
+        .build(&mut arena, v3)
+        .expect("fog");
+    let tone_mapped = tone_mapping()
+        .mode(ToneMappingMode::AcesFilmic)
+        .exposure(f)
+        .build(&mut arena, v3)
+        .expect("tone mapping");
+
+    // Fold everything into one vec4 root so every node is reachable.
+    let mut root = v4;
+    for node in [
+        f, i, u, v2, v3, color_literal, m3, m4, uv, position_node, normal, color, alpha,
+        vertex_color, time, camera, model, view, projection, normal_matrix, model_view,
+        swizzled, constructed2, constructed3, constructed4, added, subbed, muld, divd,
+        modd, powed, mined, maxed, stepped, smoothed, absd, signed, floored, ceiled,
+        fracted, rounded, sined, cosined, tanned, asined, acosed, atanded, atan2ed,
+        sinhed, coshed, tanhed, expd, exp2ed, logd, log2ed, sqrtd, inv_sqrt, dotted,
+        crossed, normalized, length, distanced, reflected, refracted, m3v3, m4v4,
+        m4m4, m4m3, m3m3, inv_m4, tr_m4, det_m4, m4_to_m3, to_f, to_i, to_u, to_b,
+        to_v2, to_v3, to_v4, to_c, selected, ifed, pbr, lighting, fogged, tone_mapped,
+    ] {
+        let node4 = to_vec4(&mut arena, node);
+        root = add(&mut arena, root, node4);
+    }
+
+    let wgsl = compile_valid("all_node_types", position(&mut arena), root, arena);
+
+    // Spot-check that each family emitted its WGSL token.
+    for token in [
+        "vec2<f32>", "vec3<f32>", "vec4<f32>", "mat3x3<f32>", "mat4x4<f32>",
+        "u32(", "i32(", "bool", ".xyz", "pow(", "min(", "max(", "step(",
+        "smoothstep(", "abs(", "sign(", "floor(", "ceil(", "fract(", "sin(",
+        "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "sinh(", "cosh(",
+        "tanh(", "exp(", "exp2(", "log(", "log2(", "sqrt(", "inversesqrt(",
+        "dot(", "cross(", "normalize(", "length(", "distance(", "reflect(",
+        "refract(", "transpose(", "determinant(", "tsl_pbr", "tsl_lighting",
+        "tsl_fog", "tsl_tone_mapping", "select(", "if (",
+    ] {
+        assert!(wgsl.contains(token), "missing {token:?} in:\n{wgsl}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Operators & NodeMath
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_operator_overloading() {
+    let mut arena = NodeArena::new();
+    let a = float(&mut arena, 1.0);
+    let b = float(&mut arena, 2.0);
+
+    let sum = a + b;
+    let diff = a - b;
+    let prod = a * b;
+    let quot = a / b;
+    let rem = a % b;
+    let neg = -a;
+
+    with_global_arena(|global| {
+        assert_eq!(global.get(sum), Some(&Node::Add(a, b)));
+        assert_eq!(global.get(diff), Some(&Node::Sub(a, b)));
+        assert_eq!(global.get(prod), Some(&Node::Mul(a, b)));
+        assert_eq!(global.get(quot), Some(&Node::Div(a, b)));
+        assert_eq!(global.get(rem), Some(&Node::Mod(a, b)));
+        assert!(matches!(global.get(neg), Some(Node::Sub(_, x)) if *x == a));
+    });
+}
+
+#[test]
+fn parity_node_math_trait() {
+    let mut arena = NodeArena::new();
+    let v = vec3(&mut arena, 1.0, 2.0, 3.0);
+
+    let _ = v.sin();
+    let _ = v.cos();
+    let _ = v.tan();
+    let _ = v.asin();
+    let _ = v.acos();
+    let _ = v.atan();
+    let _ = v.sinh();
+    let _ = v.cosh();
+    let _ = v.tanh();
+    let _ = v.exp();
+    let _ = v.exp2();
+    let _ = v.log();
+    let _ = v.log2();
+    let _ = v.sqrt();
+    let _ = v.inversesqrt();
+    let _ = v.abs();
+    let _ = v.sign();
+    let _ = v.floor();
+    let _ = v.ceil();
+    let _ = v.fract();
+    let _ = v.round();
+    let _ = v.normalize();
+    let _ = v.length();
+    let _ = v.length_sq();
+    let _ = v.negate();
+    let _ = v.one_minus();
+    let _ = v.reciprocal();
+    let _ = v.trunc();
+    let _ = v.radians();
+    let _ = v.degrees();
+    let _ = v.saturate();
+    let _ = v.cbrt();
+    let _ = v.pow2();
+    let _ = v.pow3();
+    let _ = v.pow4();
+    let _ = v.asinh();
+    let _ = v.acosh();
+    let _ = v.atanh();
+    let _ = v.transpose();
+    let _ = v.determinant();
+    let _ = v.inverse();
+    let _ = v.dot(v);
+    let _ = v.cross(v);
+    let _ = v.distance(v);
+    let _ = v.reflect(v);
+    let _ = v.pow(v);
+    let _ = NodeMath::min(v, v);
+    let _ = NodeMath::max(v, v);
+    let _ = v.step(v);
+    let _ = v.mix(v, v);
+    let _ = NodeMath::clamp(v, v, v);
+    let _ = v.smoothstep(v, v);
+    let _ = v.add(v);
+    let _ = v.sub(v);
+    let _ = v.mul(v);
+    let _ = v.div(v);
+    let _ = v.rem(v);
+}
+
+#[test]
+fn parity_global_arena_helpers() {
+    // Operator overloading allocates into the thread-local global arena.
+    let before = global_arena_len();
+    let mut arena = NodeArena::new();
+    let a = float(&mut arena, 1.0);
+    let b = float(&mut arena, 2.0);
+    let _ = a + b;
+    let after = global_arena_len();
+    assert!(after > before, "operator overloading must allocate into the global arena");
+
+    // `drain_global_arena` empties it and returns the nodes.
+    let drained = drain_global_arena();
+    assert_eq!(global_arena_len(), 0);
+    assert!(!drained.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Accessors
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_accessors_emit_wgsl() {
+    let mut arena = NodeArena::new();
+    let accessors = [
+        uv(&mut arena),
+        uv2(&mut arena),
+        uv3(&mut arena),
+        position(&mut arena),
+        position_world(&mut arena),
+        position_local(&mut arena),
+        normal(&mut arena),
+        normal_world(&mut arena),
+        normal_local(&mut arena),
+        normal_view(&mut arena),
+        view_direction(&mut arena),
+        view_position(&mut arena),
+        camera_position(&mut arena),
+        color(&mut arena),
+        alpha(&mut arena),
+        vertex_color(&mut arena),
+        time(&mut arena),
+        timer(&mut arena),
+        frame_id(&mut arena),
+        instance_index(&mut arena),
+        front_facing(&mut arena),
+        model_view_matrix(&mut arena),
+        projection_matrix(&mut arena),
+        normal_matrix(&mut arena),
+        model_matrix(&mut arena),
+        view_matrix(&mut arena),
+    ];
+
+    for (index, accessor) in accessors.iter().enumerate() {
+        let mut arena = NodeArena::new();
+        // Re-create the accessor in a fresh arena so the root id is valid.
+        let root = match index {
+            0 => uv(&mut arena),
+            1 => uv2(&mut arena),
+            2 => uv3(&mut arena),
+            3 => position(&mut arena),
+            4 => position_world(&mut arena),
+            5 => position_local(&mut arena),
+            6 => normal(&mut arena),
+            7 => normal_world(&mut arena),
+            8 => normal_local(&mut arena),
+            9 => normal_view(&mut arena),
+            10 => view_direction(&mut arena),
+            11 => view_position(&mut arena),
+            12 => camera_position(&mut arena),
+            13 => color(&mut arena),
+            14 => alpha(&mut arena),
+            15 => vertex_color(&mut arena),
+            16 => time(&mut arena),
+            17 => timer(&mut arena),
+            18 => frame_id(&mut arena),
+            19 => instance_index(&mut arena),
+            20 => front_facing(&mut arena),
+            21 => model_view_matrix(&mut arena),
+            22 => projection_matrix(&mut arena),
+            23 => normal_matrix(&mut arena),
+            24 => model_matrix(&mut arena),
+            _ => view_matrix(&mut arena),
+        };
+        let _ = accessor;
+        let wgsl = compile_valid(&format!("accessor_{index}"), root, root, arena);
+        assert!(wgsl.contains("@fragment"), "{index}: {wgsl}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Literals & constructors
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_literals_and_constructors() {
+    let mut arena = NodeArena::new();
+    let f = float(&mut arena, 1.5);
+    let i = int(&mut arena, -2);
+    let u = uint(&mut arena, 3);
+    let b = bool_node(&mut arena, true);
+    let v2 = vec2(&mut arena, 0.25, 0.75);
+    let v3 = vec3(&mut arena, 0.1, 0.2, 0.3);
+    let v4 = vec4(&mut arena, 0.1, 0.2, 0.3, 1.0);
+    let color = arena.insert(Node::Color(three_math::Color::new_rgb(1.0, 0.5, 0.25)));
+    let m3 = mat3(&mut arena, IDENTITY_3X3);
+    let m4 = mat4(&mut arena, IDENTITY_4X4);
+
+    let to_i = to_int(&mut arena, f);
+    let root = construct_vec4(&mut arena, to_i, f, f, f);
+    let wgsl = compile_valid("literals", root, root, arena);
+
+    assert!(wgsl.contains("1.5"), "{wgsl}");
+    assert!(wgsl.contains("-2i") || wgsl.contains("i32("), "{wgsl}");
+    assert!(wgsl.contains("3u") || wgsl.contains("u32("), "{wgsl}");
+    assert!(wgsl.contains("true"), "{wgsl}");
+    assert!(wgsl.contains("vec2<f32>"), "{wgsl}");
+    assert!(wgsl.contains("vec3<f32>"), "{wgsl}");
+    assert!(wgsl.contains("vec4<f32>"), "{wgsl}");
+    assert!(wgsl.contains("mat3x3<f32>"), "{wgsl}");
+    assert!(wgsl.contains("mat4x4<f32>"), "{wgsl}");
+    let _ = (i, u, b, v2, v3, v4, color, m3, m4);
+}
+
+// ---------------------------------------------------------------------------
+// Matrix operations
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_matrix_operations() {
+    let mut arena = NodeArena::new();
+    let m3 = mat3(&mut arena, IDENTITY_3X3);
+    let m4 = mat4(&mut arena, IDENTITY_4X4);
+    let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
+    let v4 = vec4(&mut arena, 1.0, 2.0, 3.0, 1.0);
+
+    let m3v3 = mat3_mul_vec3_node(&mut arena, m3, v3);
+    let m4v4 = mat4_mul_vec4(&mut arena, m4, v4);
+    let m4m4 = mat4_mul_mat4(&mut arena, m4, m4);
+    let m4m3 = mat4_mul_mat3(&mut arena, m4, m3);
+    let m3m3 = mat3_mul_mat3(&mut arena, m3, m3);
+    let inv = inverse_mat4(&mut arena, m4);
+    let tr = transpose_mat4(&mut arena, m4);
+    let det = determinant_mat4(&mut arena, m4);
+    let m4to3 = mat4_to_mat3(&mut arena, m4);
+
+    let det3 = to_vec3(&mut arena, det);
+    let one = float(&mut arena, 1.0);
+    let root = vec4_from_vec3(&mut arena, det3, one);
+
+    let wgsl = compile_valid(
+        "matrix_ops",
+        position(&mut arena),
+        root,
+        arena,
+    );
+    for token in ["mat3x3<f32>", "mat4x4<f32>", "transpose(", "determinant("] {
+        assert!(wgsl.contains(token), "missing {token:?}:\n{wgsl}");
+    }
+    let _ = (m3v3, m4v4, m4m4, m4m3, m3m3, inv, tr, m4to3);
+}
+
+// ---------------------------------------------------------------------------
+// Conversions & control flow
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_conversions_and_control_flow() {
+    let mut arena = NodeArena::new();
+    let f = float(&mut arena, 1.5);
+    let i = int(&mut arena, 2);
+    let b = bool_node(&mut arena, true);
+
+    let to_f = to_float(&mut arena, i);
+    let to_i = to_int(&mut arena, f);
+    let to_u = to_uint(&mut arena, f);
+    let to_b = to_bool(&mut arena, f);
+    let to_v2 = to_vec2(&mut arena, f);
+    let to_v3 = to_vec3(&mut arena, f);
+    let to_v4 = to_vec4(&mut arena, f);
+    let to_c = to_color(&mut arena, f);
+
+    let selected = select(&mut arena, b, f, f);
+    let ifed = if_(&mut arena, b, f, Some(f));
+
+    let root = construct_vec4(&mut arena, selected, selected, selected, selected);
+    let wgsl = compile_valid("conversions", root, root, arena);
+    assert!(wgsl.contains("select("), "{wgsl}");
+    assert!(wgsl.contains("if ("), "{wgsl}");
+    let _ = (to_f, to_i, to_u, to_b, to_v2, to_v3, to_v4, to_c, ifed);
+}
+
+// ---------------------------------------------------------------------------
+// Texture sampling
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_texture_sampling() {
+    let mut arena = NodeArena::new();
+    let uv = uv(&mut arena);
+    // Textures are registered as uniforms; the node is a placeholder handle.
+    let texture = arena.insert(Node::Vec4([0.0; 4]));
+    let sample = arena.insert(Node::TextureSample { texture, uv, sampler: None });
+
+    let shader = Shader::new("texture".to_owned(), position(&mut arena), sample, arena);
+    let mut builder = NodeBuilder::new(&shader.arena);
+    builder
+        .context
+        .uniform_from_node(texture, UniformType::Texture2D, Some("base_color"))
+        .expect("register texture uniform");
+    let compiled = builder.build(&shader).expect("build texture shader");
+
+    assert!(compiled.module.contains("textureSample"), "{}", compiled.module);
+    assert_valid_wgsl(&compiled.module);
+}
+
+// ---------------------------------------------------------------------------
+// Shader stages, defines, layout
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_shader_stages_and_defines() {
+    let mut arena = NodeArena::new();
+    let root = vec3(&mut arena, 1.0, 0.0, 0.0);
+    let mut layout = VertexLayout::new();
+    layout.add_attribute("position".to_owned(), UniformType::Vec3);
+
+    let shader = Shader::new("stages".to_owned(), root, root, arena)
+        .with_define("FOO", "1")
+        .with_vertex_layout(layout)
+        .with_render_target_format("rgba8unorm");
+
+    let vertex = shader.compile_vertex_to_wgsl().expect("vertex stage");
+    let fragment = shader.compile_fragment_to_wgsl().expect("fragment stage");
+    assert!(vertex.contains("@vertex"), "{vertex}");
+    assert!(!vertex.contains("@fragment"), "{vertex}");
+    assert!(fragment.contains("@fragment"), "{fragment}");
+    assert!(!fragment.contains("@vertex"), "{fragment}");
+    assert_valid_wgsl(&vertex);
+    assert_valid_wgsl(&fragment);
+
+    let combined = shader.compile_to_wgsl().expect("combined");
+    assert!(combined.contains("// Three.js r188"), "{combined}");
+    assert_valid_wgsl(&combined);
+}
+
+// ---------------------------------------------------------------------------
+// Uniform declarations
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_uniform_declarations() {
+    let decl = UniformDecl::new("camera", UniformType::Mat4, 0);
+    assert_eq!(decl.name, "camera");
+    assert_eq!(decl.ty, UniformType::Mat4);
+    assert_eq!(decl.binding, 0);
+    assert_eq!(UniformType::Vec3.wgsl_type(), "vec3<f32>");
+    assert_eq!(UniformType::Mat4.wgsl_type(), "mat4x4<f32>");
+
+    let mut layout = VertexLayout::new();
+    assert_eq!(layout.add_attribute("position".to_owned(), UniformType::Vec3), 0);
+    assert_eq!(layout.add_attribute("normal".to_owned(), UniformType::Vec3), 1);
+    assert_eq!(layout.attributes.len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Node arena / DAG
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parity_node_arena_dag() {
+    let mut arena = NodeArena::new();
+    assert!(arena.is_empty());
+
+    let a = arena.insert(Node::Float(1.0));
+    let b = arena.insert(Node::Float(2.0));
+    let shared = arena.insert(Node::Add(a, b));
+    let left = arena.insert(Node::Mul(shared, shared));
+    let right = arena.insert(Node::Add(left, shared));
+
+    assert_eq!(arena.len(), 5);
+    assert_eq!(arena.get(a), Some(&Node::Float(1.0)));
+    assert_eq!(arena.get(right), Some(&Node::Add(left, shared)));
+    assert_eq!(arena.get(NodeId(99)), None);
+    assert!(!arena.has_cycle());
+
+    // Shared subexpressions are CSE'd: the emitted WGSL mentions `n2` once as
+    // a `let` binding even though it is used twice.
+    let root = arena.insert(Node::Add(right, left));
+    let shader = Shader::new("dag".to_owned(), root, root, arena);
+    let wgsl = shader.compile_to_wgsl().expect("dag shader");
+    let count = wgsl.matches("let n2 =").count();
+    assert_eq!(count, 1, "shared subexpression must be CSE'd:\n{wgsl}");
+
+    // Cycle detection: mutating a node to reference itself is rejected.
+    let mut arena = NodeArena::new();
+    let node = arena.insert(Node::Float(1.0));
+    if let Some(slot) = arena.get_mut(node) {
+        *slot = Node::Add(node, node);
+    }
+    assert!(arena.has_cycle());
+}
+
+#[test]
+fn parity_node_insert_checked() {
+    let mut arena = NodeArena::new();
+    let a = arena.insert(Node::Float(1.0));
+    // Out-of-bounds child is rejected.
+    let err = arena
+        .insert_checked(Node::Add(a, NodeId(99)))
+        .expect_err("out-of-bounds child must be rejected");
+    assert!(matches!(err, NodeError::OutOfBounds(99, 1)));
+    // Valid insertion succeeds.
+    let b = arena
+        .insert_checked(Node::Add(a, a))
+        .expect("valid insertion");
+    assert_eq!(arena.get(b), Some(&Node::Add(a, a)));
+}

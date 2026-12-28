@@ -771,13 +771,13 @@ mod tests {
             InputKind::PointerMove,
             1,
             false,
-            three_math::Vector2::new(100.0, 100.0),
+            Vector2::new(100.0, 100.0),
         );
         controls.handle_event(&movement);
         assert_eq!(controls.rotation_vector(), Vector3::ZERO);
 
         // Dragging sets yaw/pitch from the pointer position.
-        let down = InputEvent::pointer(InputKind::PointerDown, 1, false, three_math::Vector2::new(0.0, 0.0));
+        let down = InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&down);
         assert_eq!(controls.status(), 1);
 
@@ -785,7 +785,7 @@ mod tests {
             InputKind::PointerMove,
             1,
             false,
-            three_math::Vector2::new(50.0, 50.0),
+            Vector2::new(50.0, 50.0),
         );
         controls.handle_event(&centre);
         assert_near(controls.rotation_vector().x, 0.0, EPS_TEST);
@@ -795,7 +795,7 @@ mod tests {
             InputKind::PointerMove,
             1,
             false,
-            three_math::Vector2::new(100.0, 100.0),
+            Vector2::new(100.0, 100.0),
         );
         controls.handle_event(&corner);
         // yawLeft = -((100 - 0) - 50)/50 = -1 ; pitchDown = ((100 - 0) - 50)/50 = 1
@@ -803,7 +803,7 @@ mod tests {
         assert_near(controls.rotation_vector().x, -1.0, EPS_TEST);
 
         // Lifting the pointer resets the look state.
-        let up = InputEvent::pointer(InputKind::PointerUp, 1, false, three_math::Vector2::new(100.0, 100.0));
+        let up = InputEvent::pointer(InputKind::PointerUp, 1, false, Vector2::new(100.0, 100.0));
         controls.handle_event(&up);
         assert_eq!(controls.status(), 0);
         assert_eq!(controls.rotation_vector(), Vector3::ZERO);
@@ -814,11 +814,12 @@ mod tests {
         let (mut scene, camera) = scene_with_camera(Vector3::new(0.0, 0.0, 10.0));
         let mut controls = FlyControls::new_with_world(camera, Some(element()), &mut scene.world);
 
-        let left_down = InputEvent::pointer(InputKind::PointerDown, 1, false, three_math::Vector2::new(0.0, 0.0));
+        let left_down =
+            InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&left_down);
         assert_eq!(controls.move_vector(), Vector3::new(0.0, 0.0, -1.0));
 
-        let left_up = InputEvent::pointer(InputKind::PointerUp, 1, false, three_math::Vector2::new(0.0, 0.0));
+        let left_up = InputEvent::pointer(InputKind::PointerUp, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&left_up);
         assert_eq!(controls.move_vector(), Vector3::ZERO);
 
@@ -846,13 +847,13 @@ mod tests {
         let mut controls = FlyControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.drag_to_look = true;
 
-        let down = InputEvent::pointer(InputKind::PointerDown, 1, false, three_math::Vector2::new(0.0, 0.0));
+        let down = InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&down);
         let movement = InputEvent::pointer(
             InputKind::PointerMove,
             1,
             false,
-            three_math::Vector2::new(100.0, 100.0),
+            Vector2::new(100.0, 100.0),
         );
         controls.handle_event(&movement);
         assert_ne!(controls.rotation_vector(), Vector3::ZERO);

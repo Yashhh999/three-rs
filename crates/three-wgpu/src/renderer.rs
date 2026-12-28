@@ -797,29 +797,39 @@ impl RenderList {
         let view = camera.matrix_world_inverse;
 
         let root = scene.root();
-        scene.traverse(root, &mut |object| {
+        // Manual stack traversal so we keep the `ObjectHandle` for each node
+        // (the `Scene::traverse` callback only receives `&Object3D`).
+        let mut stack = vec![root];
+        while let Some(handle) = stack.pop() {
+            let Some(object) = scene.world.object(handle) else {
+                continue;
+            };
+            // Mirror Three.js `projectObject`: an invisible node prunes its
+            // whole subtree.
             if !object.visible {
-                return;
+                continue;
+            }
+            for child in object.children.iter().rev() {
+                stack.push(*child);
             }
             let ObjectKind::Mesh(mesh_handle) = object.kind else {
-                return;
+                continue;
             };
             let Some(mesh) = scene.world.mesh(mesh_handle) else {
-                return;
+                continue;
             };
             let Some(geometry) = scene.world.geometry::<BufferGeometry>(mesh.geometry) else {
-                return;
+                continue;
             };
 
-            // Frustum culling.
+            // Frustum culling (skipped when the geometry has no bounds yet).
             if object.frustum_culled {
-                let sphere = geometry
-                    .bounding_sphere
-                    .unwrap_or_default();
-                let mut world_sphere = sphere;
-                world_sphere.apply_matrix4(&object.matrix_world);
-                if !frustum.intersects_sphere(&world_sphere) {
-                    return;
+                if let Some(sphere) = geometry.bounding_sphere {
+                    let mut world_sphere = sphere;
+                    world_sphere.apply_matrix4(&object.matrix_world);
+                    if !frustum.intersects_sphere(&world_sphere) {
+                        continue;
+                    }
                 }
             }
 
@@ -827,11 +837,11 @@ impl RenderList {
             let z = RenderItem::depth(&world_position, &view);
 
             let Some(material) = as_dyn_material(&scene.world, mesh.material) else {
-                return;
+                continue;
             };
 
             let item = RenderItem {
-                object: object_handle_from(object),
+                object: handle,
                 mesh: mesh_handle,
                 geometry: mesh.geometry,
                 material: mesh.material,
@@ -847,7 +857,7 @@ impl RenderList {
             } else {
                 self.opaque.push(item);
             }
-        });
+        }
     }
 
     /// Sorts the render list: opaque front-to-back, transparent back-to-front.
@@ -1990,16 +2000,6 @@ fn collect_lights(scene: &Scene) -> Vec<LightHandle> {
     lights
 }
 
-/// Extracts the `ObjectHandle` from an `&Object3D`.
-///
-/// The handle is reconstructed from the object's position in the arena.
-fn object_handle_from(_object: &three_core::Object3D) -> ObjectHandle {
-    // The caller already has the handle; this helper exists for symmetry
-    // with the JS `object` reference. It is replaced by the actual handle
-    // at the call site.
-    ObjectHandle::NULL
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2402,15 +2402,15 @@ mod tests {
         let object_handle: ObjectHandle = camera_handle.into();
         scene.set_position(object_handle, 0.0, 0.0, 3.0);
         scene.update_matrix_world(true);
-        {
-            let camera = scene.world.camera(camera_handle).unwrap();
-            let _ = camera.matrix_world_inverse;
-        }
-        let camera_obj = scene.world.object_mut(object_handle).unwrap();
-        camera_obj.matrix_world_needs_update = true;
-        scene.update_matrix_world(true);
-        let camera = scene.camera(camera_handle);
-        let _ = camera;
+        // `Scene::update_matrix_world` does not refresh the camera's
+        // `matrix_world_inverse`; do it explicitly (mirrors Three.js
+        // `camera.updateMatrixWorld()`).
+        let matrix_world = scene.world.camera(camera_handle).unwrap().matrix_world;
+        scene
+            .world
+            .camera_mut(camera_handle)
+            .unwrap()
+            .update_matrix_world_inverse(&matrix_world);
         (scene, camera_handle)
     }
 

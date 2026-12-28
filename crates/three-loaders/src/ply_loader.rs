@@ -1806,4 +1806,17 @@ mod tests {
         assert_eq!(parse_int_prefix("-3"), -3.0);
         assert!(parse_int_prefix("abc").is_nan());
     }
+
+    #[test]
+    fn ply_loader_trait_impl() {
+        use crate::loader::Loader;
+
+        let loader = <PlyLoader as Loader<PlyDocument>>::new();
+        let document = <PlyLoader as Loader<PlyDocument>>::parse(
+            &loader,
+            b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n",
+        )
+        .unwrap();
+        assert_eq!(document.geometry.vertex_count(), 1);
+    }
 }

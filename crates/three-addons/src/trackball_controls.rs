@@ -1540,7 +1540,12 @@ mod tests {
         controls.handle_event(&first);
         assert_eq!(controls.state, ControlState::TouchRotate);
 
-        let second = InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
+        let second = InputEvent::pointer(
+            InputKind::PointerDown,
+            2,
+            true,
+            Vector2::new(100.0, 50.0),
+        );
         controls.handle_event(&second);
         assert_eq!(controls.state, ControlState::TouchZoomPan);
 
@@ -1556,7 +1561,12 @@ mod tests {
         let first_up = InputEvent::pointer(InputKind::PointerUp, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&first_up);
         assert_eq!(controls.state, ControlState::TouchZoomPan);
-        let second_up = InputEvent::pointer(InputKind::PointerUp, 2, true, Vector2::new(200.0, 50.0));
+        let second_up = InputEvent::pointer(
+            InputKind::PointerUp,
+            2,
+            true,
+            Vector2::new(200.0, 50.0),
+        );
         controls.handle_event(&second_up);
         assert_eq!(controls.state, ControlState::TouchRotate);
     }
@@ -1570,7 +1580,12 @@ mod tests {
 
         let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&first);
-        let second = InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
+        let second = InputEvent::pointer(
+            InputKind::PointerDown,
+            2,
+            true,
+            Vector2::new(100.0, 50.0),
+        );
         controls.handle_event(&second);
 
         // The first update registers the gesture (roll angle 0) and changes

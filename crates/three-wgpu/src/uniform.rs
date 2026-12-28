@@ -412,6 +412,7 @@ impl Buffer for UniformBuffer {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "the byte buffer is intentionally omitted")]
 impl std::fmt::Debug for UniformBuffer {
     /// Formats the uniform buffer without dumping its byte contents.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -716,6 +717,7 @@ impl GpuUniformBuffer {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the metadata fields are the useful ones")]
 impl std::fmt::Debug for GpuUniformBuffer {
     /// Formats the GPU uniform buffer without the wgpu handle.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -878,6 +880,7 @@ impl UniformBufferCache {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the buffer count is the useful one")]
 impl std::fmt::Debug for UniformBufferCache {
     /// Formats the cache without the wgpu handles.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -904,7 +907,7 @@ mod tests {
         assert!(buffer.is_uniform_buffer());
         assert!(!buffer.is_storage_buffer());
         assert!(buffer.update());
-        assert!(buffer.update_ranges().is_empty());
+        assert_eq!(buffer.update_ranges().len(), 0);
     }
 
     #[test]
@@ -968,7 +971,7 @@ mod tests {
         buffer.add_update_range(16, 32);
         assert_eq!(buffer.update_ranges(), &[(0, 16), (16, 32)]);
         buffer.clear_update_ranges();
-        assert!(buffer.update_ranges().is_empty());
+        assert_eq!(buffer.update_ranges().len(), 0);
         buffer.set_visibility(ShaderStages::VERTEX);
         assert_eq!(buffer.visibility(), ShaderStages::VERTEX);
         buffer.set_visibility(ShaderStages::FRAGMENT);
@@ -981,9 +984,9 @@ mod tests {
     #[test]
     fn uniform_buffer_release_clears_data() {
         let mut buffer = UniformBuffer::with_data("x", &[1u8, 2, 3]);
-        assert!(!buffer.data().is_empty());
+        assert_ne!(buffer.data().len(), 0);
         buffer.release();
-        assert!(buffer.data().is_empty());
+        assert_eq!(buffer.data().len(), 0);
         assert_eq!(buffer.byte_length(), 0);
     }
 
@@ -1094,7 +1097,7 @@ mod tests {
         // mat4 (64 bytes) -> 0
         assert_eq!(std140_offsets(&[64]), vec![0]);
         // empty
-        assert!(std140_offsets(&[]).is_empty());
+        assert_eq!(std140_offsets(&[]), Vec::<u64>::new());
     }
 
     #[test]
@@ -1149,7 +1152,7 @@ mod tests {
         match entry.resource {
             BindingResource::Buffer(binding) => {
                 assert_eq!(binding.offset, 0);
-                assert_eq!(binding.size.map(|size| size.get()), Some(256));
+                assert_eq!(binding.size.map(std::num::NonZeroU64::get), Some(256));
             }
             other => panic!("expected a buffer binding, got {other:?}"),
         }
@@ -1162,7 +1165,7 @@ mod tests {
             return;
         };
         let mut cache = UniformBufferCache::new(device, queue);
-        assert!(cache.is_empty());
+        assert_eq!(cache.len(), 0);
         cache.write_pod(UniformBinding::Camera, &1.0f32).unwrap();
         cache.write_pod(UniformBinding::Material, &2.0f32).unwrap();
         assert_eq!(cache.len(), 2);
@@ -1195,7 +1198,7 @@ mod tests {
             .chunks_exact(4)
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect();
-        assert!(floats.iter().all(|value| *value == 3.0));
+        assert!(floats.iter().all(|value| (*value - 3.0).abs() < f32::EPSILON));
     }
 
     #[test]
@@ -1208,8 +1211,8 @@ mod tests {
         cache.write_pod(UniformBinding::Fog, &1.0f32).unwrap();
         assert_eq!(cache.len(), 1);
         cache.clear();
-        assert!(cache.is_empty());
-        assert!(cache.bind_group_entries().is_empty());
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.bind_group_entries().len(), 0);
     }
 
     #[test]

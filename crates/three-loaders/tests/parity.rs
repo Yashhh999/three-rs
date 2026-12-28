@@ -24,7 +24,6 @@
 //! [`file_loader`]: three_loaders::file_loader
 //! [`cache`]: three_loaders::cache
 //! [`loader::LoaderUtils`]: three_loaders::LoaderUtils
-
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -46,25 +45,19 @@ use three_loaders::TextureLoader;
 use three_loaders::cache;
 
 /// Directory holding the integration-test fixtures.
-
 fn fixtures_dir() -> PathBuf {
-
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
 }
 
 /// Path of a named fixture.
-
 fn fixture(name: &str) -> PathBuf {
-
     fixtures_dir().join(name)
 }
 
 /// Path of a fixture as a UTF-8 `&str` (for loader `load` APIs).
-
 fn fixture_url(name: &str) -> String {
-
     fixture(name)
         .to_str()
         .unwrap_or_else(|| panic!("fixture path is not UTF-8: {name}"))
@@ -72,26 +65,20 @@ fn fixture_url(name: &str) -> String {
 }
 
 /// Serializes tests that touch the process-wide cache.
-
 static GLOBAL_CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Monotonic counter for unique temporary file names.
-
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Locks the global-cache test mutex.
-
 fn lock_global_cache() -> std::sync::MutexGuard<'static, ()> {
-
     GLOBAL_CACHE_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Creates a uniquely-named temporary file with `contents`.
-
 fn temp_file(extension: &str, contents: &[u8]) -> PathBuf {
-
     let unique = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
 
     let mut path = std::env::temp_dir();
@@ -111,13 +98,10 @@ fn temp_file(extension: &str, contents: &[u8]) -> PathBuf {
 }
 
 /// Encodes a 4x4 RGBA PNG into bytes.
-
 fn png_bytes() -> Vec<u8> {
-
     let mut buffer = Vec::new();
 
     let image = image::RgbaImage::from_fn(4, 4, |x, y| {
-
         image::Rgba([(x * 32) as u8, (y * 32) as u8, 128, 255])
     });
 
@@ -132,9 +116,7 @@ fn png_bytes() -> Vec<u8> {
 }
 
 /// Creates a temporary PNG file and returns its path.
-
 fn temp_png() -> PathBuf {
-
     temp_file("png", &png_bytes())
 }
 
@@ -143,9 +125,7 @@ fn temp_png() -> PathBuf {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn texture_loader_load_image() {
-
     let path = temp_png();
 
     let loader = TextureLoader::new();
@@ -153,7 +133,6 @@ fn texture_loader_load_image() {
     let texture = loader
         .load(path.to_str().unwrap_or_default())
         .unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("TextureLoader::load failed: {error}")
@@ -163,7 +142,6 @@ fn texture_loader_load_image() {
 
     // Upstream `texture.image = image`.
     let three_materials::TextureData::Image(image) = &texture.source.data else {
-
         panic!("expected TextureData::Image");
     };
 
@@ -200,9 +178,7 @@ fn texture_loader_load_image() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn texture_loader_set_cross_origin() {
-
     let loader = TextureLoader::new();
 
     assert_eq!(loader.config.cross_origin, "anonymous");
@@ -234,9 +210,7 @@ fn texture_loader_set_cross_origin() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn image_loader_load() {
-
     let path = temp_png();
 
     let loader = ImageLoader::new();
@@ -244,7 +218,6 @@ fn image_loader_load() {
     let image = loader
         .load(path.to_str().unwrap_or_default())
         .unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("ImageLoader::load failed: {error}")
@@ -264,9 +237,7 @@ fn image_loader_load() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn image_loader_set_path() {
-
     let mut loader = ImageLoader::new();
 
     assert_eq!(loader.config.path, "");
@@ -299,7 +270,6 @@ fn image_loader_set_path() {
     loader.set_path(format!("{directory}/"));
 
     let image = loader.load(&file_name).unwrap_or_else(|error| {
-
         std::fs::remove_file(&path).ok();
 
         panic!("ImageLoader::load with path failed: {error}")
@@ -315,9 +285,7 @@ fn image_loader_set_path() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn file_loader_load_array_buffer() {
-
     let payload = [0u8, 1, 2, 3, 254, 255];
 
     let path = temp_file("bin", &payload);
@@ -327,7 +295,6 @@ fn file_loader_load_array_buffer() {
     let data = loader
         .load(path.to_str().unwrap_or_default())
         .unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("FileLoader::load failed: {error}")
@@ -343,9 +310,7 @@ fn file_loader_load_array_buffer() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn file_loader_response_type() {
-
     let mut loader = FileLoader::new();
 
     assert_eq!(loader.response_type, ResponseType::Text);
@@ -360,7 +325,6 @@ fn file_loader_response_type() {
         (ResponseType::Document, "document"),
         (ResponseType::Json, "json"),
     ] {
-
         let returned = loader.set_response_type(response_type);
 
         assert!(std::ptr::eq(returned, &raw const loader));
@@ -374,7 +338,6 @@ fn file_loader_response_type() {
 
     // `json` response type parses the bytes.
     #[derive(serde::Deserialize, PartialEq, Debug)]
-
     struct Payload {
         name: String,
     }
@@ -387,7 +350,6 @@ fn file_loader_response_type() {
         .set_response_type(ResponseType::Json)
         .load_json(&url)
         .unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("load_json failed: {error}")
@@ -408,9 +370,7 @@ fn file_loader_response_type() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn cache_add_get_remove_clear() {
-
     let mut cache = cache::Cache::new();
 
     assert!(!cache.enabled());
@@ -460,9 +420,7 @@ fn cache_add_get_remove_clear() {
 
 /// Upstream `Cache.enabled = false` gates `add` / `get` but not `remove` / `clear`.
 #[test]
-
 fn cache_disabled_gates_add_and_get_only() {
-
     let mut cache = cache::Cache::new();
 
     assert_eq!(cache.add("file:a.bin", vec![1]), None);
@@ -486,9 +444,7 @@ fn cache_disabled_gates_add_and_get_only() {
 
 /// Upstream `isBlobURL`: blob URLs are never cached.
 #[test]
-
 fn cache_blob_urls_are_never_cached() {
-
     let mut cache = cache::Cache::new();
 
     cache.set_enabled(true);
@@ -507,9 +463,7 @@ fn cache_blob_urls_are_never_cached() {
 
 /// The contract's max-size bound evicts the oldest entry (FIFO).
 #[test]
-
 fn cache_max_entries_evicts_oldest() {
-
     let mut cache = cache::Cache::with_max_entries(2);
 
     cache.set_enabled(true);
@@ -529,9 +483,7 @@ fn cache_max_entries_evicts_oldest() {
 
 /// The process-wide cache singleton round-trips.
 #[test]
-
 fn cache_global_singleton() {
-
     let _guard = lock_global_cache();
 
     let key = "file:three-loaders-parity-global.bin";
@@ -558,9 +510,7 @@ fn cache_global_singleton() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn loader_utils_extract_url_base() {
-
     // Hard-coded cases from upstream `LoaderUtils.extractUrlBase`.
     assert_eq!(
         LoaderUtils::extract_url_base("textures/land_ocean.jpg"),
@@ -591,9 +541,7 @@ fn loader_utils_extract_url_base() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn loader_utils_resolve_url() {
-
     // Invalid URL
     assert_eq!(LoaderUtils::resolve_url("", "textures/"), "");
 
@@ -650,9 +598,7 @@ fn loader_utils_resolve_url() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn loaders_prelude() {
-
     // Everything below is imported from `three_loaders::prelude::*`.
     use three_loaders::prelude::*;
 
@@ -717,9 +663,7 @@ fn loaders_prelude() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn loaders_integration_obj() {
-
     let url = fixture_url("triangle.obj");
 
     let loader = ObjLoader::new();
@@ -789,9 +733,7 @@ fn loaders_integration_obj() {
 
 /// The OBJ fixture also parses from a raw byte slice (upstream `parse`).
 #[test]
-
 fn loaders_integration_obj_parse_slice() {
-
     let data = std::fs::read(fixture("triangle.obj")).expect("fixture readable");
 
     let loader = ObjLoader::new();
@@ -823,9 +765,7 @@ fn loaders_integration_obj_parse_slice() {
 // ---------------------------------------------------------------------------
 
 #[test]
-
 fn loaders_integration_gltf() {
-
     let url = fixture_url("triangle.gltf");
 
     let loader = GltfLoader::new();
@@ -874,9 +814,7 @@ fn loaders_integration_gltf() {
 
 /// The glTF fixture also parses from a raw byte slice with an explicit base.
 #[test]
-
 fn loaders_integration_gltf_parse_slice() {
-
     let data = std::fs::read(fixture("triangle.gltf")).expect("fixture readable");
 
     let loader = GltfLoader::new();
@@ -897,9 +835,7 @@ fn loaders_integration_gltf_parse_slice() {
 /// `parity_TextureLoader_load`: the returned texture is immediately usable
 /// (upstream returns the `Texture` before the image finishes loading).
 #[test]
-
 fn parity_textureloader_load() {
-
     let path = temp_png();
 
     let loader = TextureLoader::new();
@@ -907,7 +843,6 @@ fn parity_textureloader_load() {
     let texture = loader
         .load(path.to_str().unwrap_or_default())
         .unwrap_or_else(|error| {
-
             std::fs::remove_file(&path).ok();
 
             panic!("load failed: {error}")
@@ -933,9 +868,7 @@ fn parity_textureloader_load() {
 
 /// `parity_ImageLoader_load`: data URIs are decoded without touching disk.
 #[test]
-
 fn parity_imageloader_data_uri() {
-
     let loader = ImageLoader::new();
 
     let bytes = png_bytes();
@@ -955,9 +888,7 @@ fn parity_imageloader_data_uri() {
 
 /// `parity_FileLoader_load`: `data:` URIs (percent + base64) and network URLs.
 #[test]
-
 fn parity_fileloader_data_uri() {
-
     let loader = FileLoader::new();
 
     assert_eq!(
@@ -980,9 +911,7 @@ fn parity_fileloader_data_uri() {
 
 /// `parity_FileLoader_parse`: the response-type machinery.
 #[test]
-
 fn parity_fileloader_parse() {
-
     let loader = FileLoader::new();
 
     assert_eq!(loader.parse(&[1, 2, 3]).unwrap(), vec![1, 2, 3]);
@@ -997,7 +926,6 @@ fn parity_fileloader_parse() {
     ));
 
     #[derive(serde::Deserialize, PartialEq, Debug)]
-
     struct Payload {
         value: u32,
     }
@@ -1009,9 +937,7 @@ fn parity_fileloader_parse() {
 
 /// `parity_FileLoader_abort`: aborting marks the next load.
 #[test]
-
 fn parity_fileloader_abort() {
-
     let mut loader = FileLoader::new();
 
     loader.abort();
@@ -1028,9 +954,7 @@ fn parity_fileloader_abort() {
 
 /// `parity_Cache_add`: the global cache is disabled by default.
 #[test]
-
 fn parity_cache_disabled_by_default() {
-
     let _guard = lock_global_cache();
 
     cache::set_global_enabled(false);
@@ -1052,9 +976,7 @@ fn parity_cache_disabled_by_default() {
 
 /// `parity_FileLoader_cache`: a cached load does not touch the filesystem.
 #[test]
-
 fn parity_fileloader_cache() {
-
     let _guard = lock_global_cache();
 
     let path = temp_file("cache", b"cached-bytes");
@@ -1081,9 +1003,7 @@ fn parity_fileloader_cache() {
 
 /// `parity_TextureLoader_cache`: the image cache key is `image:<url>`.
 #[test]
-
 fn parity_textureloader_cache() {
-
     let _guard = lock_global_cache();
 
     let path = temp_png();
@@ -1111,9 +1031,7 @@ fn parity_textureloader_cache() {
 
 /// `parity_LoaderUtils_resolve_url`: the full upstream regex table.
 #[test]
-
 fn parity_loaderutils_resolve_url_table() {
-
     // (url, path, expected)
     let cases = [
         ("", "models/", ""),
@@ -1148,7 +1066,6 @@ fn parity_loaderutils_resolve_url_table() {
     ];
 
     for (url, path, expected) in cases {
-
         assert_eq!(
             LoaderUtils::resolve_url(url, path),
             expected,
@@ -1159,9 +1076,7 @@ fn parity_loaderutils_resolve_url_table() {
 
 /// `parity_LoaderUtils_extract_url_base`: the full upstream table.
 #[test]
-
 fn parity_loaderutils_extract_url_base_table() {
-
     let cases = [
         ("models/duck/duck.gltf", "models/duck/"),
         ("duck.gltf", "./"),
@@ -1173,7 +1088,6 @@ fn parity_loaderutils_extract_url_base_table() {
     ];
 
     for (url, expected) in cases {
-
         assert_eq!(LoaderUtils::extract_url_base(url), expected, "url={url:?}");
     }
 }
@@ -1183,15 +1097,12 @@ fn parity_loaderutils_extract_url_base_table() {
 // ---------------------------------------------------------------------------
 
 /// Standard base64 encoder (with padding), for building data URIs.
-
 fn base64_encode(input: &[u8]) -> String {
-
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
     let mut output = String::with_capacity(input.len().div_ceil(3) * 4);
 
     for chunk in input.chunks(3) {
-
         let b0 = u32::from(chunk[0]);
 
         let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
@@ -1205,18 +1116,14 @@ fn base64_encode(input: &[u8]) -> String {
         output.push(ALPHABET[((triple >> 12) & 0x3F) as usize] as char);
 
         if chunk.len() > 1 {
-
             output.push(ALPHABET[((triple >> 6) & 0x3F) as usize] as char);
         } else {
-
             output.push('=');
         }
 
         if chunk.len() > 2 {
-
             output.push(ALPHABET[(triple & 0x3F) as usize] as char);
         } else {
-
             output.push('=');
         }
     }

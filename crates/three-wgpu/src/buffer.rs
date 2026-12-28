@@ -383,6 +383,7 @@ impl Buffer for StorageBuffer {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "the byte buffer is intentionally omitted")]
 impl std::fmt::Debug for StorageBuffer {
     /// Formats the storage buffer without dumping its byte contents.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -724,6 +725,7 @@ impl GpuBuffer {
     }
 }
 
+#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the metadata fields are the useful ones")]
 impl std::fmt::Debug for GpuBuffer {
     /// Formats the GPU buffer without the wgpu handle.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -882,7 +884,7 @@ mod tests {
         buffer.set_visibility(ShaderStages::COMPUTE);
         assert_eq!(buffer.visibility(), ShaderStages::COMPUTE);
         buffer.clear_update_ranges();
-        assert!(buffer.update_ranges().is_empty());
+        assert_eq!(buffer.update_ranges().len(), 0);
     }
 
     #[test]
@@ -1003,10 +1005,10 @@ mod tests {
         );
         let binding = buffer.as_binding();
         assert_eq!(binding.offset, 0);
-        assert_eq!(binding.size.map(|size| size.get()), Some(512));
+        assert_eq!(binding.size.map(NonZeroU64::get), Some(512));
         let sub = buffer.as_binding_range(256, 128);
         assert_eq!(sub.offset, 256);
-        assert_eq!(sub.size.map(|size| size.get()), Some(128));
+        assert_eq!(sub.size.map(NonZeroU64::get), Some(128));
     }
 
     #[test]

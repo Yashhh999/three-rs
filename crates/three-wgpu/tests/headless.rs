@@ -19,10 +19,13 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use three_wgpu::RendererError;
-use three_wgpu::headless::{
-    Frame, HEADLESS_BACKENDS, HeadlessDevice, TriangleSpec, render_triangle,
-};
+// `Frame` / `HeadlessDevice` are imported from the crate root: they are
+// re-exported there whether they live in `headless` (CONTRACTS.md §10.6
+// canonical owner) or in `device` (agent 37's renderer bundle). The headless
+// helpers (`render_triangle`, `TriangleSpec`, `HEADLESS_BACKENDS`) are unique
+// to the `headless` module.
+use three_wgpu::headless::{HEADLESS_BACKENDS, TriangleSpec, render_triangle};
+use three_wgpu::{Frame, HeadlessDevice, RendererError};
 use wgpu::{Backends, Color};
 
 /// Shared headless device. Panics with a diagnostic if no adapter can be
@@ -59,7 +62,7 @@ fn magenta() -> Color {
 fn headless_device_creation() {
     let headless = device();
     let info = headless.info();
-    assert!(!info.name.is_empty(), "adapter name must not be empty");
+    assert_ne!(info.name, "", "adapter name must not be empty");
     assert!(
         matches!(
             info.backend,
@@ -86,12 +89,21 @@ fn headless_device_async_creation() {
     // The async constructor must agree with the pollster-driven sync one.
     let headless = pollster::block_on(HeadlessDevice::new(HEADLESS_BACKENDS))
         .expect("async headless device creation must succeed");
-    assert!(!headless.info().name.is_empty());
+    assert_ne!(headless.info().name, "");
     assert_eq!(
         headless.info().backend,
         device().info().backend,
         "both constructors must pick from the same backend family"
     );
+}
+
+#[test]
+fn headless_device_new_auto() {
+    // new_auto tries Vulkan, D3D12, GL and Metal in order until one works.
+    let headless = HeadlessDevice::new_auto().expect("new_auto must yield a device");
+    assert_ne!(headless.info().name, "");
+    let frame = headless.render_triangle(&TriangleSpec::new(8, 8)).unwrap();
+    assert!(!frame.is_blank(0));
 }
 
 #[test]

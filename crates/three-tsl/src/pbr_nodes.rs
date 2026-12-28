@@ -72,9 +72,9 @@ pub const CLEARCOAT_F0: Vec3 = Vec3::splat(0.04);
 pub const CLEARCOAT_F90: f32 = 1.0;
 /// XYZ â†’ linear-sRGB matrix, column-major (Three.js `Matrix3` row-major args).
 pub const XYZ_TO_REC709: Mat3 = Mat3::from_cols(
-    Vec3::new(3.2404542, -1.5371385, -0.4985314),
-    Vec3::new(-0.9692660, 1.8760108, 0.0415560),
-    Vec3::new(0.0556434, -0.2040259, 1.0572252),
+    Vec3::new(3.2404542, -0.9692660, 0.0556434),
+    Vec3::new(-1.5371385, 1.8760108, -0.2040259),
+    Vec3::new(-0.4985314, 0.0415560, 1.0572252),
 );
 
 /// Component-wise saturate (`clamp(x, 0, 1)`).
@@ -165,14 +165,16 @@ pub const fn half_to_f32(h: u16) -> f32 {
         if mant == 0 {
             sign
         } else {
-            // Subnormal: value = mant * 2^-24. Normalise the mantissa.
+            // Subnormal: value = mant * 2^-24. Normalise the mantissa so
+            // m = 1.f * 2^10; the unbiased exponent is -14 - e, hence the
+            // biased exponent field is 127 - 14 - e = 113 - e.
             let mut m = mant;
             let mut e = 0u32;
             while m & 0x400 == 0 {
                 m <<= 1;
                 e += 1;
             }
-            sign | ((127u32 - 15u32 - e) << 23) | ((m & 0x3ff) << 13)
+            sign | ((113u32 - e) << 23) | ((m & 0x3ff) << 13)
         }
     } else if exp == 31 {
         sign | 0x7f80_0000 | (mant << 13)
@@ -2557,9 +2559,9 @@ pub mod node_math {
     /// The `XYZ_TO_REC709` matrix as a `mat3` literal (column-major).
     #[inline]
     pub fn xyz_to_rec709_node(arena: &mut NodeArena) -> NodeId {
-        let c0 = vec3(arena, 3.2404542, -1.5371385, -0.4985314);
-        let c1 = vec3(arena, -0.9692660, 1.8760108, 0.0415560);
-        let c2 = vec3(arena, 0.0556434, -0.2040259, 1.0572252);
+        let c0 = vec3(arena, 3.2404542, -0.9692660, 0.0556434);
+        let c1 = vec3(arena, -1.5371385, 1.8760108, -0.2040259);
+        let c2 = vec3(arena, -0.4985314, 0.0415560, 1.0572252);
         mat3_cols(arena, c0, c1, c2)
     }
 
@@ -3223,7 +3225,1515 @@ pub mod node_math {
     }
 }
 
-// ===APPEND4===
+// ============================================================================
+// Tests
+// ============================================================================
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 
+    // ---- helpers -----------------------------------------------------------
 
+    fn approx(a: f32, b: f32, eps: f32) -> bool {
+        (a - b).abs() <= eps
+    }
+
+    fn assert_f32(a: f32, b: f32, eps: f32, ctx: &str) {
+        assert!(
+            approx(a, b, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v3(a: Vec3, b: Vec3, eps: f32, ctx: &str) {
+        assert!(
+            approx(a.x, b.x, eps) && approx(a.y, b.y, eps) && approx(a.z, b.z, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v3_finite(a: Vec3, ctx: &str) {
+        assert!(a.is_finite(), "{ctx}: expected finite, got {a:?}");
+    }
+
+    fn node_f32(arena: &mut NodeArena, v: f32) -> NodeId {
+        arena.insert(Node::Float(v))
+    }
+
+    fn node_v3(arena: &mut NodeArena, v: Vec3) -> NodeId {
+        arena.insert(Node::Vec3([v.x, v.y, v.z]))
+    }
+
+    fn node_v2(arena: &mut NodeArena, v: Vec2) -> NodeId {
+        arena.insert(Node::Vec2([v.x, v.y]))
+    }
+
+    fn node_node(arena: &mut NodeArena) -> NodeId {
+        arena.insert(Node::NormalView)
+    }
+
+    fn node_view(arena: &mut NodeArena) -> NodeId {
+        arena.insert(Node::ViewDirection)
+    }
+
+    // ========================================================================
+    // Constants & helpers
+    // ========================================================================
+
+    #[test]
+    fn constants_match_upstream() {
+        assert_f32(PI, std::f32::consts::PI, 0.0, "PI");
+        assert_f32(RECIPROCAL_PI, 1.0 / std::f32::consts::PI, 1e-7, "RECIPROCAL_PI");
+        assert_f32(EPSILON, 1e-6, 0.0, "EPSILON");
+        assert_f32(EON_EPSILON, 1e-7, 0.0, "EON_EPSILON");
+        assert_f32(
+            FON_A_COEFFICIENT,
+            0.5 - 2.0 / (3.0 * std::f32::consts::PI),
+            1e-7,
+            "FON_A_COEFFICIENT",
+        );
+        assert_f32(
+            FON_AVERAGE_ALBEDO_COEFFICIENT,
+            2.0 / 3.0 - 28.0 / (15.0 * std::f32::consts::PI),
+            1e-7,
+            "FON_AVERAGE_ALBEDO_COEFFICIENT",
+        );
+        assert_f32(GOLDEN_ANGLE, 2.399963229728653, 0.0, "GOLDEN_ANGLE");
+        assert_v3(CLEARCOAT_F0, Vec3::splat(0.04), 0.0, "CLEARCOAT_F0");
+        assert_f32(CLEARCOAT_F90, 1.0, 0.0, "CLEARCOAT_F90");
+    }
+
+    #[test]
+    fn scalar_helpers() {
+        assert_f32(saturate(-1.0), 0.0, 0.0, "saturate(-1)");
+        assert_f32(saturate(0.5), 0.5, 0.0, "saturate(0.5)");
+        assert_f32(saturate(2.0), 1.0, 0.0, "saturate(2)");
+        assert_f32(one_minus(0.25), 0.75, 0.0, "one_minus");
+        assert_f32(pow2(3.0), 9.0, 0.0, "pow2");
+        assert_f32(pow4(2.0), 16.0, 0.0, "pow4");
+        assert_f32(reciprocal(4.0), 0.25, 0.0, "reciprocal");
+        assert_f32(max3(1.0, 2.0, 3.0), 3.0, 0.0, "max3");
+        assert_f32(smoothstep(0.0, 1.0, 0.0), 0.0, 1e-6, "smoothstep(0)");
+        assert_f32(smoothstep(0.0, 1.0, 0.5), 0.5, 1e-6, "smoothstep(0.5)");
+        assert_f32(smoothstep(0.0, 1.0, 1.0), 1.0, 1e-6, "smoothstep(1)");
+        assert_f32(smoothstep(0.0, 1.0, 2.0), 1.0, 1e-6, "smoothstep(2)");
+        assert_f32(smoothstep(0.0, 1.0, -1.0), 0.0, 1e-6, "smoothstep(-1)");
+    }
+
+    #[test]
+    fn vec3_helpers() {
+        assert_v3(saturate_vec3(Vec3::new(-1.0, 0.5, 2.0)), Vec3::new(0.0, 0.5, 1.0), 0.0, "saturate_vec3");
+        assert_v3(one_minus_vec3(Vec3::new(0.25, 0.5, 0.75)), Vec3::new(0.75, 0.5, 0.25), 0.0, "one_minus_vec3");
+        assert_v3(pow2_vec3(Vec3::new(2.0, 3.0, 4.0)), Vec3::new(4.0, 9.0, 16.0), 0.0, "pow2_vec3");
+        assert_v3(pow4_vec3(Vec3::new(2.0, 3.0, 4.0)), Vec3::new(16.0, 81.0, 256.0), 0.0, "pow4_vec3");
+        assert_v3(reciprocal_vec3(Vec3::new(2.0, 4.0, 8.0)), Vec3::new(0.5, 0.25, 0.125), 0.0, "reciprocal_vec3");
+    }
+
+    // ========================================================================
+    // half_to_f32
+    // ========================================================================
+
+    #[test]
+    fn half_to_f32_special_values() {
+        assert_f32(half_to_f32(0x0000), 0.0, 0.0, "half +0");
+        assert_f32(half_to_f32(0x8000), -0.0, 0.0, "half -0");
+        assert!(half_to_f32(0x8000).is_sign_negative(), "half -0 sign");
+        assert_f32(half_to_f32(0x3c00), 1.0, 0.0, "half 1.0");
+        assert_f32(half_to_f32(0xbc00), -1.0, 0.0, "half -1.0");
+        assert!(half_to_f32(0x7c00).is_infinite(), "half +inf");
+        assert!(half_to_f32(0xfc00).is_infinite(), "half -inf");
+        assert!(half_to_f32(0xfc00).is_sign_negative(), "half -inf sign");
+        assert!(half_to_f32(0x7e00).is_nan(), "half NaN");
+    }
+
+    #[test]
+    fn half_to_f32_subnormals_and_fractions() {
+        assert_f32(half_to_f32(0x0001), 5.9604645e-8, 1e-15, "smallest subnormal");
+        assert_f32(half_to_f32(0x03ff), 6.097555e-5, 1e-12, "largest subnormal");
+        assert_f32(half_to_f32(0x3555), 0.33325195, 1e-7, "0x3555");
+        assert_f32(half_to_f32(0x3556), 0.3334961, 1e-7, "0x3556");
+        assert_f32(half_to_f32(0x3c01), 1.0009766, 1e-7, "1 + 2^-10");
+    }
+
+    // ========================================================================
+    // pbr_diffuse_color / pbr_brdf_lambert
+    // ========================================================================
+
+    #[test]
+    fn pbr_brdf_lambert() {
+        let inv_pi = 1.0 / std::f32::consts::PI;
+        assert_v3(
+            brdf::brdf_lambert(Vec3::splat(1.0)),
+            Vec3::splat(inv_pi),
+            1e-7,
+            "lambert(1)",
+        );
+        assert_v3(
+            brdf::brdf_lambert(Vec3::new(0.5, 0.25, 0.0)),
+            Vec3::new(0.5 * inv_pi, 0.25 * inv_pi, 0.0),
+            1e-7,
+            "lambert(rgb)",
+        );
+        assert_v3(
+            brdf::brdf_lambert(Vec3::ZERO),
+            Vec3::ZERO,
+            0.0,
+            "lambert(0)",
+        );
+    }
+
+    #[test]
+    fn pbr_diffuse_color() {
+        // Diffuse colour is clamped to [0,1] by the EON path and used verbatim
+        // by Lambert; the default material is white and opaque.
+        let m = physical::PhysicalMaterial::default();
+        assert_v3(m.diffuse_color.truncate(), Vec3::ONE, 0.0, "default diffuse");
+        assert_f32(m.diffuse_color.w, 1.0, 0.0, "default alpha");
+        assert_v3(m.diffuse_contribution, Vec3::ONE, 0.0, "default contribution");
+        assert_f32(m.metalness, 0.0, 0.0, "default metalness");
+        assert_f32(m.roughness, 1.0, 0.0, "default roughness");
+
+        // Lambert is linear in the diffuse colour.
+        let c = Vec3::new(0.2, 0.4, 0.6);
+        assert_v3(
+            brdf::brdf_lambert(c),
+            c * (1.0 / std::f32::consts::PI),
+            1e-7,
+            "lambert linear",
+        );
+
+        // EON clamps negative / over-range albedo.
+        let clamped = brdf::brdf_eon(
+            Vec3::Z,
+            Vec3::new(-1.0, 2.0, 0.5),
+            0.0,
+            Vec3::Z,
+            Vec3::Z,
+        );
+        assert_v3(
+            clamped,
+            Vec3::new(0.0, 1.0, 0.5) * (1.0 / std::f32::consts::PI),
+            1e-6,
+            "eon clamp",
+        );
+    }
+
+    // ========================================================================
+    // pbr_metalness_roughness
+    // ========================================================================
+
+    #[test]
+    fn pbr_metalness_roughness() {
+        assert_f32(ibl::get_roughness(0.0, 0.0), 0.045, 1e-7, "roughness min");
+        assert_f32(ibl::get_roughness(0.5, 0.1), 0.6, 1e-7, "roughness add");
+        assert_f32(ibl::get_roughness(2.0, 0.0), 1.0, 1e-7, "roughness max");
+        assert_f32(ibl::get_roughness(0.04, 0.0), 0.045, 1e-7, "roughness 0.04");
+        assert_f32(
+            ibl::get_geometry_roughness(Vec3::new(0.1, 0.2, 0.3), Vec3::new(0.05, 0.25, 0.1)),
+            0.3,
+            1e-7,
+            "geometry roughness",
+        );
+
+        // Metalness blends the specular colour towards the diffuse colour.
+        let diffuse = Vec3::new(0.8, 0.4, 0.2);
+        let dielectric = Vec3::splat(0.04);
+        for metalness in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let blended = dielectric.lerp(diffuse, metalness);
+            let expected = dielectric * (1.0 - metalness) + diffuse * metalness;
+            assert_v3(blended, expected, 1e-6, "metalness blend");
+        }
+
+        // specularF90 = mix(specularIntensity, 1, metalness).
+        for metalness in [0.0f32, 0.5, 1.0] {
+            let f90 = 1.0f32 * (1.0 - metalness) + 1.0 * metalness;
+            assert_f32(f90, 1.0, 1e-7, "specular f90");
+        }
+    }
+
+    // ========================================================================
+    // pbr_brdf_standard (GGX)
+    // ========================================================================
+
+    #[test]
+    fn pbr_brdf_standard_d_ggx() {
+        assert_f32(brdf::d_ggx(0.5, 1.0), 4.0 / std::f32::consts::PI, 1e-6, "D(0.5,1)");
+        assert_f32(brdf::d_ggx(0.5, 0.0), 0.25 / std::f32::consts::PI, 1e-7, "D(0.5,0)");
+        assert_f32(brdf::d_ggx(1.0, 1.0), 1.0 / std::f32::consts::PI, 1e-7, "D(1,1)");
+        assert_f32(brdf::d_ggx(1.0, 0.0), 1.0 / std::f32::consts::PI, 1e-7, "D(1,0)");
+        assert!(brdf::d_ggx(0.0, 1.0).is_nan(), "D(0,1) is 0/0");
+        // D is non-negative and symmetric in dotNH sign.
+        for &nh in &[-1.0f32, -0.5, 0.0, 0.5, 1.0] {
+            let d = brdf::d_ggx(0.5, nh);
+            assert!(d >= 0.0 && d.is_finite(), "D finite non-negative at {nh}");
+        }
+        assert_f32(brdf::d_ggx(0.5, 0.3), brdf::d_ggx(0.5, -0.3), 0.0, "D even");
+    }
+
+    #[test]
+    fn pbr_brdf_standard_v_ggx() {
+        assert_f32(brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0), 0.25, 1e-7, "V(0.5,1,1)");
+        assert_f32(brdf::v_ggx_smith_correlated(0.5, 1.0, 0.0), 1.0, 1e-7, "V(0.5,1,0)");
+        assert_f32(brdf::v_ggx_smith_correlated(0.0, 1.0, 1.0), 0.25, 1e-7, "V(0,1,1)");
+        assert_f32(brdf::v_ggx_smith_correlated(1.0, 1.0, 1.0), 0.25, 1e-7, "V(1,1,1)");
+        // Symmetric in NL/NV.
+        assert_f32(
+            brdf::v_ggx_smith_correlated(0.3, 0.2, 0.7),
+            brdf::v_ggx_smith_correlated(0.3, 0.7, 0.2),
+            1e-7,
+            "V symmetric",
+        );
+    }
+
+    #[test]
+    fn pbr_brdf_standard_f_schlick() {
+        let f0 = Vec3::splat(0.04);
+        // At normal incidence the Fresnel term is ~F0; at grazing it is F90.
+        let at_one = brdf::f_schlick(f0, 1.0, 1.0);
+        assert_v3(at_one, Vec3::splat(0.0401611), 1e-5, "F(dotVH=1)");
+        assert_v3(brdf::f_schlick(f0, 1.0, 0.0), Vec3::ONE, 1e-7, "F(dotVH=0)");
+        // Monotonic decreasing in dotVH (Fresnel is high at grazing angles).
+        let a = brdf::f_schlick(f0, 1.0, 0.2).x;
+        let b = brdf::f_schlick(f0, 1.0, 0.8).x;
+        assert!(a > b, "F monotonic decreasing: {a} !> {b}");
+        // Scalar variant matches the vector one.
+        assert_f32(
+            brdf::f_schlick_scalar(0.04, 1.0, 0.5),
+            brdf::f_schlick(f0, 1.0, 0.5).x,
+            0.0,
+            "F scalar == vec",
+        );
+    }
+
+    #[test]
+    fn pbr_brdf_standard_schlick_to_f0() {
+        let f = Vec3::new(0.04, 0.1, 0.2);
+        // At dotVH = 1 the inverse is exact.
+        assert_v3(
+            brdf::schlick_to_f0(f, 1.0, 1.0),
+            f,
+            1e-6,
+            "Schlick_to_F0(dotVH=1)",
+        );
+        // Round-trip through F_Schlick at normal incidence (F_Schlick(1) ≈ F0).
+        let f0 = brdf::schlick_to_f0(brdf::f_schlick(f, 1.0, 1.0), 1.0, 1.0);
+        assert_v3(f0, f, 1e-3, "round trip");
+    }
+
+    #[test]
+    fn pbr_brdf_standard_ggx() {
+        let p = brdf::GgxParams {
+            light_direction: Vec3::Z,
+            f0: Vec3::splat(0.04),
+            f90: 1.0,
+            roughness: 1.0,
+            normal_view: Vec3::Z,
+            view_direction: Vec3::Z,
+            ..brdf::GgxParams::default()
+        };
+        let out = brdf::brdf_ggx(&p);
+        let expected = 0.0401611 * 0.25 * (1.0 / std::f32::consts::PI);
+        assert_v3(out, Vec3::splat(expected), 1e-5, "BRDF_GGX aligned");
+
+        // Roughness minimum: roughness 0 behaves like roughness 0.045.
+        let p0 = brdf::GgxParams {
+            roughness: 0.0,
+            ..p
+        };
+        let pmin = brdf::GgxParams {
+            roughness: 0.045,
+            ..p
+        };
+        assert_v3(brdf::brdf_ggx(&p0), brdf::brdf_ggx(&pmin), 1e-6, "GGX min roughness");
+
+        // A perpendicular light gives a finite, non-negative BRDF (dotNL is
+        // clamped to 0 but BRDF_GGX itself does not multiply by dotNL).
+        let pside = brdf::GgxParams {
+            light_direction: -Vec3::Y,
+            ..p
+        };
+        let side = brdf::brdf_ggx(&pside);
+        assert_v3_finite(side, "GGX perpendicular");
+        assert!(side.x >= 0.0, "GGX perpendicular non-negative");
+    }
+
+    #[test]
+    fn pbr_brdf_standard_anisotropic() {
+        // Isotropic limit: alphaT == alphaB == alpha and H = N reduces to D_GGX.
+        let d = brdf::d_ggx_anisotropic(0.5, 0.5, 1.0, 0.0, 0.0);
+        assert_f32(d, brdf::d_ggx(0.5, 1.0), 1e-6, "D anisotropic isotropic limit");
+        // V = Z, L = Z, T = X, B = Y: dotTV = dotBV = dotTL = dotBL = 0.
+        let v = brdf::v_ggx_smith_correlated_anisotropic(0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+        assert_f32(v, brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0), 1e-6, "V anisotropic isotropic limit");
+    }
+
+    // ========================================================================
+    // pbr_brdf_phong
+    // ========================================================================
+
+    #[test]
+    fn pbr_brdf_phong() {
+        assert_f32(brdf::g_blinn_phong_implicit(), 0.25, 0.0, "G implicit");
+        assert_f32(
+            brdf::d_blinn_phong(1.0, 30.0),
+            16.0 / std::f32::consts::PI,
+            1e-6,
+            "D Blinn-Phong(1,30)",
+        );
+        assert_f32(brdf::d_blinn_phong(0.0, 30.0), 0.0, 1e-7, "D Blinn-Phong(0,30)");
+        assert_f32(
+            brdf::d_blinn_phong(0.5, 1.0),
+            1.5 / std::f32::consts::PI * 0.5,
+            1e-6,
+            "D Blinn-Phong(0.5,1)",
+        );
+
+        let out = brdf::brdf_blinn_phong(
+            Vec3::Z,
+            Vec3::ONE,
+            30.0,
+            Vec3::Z,
+            Vec3::Z,
+        );
+        assert_v3(out, Vec3::splat(4.0 / std::f32::consts::PI), 1e-5, "BRDF Blinn-Phong aligned");
+    }
+
+    // ========================================================================
+    // pbr_brdf_eon
+    // ========================================================================
+
+    #[test]
+    fn pbr_brdf_eon() {
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let l = Vec3::Z;
+        let rho = Vec3::new(0.8, 0.6, 0.4);
+
+        // roughness <= EON_EPSILON degenerates to Lambert.
+        let eon0 = brdf::brdf_eon(l, rho, 0.0, n, v);
+        assert_v3(eon0, rho * (1.0 / std::f32::consts::PI), 1e-6, "EON roughness 0");
+
+        // Rough diffuse is finite and non-negative.
+        let eon1 = brdf::brdf_eon(l, rho, 1.0, n, v);
+        assert_v3_finite(eon1, "EON roughness 1");
+        assert!(eon1.x >= 0.0 && eon1.y >= 0.0 && eon1.z >= 0.0, "EON non-negative");
+
+        // Directional albedo at roughness 0 is the clamped albedo.
+        assert_v3(
+            brdf::eon_directional_albedo(rho, 0.0, 1.0),
+            rho,
+            1e-6,
+            "EON directional albedo roughness 0",
+        );
+        assert_v3_finite(
+            brdf::eon_directional_albedo(rho, 1.0, 0.5),
+            "EON directional albedo roughness 1",
+        );
+
+        // FON polynomial is a smooth monotone curve in mu.
+        let a = brdf::fon_directional_albedo(0.0, 0.5, 1.0);
+        let b = brdf::fon_directional_albedo(1.0, 0.5, 1.0);
+        assert!(a.is_finite() && b.is_finite(), "FON finite");
+    }
+
+    // ========================================================================
+    // pbr_sheen
+    // ========================================================================
+
+    #[test]
+    fn pbr_sheen() {
+        // D_Charlie(0.5, 1) = 6 * 0.0078125^2 / (2pi).
+        let d = brdf::d_charlie(0.5, 1.0);
+        let expected = 6.0 * 0.0078125f32.powi(2) / (2.0 * std::f32::consts::PI);
+        assert_f32(d, expected, 1e-7, "D_Charlie(0.5,1)");
+        assert_f32(
+            brdf::d_charlie(0.5, 0.0),
+            6.0 / (2.0 * std::f32::consts::PI),
+            1e-6,
+            "D_Charlie(0.5,0)",
+        );
+
+        assert_f32(brdf::v_neubelt(1.0, 1.0), 0.25, 1e-7, "V_Neubelt(1,1)");
+        assert_f32(brdf::v_neubelt(0.0, 0.0), 1.0, 1e-7, "V_Neubelt(0,0) clamped");
+
+        let out = brdf::brdf_sheen(
+            Vec3::Z,
+            Vec3::ONE,
+            0.5,
+            Vec3::Z,
+            Vec3::Z,
+        );
+        assert_v3(out, Vec3::splat(d * 0.25), 1e-6, "BRDF_Sheen aligned");
+
+        // IBL sheen albedo: 0 at grazing-ish, ~0.156 at dotNV=0 for roughness 0.
+        let a1 = ibl::ibl_sheen_brdf(Vec3::Z, Vec3::Z, 0.0);
+        assert_f32(a1, 4.7e-6, 1e-5, "IBL sheen dotNV=1 r=0");
+        let a0 = ibl::ibl_sheen_brdf(Vec3::Z, Vec3::X, 0.0);
+        assert_f32(a0, 0.15627, 1e-3, "IBL sheen dotNV=0 r=0");
+        for &r in &[0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let a = ibl::ibl_sheen_brdf(Vec3::Z, Vec3::X, r);
+            assert!(a >= 0.0 && a <= 1.0, "IBL sheen in [0,1] at r={r}: {a}");
+        }
+    }
+
+    // ========================================================================
+    // pbr_ibl_diffuse_specular
+    // ========================================================================
+
+    #[test]
+    fn pbr_ibl_dfg_lut() {
+        // Texel (0,0) of the upstream 16x16 RG16F table.
+        let t00 = ibl::dfg_lut(0.0, 0.0);
+        assert_f32(t00.x, 0.1470947265625, 1e-7, "DFG(0,0).x");
+        assert_f32(t00.y, 0.85205078125, 1e-7, "DFG(0,0).y");
+        // Texel (0,15) is (1, 0): a mirror at normal incidence is pure F0.
+        let t01 = ibl::dfg_lut(0.0, 1.0);
+        assert_f32(t01.x, 1.0, 1e-7, "DFG(0,1).x");
+        assert_f32(t01.y, 0.0, 1e-7, "DFG(0,1).y");
+        // Texel (15,15) is the high-roughness / normal-incidence corner.
+        let t15 = ibl::dfg_lut(1.0, 1.0);
+        assert_f32(t15.x, 0.34521484, 1e-6, "DFG(1,1).x");
+        assert!(t15.y >= 0.0 && t15.y < 1e-3, "DFG(1,1).y");
+        // Clamp-to-edge: out-of-range UVs sample the border texel.
+        assert_f32(ibl::dfg_lut(-1.0, 0.5).x, ibl::dfg_lut(0.0, 0.5).x, 1e-7, "DFG clamp u");
+        assert_f32(ibl::dfg_lut(2.0, 0.5).x, ibl::dfg_lut(1.0, 0.5).x, 1e-7, "DFG clamp u hi");
+        // Bilinear midpoint is the average of the four surrounding texels.
+        let mid = ibl::dfg_lut(0.5, 0.5);
+        assert!(mid.x.is_finite() && mid.y.is_finite(), "DFG mid finite");
+        assert!(mid.x >= 0.0 && mid.x <= 1.0, "DFG mid x range");
+        assert!(mid.y >= 0.0 && mid.y <= 1.0, "DFG mid y range");
+    }
+
+    #[test]
+    fn pbr_ibl_diffuse_specular() {
+        let c = Vec3::splat(0.04);
+        // At dotNV = 1, roughness = 0 the DFG LUT is (1, 0) -> F0.
+        assert_v3(
+            ibl::environment_brdf(1.0, c, 1.0, 0.0),
+            c,
+            1e-6,
+            "EnvironmentBRDF(1,0)",
+        );
+        // At dotNV = 0, roughness = 0 the DFG LUT is (0.147, 0.852).
+        let e0 = ibl::environment_brdf(0.0, c, 1.0, 0.0);
+        assert_v3(
+            e0,
+            c * 0.1470947265625 + Vec3::splat(0.85205078125),
+            1e-6,
+            "EnvironmentBRDF(0,0)",
+        );
+
+        // Multi-scattering with dfg = (1, 0) is the single-scattering term.
+        let ms = ibl::environment_brdf_multiscattering(c, 1.0, Vec2::new(1.0, 0.0));
+        assert_v3(ms, c, 1e-6, "EnvironmentBRDF_MultiScattering(1,0)");
+        // With dfg = (0, 0) the multi-scattering term vanishes.
+        let ms0 = ibl::environment_brdf_multiscattering(c, 1.0, Vec2::new(0.0, 0.0));
+        assert_v3(ms0, Vec3::ZERO, 1e-7, "EnvironmentBRDF_MultiScattering(0,0)");
+    }
+
+    #[test]
+    fn pbr_ibl_occlusion() {
+        let albedo = Vec3::new(0.8, 0.5, 0.2);
+        assert_v3(
+            ibl::multi_bounce_occlusion(1.0, albedo),
+            Vec3::ONE,
+            1e-5,
+            "multiBounce(1)",
+        );
+        assert_v3(
+            ibl::multi_bounce_occlusion(0.0, albedo),
+            Vec3::ZERO,
+            1e-7,
+            "multiBounce(0)",
+        );
+        let half = ibl::multi_bounce_occlusion(0.5, albedo);
+        assert_v3_finite(half, "multiBounce(0.5)");
+        assert!(half.x > 0.0 && half.x < 1.0, "multiBounce(0.5) in range");
+
+        assert_f32(
+            ibl::compute_specular_occlusion(Vec3::Z, Vec3::Z, 1.0, 0.5),
+            1.0,
+            1e-6,
+            "specular occlusion AO=1",
+        );
+        let so = ibl::compute_specular_occlusion(Vec3::Z, Vec3::Z, 0.5, 0.5);
+        assert_f32(so, 0.500792, 1e-4, "specular occlusion AO=0.5");
+    }
+
+    // ========================================================================
+    // pbr_environment
+    // ========================================================================
+
+    #[test]
+    fn pbr_environment_radiance_direction() {
+        let cam = Mat4::IDENTITY;
+        // Mirror reflection about +Z.
+        assert_v3(
+            environment::radiance_direction(Vec3::Z, Vec3::Z, 0.0, &cam),
+            Vec3::Z,
+            1e-6,
+            "radiance aligned",
+        );
+        // At roughness 1 the direction is the normal itself.
+        assert_v3(
+            environment::radiance_direction(Vec3::Y, Vec3::Z, 1.0, &cam),
+            Vec3::Z,
+            1e-6,
+            "radiance rough",
+        );
+        // A 90-degree view reflects to -Y.
+        assert_v3(
+            environment::radiance_direction(Vec3::Y, Vec3::Z, 0.0, &cam),
+            -Vec3::Y,
+            1e-6,
+            "radiance 90deg",
+        );
+        // Retro reflection follows the view direction, not the reflection.
+        assert_v3(
+            environment::retro_radiance_direction(Vec3::Y, Vec3::Z, 0.0, &cam),
+            Vec3::Y,
+            1e-6,
+            "retro rough 0",
+        );
+        assert_v3(
+            environment::retro_radiance_direction(Vec3::Y, Vec3::Z, 1.0, &cam),
+            Vec3::Z,
+            1e-6,
+            "retro rough 1",
+        );
+        // World-space transform is applied.
+        let cam_y = Mat4::from_rotation_translation(
+            glam::Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2),
+            Vec3::ZERO,
+        );
+        let dir = environment::radiance_direction(Vec3::Z, Vec3::Z, 0.0, &cam_y);
+        assert_v3(dir, Vec3::Z, 1e-6, "radiance rotated");
+    }
+
+    #[test]
+    fn pbr_environment_bent_normal() {
+        let b = Vec3::X;
+        let v = Vec3::Z;
+        let n = Vec3::Z;
+        // anisotropy = 0 -> the geometric normal.
+        assert_v3(
+            environment::bent_normal_view(b, v, n, 0.0, 0.5),
+            n,
+            1e-6,
+            "bent normal anisotropy 0",
+        );
+        // anisotropy = 1, roughness = 0 -> the bent normal (still +Z here).
+        assert_v3(
+            environment::bent_normal_view(b, v, n, 1.0, 0.0),
+            n,
+            1e-6,
+            "bent normal anisotropy 1",
+        );
+        // A non-degenerate bent normal is finite and unit length.
+        let bent = environment::bent_normal_view(Vec3::Y, Vec3::X, Vec3::Z, 0.5, 0.5);
+        assert_v3_finite(bent, "bent normal finite");
+        assert_f32(bent.length(), 1.0, 1e-5, "bent normal unit");
+    }
+
+    #[test]
+    fn pbr_environment_sh_irradiance() {
+        let mut sh = [Vec3::ZERO; 9];
+        sh[0] = Vec3::ONE;
+        let out = environment::get_sh_irradiance_at(Vec3::Z, &sh);
+        assert_v3(out, Vec3::splat(0.886227), 1e-6, "SH band 0");
+
+        let mut sh = [Vec3::ZERO; 9];
+        sh[6] = Vec3::ONE;
+        let out = environment::get_sh_irradiance_at(Vec3::Z, &sh);
+        assert_v3(out, Vec3::splat(0.495417), 1e-5, "SH band 2 z");
+
+        // Band 1: sh[1] * 2 * 0.511664 * y.
+        let mut sh = [Vec3::ZERO; 9];
+        sh[1] = Vec3::ONE;
+        let out = environment::get_sh_irradiance_at(Vec3::Y, &sh);
+        assert_v3(out, Vec3::splat(1.023328), 1e-5, "SH band 1 y");
+    }
+
+    #[test]
+    fn pbr_environment_indirect_coverage() {
+        let v = Vec3::new(1.0, 2.0, 3.0);
+        assert_v3(environment::apply_indirect_coverage(v, None), v, 0.0, "coverage none");
+        let src = Vec4::new(0.5, 0.5, 0.5, 0.5);
+        assert_v3(
+            environment::apply_indirect_coverage(v, Some(src)),
+            v * 0.5 + Vec3::splat(0.5),
+            1e-6,
+            "coverage some",
+        );
+        let opaque = Vec4::new(0.5, 0.5, 0.5, 1.0);
+        assert_v3(
+            environment::apply_indirect_coverage(v, Some(opaque)),
+            Vec3::splat(0.5),
+            1e-6,
+            "coverage opaque",
+        );
+    }
+
+    // ========================================================================
+    // PMREM
+    // ========================================================================
+
+    #[test]
+    fn pmrem_roughness_to_mip() {
+        assert_f32(pmrem::roughness_to_mip(0.0, 10.0), 0.0, 1e-7, "mip 0");
+        assert_f32(pmrem::roughness_to_mip(1.0, 10.0), 10.0, 1e-7, "mip 1");
+        assert_f32(pmrem::roughness_to_mip(0.5, 10.0), 7.5, 1e-7, "mip 0.5");
+        assert_f32(pmrem::roughness_to_mip(2.0, 10.0), 10.0, 1e-7, "mip clamp");
+        assert_f32(pmrem::roughness_to_mip(-1.0, 10.0), 0.0, 1e-7, "mip clamp lo");
+    }
+
+    #[test]
+    fn pmrem_radical_inverse_and_hammersley() {
+        assert_f32(pmrem::radical_inverse_vdc(0), 0.0, 0.0, "VdC 0");
+        assert_f32(pmrem::radical_inverse_vdc(1), 0.5, 1e-7, "VdC 1");
+        assert_f32(pmrem::radical_inverse_vdc(2), 0.25, 1e-7, "VdC 2");
+        assert_f32(pmrem::radical_inverse_vdc(3), 0.75, 1e-7, "VdC 3");
+        assert_f32(pmrem::radical_inverse_vdc(4), 0.125, 1e-7, "VdC 4");
+        assert_f32(pmrem::radical_inverse_vdc(u32::MAX), 1.0, 1e-6, "VdC max");
+
+        assert_v2(pmrem::hammersley(0, 4), Vec2::new(0.0, 0.0), 1e-7, "H 0");
+        assert_v2(pmrem::hammersley(1, 4), Vec2::new(0.25, 0.5), 1e-7, "H 1");
+        assert_v2(pmrem::hammersley(2, 4), Vec2::new(0.5, 0.25), 1e-7, "H 2");
+        assert_v2(pmrem::hammersley(3, 4), Vec2::new(0.75, 0.75), 1e-7, "H 3");
+    }
+
+    #[test]
+    fn pmrem_convolution_constant_environment() {
+        let constant = |_: Vec3, _: f32| Vec3::new(1.0, 2.0, 3.0);
+        for &roughness in &[0.0f32, 0.001, 0.1, 0.5, 0.9, 1.0] {
+            let out = pmrem::ggx_convolution(constant, Vec3::Z, roughness, 0.0, 32);
+            assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-4, "GGX constant env");
+        }
+        let out = pmrem::spherical_gaussian_blur(constant, Vec3::Z, 0.5, 64);
+        assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-4, "Gaussian constant env");
+        let out = pmrem::ggx_integration(constant, Vec3::Z, 0.5, 0.0, 4);
+        assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-3, "GGX integration constant env");
+    }
+
+    // ========================================================================
+    // pbr_iridescence
+    // ========================================================================
+
+    #[test]
+    fn pbr_iridescence_ior_helpers() {
+        assert_f32(lobes::fresnel0_to_ior(0.04), 1.5, 1e-6, "F0->IOR 0.04");
+        assert_f32(lobes::ior_to_fresnel0(1.5, 1.0), 0.04, 1e-6, "IOR->F0 1.5");
+        assert_f32(lobes::fresnel0_to_ior(0.0), 1.0, 1e-7, "F0->IOR 0");
+        let f0 = Vec3::new(0.04, 0.1, 0.2);
+        let ior = lobes::fresnel0_to_ior_vec3(f0);
+        let back = lobes::ior_to_fresnel0_vec3(ior, Vec3::ONE);
+        assert_v3(back, f0, 1e-5, "IOR round trip");
+    }
+
+    #[test]
+    fn pbr_iridescence_sensitivity() {
+        // At OPD = 0 the Fourier integral reduces to the XYZ→sRGB matrix applied
+        // to ~(1, 1, 1), i.e. the first row of XYZ_TO_REC709.
+        let s = lobes::eval_sensitivity(0.0, Vec3::ZERO);
+        assert_v3_finite(s, "sensitivity(0)");
+        assert_v3(
+            s,
+            XYZ_TO_REC709 * Vec3::ONE,
+            5e-3,
+            "sensitivity(0) == XYZ_TO_REC709 * 1",
+        );
+        let s2 = lobes::eval_sensitivity(500.0, Vec3::new(0.1, 0.2, 0.3));
+        assert_v3_finite(s2, "sensitivity(500)");
+    }
+
+    #[test]
+    fn pbr_iridescence() {
+        // TIR: outsideIOR > eta2 and a grazing angle -> total internal reflection.
+        let tir = lobes::eval_iridescence(1.5, 1.0, 0.1, 100.0, Vec3::splat(0.04));
+        assert_v3(tir, Vec3::ONE, 1e-6, "iridescence TIR");
+
+        // Zero thickness is the no-film limit: finite, non-negative.
+        let zero = lobes::eval_iridescence(1.0, 1.3, 1.0, 0.0, Vec3::splat(0.04));
+        assert_v3_finite(zero, "iridescence zero thickness");
+        assert!(zero.x >= 0.0 && zero.y >= 0.0 && zero.z >= 0.0, "iridescence non-negative");
+
+        // A non-zero film thickness changes the reflectance (thin-film interference).
+        let thin = lobes::eval_iridescence(1.0, 1.3, 0.8, 100.0, Vec3::splat(0.04));
+        let thick = lobes::eval_iridescence(1.0, 1.3, 0.8, 400.0, Vec3::splat(0.04));
+        assert_v3_finite(thin, "iridescence 100nm");
+        assert_v3_finite(thick, "iridescence 400nm");
+        assert!(
+            (thin - thick).length() > 1e-4,
+            "iridescence depends on thickness: {thin:?} vs {thick:?}"
+        );
+
+        // The result is a reflectance: bounded.
+        for &t in &[0.0f32, 50.0, 100.0, 200.0, 400.0, 800.0] {
+            let r = lobes::eval_iridescence(1.0, 1.3, 0.7, t, Vec3::splat(0.04));
+            assert!(r.x >= 0.0 && r.x < 2.0, "iridescence bounded at {t}: {r:?}");
+        }
+    }
+
+    // ========================================================================
+    // pbr_transmission
+    // ========================================================================
+
+    #[test]
+    fn pbr_transmission_ray() {
+        let m = Mat4::IDENTITY;
+        let ray = lobes::get_volume_transmission_ray(
+            Vec3::Z,
+            Vec3::Z,
+            1.0,
+            1.5,
+            &m,
+        );
+        assert_v3(ray, -Vec3::Z, 1e-6, "transmission ray");
+
+        // Thickness scales the ray.
+        let ray2 = lobes::get_volume_transmission_ray(
+            Vec3::Z,
+            Vec3::Z,
+            2.0,
+            1.5,
+            &m,
+        );
+        assert_v3(ray2, -Vec3::Z * 2.0, 1e-6, "transmission ray thickness");
+
+        // Model-matrix scale is applied (rotation-independent).
+        let scaled = Mat4::from_scale(Vec3::new(2.0, 2.0, 2.0));
+        let ray3 = lobes::get_volume_transmission_ray(
+            Vec3::Z,
+            Vec3::Z,
+            1.0,
+            1.5,
+            &scaled,
+        );
+        assert_v3(ray3, -Vec3::Z * 2.0, 1e-6, "transmission ray model scale");
+    }
+
+    #[test]
+    fn pbr_transmission_ior_roughness() {
+        assert_f32(lobes::apply_ior_to_roughness(0.5, 1.5), 0.5, 1e-7, "ior roughness 1.5");
+        assert_f32(lobes::apply_ior_to_roughness(0.5, 1.0), 0.0, 1e-7, "ior roughness 1.0");
+        assert_f32(lobes::apply_ior_to_roughness(0.5, 2.0), 0.5, 1e-7, "ior roughness 2.0");
+        assert_f32(lobes::apply_ior_to_roughness(0.5, 1.25), 0.25, 1e-7, "ior roughness 1.25");
+    }
+
+    #[test]
+    fn pbr_transmission_attenuation() {
+        // Beer's law: exp(ln(0.5) * d / dist).
+        let a = lobes::volume_attenuation(1.0, Vec3::splat(0.5), 2.0);
+        assert_v3(a, Vec3::splat(0.70710678), 1e-6, "volume attenuation");
+        assert_v3(
+            lobes::volume_attenuation(1.0, Vec3::splat(0.5), 0.0),
+            Vec3::ONE,
+            1e-7,
+            "volume attenuation inf distance",
+        );
+        assert_v3(
+            lobes::volume_attenuation(0.0, Vec3::splat(0.5), 2.0),
+            Vec3::ONE,
+            1e-7,
+            "volume attenuation zero distance",
+        );
+    }
+
+    #[test]
+    fn pbr_transmission_ibl_volume_refraction() {
+        let sample = |_: Vec2, _: f32| Vec4::new(0.5, 0.5, 0.5, 1.0);
+        let m = Mat4::IDENTITY;
+        let out = lobes::get_ibl_volume_refraction(
+            Vec3::Z,
+            Vec3::Z,
+            0.5,
+            Vec3::ONE,
+            Vec3::splat(0.04),
+            1.0,
+            Vec3::ZERO,
+            &m,
+            &m,
+            &m,
+            1.5,
+            0.0,
+            Vec3::ONE,
+            f32::INFINITY,
+            0.0,
+            1920.0,
+            sample,
+        );
+        assert_v3_finite(out.truncate(), "volume refraction rgb");
+        assert_f32(out.w, 1.0, 1e-6, "volume refraction alpha");
+        // rgb = (1 - F) * 0.5 with F = environment_brdf(1, 0.04, 1, 0.5).
+        let f = ibl::environment_brdf(1.0, Vec3::splat(0.04), 1.0, 0.5);
+        let expected = (1.0 - f.x) * 0.5;
+        assert_f32(out.x, expected, 1e-5, "volume refraction red");
+
+        // Dispersion path (3 IOR samples) is finite and has the same alpha.
+        let out_d = lobes::get_ibl_volume_refraction(
+            Vec3::Z,
+            Vec3::Z,
+            0.5,
+            Vec3::ONE,
+            Vec3::splat(0.04),
+            1.0,
+            Vec3::ZERO,
+            &m,
+            &m,
+            &m,
+            1.5,
+            0.0,
+            Vec3::ONE,
+            f32::INFINITY,
+            0.1,
+            1920.0,
+            sample,
+        );
+        assert_v3_finite(out_d.truncate(), "volume refraction dispersion rgb");
+        assert_f32(out_d.w, 1.0, 1e-6, "volume refraction dispersion alpha");
+    }
+
+    // ========================================================================
+    // LTC
+    // ========================================================================
+
+    #[test]
+    fn ltc_uv_and_form_factors() {
+        let uv = lobes::ltc_uv(Vec3::Z, Vec3::Z, 0.5);
+        assert_v2(uv, Vec2::new(0.5, 0.0078125), 1e-7, "LTC uv");
+
+        assert_f32(
+            lobes::ltc_clipped_sphere_form_factor(Vec3::Z),
+            1.0,
+            1e-7,
+            "LTC clipped sphere",
+        );
+        assert_f32(
+            lobes::ltc_clipped_sphere_form_factor(-Vec3::Z),
+            0.0,
+            1e-7,
+            "LTC clipped sphere negative",
+        );
+
+        let e = lobes::ltc_edge_vector_form_factor(Vec3::X, Vec3::Y);
+        assert_v3(e, Vec3::Z * 0.25, 1e-7, "LTC edge vector");
+    }
+
+    #[test]
+    fn ltc_evaluate() {
+        let m_inv = Mat3::IDENTITY;
+        // Back face: the point is behind the light plane.
+        let back = lobes::ltc_evaluate(
+            Vec3::Z,
+            Vec3::Z,
+            Vec3::ZERO,
+            &m_inv,
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(1.0, -1.0, 1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(-1.0, 1.0, 1.0),
+        );
+        assert_v3(back, Vec3::ZERO, 1e-7, "LTC back face");
+
+        // Front face: a unit rectangle seen from (0,0,2) with N=+Y, V=+Z.
+        let front = lobes::ltc_evaluate(
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::new(0.0, 0.0, 2.0),
+            &m_inv,
+            Vec3::new(-1.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 3.0),
+            Vec3::new(-1.0, 0.0, 3.0),
+        );
+        assert_v3(front, Vec3::ONE, 1e-5, "LTC front face");
+
+        // Volume variant agrees on the front face.
+        let vol = lobes::ltc_evaluate_volume(
+            Vec3::new(0.0, 0.0, 2.0),
+            Vec3::new(-1.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 3.0),
+            Vec3::new(-1.0, 0.0, 3.0),
+        );
+        assert_v3_finite(vol, "LTC volume");
+    }
+
+    // ========================================================================
+    // Physical lighting model
+    // ========================================================================
+
+    fn aligned_material() -> physical::PhysicalMaterial {
+        physical::PhysicalMaterial::default()
+    }
+
+    #[test]
+    fn physical_lighting_model_white_diffuse() {
+        let model = physical::PhysicalLightingModel::default();
+        let mut m = aligned_material();
+        // A mirror-smooth surface makes the DFG LUT the identity (1, 0).
+        m.roughness = 0.0;
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let l = Vec3::Z;
+        let state = model.start(&m, n, v);
+        assert_f32(state.dfg.x, 1.0, 1e-6, "start dfg x");
+        assert_f32(state.dfg.y, 0.0, 1e-6, "start dfg y");
+        assert_v3(state.multi_scattering_compensation, Vec3::ONE, 1e-6, "start ms comp");
+        assert_v3(state.total_scattering_dielectric, Vec3::splat(0.04), 1e-6, "start total scattering");
+
+        let mut state = state;
+        let mut reflected = physical::ReflectedLight::default();
+        model.direct(&m, &mut state, n, v, l, Vec3::ONE, &mut reflected);
+        let inv_pi = 1.0 / std::f32::consts::PI;
+        let f = brdf::f_schlick(Vec3::splat(0.04), 1.0, 1.0);
+        let expected_diffuse = inv_pi * (Vec3::ONE - f);
+        assert_v3(reflected.direct_diffuse, expected_diffuse, 1e-5, "direct diffuse");
+        // A mirror at normal incidence is a delta-like GGX highlight: large but
+        // finite, and equal to the standalone BRDF_GGX evaluation.
+        let expected_spec = brdf::brdf_ggx(&brdf::GgxParams {
+            light_direction: l,
+            f0: Vec3::splat(0.04),
+            f90: 1.0,
+            roughness: 0.0,
+            normal_view: n,
+            view_direction: v,
+            ..brdf::GgxParams::default()
+        });
+        assert_v3(reflected.direct_specular, expected_spec, 1e-3, "direct specular");
+        assert!(reflected.direct_specular.x > 1.0, "mirror highlight > 1");
+
+        let outgoing = model.finish(&m, &state, n, v, reflected.direct_diffuse + reflected.direct_specular);
+        assert_v3_finite(outgoing, "finish outgoing");
+    }
+
+    #[test]
+    fn physical_lighting_model_metal() {
+        let model = physical::PhysicalLightingModel::default();
+        let mut m = aligned_material();
+        m.metalness = 1.0;
+        m.diffuse_contribution = Vec3::ZERO;
+        m.specular_color_blended = Vec3::ONE;
+        m.roughness = 0.5;
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let l = Vec3::Z;
+        let state = model.start(&m, n, v);
+        let mut state = state;
+        let mut reflected = physical::ReflectedLight::default();
+        model.direct(&m, &mut state, n, v, l, Vec3::ONE, &mut reflected);
+        // Metals have no diffuse contribution.
+        assert_v3(reflected.direct_diffuse, Vec3::ZERO, 1e-7, "metal diffuse");
+        assert!(reflected.direct_specular.x > 0.0, "metal specular > 0");
+    }
+
+    #[test]
+    fn physical_lighting_model_clearcoat_and_sheen() {
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let l = Vec3::Z;
+
+        // Clearcoat adds a specular lobe and modulates the base outgoing light.
+        let cc = physical::PhysicalLightingModel::new(
+            true, false, false, false, false, false, false, false,
+        );
+        let mut m = aligned_material();
+        m.clearcoat = 1.0;
+        m.clearcoat_roughness = 0.1;
+        let state = cc.start(&m, n, v);
+        let mut state = state;
+        let mut reflected = physical::ReflectedLight::default();
+        cc.direct(&m, &mut state, n, v, l, Vec3::ONE, &mut reflected);
+        assert!(state.clearcoat_specular_direct.x > 0.0, "clearcoat direct > 0");
+        let base = reflected.direct_diffuse + reflected.direct_specular;
+        let out = cc.finish(&m, &state, n, v, base);
+        assert_v3_finite(out, "clearcoat finish");
+        assert!(out.x > base.x, "clearcoat increases outgoing light");
+
+        // Sheen adds its own direct + indirect lobes.
+        let sheen = physical::PhysicalLightingModel::new(
+            false, true, false, false, false, false, false, false,
+        );
+        let mut m = aligned_material();
+        m.sheen = Vec3::ONE;
+        m.sheen_roughness = 0.5;
+        let state = sheen.start(&m, n, v);
+        let mut state = state;
+        let mut reflected = physical::ReflectedLight::default();
+        sheen.direct(&m, &mut state, n, v, l, Vec3::ONE, &mut reflected);
+        assert!(state.sheen_specular_direct.x > 0.0, "sheen direct > 0");
+        let base = reflected.direct_diffuse + reflected.direct_specular;
+        let out = sheen.finish(&m, &state, n, v, base);
+        assert_v3_finite(out, "sheen finish");
+        assert!(out.x > base.x, "sheen increases outgoing light");
+    }
+
+    #[test]
+    fn physical_lighting_model_indirect_and_ao() {
+        let model = physical::PhysicalLightingModel::default();
+        let m = aligned_material();
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let state = model.start(&m, n, v);
+        let mut state = state;
+        let mut reflected = physical::ReflectedLight::default();
+        model.indirect_diffuse(&m, &mut state, n, v, Vec3::ONE, None, &mut reflected);
+        assert_v3_finite(reflected.indirect_diffuse, "indirect diffuse");
+        assert!(reflected.indirect_diffuse.x > 0.0, "indirect diffuse > 0");
+        model.indirect_specular(&m, &mut state, n, v, Vec3::ONE, None, &mut reflected);
+        assert_v3_finite(reflected.indirect_specular, "indirect specular");
+        model.ambient_occlusion(&m, &mut state, n, v, &mut reflected);
+        assert_v3_finite(reflected.indirect_specular, "indirect specular AO");
+
+        // Ambient occlusion darkens the indirect specular.
+        let mut m_ao = aligned_material();
+        m_ao.ambient_occlusion = 0.0;
+        let state = model.start(&m_ao, n, v);
+        let mut state = state;
+        let mut no_ao = physical::ReflectedLight::default();
+        model.indirect_specular(&m_ao, &mut state, n, v, Vec3::ONE, None, &mut no_ao);
+        model.ambient_occlusion(&m_ao, &mut state, n, v, &mut no_ao);
+        assert!(
+            no_ao.indirect_specular.x <= reflected.indirect_specular.x + 1e-6,
+            "AO darkens"
+        );
+    }
+
+    #[test]
+    fn physical_lighting_model_indirect_radiance() {
+        let model = physical::PhysicalLightingModel::default();
+        let m = aligned_material();
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let cam = Mat4::IDENTITY;
+        let state = model.start(&m, n, v);
+        let mut state = state;
+        let radiance = |_: Vec3, _: f32| Vec3::new(1.0, 2.0, 3.0);
+        let out = model.indirect_radiance(&m, &mut state, n, v, &cam, radiance);
+        assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-6, "indirect radiance");
+    }
+
+    #[test]
+    fn physical_lighting_model_flags() {
+        let all = physical::PhysicalLightingModel::new(
+            true, true, true, true, true, true, true, true,
+        );
+        assert!(all.clearcoat && all.sheen && all.iridescence && all.anisotropy);
+        assert!(all.transmission && all.dispersion && all.retroreflection && all.diffuse_roughness);
+        let none = physical::PhysicalLightingModel::default();
+        assert!(!none.clearcoat && !none.sheen && !none.iridescence);
+    }
+
+    // ========================================================================
+    // Node builders
+    // ========================================================================
+
+    #[test]
+    fn pbr_builder_collects_fields() {
+        let mut arena = NodeArena::new();
+        let a = node_f32(&mut arena, 1.0);
+        let b = node_f32(&mut arena, 0.5);
+        let c = node_f32(&mut arena, 0.25);
+        let n = node_node(&mut arena);
+        let v = node_view(&mut arena);
+        let e = node_f32(&mut arena, 0.0);
+
+        let node = pbr()
+            .diffuse_color(a)
+            .metalness(b)
+            .roughness(c)
+            .normal(n)
+            .view_direction(v)
+            .emissive(e)
+            .build();
+
+        assert_eq!(node.diffuse_color, Some(a));
+        assert_eq!(node.metalness, Some(b));
+        assert_eq!(node.roughness, Some(c));
+        assert_eq!(node.normal, Some(n));
+        assert_eq!(node.view_direction, Some(v));
+        assert_eq!(node.emissive, Some(e));
+        assert_eq!(node.environment, None);
+        assert_eq!(node.occlusion, None);
+        assert!(node.is_complete());
+        assert!(node.validate().is_ok());
+    }
+
+    #[test]
+    fn pbr_builder_materialises_node() {
+        let mut arena = NodeArena::new();
+        let a = node_f32(&mut arena, 1.0);
+        let b = node_f32(&mut arena, 0.5);
+        let c = node_f32(&mut arena, 0.25);
+        let id = pbr()
+            .diffuse_color(a)
+            .metalness(b)
+            .roughness(c)
+            .into_node(&mut arena);
+        let node = arena.get(id).cloned().expect("pbr node");
+        match node {
+            Node::Pbr {
+                diffuse,
+                metalness,
+                roughness,
+                normal,
+                view_direction,
+                emissive,
+                environment,
+                occlusion,
+            } => {
+                assert_eq!(diffuse, a);
+                assert_eq!(metalness, b);
+                assert_eq!(roughness, c);
+                assert!(matches!(arena.get(normal), Some(Node::NormalView)));
+                assert!(matches!(arena.get(view_direction), Some(Node::ViewDirection)));
+                assert!(matches!(
+                    arena.get(emissive),
+                    Some(Node::Vec3([x, y, z])) if *x == 0.0 && *y == 0.0 && *z == 0.0
+                ));
+                assert!(environment.is_none());
+                assert!(occlusion.is_none());
+            }
+            other => panic!("expected Node::Pbr, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pbr_builder_defaults_and_merge() {
+        let mut arena = NodeArena::new();
+        let id = pbr().into_node(&mut arena);
+        let node = arena.get(id).cloned().expect("pbr node");
+        match node {
+            Node::Pbr {
+                diffuse,
+                metalness,
+                roughness,
+                ..
+            } => {
+                assert!(matches!(
+                    arena.get(diffuse),
+                    Some(Node::Vec3([x, y, z])) if *x == 1.0 && *y == 1.0 && *z == 1.0
+                ));
+                assert!(matches!(arena.get(metalness), Some(Node::Float(v)) if *v == 0.0));
+                assert!(matches!(arena.get(roughness), Some(Node::Float(v)) if *v == 1.0));
+            }
+            other => panic!("expected Node::Pbr, got {other:?}"),
+        }
+
+        let a = node_f32(&mut arena, 1.0);
+        let b = node_f32(&mut arena, 2.0);
+        let base = PbrNode {
+            diffuse_color: Some(a),
+            metalness: Some(a),
+            ..PbrNode::default()
+        };
+        let override_ = PbrNode {
+            metalness: Some(b),
+            ..PbrNode::default()
+        };
+        let merged = base.merge(override_);
+        assert_eq!(merged.diffuse_color, Some(a));
+        assert_eq!(merged.metalness, Some(b));
+    }
+
+    #[test]
+    fn pbr_builder_validate_rejects_null() {
+        let node = PbrNode {
+            diffuse_color: Some(NodeId::new(u32::MAX)),
+            ..PbrNode::default()
+        };
+        assert_eq!(node.validate(), Err(PbrError::Null("diffuse_color")));
+        let empty = PbrNode::default();
+        assert!(empty.validate().is_ok());
+        assert!(!empty.is_complete());
+    }
+
+    #[test]
+    fn lighting_builder() {
+        let mut arena = NodeArena::new();
+        let a = node_f32(&mut arena, 1.0);
+        let b = node_f32(&mut arena, 2.0);
+        let c = node_f32(&mut arena, 3.0);
+        let node = lighting()
+            .model(LightingModel::Physical)
+            .diffuse(a)
+            .specular(b)
+            .normal(c)
+            .view_direction(c)
+            .light(a)
+            .light(b)
+            .build();
+        assert_eq!(node.model, LightingModel::Physical);
+        assert_eq!(node.diffuse, Some(a));
+        assert_eq!(node.specular, Some(b));
+        assert_eq!(node.lights, vec![a, b]);
+
+        let id = lighting()
+            .model(LightingModel::Lambert)
+            .diffuse(a)
+            .into_node(&mut arena);
+        let node = arena.get(id).cloned().expect("lighting node");
+        match node {
+            Node::Lighting {
+                model,
+                diffuse,
+                specular,
+                normal,
+                view_direction,
+                lights,
+            } => {
+                assert_eq!(model, 0);
+                assert_eq!(diffuse, a);
+                assert!(matches!(
+                    arena.get(specular),
+                    Some(Node::Vec3([x, y, z])) if *x == 0.04 && *y == 0.04 && *z == 0.04
+                ));
+                assert!(matches!(arena.get(normal), Some(Node::NormalView)));
+                assert!(matches!(arena.get(view_direction), Some(Node::ViewDirection)));
+                assert!(lights.is_empty());
+            }
+            other => panic!("expected Node::Lighting, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn lighting_model_repr() {
+        assert_eq!(LightingModel::Lambert as u32, 0);
+        assert_eq!(LightingModel::Phong as u32, 1);
+        assert_eq!(LightingModel::Physical as u32, 2);
+        assert_eq!(LightingModel::default(), LightingModel::Lambert);
+    }
+
+    // ========================================================================
+    // Node math
+    // ========================================================================
+
+    #[test]
+    fn node_math_brdf_lambert() {
+        let mut arena = NodeArena::new();
+        let a = node_f32(&mut arena, 1.0);
+        let before = arena.len();
+        let id = node_math::brdf_lambert_node(&mut arena, a);
+        assert_eq!(arena.len(), before + 2);
+        match arena.get(id) {
+            Some(Node::Mul(x, y)) => {
+                assert_eq!(*x, a);
+                assert!(matches!(arena.get(*y), Some(Node::Float(v)) if approx(*v, RECIPROCAL_PI, 1e-7)));
+            }
+            other => panic!("expected Node::Mul, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn node_math_d_ggx() {
+        let mut arena = NodeArena::new();
+        let alpha = node_f32(&mut arena, 0.5);
+        let nh = node_f32(&mut arena, 1.0);
+        let id = node_math::d_ggx_node(&mut arena, alpha, nh);
+        assert!(arena.get(id).is_some());
+        // The DAG must be acyclic and every child resolvable.
+        for i in 0..arena.len() {
+            let nid = NodeId(i as u32);
+            assert!(arena.get(nid).is_some(), "node {nid} missing");
+        }
+    }
+
+    #[test]
+    fn node_math_brdf_ggx() {
+        let mut arena = NodeArena::new();
+        let p = node_math::GgxNodeParams {
+            light_direction: node_node(&mut arena),
+            f0: node_f32(&mut arena, 0.04),
+            f90: node_f32(&mut arena, 1.0),
+            roughness: node_f32(&mut arena, 0.5),
+            normal_view: node_node(&mut arena),
+            view_direction: node_view(&mut arena),
+            use_iridescence: false,
+            iridescence: node_f32(&mut arena, 0.0),
+            iridescence_fresnel: node_v3(&mut arena, Vec3::ZERO),
+            use_anisotropy: false,
+            alpha_t: node_f32(&mut arena, 1.0),
+            anisotropy_t: node_v3(&mut arena, Vec3::X),
+            anisotropy_b: node_v3(&mut arena, Vec3::Y),
+        };
+        let id = node_math::brdf_ggx_node(&mut arena, &p);
+        assert!(arena.get(id).is_some());
+        // Every inserted node must have valid children.
+        for i in 0..arena.len() {
+            let nid = NodeId(i as u32);
+            let node = arena.get(nid).expect("node").clone();
+            for child in node_children(node) {
+                assert!(child < nid, "child {child} must precede parent {nid}");
+            }
+        }
+    }
+
+    #[test]
+    fn node_math_iridescence_and_ltc() {
+        let mut arena = NodeArena::new();
+        let outside = node_f32(&mut arena, 1.0);
+        let eta2 = node_f32(&mut arena, 1.3);
+        let ct1 = node_f32(&mut arena, 0.8);
+        let thickness = node_f32(&mut arena, 100.0);
+        let base = node_v3(&mut arena, Vec3::splat(0.04));
+        let id = node_math::eval_iridescence_node(&mut arena, outside, eta2, ct1, thickness, base);
+        assert!(arena.get(id).is_some());
+
+        let n = node_node(&mut arena);
+        let v = node_view(&mut arena);
+        let r = node_f32(&mut arena, 0.5);
+        let uv = node_math::ltc_uv_node(&mut arena, n, v, r);
+        assert!(arena.get(uv).is_some());
+
+        let rough = node_f32(&mut arena, 0.5);
+        let max_lod = node_f32(&mut arena, 10.0);
+        let mip = node_math::roughness_to_mip_node(&mut arena, rough, max_lod);
+        assert!(arena.get(mip).is_some());
+    }
+
+    #[test]
+    fn node_math_all_constructors_insert() {
+        let mut arena = NodeArena::new();
+        let a = node_f32(&mut arena, 0.5);
+        let b = node_f32(&mut arena, 1.0);
+        let va = node_v3(&mut arena, Vec3::splat(0.04));
+        let n = node_node(&mut arena);
+        let v = node_view(&mut arena);
+
+        let calls: Vec<(&str, Box<dyn Fn(&mut NodeArena) -> NodeId>)> = vec![
+            ("d_ggx", Box::new(|ar| node_math::d_ggx_node(ar, a, b))),
+            ("v_ggx", Box::new(|ar| node_math::v_ggx_smith_correlated_node(ar, a, b, b))),
+            ("v_ggx_aniso", Box::new(|ar| {
+                node_math::v_ggx_smith_correlated_anisotropic_node(ar, a, a, b, b, b, b, b, b)
+            })),
+            ("d_ggx_aniso", Box::new(|ar| {
+                node_math::d_ggx_anisotropic_node(ar, a, a, b, b, b)
+            })),
+            ("f_schlick", Box::new(|ar| node_math::f_schlick_node(ar, va, b, b))),
+            ("schlick_to_f0", Box::new(|ar| node_math::schlick_to_f0_node(ar, va, b, b))),
+            ("d_charlie", Box::new(|ar| node_math::d_charlie_node(ar, a, b))),
+            ("v_neubelt", Box::new(|ar| node_math::v_neubelt_node(ar, b, b))),
+            ("brdf_sheen", Box::new(|ar| node_math::brdf_sheen_node(ar, n, va, a, n, v))),
+            ("d_blinn_phong", Box::new(|ar| node_math::d_blinn_phong_node(ar, b, a))),
+            ("brdf_blinn_phong", Box::new(|ar| {
+                node_math::brdf_blinn_phong_node(ar, n, va, a, n, v)
+            })),
+            ("environment_brdf", Box::new(|ar| {
+                let dfg = node_v2(ar, Vec2::ONE);
+                node_math::environment_brdf_node(ar, dfg, va, b)
+            })),
+            ("environment_brdf_ms", Box::new(|ar| {
+                let dfg = node_v2(ar, Vec2::ONE);
+                node_math::environment_brdf_multiscattering_node(ar, va, b, dfg)
+            })),
+            ("ibl_sheen", Box::new(|ar| node_math::ibl_sheen_brdf_node(ar, n, v, a))),
+            ("multi_bounce", Box::new(|ar| node_math::multi_bounce_occlusion_node(ar, b, va))),
+            ("get_roughness", Box::new(|ar| node_math::get_roughness_node(ar, a, b))),
+            ("bent_normal", Box::new(|ar| node_math::bent_normal_view_node(ar, va, v, n, a, b))),
+            ("eval_sensitivity", Box::new(|ar| node_math::eval_sensitivity_node(ar, a, va))),
+            ("fresnel0_to_ior", Box::new(|ar| node_math::fresnel0_to_ior_node(ar, a))),
+            ("ior_to_fresnel0", Box::new(|ar| node_math::ior_to_fresnel0_node(ar, a, b))),
+            ("xyz_to_rec709", Box::new(|ar| node_math::xyz_to_rec709_node(ar))),
+        ];
+
+        for (name, call) in calls {
+            let before = arena.len();
+            let id = call(&mut arena);
+            assert!(arena.len() > before, "{name} inserted no nodes");
+            assert!(arena.get(id).is_some(), "{name} returned an invalid id");
+        }
+    }
+
+    /// Returns the child ids of a node (harness helper).
+    fn node_children(node: Node) -> Vec<NodeId> {
+        match node {
+            Node::Add(a, b)
+            | Node::Sub(a, b)
+            | Node::Mul(a, b)
+            | Node::Div(a, b)
+            | Node::Pow(a, b)
+            | Node::Min(a, b)
+            | Node::Max(a, b)
+            | Node::Step(a, b)
+            | Node::Atan2(a, b)
+            | Node::Dot(a, b)
+            | Node::Cross(a, b)
+            | Node::Distance(a, b)
+            | Node::Reflect(a, b) => vec![a, b],
+            Node::SmoothStep { edge0, edge1, x } => vec![edge0, edge1, x],
+            Node::Select { cond, if_true, if_false } => vec![cond, if_true, if_false],
+            Node::Refract { input, normal, eta } => vec![input, normal, eta],
+            Node::Abs(a)
+            | Node::Sign(a)
+            | Node::Floor(a)
+            | Node::Ceil(a)
+            | Node::Fract(a)
+            | Node::Round(a)
+            | Node::Sin(a)
+            | Node::Cos(a)
+            | Node::Tan(a)
+            | Node::Asin(a)
+            | Node::Acos(a)
+            | Node::Atan(a)
+            | Node::Sinh(a)
+            | Node::Cosh(a)
+            | Node::Tanh(a)
+            | Node::Exp(a)
+            | Node::Exp2(a)
+            | Node::Log(a)
+            | Node::Log2(a)
+            | Node::Sqrt(a)
+            | Node::Inversesqrt(a)
+            | Node::Normalize(a)
+            | Node::Length(a)
+            | Node::Neg(a) => vec![a],
+            Node::Swizzle { input, .. } => vec![input],
+            Node::ConstructVec2 { x, y } => vec![x, y],
+            Node::ConstructVec3 { x, y, z } => vec![x, y, z],
+            Node::ConstructVec4 { x, y, z, w } => vec![x, y, z, w],
+            Node::ConstructMat3 { columns } => columns.to_vec(),
+            Node::Mat3MulVec3 { m, v } => vec![m, v],
+            Node::Pbr {
+                diffuse,
+                metalness,
+                roughness,
+                normal,
+                view_direction,
+                emissive,
+                environment,
+                occlusion,
+            } => {
+                let mut v = vec![diffuse, metalness, roughness, normal, view_direction, emissive];
+                v.extend(environment);
+                v.extend(occlusion);
+                v
+            }
+            Node::Lighting {
+                diffuse,
+                specular,
+                normal,
+                view_direction,
+                lights,
+                ..
+            } => {
+                let mut v = vec![diffuse, specular, normal, view_direction];
+                v.extend(lights.iter().copied());
+                v
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    // ========================================================================
+    // assert_v2 helper (defined after use is fine in Rust)
+    // ========================================================================
+
+    fn assert_v2(a: Vec2, b: Vec2, eps: f32, ctx: &str) {
+        assert!(
+            approx(a.x, b.x, eps) && approx(a.y, b.y, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+}

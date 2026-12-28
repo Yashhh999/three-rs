@@ -363,6 +363,31 @@ impl StlLoader {
     }
 }
 
+impl Loader<BufferGeometry> for StlLoader {
+    /// The error type returned by every method.
+    type Error = StlError;
+
+    /// Constructs a new STL loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses an STL file from `url`.
+    fn load(&self, url: &str) -> Result<BufferGeometry, Self::Error> {
+        StlLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses an STL file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = Result<BufferGeometry, Self::Error>> {
+        StlLoader::load_async(self, url)
+    }
+
+    /// Parses STL `data` (ASCII or binary).
+    fn parse(&self, data: &[u8]) -> Result<BufferGeometry, Self::Error> {
+        StlLoader::parse(self, data)
+    }
+}
+
 /// Reads a little-endian `u16`.
 fn read_u16_le(data: &[u8], offset: usize) -> Result<u16, StlError> {
     let bytes: [u8; 2] = data
@@ -704,5 +729,18 @@ mod tests {
         assert_eq!(parse_f32("-2e3"), -2000.0);
         assert_eq!(parse_f32(".5"), 0.5);
         assert!(parse_f32("abc").is_nan());
+    }
+
+    #[test]
+    fn stl_loader_trait_impl() {
+        use crate::loader::Loader;
+
+        let loader = <StlLoader as Loader<BufferGeometry>>::new();
+        let geometry = <StlLoader as Loader<BufferGeometry>>::parse(
+            &loader,
+            b"solid t\nfacet normal 0 0 1\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendfacet\nendsolid t\n",
+        )
+        .unwrap();
+        assert_eq!(geometry.vertex_count(), 3);
     }
 }
