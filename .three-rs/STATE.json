@@ -63,8 +63,8 @@
   },
   "subagents": {
     "max": 50,
-    "active": 3,
-    "completed": 47,
+    "active": 50,
+    "completed": 0,
     "failed": 0,
     "status": {}
   },
