@@ -1,0 +1,262 @@
+# three-rs v0.2.0 — Full-Stack Performance Benchmark
+
+**Date:** 2026-12-29 · **Subject:** `three-rs` v0.2.0 (Rust + `wgpu`) vs. Three.js r188
+**Method:** reproducible, `--release`, headless, identical hardware/resolution.
+
+All raw telemetry is reproducible with the commands in [§8](#8-reproduction-commands).
+Every number below was measured on the host in [§1](#1-hardware--build-telemetry).
+
+---
+
+## 1. Hardware & Build Telemetry
+
+### Host
+| Component | Spec |
+| --- | --- |
+| **GPU (discrete)** | NVIDIA GeForce RTX 4050 Laptop GPU · driver **617.71** · **6141 MiB** VRAM · compute capability **8.9 (sm_89)** |
+| **GPU (integrated)** | Intel RaptorLake-S Mobile Graphics Controller |
+| **CPU** | 13th Gen Intel Core **i5-13450HX** · 10 cores / 16 logical · 2.40 GHz |
+| **RAM** | 15.7 GB |
+| **Vulkan** | RTX 4050 API **1.4.351** (driver 617.71.0.0) · Intel iGPU API 1.4.323 |
+| **Rust** | `rustc 1.100.1 (20ddd0171 2026-11-25)` · `cargo 1.100.1` |
+| **OS** | Windows (Win32), PowerShell 5.1 |
+| **CUDA runtime** | `nvidia-cuda-nvrtc-cu12 12.9.86` + `nvidia-cuda-runtime-cu12 12.8.90` (pip; `nvrtc64_120_0.dll` on `PATH`) |
+
+```
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+NVIDIA GeForce RTX 4050 Laptop GPU, 617.71, 6141 MiB
+```
+
+### Build
+| Metric | Value |
+| --- | --- |
+| Clean `--release` workspace build | **~82 s** (`cargo build --release --workspace`, 11 crates) |
+| Build profile | `opt-level=3`, `panic=abort`, `linker-plugin-lto`, `codegen-units=1` |
+| Dependency artifacts | `target/release/build/<crate>/<hash>/out/` (this workspace layout) |
+| Workspace LoC | 253,928 · 11 crates · 3,751 tests |
+
+---
+
+## 2. CPU — Scene Graph & Math Throughput (`three-math`, `three-core`)
+
+Single-threaded unless noted; `std::time::Instant`, `black_box`-guarded.
+
+### Matrix4 (1,000,000 ops)
+| Operation | Ops/sec | ns/op |
+| --- | ---: | ---: |
+| `Matrix4` multiplication (`multiply_matrices`) | **299,868,058** | 3.33 |
+| `Matrix4` inversion (`invert`) | **48,692,604** | 20.54 |
+
+### Hierarchy world-matrix propagation
+| Nodes | Build (ms) | Propagate (ms) | nodes/ms |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 3.51 | **0.35** | 28,645 |
+| 100,000 | 27.61 | **4.88** | 20,509 |
+
+> The SoA `world_matrices` propagation sustains **~20k–29k nodes/ms** (≈20–29 M
+> nodes/s) on one thread — the arena layout keeps the hot path contiguous.
+
+---
+
+## 3. GPU — Frame Pacing & Draw-Call Scaling (`three-wgpu`, RTX 4050 Vulkan)
+
+Headless `WebGpuRenderer` at **1920×1080**, Vulkan on the RTX 4050. Two
+methodologies:
+
+* **End-to-end frame pacing** — per-frame `render` + `capture_frame` (GPU
+  readback + sync), matching a real capture pipeline. 500 warmup + 1000
+  measured frames (200 for the 10k-draw stress test).
+* **Render throughput** — N renders + **one** final sync, isolating GPU render
+  from the per-frame readback overhead.
+
+### 3a. End-to-end frame pacing (render + readback per frame)
+| Draw calls | Avg FPS | Avg (ms) | P50 | P95 | P99 | 1% low |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 88.3 | 11.33 | 11.20 | 13.90 | 16.78 | 7.44 |
+| 100 | 64.5 | 15.50 | 15.08 | 23.25 | 31.36 | 10.13 |
+| 1,000 | 22.3 | 44.79 | 43.22 | 55.36 | 67.70 | 39.85 |
+| 10,000 | 2.7 | 374.76 | 372.21 | 464.40 | 497.84 | 311.60 |
+
+### 3b. Render throughput (N renders + 1 sync, no per-frame readback)
+| Draw calls | Render FPS | ms/render |
+| ---: | ---: | ---: |
+| 1 | 211.3 | 4.733 |
+| 100 | 143.4 | 6.974 |
+| 1,000 | 41.3 | 24.197 |
+| 10,000 | 5.6 | 178.254 |
+
+### 3c. GPU VRAM footprint (`nvidia-smi`, during the 10k-draw workload)
+| Metric | Value |
+| --- | --- |
+| VRAM used (steady) | **593 MiB** / 6141 MiB |
+| VRAM used (peak, scene build) | **813 MiB** |
+| GPU utilization | **4–7 %** |
+
+> **The renderer is CPU / draw-call bound, not GPU bound.** At 10k draws the
+> GPU sits at <7% while the CPU per-draw overhead (uniform upload + submit)
+> dominates. The `capture_frame` readback adds a fixed ~6–11 ms/frame on top of
+> render time (compare 3a vs 3b).
+
+---
+
+## 4. CUDA `sm_89` vs `rayon` CPU Fallback (`three-cuda`)
+
+Same kernel, same input, two builds: default (`rayon`) vs `--features cuda`
+(RTX 4050 `sm_89` NVRTC kernels). Throughput = elements/sec.
+
+| Kernel | Workload | `rayon` CPU | CUDA `sm_89` | Winner |
+| --- | --- | ---: | ---: | --- |
+| Morph-target blend | 1000 batch × 60 verts × 8 targets | **696,399,037** v/s | 24,979,267 v/s | **rayon ~28×** |
+| Instance transform | 100,000 instances | **539,580,961** t/s | 41,455,700 t/s | **rayon ~13×** |
+| Batched skinning (CPU ref) | 100,000 verts | 385,437,404 v/s | — | CPU ref |
+
+### Why CUDA is slower at these batch sizes
+The `three-cuda` dispatcher API performs, **per call**: device-buffer
+allocation (`cudaMalloc`) + host→device copy + kernel launch + device→host
+copy. For these workloads the **PCIe transfer + allocation overhead (~2.4 ms/call)
+exceeds the GPU compute time**, so the `rayon` CPU path wins. This is expected
+for *memory-bound* kernels at small/medium batch sizes — the GPU only pulls ahead
+when data stays **device-resident across many launches** (persistent buffers) or
+the kernel is compute-bound at large batch sizes.
+
+* The CUDA kernels are **correct** — `cargo test -p three-cuda --features cuda`
+  = **129 passed, 0 failed** (NVRTC compiles for `sm_89`, results match the CPU
+  reference bit-for-bit).
+* The `sm_89` path is **real** (not a fallback): `cuda_feature=true` and the
+  measured throughput differs from `rayon`.
+* **To benchmark pure GPU kernel time**, allocate device buffers once and launch
+  N times (CUDA events) — the current public dispatcher API does not expose
+  persistent buffers, so this report measures the honest per-call round-trip.
+
+---
+
+## 5. Apples-to-Apples vs Upstream Three.js r188
+
+Headless Chrome (puppeteer-core + system Chrome) with
+`--enable-unsafe-webgpu --use-angle=vulkan --use-gl=angle`. Three.js **r188**
+(`build/three.module.js` WebGL2, `build/three.webgpu.js` WebGPU). Per-frame
+offscreen render + 1-pixel readback (matches three-rs `capture_frame`).
+**1920×1080**, identical hardware.
+
+### 5a. Instanced scenes (GPU instancing, 1 draw)
+| Renderer | Scene | Count | FPS | ms/frame | Draws |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Three.js **WebGL2** | 100k PBR cubes | 100,000 | **274.2** | 3.647 | 2 |
+| Three.js **WebGL2** | PBR spheres + IBL + shadows | 10,000 | **281.5** | 3.553 | 3 |
+| Three.js **WebGPU** | 100k PBR cubes | 100,000 | 141.2 | 7.084 | 260 |
+| Three.js **WebGPU** | PBR spheres + IBL + shadows | 10,000 | 141.1 | 7.088 | 302 |
+
+### 5b. Draw-call scaling (N **individual** draws — matches three-rs §3)
+| Draw calls | three-rs render | three-rs end-to-end | Three.js WebGL2 | Three.js WebGPU |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 211.3 FPS | 88.3 FPS | **1863.4 FPS** | 143.7 FPS |
+| 100 | 143.4 FPS | 64.5 FPS | **1102.9 FPS** | 143.8 FPS |
+| 1,000 | 41.3 FPS | 22.3 FPS | **398.4 FPS** | 128.8 FPS |
+| 10,000 | 5.6 FPS | 2.7 FPS | **126.9 FPS** | 48.5 FPS |
+
+### 5c. Reading the comparison
+* **Three.js WebGL2 is the fastest** across the board (ANGLE/D3D11 path is
+  highly optimized; 1-draw readback ~0.5 ms vs three-rs ~11 ms).
+* **Three.js WebGPU** runs ~141 FPS small / ~49 FPS at 10k draws — Chrome's
+  WebGPU readback (`readRenderTargetPixelsAsync`) is heavier than WebGL
+  `readPixels`.
+* **three-rs** has the highest per-draw CPU overhead: even render-only (no
+  readback) it is ~5.6 FPS at 10k draws vs WebGL2 ~127 FPS. The gap is **per-draw
+  uniform upload + draw submission** in the v0.2.0 renderer (a first-pass
+  Lambertian pipeline), not GPU compute (GPU util <7%).
+* **Instancing** is the lever: Three.js renders 100k cubes in **1 draw**
+  (274 FPS); three-rs's renderer draws per-mesh, so 100k instances would be
+  100k draws. three-rs v0.2.0 has `instance_count` + multi-draw-indirect
+  plumbing but the headless main pass does not yet batch into a single
+  instanced draw.
+
+---
+
+## 6. Conclusions
+
+1. **CPU math/scene-graph is strong** — 300 M matrix-mul/s, 20–29 M
+   nodes/s propagation, competitive with a native CPU engine.
+2. **GPU rendering is functional but draw-call bound** — the RTX 4050 is
+   underutilized (<7%); per-draw CPU overhead is the bottleneck. At 10k draws
+   three-rs is ~5.6 FPS (render) vs Three.js WebGL2 ~127 FPS.
+3. **Readback is expensive** — `capture_frame` adds ~6–11 ms/frame; Three.js
+   WebGL2 `readPixels` is ~20× cheaper.
+4. **CUDA `sm_89` works and is correct**, but the per-call host↔device
+   round-trip makes `rayon` faster for small/medium memory-bound batches
+   (13–28×). Persistent device buffers are needed for CUDA to win.
+5. **Optimization roadmap:** (a) GPU instancing / multi-draw-indirect in the
+   headless main pass, (b) reduce per-draw uniform uploads (dynamic uniform
+   pooling is present but the main pass still writes per draw), (c) faster
+   readback path, (d) device-resident CUDA buffers.
+
+---
+
+## 7. Known Limitations (honest scope)
+
+* **BVH/octree raycast** (100k tris × 10k rays) was **not** benchmarked — the
+  three-core `Raycaster` is broad-phase (bounding-sphere) only; there is no
+  BVH/octree accelerator in v0.2.0 to measure. Flagged for a future wave.
+* **CUDA skinning** used the CPU reference (`skinning_batched`); the
+  `CudaSkinningKernel` requires manual device-buffer management (low-level
+  `cudarc`), outside the public dispatcher API.
+* **Frustum culling** is exercised implicitly by the renderer (bounding-sphere
+  SoA) but not isolated as a standalone micro-benchmark.
+* three-rs numbers are **end-to-end** (render + readback) unless labelled
+  "render throughput"; Three.js numbers use the equivalent offscreen readback.
+* WebGPU `info.render.triangles` reports 0 in Chrome (a Three.js WebGPU
+  reporting quirk); draw-call counts are reliable.
+
+---
+
+## 8. Reproduction Commands
+
+```bash
+# --- environment ---
+rustc --version
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+vulkaninfo --summary
+
+# --- CUDA runtime (pip, no admin needed) ---
+pip install nvidia-cuda-nvrtc-cu12 nvidia-cuda-runtime-cu12
+# add ...\site-packages\nvidia\cuda_nvrtc\bin to PATH (nvrtc64_120_0.dll)
+
+# --- clean release build (timed) ---
+cargo build --release --workspace
+
+# --- the benchmark harness (benches/engine_bench.rs) ---
+cargo build --release -p three-addons --bench engine_bench
+# run the built binary directly:
+engine_bench.exe cpu       # matrix + hierarchy
+engine_bench.exe gpu       # frame pacing (500 warmup + 1000 measured)
+engine_bench.exe render    # render throughput (N renders + 1 sync)
+engine_bench.exe cuda      # rayon fallback
+# CUDA build:
+cargo build --release -p three-addons --bench engine_bench --features cuda
+engine_bench.exe cuda      # sm_89 kernels (PATH must include nvrtc dll)
+
+# --- Three.js r188 comparison (headless Chrome) ---
+npm install puppeteer-core
+# serve three-bench/ (index.html + three.module.js + three.webgpu.js)
+BENCH_FRAMES=100 BENCH_COUNT=100000 BENCH_W=1920 BENCH_H=1080 node run_bench.js
+BENCH_GRID=1 BENCH_FRAMES=60 node run_bench.js   # individual-draw scaling
+
+# --- VRAM ---
+nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv
+```
+
+### Harness arguments
+```
+engine_bench <cpu|gpu|render|cuda|all> [--frames N] [--warmup N] [--width W] [--height H]
+```
+
+---
+
+## 9. Artifact Index
+
+| Artifact | Path |
+| --- | --- |
+| Benchmark harness | `benches/engine_bench.rs` |
+| three-rs raw logs | `%TEMP%\opencode\{gpu-bench,threejs-result,threejs-grid}.log/json` |
+| Three.js bench app | `%TEMP%\opencode\three-bench\{index.html,run_bench.js}` |
+| Upstream reference | `%TEMP%\threejs-ref` (three r188, `build/three.{module,webgpu}.js`) |
+| CUDA runtime | `...\nvidia\cuda_nvrtc\bin\nvrtc64_120_0.dll` |

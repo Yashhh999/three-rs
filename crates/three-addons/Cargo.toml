@@ -19,6 +19,7 @@ three-animation = { path = "../three-animation" }
 three-tsl = { path = "../three-tsl" }
 three-wgpu = { path = "../three-wgpu" }
 three-loaders = { path = "../three-loaders" }
+three-cuda = { path = "../three-cuda" }
 wgpu = { workspace = true }
 naga = { workspace = true }
 bytemuck = { workspace = true }
@@ -35,6 +36,18 @@ winit = { workspace = true }
 
 [dev-dependencies]
 env_logger = { workspace = true }
+
+[features]
+# Enables the CUDA sm_89 kernels in three-cuda (RTX 40-series). Without it
+# every kernel falls back to the rayon CPU path. Used by the benchmark suite.
+cuda = ["three-cuda/cuda"]
+
+# Full-stack performance benchmark harness (see benches/engine_bench.rs).
+# Run: cargo run -p three-addons --release --bench engine_bench -- <mode>
+[[bench]]
+name = "engine_bench"
+path = "../../benches/engine_bench.rs"
+harness = false
 
 [lints]
 workspace = true

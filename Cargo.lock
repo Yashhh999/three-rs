@@ -2443,6 +2443,7 @@ dependencies = [
  "thiserror 2.0.27",
  "three-animation",
  "three-core",
+ "three-cuda",
  "three-geometries",
  "three-lights",
  "three-loaders",
