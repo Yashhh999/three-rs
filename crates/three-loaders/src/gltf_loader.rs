@@ -3137,12 +3137,11 @@ impl GltfParser {
         let color = value
             .get("color")
             .and_then(Value::as_array)
-            .map(|array| [
+            .map_or([1.0, 1.0, 1.0], |array| [
                 array.first().and_then(Value::as_f64).unwrap_or(1.0) as f32,
                 array.get(1).and_then(Value::as_f64).unwrap_or(1.0) as f32,
                 array.get(2).and_then(Value::as_f64).unwrap_or(1.0) as f32,
-            ])
-            .unwrap_or([1.0, 1.0, 1.0]);
+            ]);
         let intensity = value
             .get("intensity")
             .and_then(Value::as_f64)

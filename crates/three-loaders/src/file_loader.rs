@@ -780,7 +780,6 @@ fn mime_charset(mime_type: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-
     use std::io::Write;
 
     use cache::test_utils::GLOBAL_TEST_LOCK;

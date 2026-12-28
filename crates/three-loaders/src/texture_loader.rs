@@ -179,7 +179,6 @@ impl Loader<Texture> for TextureLoader {
 
 #[cfg(test)]
 mod tests {
-
     use std::io::Write;
     use std::sync::atomic::AtomicU64;
     use std::sync::atomic::Ordering;

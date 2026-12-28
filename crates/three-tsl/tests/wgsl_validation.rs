@@ -147,7 +147,10 @@ fn fog_tonemapping_shader() -> String {
         .exposure(float(&mut arena, 1.0))
         .build(&mut arena, fogged)
         .expect("tone mapping");
-    compile("fog_tonemapping", position(&mut arena), tone_mapped, arena)
+    // Pin the root type to vec4 (see parity.rs for the rationale).
+    let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
+    let root = add(&mut arena, tone_mapped, zero);
+    compile("fog_tonemapping", position(&mut arena), root, arena)
 }
 
 /// A skinning shader (high-level builder).

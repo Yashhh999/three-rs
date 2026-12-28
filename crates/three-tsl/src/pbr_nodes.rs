@@ -1232,7 +1232,7 @@ pub mod lobes {
     /// Beer's-law volume attenuation.
     ///
     /// Upstream: `PhysicalLightingModel.js` (`volumeAttenuation`).
-    #[allow(clippy::float_cmp)]
+    #[allow(clippy::float_cmp, clippy::if_not_else)]
     pub fn volume_attenuation(
         transmission_distance: f32,
         attenuation_color: Vec3,
@@ -1254,7 +1254,7 @@ pub mod lobes {
     /// `viewport_width` is `cameraViewport.z` (used for the LOD).
     ///
     /// Upstream: `PhysicalLightingModel.js` (`getIBLVolumeRefraction`).
-    #[allow(clippy::too_many_arguments, clippy::float_cmp)]
+    #[allow(clippy::too_many_arguments, clippy::float_cmp, clippy::if_not_else)]
     pub fn get_ibl_volume_refraction(
         n: Vec3,
         v: Vec3,
@@ -4701,8 +4701,7 @@ mod tests {
             | Node::Sqrt(a)
             | Node::Inversesqrt(a)
             | Node::Normalize(a)
-            | Node::Length(a)
-            | Node::Neg(a) => vec![a],
+            | Node::Length(a) => vec![a],
             Node::Swizzle { input, .. } => vec![input],
             Node::ConstructVec2 { x, y } => vec![x, y],
             Node::ConstructVec3 { x, y, z } => vec![x, y, z],

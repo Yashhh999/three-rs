@@ -176,7 +176,6 @@ fn decode_image(data: &[u8]) -> Result<Image, LoaderError> {
 
 #[cfg(test)]
 mod tests {
-
     use std::io::Write;
     use std::sync::atomic::AtomicU64;
     use std::sync::atomic::Ordering;

@@ -459,6 +459,21 @@ trailer to every future commit automatically. Verified via `gh api`.
 37. `CameraHandle::default()` is arena index 0, not null — use `Handle::NULL`.
 38. `Object3D::update_world_matrix` never refreshes `Camera::matrix_world_inverse`.
 
+**WGPU (from agent 40)**
+39. `renderer.rs` (agent 37) has **scaffold** `Msaa`/`ShadowPass` definitions
+    (lines 1065, 1119) that must be deleted in favour of `msaa.rs`/`shadow_pass.rs`.
+40. `three_core::Object3D` has no `cast_shadow`/`receive_shadow` — shadow pass
+    renders every visible mesh (light-side `cast_shadow` is honoured).
+41. `three_core::Light` payload has no `target`/`distance`/`angle` — directional/
+    spot aim at world origin, distance 0, spot angle PI/3.
+42. `three_core::Camera` payload has no `layers` — `Layers::ALL`.
+43. `World::bounding_spheres` seeded with radius `0.0` (not `Sphere::make_empty()`'s
+    `-1`), so `is_empty()` never detects uncomputed slots.
+44. Upstream ref discrepancy: `src/renderers/common/ShadowMap.js` and
+    `src/renderers/webgpu/WebGPUShadowMap.js` do NOT exist in r188. Logic lives in
+    `src/renderers/webgl/WebGLShadowMap.js`, `src/nodes/lighting/{ShadowNode,
+    PointShadowNode,ShadowBaseNode}.js`, `examples/jsm/csm/CSMShadowNode.js`.
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

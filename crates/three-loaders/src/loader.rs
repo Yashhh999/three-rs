@@ -414,6 +414,10 @@ pub fn resolve_path(base: &Path, uri: &str) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    // The frozen `Loader` trait uses the RPITIT signature; the test loader
+    // mirrors it with an `async move` block.
+    #![allow(clippy::manual_async_fn)]
+
     use super::*;
 
     // ------------------------------------------------------------------
@@ -620,7 +624,6 @@ mod tests {
         }
 
         fn load_async(&self, url: &str) -> impl Future<Output = std::result::Result<Vec<u8>, Self::Error>> {
-            #[allow(clippy::manual_async_fn, reason = "the Loader trait freezes the RPITIT signature")]
             async move { self.load(url) }
         }
 

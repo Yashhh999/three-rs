@@ -2470,7 +2470,7 @@ impl<'a> FbxTreeParser<'a> {
     fn parse_scene(
         &self,
         scene: &mut Scene,
-        skeletons: &mut SkeletonStore,
+        _skeletons: &mut SkeletonStore,
         deformers: &mut Deformers,
         geometry_map: &HashMap<i64, GeometryHandle>,
         material_map: &HashMap<i64, MaterialHandle>,
@@ -2605,7 +2605,7 @@ impl<'a> FbxTreeParser<'a> {
     fn parse_models(
         &self,
         scene: &mut Scene,
-        skeletons: &mut SkeletonStore,
+        _skeletons: &mut SkeletonStore,
         deformers: &mut Deformers,
         geometry_map: &HashMap<i64, GeometryHandle>,
         material_map: &HashMap<i64, MaterialHandle>,
@@ -3688,7 +3688,7 @@ impl<'a> GeometryParser<'a> {
 
     /// Adds morph targets (upstream `addMorphTargets`).
     fn add_morph_targets(
-        &self,
+        &mut self,
         parent_geo: &mut BufferGeometry,
         parent_geo_node: &FbxNode,
         morph_targets: &[&MorphTargetData],
@@ -3746,7 +3746,7 @@ impl<'a> GeometryParser<'a> {
 
     /// Generates one morph target geometry (upstream `genMorphGeometry`).
     fn gen_morph_geometry(
-        &self,
+        &mut self,
         parent_geo: &mut BufferGeometry,
         parent_geo_node: &FbxNode,
         morph_geo_node: &FbxNode,
@@ -4926,7 +4926,7 @@ fn generate_transform(transform_data: &TransformData) -> Matrix4 {
     l_parent_gsm.multiply(&l_parent_grsm);
     let l_lsm = l_scaling_m;
 
-    let mut l_global_rs = Matrix4::new();
+    let mut l_global_rs;
     if inherit_type == 0 {
         l_global_rs = l_parent_grm;
         l_global_rs.multiply(&l_lrm);

@@ -323,7 +323,6 @@ pub fn global_len() -> usize {
 
 #[cfg(test)]
 pub(crate) mod test_utils {
-
     use std::sync::Mutex;
 
     /// Serializes every test that touches the process-wide cache.
@@ -336,7 +335,6 @@ pub(crate) mod test_utils {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::cache::test_utils::GLOBAL_TEST_LOCK;
 

@@ -1501,7 +1501,7 @@ fn perlin_gradient(arena: &mut NodeArena, cell: NodeId) -> NodeId {
     let freq = vec3(arena, 127.1, 311.7, 74.7);
     let d = dot(arena, cell, freq);
     let s = sin(arena, d);
-    let c43758 = float(arena, 43758.5453f32);
+    let c43758 = float(arena, 43_758.547_f32);
     let s_scaled = mul(arena, s, c43758);
     let h = fract(arena, s_scaled);
     // Map h onto a smooth closed curve of gradient directions.
@@ -1672,7 +1672,7 @@ pub fn rand(arena: &mut NodeArena, uv: NodeId) -> NodeId {
     let pi_node = pi(arena);
     let sn = mod_(arena, dt, pi_node);
     let s = sin(arena, sn);
-    let c43758 = float(arena, 43758.5453f32);
+    let c43758 = float(arena, 43_758.547_f32);
     let scaled = mul(arena, s, c43758);
     fract(arena, scaled)
 }
@@ -2529,7 +2529,7 @@ mod tests {
     thread_local! {
         /// Memoisation cache: `NodeId -> (generation, value)`.
         static EVAL_CACHE: RefCell<std::collections::HashMap<NodeId, (u64, Val)>> =
-            const { RefCell::new(std::collections::HashMap::new()) };
+            RefCell::new(std::collections::HashMap::new());
         /// Bumped at every top-level evaluation so stale cache entries are ignored.
         static EVAL_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
@@ -3133,7 +3133,7 @@ mod tests {
             let _ = c;
             let cell = [cell[0] + offset[0], cell[1] + offset[1], cell[2] + offset[2]];
             let d = cell[0] * 127.1 + cell[1] * 311.7 + cell[2] * 74.7;
-            let h = (d.sin() * 43758.5453f32).fract();
+            let h = (d.sin() * 43_758.547_f32).fract();
             let theta = h * std::f32::consts::TAU;
             let g = [theta.sin(), theta.cos(), (theta * 2.0).sin()];
             let df = [f[0] - offset[0], f[1] - offset[1], f[2] - offset[2]];

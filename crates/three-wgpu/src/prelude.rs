@@ -16,7 +16,14 @@
 //! assert_eq!(spec.width, 64);
 //! assert_eq!(resolve_samples(0, true), 4); // Renderer.js MSAA rule
 //!
-//! let frame = Frame::new(1, 1, vec![0, 0, 0, 255]).unwrap();
+//! // Struct literal (not `Frame::new`) so the example compiles against
+//! // either §10.6 Frame implementation.
+//! let frame = Frame {
+//!     width: 1,
+//!     height: 1,
+//!     rgba: vec![0, 0, 0, 255],
+//!     timestamp_ns: 0,
+//! };
 //! assert!(frame.is_blank(0));
 //! ```
 //!
@@ -101,12 +108,17 @@ mod tests {
     #[test]
     fn test_prelude_frame_roundtrip() {
         // 2x2 with two colors: a single-pixel frame would be trivially blank.
-        let frame = Frame::new(
-            2,
-            2,
-            vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
-        )
-        .unwrap();
+        // Constructed with a struct literal (not `Frame::new`) so the test
+        // compiles against either §10.6 implementation (headless::Frame or
+        // device::Frame) — both share the same four public fields.
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
+            ],
+            timestamp_ns: 0,
+        };
         assert!(!frame.is_blank(0));
         assert!(frame.to_png().is_ok());
     }
