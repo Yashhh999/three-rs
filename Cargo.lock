@@ -1916,7 +1916,6 @@ dependencies = [
  "smallvec 2.0.0",
  "thiserror",
  "three-core",
- "three-geometries",
  "three-math",
 ]
 
@@ -2008,7 +2007,6 @@ dependencies = [
  "thiserror",
  "three-core",
  "three-math",
- "three-tsl",
 ]
 
 [[package]]

@@ -91,3 +91,66 @@ trait contracts committed.
 * Reference clone: `C:\Users\gupta\AppData\Local\Temp\threejs-ref` (~6,077 files, depth-1).
 * Workspace: `C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs`.
 * `target/` is git-ignored.
+
+### Public repository
+* URL: **https://github.com/Yashhh999/three-rs** (public, account `Yashhh999`).
+* Created with `gh repo create three-rs --public --source=. --remote=origin`.
+* Wave 0 pushed: commits `8d809ea` (scaffold) + `1df429f` (repo URL).
+
+---
+
+## 2026-12-28 — WAVE 1 dispatch
+
+### Staging decision (D-011)
+The spec asks for Agents 01-28 simultaneously. Because `three-core` depends on
+`three-math`, and `three-geometries` / `three-materials` / `three-lights` /
+`three-animation` depend on `three-core`, a single simultaneous dispatch would
+force 23 agents to code against non-existent types. We therefore stage Wave 1
+into three sub-waves while keeping the wave numbering from the spec:
+
+* **Wave 1a — Agents 01-05** (`three-math`): no internal dependencies.
+* **Wave 1b — Agents 06-11** (`three-core`): depends on `three-math`.
+  Dispatched concurrently with 1a; agents are instructed to ignore
+  dependency-origin errors and code against `CONTRACTS.md`.
+* **Wave 1c — Agents 12-28** (`three-geometries`, `three-materials`,
+  `three-lights`, `three-animation`): depends on `three-math` + `three-core`.
+  Dispatched once 1a/1b land.
+
+### Dependency-graph fix (D-012)
+* Removed `three-materials -> three-tsl`. `ShaderMaterial` stores WGSL source
+  `String`s + `UniformDecl`s; `three-tsl` is the compiler that *produces* those
+  strings. This keeps the graph acyclic and lets Wave 1 (materials) and Wave 2
+  (tsl) proceed independently.
+* Removed `three-animation -> three-geometries`. `SkinnedMesh` holds a
+  `GeometryHandle` (opaque), so it only needs `three-core`.
+
+### Dispatch log
+| Agent | Crate | Sub-wave | Session |
+| --- | --- | --- | --- |
+| 01 | three-math | 1a | ses_d42d9838affdZsO24rGSOOqE6J |
+| 02 | three-math | 1a | ses_d42d98389ffe1BsJZyNltkPNJb |
+| 03 | three-math | 1a | ses_d42d98388ffdE2QwzZguG4V6Jo |
+| 04 | three-math | 1a | ses_d42d98382ffeZUUVBTCej7qs4E |
+| 05 | three-math | 1a | ses_d42d98382ffdC4jqmcWouUfyrV |
+| 06 | three-core | 1b | ses_d42d91922fferbAGeAvToaGhIM |
+| 07 | three-core | 1b | ses_d42d91921ffeg5LYdkAtGlNk7L |
+| 08 | three-core | 1b | ses_d42d9191fffeOaT8d54K4Cgd90 |
+| 09 | three-core | 1b | ses_d42d91914ffe9v4Szqsk3TAdTT |
+| 10 | three-core | 1b | ses_d42d91914ffdZxqDWP7asVAfcg |
+| 11 | three-core | 1b | ses_d42d91913ffey9JeB5dzTRFDCO |
+
+### Tooling added
+* `.three-rs/tools/gate.py` — runs a gate, parses `test result:` lines, counts
+  warnings, updates `STATE.json`, appends to `JOURNAL.md`.
+* `.three-rs/tools/gen_tasks.py` — single source of truth for all 50 task specs
+  (regenerates `.three-rs/TASKS/agent_XX.json`).
+* `.three-rs/tools/scaffold.ps1` — idempotent module-stub generator.
+* `.three-rs/tools/annotate_stub_reexports.ps1` — adds
+  `#[allow(unused_imports)]` to frozen re-exports (removed in Wave 4).
+* `examples/README.md` — 15 planned headless reference scenes.
+
+### Gate result — gate0 (2026-12-28T14:56:48Z)
+```
+$ cargo check --workspace
+exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
+```
