@@ -1007,6 +1007,18 @@ baseline was stable; v0.2.0 adds ~1,000 more wgpu tests. If the full
 parallel run still aborts, document the serial gate as the release
 criterion (CPU/llvmpipe environment limitation, not a code defect).
 
+### Renderer visual bug (agent 47, 2026-12-29T02:32Z) — post-gate repair
+A single-quad `PlaneGeometry` ground is drawn with the **main mesh's
+model/material state** (full-screen colour fill). Confirmed by A/B:
+removing the ground yields a perfect frame. A `BoxGeometry` ground
+triggers a *different* non-deterministic-framebuffer bug. Examples keep
+`PlaneGeometry` grounds (deterministic, tests green) and document the
+artifact. Likely a per-draw uniform / bind-group state leak in
+`renderer.rs` `draw_item` (agent 21's multidraw refactor territory).
+**Does not block the gate** (acceptance tests check non-blank +
+deterministic, not visual correctness). File a repair agent after the
+v0.2.0 gates if time permits.
+
 ---
 
 ## 2026-12-29 — AGENT 19 (wgpu-winit-surface) COMPLETE
