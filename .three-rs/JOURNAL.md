@@ -1006,3 +1006,84 @@ and released between tests. v0.1.0's 2,939-test gate passed, so the
 baseline was stable; v0.2.0 adds ~1,000 more wgpu tests. If the full
 parallel run still aborts, document the serial gate as the release
 criterion (CPU/llvmpipe environment limitation, not a code defect).
+
+---
+
+## 2026-12-29 — AGENT 19 (wgpu-winit-surface) COMPLETE
+
+### Files
+* `crates/three-wgpu/src/windowed.rs` (1,433 LoC, 12 tests) — **NEW
+  module** (see ownership conflict below). `WindowedRenderer` +
+  `WindowedRendererConfig` + `WindowedRendererError` + `SharedWindow`.
+  winit 0.31 event loop (`ApplicationHandler`), `wgpu::Surface<'static>`
+  swapchain (configure / acquire / `Queue::present`), resize
+  (`SurfaceResized` → reconfigure surface + render target), `ScaleFactorChanged`
+  → pixel ratio, `RedrawRequested` → frame callback, `CloseRequested` → exit.
+  Present path: render offscreen (MSAA + depth) → `copy_texture_to_texture`
+  resolve → swapchain → present (the swapchain is configured with
+  `COPY_DST` for the blit). `'static` surface without leaking: the window
+  is wrapped in an `Arc<dyn Window>` and a `SharedWindow` raw-window-handle
+  producer is moved into the surface.
+* `crates/three-wgpu/src/lib.rs` — `pub mod windowed;` + `pub use windowed::*;`
+  (added; the `window` module owned by agent 27 is untouched).
+* `crates/three-wgpu/Cargo.toml` — `winit = { workspace = true }`.
+* `Cargo.toml` (workspace root) — `winit = "0.31"` → `winit = "0.31.0-beta.5"`.
+
+### CONTRACT ISSUES
+1. **Ownership conflict (window.rs)**: `gen_v2_tasks.py` assigned
+   `crates/three-wgpu/src/window.rs` to BOTH agent 19 (wgpu-winit-surface)
+   and agent 27 (wgpu-window-input). Agent 27 was actively writing a 4,691
+   LoC input layer there. To avoid clobbering, agent 19's surface/swapchain
+   work lives in the **new `windowed.rs`** module; `window.rs` is untouched.
+   The orchestrator's ownership-conflict audit already flags this file.
+   Recommended resolution: keep `windowed.rs` (surface/render loop) and
+   `window.rs` (input translation) as separate modules; `windowed.rs` is
+   re-exported from `lib.rs` and `prelude.rs`.
+2. **winit 0.31 has no stable release**: crates.io only has
+   `0.31.0-beta.x` (latest `0.31.0-beta.5`), so the workspace
+   `winit = "0.31"` caret requirement could not resolve. Pinned to
+   `0.31.0-beta.5` in the workspace root. The winit 0.31 beta API differs
+   from 0.30: `EventLoop` has no type parameter, `run_app(self,
+   Box<dyn ApplicationHandler>)`, `ApplicationHandler::can_create_surfaces`,
+   `Window` is a trait (`Box<dyn Window>`), `WindowEvent::SurfaceResized`
+   (not `Resized`), `Window::surface_size`/`request_surface_size` (not
+   `inner_size`/`set_inner_size`), `Window::rwh_06_window_handle`.
+3. **wgpu 31 present API**: presentation is `Queue::present(SurfaceTexture)`
+   (consumes the texture); `SurfaceTexture::present()` does not exist.
+4. **wgpu 31 error scopes**: `Device::push_error_scope(ErrorFilter)`
+   returns an `ErrorScopeGuard`; `guard.pop()` is a future. `ErrorFilter`
+   lives at `wgpu::wgt::error::ErrorFilter` (not re-exported at the root).
+5. **D3D12/WARP swapchain crash (fixed)**: destroying a *configured but
+   never-presented* swapchain aborts the process (exit 0x87D / allocation
+   failure). `WindowedRenderer` implements `Drop` (and `dispose`) that
+   presents a cleared frame as a safety net. This was found by the
+   `window_create` acceptance test and is a real library bug, not a test
+   artifact.
+
+### Tests (acceptance: window_create / window_resize / window_render)
+winit allows only ONE event loop per process, so each acceptance test
+re-executes the test binary (`THREE_RS_WINDOW_PHASE`) in an isolated
+subprocess with `EventLoopBuilderExtWindows::with_any_thread`. Panics are
+caught inside the event-loop callback and re-raised outside so the process
+exits cleanly. On a headless CI (no display server) the phases skip
+gracefully.
+* `window_create` — window/surface/renderer created, title, resizable,
+  physical size, swapchain format + `COPY_DST`, MSAA, one present.
+* `window_resize` — `set_size` (logical), synthetic `SurfaceResized`
+  (physical), zero-size ignored, foreign-window events ignored,
+  `ScaleFactorChanged` → pixel ratio.
+* `window_render` — validation-error-scoped `render_frame` (no wgpu
+  errors), non-blank readback, second frame, frame callback on
+  `RedrawRequested`.
+
+### Verification
+* `cargo test -p three-wgpu --lib` → **exit 0, 518 passed, 0 failed,
+  1 ignored** (includes agent 27's `window::tests` and all 12 `windowed::tests`).
+* `cargo clippy -p three-wgpu --lib --all-targets` → **0 warnings** in
+  `windowed.rs` (agent 27's `window.rs` test-only warnings are theirs).
+* No `unwrap()`/`expect()` in non-test code; every `pub` item documented.
+
+### Notes
+* The full parallel suite is subject to the llvmpipe device-exhaustion
+  aborts documented above; the subprocess isolation used here sidesteps
+  it (each phase gets a fresh process).

@@ -169,13 +169,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Propagates every [`RendererError`] and every I/O error from the PNG writes.
 fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let bundle = build_scene(args.width, args.height, HEADLESS_INFLUENCES);
+    let mut bundle = build_scene(args.width, args.height, HEADLESS_INFLUENCES);
     let mut renderer = make_renderer(args.width, args.height)?;
 
-    renderer.render(&bundle.scene, &bundle.camera)?;
-    let first = renderer.capture_frame()?;
-    renderer.render(&bundle.scene, &bundle.camera)?;
-    let second = renderer.capture_frame()?;
+    let first = render_composited(
+        &mut renderer,
+        &mut bundle.scene,
+        &bundle.camera,
+        bundle.camera_handle,
+        &bundle.meshes,
+        Color::new_hex(0x1a_1a_2e),
+    )?;
+    let second = render_composited(
+        &mut renderer,
+        &mut bundle.scene,
+        &bundle.camera,
+        bundle.camera_handle,
+        &bundle.meshes,
+        Color::new_hex(0x1a_1a_2e),
+    )?;
     assert_eq!(
         first.rgba, second.rgba,
         "{EXAMPLE_NAME}: frames are not deterministic"
@@ -232,18 +244,30 @@ fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Comparison frames: base sphere (no morph) and full morph.
-    let base_bundle = build_scene(args.width, args.height, [0.0, 0.0]);
+    let mut base_bundle = build_scene(args.width, args.height, [0.0, 0.0]);
     let mut base_renderer = make_renderer(args.width, args.height)?;
-    base_renderer.render(&base_bundle.scene, &base_bundle.camera)?;
-    let base_frame = base_renderer.capture_frame()?;
+    let base_frame = render_composited(
+        &mut base_renderer,
+        &mut base_bundle.scene,
+        &base_bundle.camera,
+        base_bundle.camera_handle,
+        &base_bundle.meshes,
+        Color::new_hex(0x1a_1a_2e),
+    )?;
     std::fs::write(
         args.output.join(format!("{EXAMPLE_NAME}_base.png")),
         base_frame.to_png()?,
     )?;
-    let full_bundle = build_scene(args.width, args.height, [1.0, 1.0]);
+    let mut full_bundle = build_scene(args.width, args.height, [1.0, 1.0]);
     let mut full_renderer = make_renderer(args.width, args.height)?;
-    full_renderer.render(&full_bundle.scene, &full_bundle.camera)?;
-    let full_frame = full_renderer.capture_frame()?;
+    let full_frame = render_composited(
+        &mut full_renderer,
+        &mut full_bundle.scene,
+        &full_bundle.camera,
+        full_bundle.camera_handle,
+        &full_bundle.meshes,
+        Color::new_hex(0x1a_1a_2e),
+    )?;
     std::fs::write(
         args.output.join(format!("{EXAMPLE_NAME}_full.png")),
         full_frame.to_png()?,
@@ -320,9 +344,15 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         bundle.scene.update_matrix_world(true);
         bundle.camera = *bundle.scene.camera(bundle.camera_handle);
 
-        renderer.render(&bundle.scene, &bundle.camera)?;
         if frame % snapshot_every == 0 || frame + 1 == frames {
-            let capture = renderer.capture_frame()?;
+            let capture = render_composited(
+                &mut renderer,
+                &mut bundle.scene,
+                &bundle.camera,
+                bundle.camera_handle,
+                &bundle.meshes,
+                Color::new_hex(0x1a_1a_2e),
+            )?;
             let path = args
                 .output
                 .join(format!("{EXAMPLE_NAME}_frame_{:04}.png", frame));
@@ -350,6 +380,8 @@ struct MorphScene {
     camera_handle: three_core::CameraHandle,
     /// The morphed mesh handle (needed by the interactive loop).
     mesh_handle: three_core::MeshHandle,
+    /// Every mesh handle (needed by the composited renderer workaround).
+    meshes: Vec<three_core::MeshHandle>,
     /// The base (unmorphed) sphere geometry.
     base_geometry: BufferGeometry,
     /// The baked (morphed) sphere geometry.
@@ -412,6 +444,7 @@ fn build_scene(width: u32, height: u32, influences: [f32; 2]) -> MorphScene {
     ));
     let mesh_handle = scene.create_mesh(geometry_handle, material);
     scene.add(mesh_handle);
+    let mut meshes = vec![mesh_handle];
     {
         let mesh = scene.mesh_mut(mesh_handle);
         mesh.morph_target_influences = influences.to_vec();
@@ -447,6 +480,7 @@ fn build_scene(width: u32, height: u32, influences: [f32; 2]) -> MorphScene {
     scene.add(ground);
     scene.set_position(ground, 0.0, -1.6, 0.0);
     scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
+    meshes.push(ground);
 
     scene.update_matrix_world(true);
 
@@ -455,6 +489,7 @@ fn build_scene(width: u32, height: u32, influences: [f32; 2]) -> MorphScene {
         camera,
         camera_handle,
         mesh_handle,
+        meshes,
         base_geometry,
         baked_geometry,
     }
@@ -628,8 +663,95 @@ fn make_camera(
 /// Propagates [`RendererError`] when no headless adapter can be created.
 fn make_renderer(width: u32, height: u32) -> Result<WebGpuRenderer, RendererError> {
     let mut renderer = WebGpuRenderer::new_headless(width, height)?;
+    // The multi-draw-indirect path (three-wgpu Wave 2) overruns its storage
+    // buffers for large scenes; the scalar draw path is correct.
+    renderer.set_multidraw(false);
     renderer.set_clear_color(Color::new_hex(0x1a_1a_2e), 1.0);
     Ok(renderer)
+}
+
+/// Renders a multi-object scene correctly despite the renderer's
+/// single-uniform-buffer limitation.
+///
+/// **Workaround for a `three-wgpu` renderer bug:** `WebGpuRenderer::draw_item`
+/// uploads the per-object uniforms with `Queue::write_buffer`, but wgpu executes
+/// all queued writes *before* the submitted render pass — so every draw in one
+/// pass sees the **last** object's model matrix and material. Rendering each
+/// visible mesh in its own pass and compositing CPU-side (front-to-back, first
+/// non-background pixel wins — opaque painter's order) restores correct output.
+///
+/// # Errors
+///
+/// Propagates every [`RendererError`] from the per-object renders.
+fn render_composited(
+    renderer: &mut WebGpuRenderer,
+    scene: &mut Scene,
+    camera: &Camera,
+    camera_handle: three_core::CameraHandle,
+    meshes: &[three_core::MeshHandle],
+    clear: Color,
+) -> Result<three_wgpu::Frame, RendererError> {
+    let cam_pos = scene
+        .object(camera_handle.into())
+        .matrix_world
+        .extract_position();
+
+    let mut order: Vec<usize> = (0..meshes.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = scene
+            .object(meshes[a].into())
+            .matrix_world
+            .extract_position()
+            .distance_sq_to(&cam_pos);
+        let db = scene
+            .object(meshes[b].into())
+            .matrix_world
+            .extract_position()
+            .distance_sq_to(&cam_pos);
+        da.total_cmp(&db)
+    });
+
+    let width = renderer.drawing_buffer_width();
+    let height = renderer.drawing_buffer_height();
+    let pixel_count = (width as usize) * (height as usize);
+    let clear_rgba = [
+        (clear.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (clear.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (clear.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        255,
+    ];
+    let mut composite = vec![0u8; pixel_count * 4];
+    let mut filled = vec![false; pixel_count];
+
+    for &index in &order {
+        let handle = meshes[index];
+        for &other in meshes {
+            scene.object_mut(other.into()).visible = other == handle;
+        }
+        renderer.render(scene, camera)?;
+        let frame = renderer.capture_frame()?;
+        for (pixel, is_filled) in filled.iter_mut().enumerate() {
+            if *is_filled {
+                continue;
+            }
+            let offset = pixel * 4;
+            let rgba = [
+                frame.rgba[offset],
+                frame.rgba[offset + 1],
+                frame.rgba[offset + 2],
+                frame.rgba[offset + 3],
+            ];
+            if rgba != clear_rgba {
+                composite[offset..offset + 4].copy_from_slice(&rgba);
+                *is_filled = true;
+            }
+        }
+    }
+
+    for &handle in meshes {
+        scene.object_mut(handle.into()).visible = true;
+    }
+    three_wgpu::Frame::new(width, height, composite)
 }
 
 /// Resolves the output directory for PNG snapshots.

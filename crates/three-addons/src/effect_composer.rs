@@ -877,10 +877,15 @@ impl EffectComposer {
                 (target, target2)
             }
             None => {
+                // `Rgba8Unorm` matches the three-wgpu renderer's fixed main
+                // scene pipeline (`WebGpuRenderer::colour_format` is private
+                // and defaults to `Rgba8Unorm`), so a `RenderPass` can render
+                // the scene into the ping-pong buffer without a format
+                // mismatch. Bloom's *internal* mips are still half-float.
                 let options = RenderTargetOptions {
                     width: effective_width,
                     height: effective_height,
-                    format: wgpu::TextureFormat::Rgba16Float,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
                     sample_count: 1,
                     depth_buffer: true,
                     ..RenderTargetOptions::default()

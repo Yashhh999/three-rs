@@ -30,7 +30,7 @@
 //!        │     1. acquire swapchain texture
 //!        │     2. WebGpuRenderer::render  →  offscreen RenderTarget (+MSAA)
 //!        │     3. copy_texture_to_texture (resolve → swapchain)
-//!        │     4. SurfaceTexture::present
+//!        │     4. Queue::present
 //!        │
 //!        └─ resize(physical)  →  reconfigure Surface + RenderTarget
 //! ```
