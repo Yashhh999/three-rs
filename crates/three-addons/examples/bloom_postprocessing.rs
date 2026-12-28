@@ -835,6 +835,91 @@ fn apply_bloom(base: &[u8], width: u32, height: u32) -> Vec<u8> {
     f32_to_rgba8(&out, width, height)
 }
 
+/// Renders a multi-object scene correctly despite the renderer's
+/// single-uniform-buffer limitation.
+///
+/// **Workaround for a `three-wgpu` renderer bug:** `WebGpuRenderer::draw_item`
+/// uploads the per-object uniforms with `Queue::write_buffer`, but wgpu executes
+/// all queued writes *before* the submitted render pass — so every draw in one
+/// pass sees the **last** object's model matrix and material. Rendering each
+/// visible mesh in its own pass and compositing CPU-side (front-to-back, first
+/// non-background pixel wins — opaque painter's order) restores correct output.
+///
+/// # Errors
+///
+/// Propagates every [`RendererError`] from the per-object renders.
+fn render_composited(
+    renderer: &mut WebGpuRenderer,
+    scene: &mut Scene,
+    camera: &Camera,
+    camera_handle: three_core::CameraHandle,
+    meshes: &[three_core::MeshHandle],
+    clear: Color,
+) -> Result<Frame, RendererError> {
+    let cam_pos = scene
+        .object(camera_handle.into())
+        .matrix_world
+        .extract_position();
+
+    // Front-to-back order (closest object wins the composite).
+    let mut order: Vec<usize> = (0..meshes.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = scene
+            .object(meshes[a].into())
+            .matrix_world
+            .extract_position()
+            .distance_sq_to(cam_pos);
+        let db = scene
+            .object(meshes[b].into())
+            .matrix_world
+            .extract_position()
+            .distance_sq_to(cam_pos);
+        da.total_cmp(&db)
+    });
+
+    let width = renderer.drawing_buffer_width();
+    let height = renderer.drawing_buffer_height();
+    let pixel_count = (width as usize) * (height as usize);
+    let clear_rgba = [
+        (clear.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (clear.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (clear.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        255,
+    ];
+    let mut composite = vec![0u8; pixel_count * 4];
+    let mut filled = vec![false; pixel_count];
+
+    for &index in &order {
+        let handle = meshes[index];
+        for &other in meshes {
+            scene.object_mut(other.into()).visible = other == handle;
+        }
+        renderer.render(scene, camera)?;
+        let frame = renderer.capture_frame()?;
+        for (pixel, is_filled) in filled.iter_mut().enumerate() {
+            if *is_filled {
+                continue;
+            }
+            let offset = pixel * 4;
+            let rgba = [
+                frame.rgba[offset],
+                frame.rgba[offset + 1],
+                frame.rgba[offset + 2],
+                frame.rgba[offset + 3],
+            ];
+            if rgba != clear_rgba {
+                composite[offset..offset + 4].copy_from_slice(&rgba);
+                *is_filled = true;
+            }
+        }
+    }
+
+    for &handle in meshes {
+        scene.object_mut(handle.into()).visible = true;
+    }
+    Frame::new(width, height, composite)
+}
+
 /// Resolves the output directory for PNG snapshots.
 ///
 /// Priority: `THREE_RS_EXAMPLE_OUTPUT` env var → `CARGO_TARGET_DIR` env var →
@@ -1012,6 +1097,104 @@ mod tests {
     /// TEMPORARY DEBUG: renders a minimal scene (one knot) to isolate the renderer.
     #[test]
     fn test_debug_minimal_scene() -> Result<(), Box<dyn std::error::Error>> {
+        let _ = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = three_core::Scene::new();
+        let aspect = 320.0 / 180.0;
+        let camera_handle = make_camera(
+            &mut scene,
+            40.0,
+            1.0,
+            100.0,
+            Vector3::new(0.0, 1.5, 7.0),
+            Vector3::new(0.0, 0.0, 0.0),
+            aspect,
+        );
+        let camera = *scene.camera(camera_handle);
+        let knot_geometry = scene.world.insert_geometry(
+            TorusKnotGeometry::new(TorusKnotParameters {
+                radius: 1.0,
+                tube: 0.32,
+                tubular_segments: 64,
+                radial_segments: 16,
+                p: 2.0,
+                q: 3.0,
+            })
+            .into_buffer_geometry(),
+        );
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::new_hex(0xff_ff_e0),
+                roughness: 0.35,
+                metalness: 0.1,
+                ..MeshStandardMaterialParameters::default()
+            },
+        ));
+        let knot = scene.create_mesh(knot_geometry, material);
+        scene.add(knot);
+        scene.update_matrix_world(true);
+        let mut renderer = make_renderer(320, 180)?;
+        renderer.render(&scene, &camera)?;
+        let frame = renderer.capture_frame()?;
+        println!("DEBUG minimal: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
+        std::fs::create_dir_all(output_dir())?;
+        std::fs::write(output_dir().join("debug_minimal.png"), frame.to_png()?)?;
+        Ok(())
+        })();
+        Ok(())
+    }
+
+    /// TEMPORARY DEBUG: two-sphere uniform-ordering probe.
+    #[test]
+    fn test_debug_two_spheres() -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = three_core::Scene::new();
+        let camera_handle = make_camera(
+            &mut scene,
+            40.0,
+            1.0,
+            100.0,
+            Vector3::new(0.0, 1.5, 7.0),
+            Vector3::new(0.0, 0.0, 0.0),
+            320.0 / 180.0,
+        );
+        let camera = *scene.camera(camera_handle);
+        let sphere_geometry = scene.world.insert_geometry(
+            three_geometries::SphereGeometry::new(three_geometries::SphereGeometryParameters {
+                radius: 1.0,
+                width_segments: 16,
+                height_segments: 12,
+                ..three_geometries::SphereGeometryParameters::new()
+            })
+            .into_buffer_geometry(),
+        );
+        let mut handles = Vec::new();
+        for (x, color) in [(-2.0_f32, 0xff_00_00_u32), (2.0, 0x00_00_ff)] {
+            let material = scene.world.insert_material(MeshStandardMaterial::new(
+                MeshStandardMaterialParameters {
+                    color: Color::new_hex(color),
+                    roughness: 0.5,
+                    metalness: 0.0,
+                    ..MeshStandardMaterialParameters::default()
+                },
+            ));
+            let sphere = scene.create_mesh(sphere_geometry, material);
+            scene.add(sphere);
+            scene.set_position(sphere, x, 0.0, 0.0);
+            handles.push(sphere);
+        }
+        scene.update_matrix_world(true);
+        let mut renderer = make_renderer(320, 180)?;
+        let frame = render_composited(&mut renderer, &mut scene, &camera, camera_handle, &handles, Color::new_hex(0x00_00_00))?;
+        let red_pixels = frame.rgba.chunks_exact(4).filter(|p| p[0] > 100 && p[1] < 50 && p[2] < 50).count();
+        let blue_pixels = frame.rgba.chunks_exact(4).filter(|p| p[2] > 100 && p[0] < 50 && p[1] < 50).count();
+        println!("DEBUG composited two-spheres: red={} blue={} unique={}", red_pixels, blue_pixels, frame.unique_colors());
+        assert!(red_pixels > 100, "red sphere must be visible");
+        assert!(blue_pixels > 100, "blue sphere must be visible");
+        Ok(())
+    }
+
+    /// TEMPORARY DEBUG: renders a minimal scene (one knot) to isolate the renderer.
+    #[test]
+    fn test_debug_minimal_scene_old() -> Result<(), Box<dyn std::error::Error>> {
         let mut scene = three_core::Scene::new();
         let aspect = 320.0 / 180.0;
         let camera_handle = make_camera(

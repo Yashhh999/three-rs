@@ -3524,6 +3524,124 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
+    // Acceptance tests — `.three-rs/TASKS/v2_agent_17.json`
+    // (`skinning_validates`, `morph_validates`).
+    // -----------------------------------------------------------------
+
+    /// Acceptance test `skinning_validates`.
+    ///
+    /// Every `SkinningNode` configuration — default, tangent, no-normal,
+    /// previous-frame (storage-buffer seed and explicit const array) — emits a
+    /// naga-valid WGSL module with a `@vertex main` entry point.
+    #[test]
+    fn skinning_validates() {
+        let configurations = [
+            SkinningNode::default(),
+            SkinningNode {
+                has_tangent: true,
+                ..Default::default()
+            },
+            SkinningNode {
+                has_normal: false,
+                ..Default::default()
+            },
+            SkinningNode {
+                needs_previous_data: true,
+                ..Default::default()
+            },
+            SkinningNode {
+                bone_matrices: vec![translation(1.0, 2.0, 3.0)],
+                previous_bone_matrices: vec![translation(4.0, 5.0, 6.0)],
+                previous_bind_matrix_inverse: Some(translation(-1.0, -2.0, -3.0)),
+                needs_previous_data: true,
+                has_tangent: true,
+                ..Default::default()
+            },
+        ];
+        for (index, node) in configurations.iter().enumerate() {
+            let shader = node.validate().unwrap_or_else(|error| {
+                panic!(
+                    "skinning configuration {index} failed: {error}\n{}",
+                    node.emit_wgsl()
+                )
+            });
+            assert!(
+                shader.has_entry_point("main", naga::ShaderStage::Vertex),
+                "skinning configuration {index} has no vertex entry point"
+            );
+        }
+    }
+
+    /// Acceptance test `morph_validates`.
+    ///
+    /// Every `MorphNode` configuration — default, position + normal, relative,
+    /// color (alpha and rgb-only), previous-frame, and the full instanced
+    /// surface — emits a naga-valid WGSL module with a `@vertex main` entry
+    /// point.
+    #[test]
+    fn morph_validates() {
+        let configurations = [
+            MorphNode::default(),
+            MorphNode {
+                influences: vec![0.5, 0.5],
+                morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                morph_normals: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                has_normal: true,
+                ..Default::default()
+            },
+            MorphNode {
+                morph_targets_relative: true,
+                influences: vec![1.0],
+                morph_positions: vec![[1.0, 0.0, 0.0]],
+                ..Default::default()
+            },
+            MorphNode {
+                influences: vec![0.5],
+                has_color: true,
+                morph_colors: vec![[1.0, 0.0, 0.0, 1.0]],
+                has_color_alpha: true,
+                ..Default::default()
+            },
+            MorphNode {
+                influences: vec![0.5],
+                has_color: true,
+                morph_colors: vec![[1.0, 0.0, 0.0, 1.0]],
+                has_color_alpha: false,
+                ..Default::default()
+            },
+            MorphNode {
+                influences: vec![0.5],
+                needs_previous_data: true,
+                ..Default::default()
+            },
+            MorphNode {
+                influences: vec![0.25, 0.25],
+                morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                is_instanced: true,
+                instance_influences: vec![0.5, 0.25, 0.25],
+                needs_previous_data: true,
+                previous_instance_influences: vec![0.0, 0.5, 0.5],
+                has_color: true,
+                morph_colors: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]],
+                has_color_alpha: true,
+                ..Default::default()
+            },
+        ];
+        for (index, node) in configurations.iter().enumerate() {
+            let shader = node.validate().unwrap_or_else(|error| {
+                panic!(
+                    "morph configuration {index} failed: {error}\n{}",
+                    node.emit_wgsl()
+                )
+            });
+            assert!(
+                shader.has_entry_point("main", naga::ShaderStage::Vertex),
+                "morph configuration {index} has no vertex entry point"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------
     // Cross-cutting: determinism, formatting, Send/Sync.
     // -----------------------------------------------------------------
 

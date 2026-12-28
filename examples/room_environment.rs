@@ -119,10 +119,10 @@ const ROOM_CENTER: [f32; 3] = [-0.757, 13.219, 0.717];
 const ROOM_SCALE: [f32; 3] = [31.713, 28.305, 28.591];
 /// Upstream `PointLight` position (group-local).
 const MAIN_LIGHT_POS: [f32; 3] = [0.418, 16.199, 0.300];
-/// Upstream `PointLight` intensity / distance / decay.
+/// Upstream `PointLight` intensity. The upstream `distance = 28` / `decay = 2`
+/// are nominal: the arena [`three_core::Light`] payload carries no distance /
+/// decay fields and the fixed shader does not evaluate point-light falloff.
 const MAIN_LIGHT_INTENSITY: f32 = 900.0;
-/// Upstream `PointLight` distance.
-const MAIN_LIGHT_DISTANCE: f32 = 28.0;
 /// Camera orbit radius.
 const ORBIT_RADIUS: f32 = 13.0;
 /// Initial camera pitch above the XZ plane (radians).
@@ -507,8 +507,13 @@ pub fn build_light_panels(
         .iter()
         .map(|(position, scale, intensity)| {
             let brightness = (intensity / 100.0).clamp(0.25, 1.0);
+            let base = Color::new_hex(PANEL_COLOR);
             let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
-                color: Color::new_rgb(brightness, brightness, brightness),
+                color: Color::new_rgb(
+                    base.r * brightness,
+                    base.g * brightness,
+                    base.b * brightness,
+                ),
                 ..MeshBasicMaterialParameters::default()
             });
             let material_handle = scene.world.insert_material(material);

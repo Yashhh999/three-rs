@@ -315,7 +315,7 @@ impl App {
         let skinned_vertices = rest_positions.len() as u32;
         let posed_geometry = scene.world.insert_geometry(geometry);
         let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
-            color: Color::new_hex(0x7f_9f_c8),
+            color: Color::new_hex(0x00_00_ff),
             roughness: 0.55,
             metalness: 0.1,
             ..MeshStandardMaterialParameters::default()
@@ -489,21 +489,6 @@ impl App {
             let cam = self.scene.camera_mut(self.camera);
             cam.update_projection_matrix();
             cam.update_matrix_world_inverse(&camera_world);
-        }
-        // TEMP DEBUG
-        {
-            let cam_pos = camera_world.extract_position();
-            eprintln!("[dbg] camera pos = ({:.3}, {:.3}, {:.3})", cam_pos.x, cam_pos.y, cam_pos.z);
-            let mut list = three_wgpu::RenderList::new();
-            list.build(&self.scene, self.scene.camera(self.camera), &renderer.device);
-            eprintln!("[dbg] opaque={} transparent={} transmissive={}", list.opaque.len(), list.transparent.len(), list.transmissive.len());
-            for item in list.opaque.iter() {
-                let obj = self.scene.object(item.object);
-                let pos = obj.matrix_world.extract_position();
-                let verts = self.scene.world.geometry::<three_geometries::BufferGeometry>(item.geometry).map_or(0, |g| g.vertex_count());
-                let scale = obj.matrix_world.extract_scale();
-                eprintln!("[dbg]   obj#{} name={:?} pos=({:.2},{:.2},{:.2}) scale=({:.2},{:.2},{:.2}) verts={}", item.object.index(), obj.name, pos.x, pos.y, pos.z, scale.x, scale.y, scale.z, verts);
-            }
         }
         renderer.render(&self.scene, self.scene.camera(self.camera))?;
         renderer.capture_frame()
@@ -742,7 +727,7 @@ fn add_ground(scene: &mut Scene) {
     .into_buffer_geometry();
     geometry.rotate_x(-std::f32::consts::FRAC_PI_2);
     let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
-        color: Color::new_hex(0x24_1c_2c),
+        color: Color::new_hex(0xff_00_00),
         roughness: 0.95,
         metalness: 0.0,
         ..MeshStandardMaterialParameters::default()
