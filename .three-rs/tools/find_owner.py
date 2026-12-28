@@ -29,6 +29,8 @@ def main() -> int:
         with open(path, encoding="utf-8") as fh:
             task = json.load(fh)
         for f in task.get("owned_files", []):
+            if not os.path.isabs(f):
+                f = os.path.join(ROOT, f)
             owners.setdefault(norm(f), []).append(task["id"])
 
     rc = 0

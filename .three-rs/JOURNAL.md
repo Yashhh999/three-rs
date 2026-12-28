@@ -138,6 +138,27 @@ into three sub-waves while keeping the wave numbering from the spec:
 | 09 | three-core | 1b | ses_d42d91914ffe9v4Szqsk3TAdTT |
 | 10 | three-core | 1b | ses_d42d91914ffdZxqDWP7asVAfcg |
 | 11 | three-core | 1b | ses_d42d91913ffey9JeB5dzTRFDCO |
+| 12 | three-geometries | 1c | ses_d42d24f99ffcqZboRYAdH7pZNQ |
+| 13 | three-geometries | 1c | ses_d42d24f98ffe9rTOchpOOtbImb |
+| 14 | three-geometries | 1c | ses_d42d24f97ffdn2jODPgKYsjG6j |
+| 15 | three-geometries | 1c | ses_d42d24f90ffe0JeogRk5L9R5OT |
+| 16 | three-materials | 1c | ses_d42d24f8effev46N381Cendx3u |
+| 17 | three-materials | 1c | ses_d42d24f8affedObclxj0Qcqkrp |
+| 18 | three-materials | 1c | ses_d42d24f89ffeuHQTuv4UmNyuUS |
+| 19 | three-materials | 1c | ses_d42d24f88ffeEiqFjWDnDwWaho |
+| 20 | three-materials | 1c | ses_d42d24f87ffeQrPGP1dkaXfgxy |
+| 21 | three-materials | 1c | ses_d42d21a4cffeFKsWdAp07tvyZR |
+| 22 | three-lights | 1c | ses_d42d21a4cffdEdXoIKBaig7GTK |
+| 23 | three-lights | 1c | ses_d42d21a4affeBCsSvs27yTieg7 |
+| 24 | three-lights | 1c | ses_d42d21a43ffdvMBaiuNlLlJaiZ |
+| 25 | three-animation | 1c | ses_d42d21a39ffey0VjlQEdKn9R2L |
+| 26 | three-animation | 1c | ses_d42d21a38ffe5nuYsQWsA2Q4dj |
+| 27 | three-animation | 1c | ses_d42d21a20ffed0vesGA4Cv1cfm |
+| 28 | three-animation | 1c | ses_d42d21a1effe0ixq9cWGnWfDOT |
+
+**All 28 Wave-1 agents dispatched simultaneously.** Each was instructed to
+ignore dependency-origin compile errors (parallel work in progress) and to code
+against `CONTRACTS.md`. Gate 1 will be run once all agents report idle.
 
 ### Tooling added
 * `.three-rs/tools/gate.py` — runs a gate, parses `test result:` lines, counts
