@@ -1241,16 +1241,15 @@ fn parity_normal_normal_map_type() {
 
 /// `MeshDepthMaterial.js` depthPacking.
 ///
-/// Upstream r188 defaults to `BasicDepthPacking` (3200); the task contract for
-/// agent 18 requires `RGBADepthPacking` (3201) and the port follows the task
-/// contract. The upstream discrepancy is flagged in the report.
+/// Upstream r188 (`MeshDepthMaterial.js:43`) defaults to `BasicDepthPacking`
+/// (3200); the port matches upstream 1:1.
 #[test]
 fn parity_depth_packing() {
     let material = MeshDepthMaterial::new(MeshDepthMaterialParameters::default());
 
     assert_eq!(
         material.parameters.depth_packing,
-        three_core::RGBADepthPacking
+        three_core::BasicDepthPacking
     );
     assert!(material.depth_test());
     assert!(material.depth_write());
