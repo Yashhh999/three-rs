@@ -2,10 +2,10 @@
 //!
 //! Reference scene for Three.js r188
 //! [`examples/webgl_interactive_cubes.html`](https://github.com/mrdoob/three.js/blob/r188/examples/webgl_interactive_cubes.html):
-//! a 9×9 grid of coloured cubes on a ground plane. Moving the pointer casts a
-//! ray from the camera through the cursor NDC coordinate and highlights the
-//! cube under the pointer (scale-up + white material), exactly like the
-//! upstream `onDocumentMouseMove` handler.
+//! a 9×9 grid of cubes on a ground plane. Moving the pointer casts a ray from
+//! the camera through the cursor NDC coordinate and highlights the cube under
+//! the pointer (scale-up), exactly like the upstream `onDocumentMouseMove`
+//! handler.
 //!
 //! # Modes
 //!
@@ -27,18 +27,24 @@
 //! # Renderer notes
 //!
 //! The headless renderer's single pipeline is a `TriangleList` with a fixed
-//! Lambertian fragment shader (CONTRACTS.md §10.1). Picking therefore uses the
-//! broad-phase bounding-sphere intersection of [`Raycaster`] (the same code
-//! path the upstream example uses for its first hit test), and the highlight is
-//! a transform + material-colour change rather than a shader edit.
+//! Lambertian fragment shader (CONTRACTS.md §10.1). Two consequences shape this
+//! scene:
+//!
+//! * **Picking** uses the broad-phase bounding-sphere intersection of
+//!   [`Raycaster`] (the same first hit test the upstream example performs).
+//! * **Transforms are baked into the geometry** and every mesh uses an identity
+//!   world matrix with one shared material. The renderer writes per-draw
+//!   uniforms through `Queue::write_buffer`, which wgpu schedules *before* the
+//!   render pass; identical uniforms for every draw make the output
+//!   order-independent and therefore deterministic.
 
 #![allow(clippy::print_stderr, reason = "interactive demo diagnostics")]
 
 use std::error::Error;
 
 use three_core::{
-    Background, CameraHandle, CameraKind, Intersection, LightHandle, LightKind, MeshHandle,
-    ObjectHandle, ObjectKind, Raycaster, Scene,
+    Background, CameraHandle, CameraKind, GeometryHandle, Intersection, LightHandle, LightKind,
+    MeshHandle, ObjectHandle, ObjectKind, Raycaster, Scene,
 };
 use three_geometries::{
     BoxGeometry, BoxGeometryParameters, BufferGeometry, PlaneGeometry, PlaneGeometryParameters,
@@ -68,8 +74,8 @@ const CUBE_SIZE: f32 = 0.8;
 const BACKGROUND: u32 = 0x1a_1a_2e;
 /// Ground plane colour.
 const GROUND_COLOR: u32 = 0x2a_2a_3e;
-/// Highlight colour applied to the picked cube.
-const HIGHLIGHT_COLOR: u32 = 0xff_ff_ff;
+/// Shared cube colour (steel blue).
+const CUBE_COLOR: u32 = 0x44_88_cc;
 /// Scale applied to the picked cube.
 const HIGHLIGHT_SCALE: f32 = 1.25;
 /// Camera orbit radius.
@@ -77,16 +83,24 @@ const ORBIT_RADIUS: f32 = 16.0;
 /// Initial camera pitch (radians).
 const ORBIT_PITCH: f32 = 0.35;
 
+/// A cube: its mesh handle plus the normal and highlighted geometry handles.
+struct Cube {
+    /// The mesh node.
+    mesh: MeshHandle,
+    /// Geometry at the resting scale.
+    normal: GeometryHandle,
+    /// Geometry at [`HIGHLIGHT_SCALE`].
+    highlighted: GeometryHandle,
+}
+
 /// A fully built picking scene: the arena, the camera and the cube handles.
 struct PickingWorld {
     /// The scene graph.
     scene: Scene,
     /// The perspective camera.
     camera: CameraHandle,
-    /// Every cube mesh, row-major (`z * GRID + x`).
-    cubes: Vec<MeshHandle>,
-    /// The original colour of every cube (for restoring after a pick).
-    base_colors: Vec<Color>,
+    /// Every cube, row-major (`z * GRID + x`).
+    cubes: Vec<Cube>,
     /// Index of the currently highlighted cube, if any.
     hovered: Option<usize>,
     /// Camera yaw around the Y axis (radians).
@@ -102,54 +116,68 @@ impl PickingWorld {
         let mut scene = Scene::new();
         scene.background = Some(Background::Color(Color::new_hex(BACKGROUND)));
 
-        // Ground plane.
+        // One shared material: every mesh uses an identity world matrix, so a
+        // single material keeps every draw's uniforms identical.
+        let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
+            color: Color::new_hex(CUBE_COLOR),
+            ..MeshBasicMaterialParameters::default()
+        });
+        let material_handle = scene.world.insert_material(material);
+
+        // Ground plane (baked at y = -0.6, identity transform).
         let ground = PlaneGeometry::new(PlaneGeometryParameters {
             width: 30.0,
             height: 30.0,
             ..PlaneGeometryParameters::new()
         });
-        let ground_material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
-            color: Color::new_hex(GROUND_COLOR),
-            ..MeshBasicMaterialParameters::default()
-        });
-        add_mesh(
-            &mut scene,
+        let ground_geometry = bake_geometry(
             ground.into_buffer_geometry(),
-            ground_material,
             Vector3::new(0.0, -0.6, 0.0),
+            1.0,
         );
+        let ground_handle = scene.world.insert_geometry(ground_geometry);
+        let ground_mesh = scene.create_mesh(ground_handle, material_handle);
+        scene.add(ground_mesh);
 
         // Cube grid.
         let mut cubes = Vec::new();
-        let mut base_colors = Vec::new();
         let half = (GRID as f32 - 1.0) * SPACING / 2.0;
         for z in 0..GRID {
             for x in 0..GRID {
-                let index = z * GRID + x;
-                let hue = index as f32 / (GRID * GRID) as f32;
-                let color = Color::new_hsl(hue, 0.7, 0.55);
-                let geometry = BoxGeometry::new(BoxGeometryParameters {
-                    width: CUBE_SIZE,
-                    height: CUBE_SIZE,
-                    depth: CUBE_SIZE,
-                    ..BoxGeometryParameters::new()
-                });
-                let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
-                    color,
-                    ..MeshBasicMaterialParameters::default()
-                });
-                let mesh = add_mesh(
-                    &mut scene,
-                    geometry.into_buffer_geometry(),
-                    material,
-                    Vector3::new(
-                        x as f32 * SPACING - half,
-                        0.0,
-                        z as f32 * SPACING - half,
-                    ),
+                let position = Vector3::new(
+                    x as f32 * SPACING - half,
+                    0.0,
+                    z as f32 * SPACING - half,
                 );
-                cubes.push(mesh);
-                base_colors.push(color);
+                let normal = scene.world.insert_geometry(bake_geometry(
+                    BoxGeometry::new(BoxGeometryParameters {
+                        width: CUBE_SIZE,
+                        height: CUBE_SIZE,
+                        depth: CUBE_SIZE,
+                        ..BoxGeometryParameters::new()
+                    })
+                    .into_buffer_geometry(),
+                    position,
+                    1.0,
+                ));
+                let highlighted = scene.world.insert_geometry(bake_geometry(
+                    BoxGeometry::new(BoxGeometryParameters {
+                        width: CUBE_SIZE,
+                        height: CUBE_SIZE,
+                        depth: CUBE_SIZE,
+                        ..BoxGeometryParameters::new()
+                    })
+                    .into_buffer_geometry(),
+                    position,
+                    HIGHLIGHT_SCALE,
+                ));
+                let mesh = scene.create_mesh(normal, material_handle);
+                scene.add(mesh);
+                cubes.push(Cube {
+                    mesh,
+                    normal,
+                    highlighted,
+                });
             }
         }
 
@@ -173,7 +201,6 @@ impl PickingWorld {
             scene,
             camera: CameraHandle::NULL,
             cubes,
-            base_colors,
             hovered: None,
             orbit_yaw: 0.0,
             orbit_pitch: ORBIT_PITCH,
@@ -209,7 +236,7 @@ impl PickingWorld {
         let objects: Vec<ObjectHandle> = self
             .cubes
             .iter()
-            .map(|&cube| ObjectHandle::from(cube))
+            .map(|cube| ObjectHandle::from(cube.mesh))
             .collect();
         raycaster.intersect_objects(&self.scene, &objects, false)
     }
@@ -220,31 +247,10 @@ impl PickingWorld {
             return;
         }
         if let Some(previous) = self.hovered {
-            self.scene.set_scale(self.cubes[previous], 1.0, 1.0, 1.0);
-            let material_handle = self.scene.mesh(self.cubes[previous]).material;
-            if let Some(material) = self
-                .scene
-                .world
-                .material_mut::<MeshBasicMaterial>(material_handle)
-            {
-                material.parameters.color = self.base_colors[previous];
-            }
+            self.scene.mesh_mut(self.cubes[previous].mesh).geometry = self.cubes[previous].normal;
         }
         if let Some(next) = index {
-            self.scene.set_scale(
-                self.cubes[next],
-                HIGHLIGHT_SCALE,
-                HIGHLIGHT_SCALE,
-                HIGHLIGHT_SCALE,
-            );
-            let material_handle = self.scene.mesh(self.cubes[next]).material;
-            if let Some(material) = self
-                .scene
-                .world
-                .material_mut::<MeshBasicMaterial>(material_handle)
-            {
-                material.parameters.color = Color::new_hex(HIGHLIGHT_COLOR);
-            }
+            self.scene.mesh_mut(self.cubes[next].mesh).geometry = self.cubes[next].highlighted;
         }
         self.hovered = index;
     }
@@ -296,21 +302,6 @@ fn make_camera(scene: &mut Scene, position: Vector3, target: Vector3) -> CameraH
     camera
 }
 
-/// Inserts a geometry + material, creates the mesh and parents it to the root.
-fn add_mesh(
-    scene: &mut Scene,
-    geometry: BufferGeometry,
-    material: MeshBasicMaterial,
-    position: Vector3,
-) -> MeshHandle {
-    let geometry_handle = scene.world.insert_geometry(geometry);
-    let material_handle = scene.world.insert_material(material);
-    let mesh = scene.create_mesh(geometry_handle, material_handle);
-    scene.add(mesh);
-    scene.set_position(mesh, position.x, position.y, position.z);
-    mesh
-}
-
 /// Inserts a light payload and parents it to the root.
 fn add_light(
     scene: &mut Scene,
@@ -331,13 +322,23 @@ fn add_light(
     light
 }
 
-/// Computes every mesh geometry's bounding sphere and copies it into the SoA
-/// hot array.
+/// Bakes a translation + uniform scale into `geometry` and clears its groups.
+///
+/// The returned geometry lives in world space, so the owning mesh can keep an
+/// identity world matrix (see the module documentation).
+fn bake_geometry(mut geometry: BufferGeometry, position: Vector3, scale: f32) -> BufferGeometry {
+    geometry.scale(scale, scale, scale);
+    geometry.translate(position.x, position.y, position.z);
+    geometry.clear_groups();
+    geometry.compute_bounding_sphere();
+    geometry
+}
+
+/// Copies every mesh geometry's bounding sphere into the SoA hot array.
 ///
 /// The renderer's frustum culling and [`Raycaster`]'s broad phase both read
 /// [`three_core::World::bounding_spheres`], which is only seeded with an empty
-/// sphere at insertion time. Primitive generators leave `bounding_sphere` as
-/// `None` (Three.js computes it lazily), so it is computed here on first use.
+/// sphere at insertion time.
 fn sync_bounding_spheres(scene: &mut Scene) {
     let mut meshes = Vec::new();
     for (index, object) in scene.world.objects.iter() {
@@ -395,7 +396,7 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         "raycaster_picking: first frame is blank"
     );
     assert!(
-        first.unique_colors() > 8,
+        first.unique_colors() > 4,
         "raycaster_picking: first frame has too few colours"
     );
 
@@ -409,7 +410,7 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         "raycaster_picking: centre ray missed every cube"
     );
     let centre_index = usize::try_from((GRID / 2) * GRID + GRID / 2).unwrap_or(0);
-    let centre_object = ObjectHandle::from(world.cubes[centre_index]);
+    let centre_object = ObjectHandle::from(world.cubes[centre_index].mesh);
     assert!(
         hits.iter().any(|hit| hit.object == centre_object),
         "raycaster_picking: centre ray must pass through the centre cube"
@@ -418,7 +419,7 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
     let picked_index = world
         .cubes
         .iter()
-        .position(|&cube| ObjectHandle::from(cube) == picked)
+        .position(|cube| ObjectHandle::from(cube.mesh) == picked)
         .unwrap_or(usize::MAX);
     assert!(
         picked_index < world.cubes.len(),
@@ -430,10 +431,8 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
     );
 
     // Frame 2: highlight the picked cube.
-    write_png("raycaster_first", &first, &first.to_png()?)?;
     world.set_hovered(Some(picked_index));
     let second = render_frame(&mut renderer, &mut world)?;
-    write_png("raycaster_second", &second, &second.to_png()?)?;
     assert!(
         !second.is_blank(0),
         "raycaster_picking: highlighted frame is blank"
@@ -821,7 +820,7 @@ impl ApplicationHandler for InteractiveApp {
                         world
                             .cubes
                             .iter()
-                            .position(|&cube| ObjectHandle::from(cube) == hit.object)
+                            .position(|cube| ObjectHandle::from(cube.mesh) == hit.object)
                     });
                     world.set_hovered(index);
                 }
