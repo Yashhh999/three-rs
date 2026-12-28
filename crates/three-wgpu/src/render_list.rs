@@ -946,7 +946,7 @@ mod tests {
     fn add_mesh(
         scene: &mut Scene,
         geometry: BufferGeometry,
-        material: impl three_materials::Material + 'static,
+        material: impl Material + 'static,
         position: [f32; 3],
     ) -> ObjectHandle {
         let geometry_handle = scene.world.insert_geometry(geometry);
@@ -1699,7 +1699,8 @@ mod tests {
         let material = basic_material();
         let uuid = material.uuid();
         let mut world = World::new();
-        let handle = world.insert_material(Box::new(material) as Box<dyn Material>);
+        let boxed: Box<dyn Material> = Box::new(material);
+        let handle = world.insert_material(boxed);
         let view = material_view(&world, handle).expect("material view");
         assert!(!view.transparent);
         assert!(view.visible);

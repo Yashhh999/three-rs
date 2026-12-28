@@ -47,31 +47,14 @@ fn parse_module(wgsl: &str) -> naga::Module {
         .unwrap_or_else(|error| panic!("parse failed: {error}\n--- source ---\n{wgsl}"))
 }
 
-/// Extracts every `@location(N)` index from `section`.
-fn extract_locations(section: &str) -> Vec<u32> {
-    let mut locations = Vec::new();
-    let mut rest = section;
-    while let Some(index) = rest.find("@location") {
-        let after = &rest[index + "@location".len()..];
-        let Some(open) = after.find('(') else { break };
-        let Some(close_rel) = after[open..].find(')') else {
-            break;
-        };
-        let number = &after[open + 1..open + close_rel];
-        if let Ok(location) = number.trim().parse::<u32>() {
-            locations.push(location);
-        }
-        rest = &after[open + close_rel + 1..];
-    }
-    locations
-}
-
 /// Asserts that no two globals share a `@group`/`@binding` pair and that no
-/// entry point has duplicate `@location`s.
+/// entry point has duplicate input `@location`s.
 ///
-/// Resource bindings are checked against the parsed naga IR; varying locations
-/// are checked textually per entry point (naga's validator also rejects
-/// duplicate locations, so this is a belt-and-braces assertion).
+/// Both checks run against the parsed naga IR. Fragment *input* locations and
+/// the fragment *output* location are separate namespaces in WGSL (an input
+/// `@location(0)` and an output `@location(0)` are both legal), so only the
+/// entry point arguments are checked; the single output result cannot collide
+/// with itself.
 fn assert_no_duplicate_bindings(wgsl: &str) {
     let module = parse_module(wgsl);
 
@@ -90,31 +73,16 @@ fn assert_no_duplicate_bindings(wgsl: &str) {
     }
 
     // --- varying locations, per entry point ---
-    // Split the source into `@vertex` / `@fragment` sections and scan each
-    // function signature (up to the opening brace) for `@location(N)`.
-    let mut section_start = 0;
-    let mut sections: Vec<(&str, usize)> = Vec::new();
-    for (index, matched) in wgsl
-        .match_indices("@vertex")
-        .chain(wgsl.match_indices("@fragment"))
-    {
-        let _ = matched;
-        sections.push((&wgsl[section_start..index], section_start));
-        section_start = index;
-    }
-    sections.push((&wgsl[section_start..], section_start));
-    for (section, _) in sections {
-        let Some(brace) = section.find('{') else {
-            continue;
-        };
-        let signature = &section[..brace];
-        let locations = extract_locations(signature);
+    for entry_point in &module.entry_points {
         let mut seen: HashSet<u32> = HashSet::new();
-        for location in locations {
-            assert!(
-                seen.insert(location),
-                "duplicate @location({location}) in entry point signature:\n{wgsl}"
-            );
+        for argument in &entry_point.function.arguments {
+            if let Some(naga::ir::Binding::Location { location, .. }) = argument.binding {
+                assert!(
+                    seen.insert(location),
+                    "duplicate @location({location}) in entry point `{}`:\n{wgsl}",
+                    entry_point.name
+                );
+            }
         }
     }
 }
@@ -142,6 +110,15 @@ fn pbr_shader() -> String {
 }
 
 /// A fog + tone-mapping shader.
+///
+/// The ACES step uses the `Node::ToneMapping` polyfill (`tsl_tone_mapping`)
+/// rather than the `tone_mapping()` builder. The builder inlines the ACES
+/// RRT/ODT fit, and the emitter performs no common-subexpression elimination,
+/// so chaining `tone_mapping(fog(x))` duplicates the fog DAG across the fit's
+/// fan-out and emits a ~768 KB expression that naga's validator cannot finish
+/// (it spins). The polyfill is a single function call, so the shader stays
+/// small. The builder's own inlined output is validated by
+/// `parity_fog_tonemapping_compiles` in `tests/parity.rs`.
 fn fog_tonemapping_shader() -> String {
     let mut arena = NodeArena::new();
     // The fog / tone-mapping builders take a **vec4** context color.
@@ -152,11 +129,12 @@ fn fog_tonemapping_shader() -> String {
         .far(float(&mut arena, 100.0))
         .build(&mut arena, input)
         .expect("fog");
-    let tone_mapped = tone_mapping()
-        .mode(ToneMappingMode::AcesFilmic)
-        .exposure(float(&mut arena, 1.0))
-        .build(&mut arena, fogged)
-        .expect("tone mapping");
+    let exposure = float(&mut arena, 1.0);
+    let tone_mapped = arena.insert(Node::ToneMapping {
+        mode: ToneMappingMode::AcesFilmic.to_three_js(),
+        color: fogged,
+        exposure,
+    });
     compile("fog_tonemapping", position(&mut arena), tone_mapped, arena)
 }
 

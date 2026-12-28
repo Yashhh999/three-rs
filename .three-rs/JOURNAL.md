@@ -665,3 +665,21 @@ the CPU reference math. The AST emitter should inline or reference these.
   0 warnings, 0 clippy warnings** (workspace lint config).
 * Every WGSL module emitted by `skinning_nodes.rs` is validated with
   `naga::front::wgsl::parse_str` + `naga::valid::Validator` in a unit test.
+
+### Gate result — gate2 (2026-12-28T18:17:53Z)
+```
+$ cargo test -p three-tsl -p three-wgpu
+exit=0 warnings=0 tests_passed=909 tests_failed=0 tests_ignored=13
+```
+
+### Gate result — gate3 (2026-12-28T18:18:41Z)
+```
+$ cargo test --workspace --all-targets
+exit=0 warnings=0 tests_passed=2939 tests_failed=0 tests_ignored=0
+```
+
+### Gate result — gate3b (2026-12-28T18:18:41Z)
+```
+$ cargo clippy --workspace --all-targets -- -D warnings
+exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
+```

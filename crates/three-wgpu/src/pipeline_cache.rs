@@ -110,10 +110,11 @@ pub fn cyrb53(value: &str, seed: u32) -> u64 {
 }
 
 /// Port of `NodeUtils.js::hashString` — `cyrb53` with the default seed `0`.
-#[must_use]
-pub fn hash_string(value: &str) -> u64 {
-    cyrb53(value, 0)
-}
+///
+/// **Canonical home:** [`crate::shader::hash_string`] (which carries the
+/// golden-value doctest). Re-exported here so both glob re-exports resolve to
+/// the *same* item (no `ambiguous_glob_reexports`).
+pub use crate::shader::hash_string;
 
 /// Port of `NodeUtils.js::hashArray` — `cyrb53` over an array of `u32`
 /// values (JS `Math.imul` truncates each element to int32, which matches the

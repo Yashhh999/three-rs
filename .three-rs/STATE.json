@@ -212,16 +212,41 @@
       "completed_at": "2026-12-28T16:03:52Z"
     },
     "gate2": {
-      "passed": false,
-      "command": "cargo test -p three-tsl -p three-wgpu"
+      "passed": true,
+      "command": "cargo test -p three-tsl -p three-wgpu",
+      "exit_code": 0,
+      "warnings": 0,
+      "tests_passed": 909,
+      "tests_failed": 0,
+      "tests_ignored": 13,
+      "log": ".three-rs\\logs\\gate2-2026-12-28T181722Z.log",
+      "completed_at": "2026-12-28T18:17:53Z"
     },
     "gate3": {
-      "passed": false,
-      "command": "cargo test --workspace --all-targets && cargo clippy --workspace -- -D warnings"
+      "passed": true,
+      "command": "cargo test --workspace --all-targets",
+      "exit_code": 0,
+      "warnings": 0,
+      "tests_passed": 2939,
+      "tests_failed": 0,
+      "tests_ignored": 0,
+      "log": ".three-rs\\logs\\gate3-2026-12-28T181753Z.log",
+      "completed_at": "2026-12-28T18:18:41Z"
     },
     "gate4": {
       "passed": false,
       "command": "git push origin main --tags && tag v0.1.0"
+    },
+    "gate3b": {
+      "passed": true,
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "exit_code": 0,
+      "warnings": 0,
+      "tests_passed": 0,
+      "tests_failed": 0,
+      "tests_ignored": 0,
+      "log": ".three-rs\\logs\\gate3b-2026-12-28T181841Z.log",
+      "completed_at": "2026-12-28T18:18:41Z"
     }
   },
   "storage": {
@@ -230,5 +255,5 @@
     "test_loc": 67253,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
-  "last_updated": "2026-12-28T16:10:00Z"
+  "last_updated": "2026-12-28T18:18:41Z"
 }

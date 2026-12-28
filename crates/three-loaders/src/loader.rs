@@ -121,15 +121,15 @@ pub type Result<T> = std::result::Result<T, LoaderError>;
 ///
 ///     fn new() -> Self { Self }
 ///
-///     fn load(&self, url: &str) -> Result<Vec<u8>, Self::Error> {
+///     fn load(&self, url: &str) -> Result<Vec<u8>> {
 ///         Ok(url.as_bytes().to_vec())
 ///     }
 ///
-///     fn load_async(&self, url: &str) -> impl Future<Output = Result<Vec<u8>, Self::Error>> {
+///     fn load_async(&self, url: &str) -> impl Future<Output = Result<Vec<u8>>> {
 ///         async move { self.load(url) }
 ///     }
 ///
-///     fn parse(&self, data: &[u8]) -> Result<Vec<u8>, Self::Error> {
+///     fn parse(&self, data: &[u8]) -> Result<Vec<u8>> {
 ///         Ok(data.to_vec())
 ///     }
 /// }
@@ -386,7 +386,7 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
 /// * Relative paths are joined onto `base` (percent-decoded).
 ///
 /// ```
-/// use std::path::Path;
+/// use std::path::{Path, PathBuf};
 /// use three_loaders::loader::resolve_path;
 /// let base = Path::new("C:\\models");
 /// assert_eq!(resolve_path(base, "duck.gltf").unwrap(), PathBuf::from("C:\\models\\duck.gltf"));

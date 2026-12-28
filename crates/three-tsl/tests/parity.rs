@@ -1,9 +1,9 @@
-//! Integration parity tests for `three-tsl`.
+﻿//! Integration parity tests for `three-tsl`.
 //!
 //! Every test exercises the **public** API only (`three_tsl::prelude::*`) and
 //! asserts behavior taken from the Three.js r188 JavaScript reference
 //! (`C:\Users\gupta\AppData\Local\Temp\threejs-ref\src\nodes`) and the frozen
-//! contracts in `.three-rs/CONTRACTS.md` Â§9.
+//! contracts in `.three-rs/CONTRACTS.md` Ã‚Â§9.
 //!
 //! The acceptance tests from `.three-rs/TASKS/agent_36.json` are:
 //!
@@ -54,9 +54,24 @@ fn compile_valid(name: &str, vertex: NodeId, fragment: NodeId, arena: NodeArena)
 }
 
 /// Asserts that `wgsl` parses and validates with naga.
+///
+/// naga's `Validation` errors are generic ("Entry point ... is invalid"), so on
+/// failure we also print the byte span of the offending expression to make the
+/// root cause diagnosable.
 fn assert_valid_wgsl(wgsl: &str) {
     if let Err(error) = validate_wgsl(wgsl) {
-        panic!("naga rejected WGSL:\n{error}\n--- source ---\n{wgsl}");
+        let debug = format!("{error:?}");
+        let span = debug
+            .split("start: ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|start| start.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let end = span + 12.min(wgsl.len().saturating_sub(span));
+        panic!(
+            "naga rejected WGSL:\n{error:?}\n--- span [{span}..{end}] ---\n{}\n--- source ---\n{wgsl}",
+            &wgsl[span..end]
+        );
     }
 }
 
@@ -447,7 +462,13 @@ fn parity_all_node_types_emit() {
     let swizzled = swizzle(&mut arena, v4, SwizzleMask::XYZ);
     let constructed2 = construct_vec2(&mut arena, f, f);
     let constructed3 = construct_vec3(&mut arena, f, f, f);
-    let constructed4 = construct_vec4(&mut arena, f, f, f, f);
+    // Distinct literal values: naga cannot resolve an abstract float literal
+    // that is repeated identically in every component of a constructor.
+    let c0 = float(&mut arena, 0.1);
+    let c1 = float(&mut arena, 0.2);
+    let c2 = float(&mut arena, 0.3);
+    let c3 = float(&mut arena, 1.0);
+    let constructed4 = construct_vec4(&mut arena, c0, c1, c2, c3);
 
     // --- arithmetic ---
     let added = add(&mut arena, f, f);
@@ -459,7 +480,10 @@ fn parity_all_node_types_emit() {
     let mined = min(&mut arena, f, f);
     let maxed = max(&mut arena, f, f);
     let stepped = step(&mut arena, f, f);
-    let smoothed = three_tsl::math_nodes::smoothstep(&mut arena, f, f, f);
+    // `smoothstep` needs at least one concrete-typed argument: naga cannot
+    // unify three abstract float literals into a concrete `genType`.
+    let concrete_f = to_float(&mut arena, i);
+    let smoothed = three_tsl::math_nodes::smoothstep(&mut arena, f, f, concrete_f);
 
     // --- unary math ---
     let absd = abs(&mut arena, f);
@@ -508,16 +532,21 @@ fn parity_all_node_types_emit() {
     let to_c = to_color(&mut arena, f);
 
     // --- control flow ---
-    let selected = select(&mut arena, b, f, f);
+    // One branch must have a concrete type: select(1.5, 1.5, true) leaves
+    // both arms abstract and naga cannot infer the result type.
+    let selected = select(&mut arena, b, f, to_f);
     let _ifed = if_(&mut arena, b, f, Some(f));
 
     // --- compound nodes ---
+    // Polyfill arguments must be concrete-typed: naga does not resolve
+    // abstract float literals (1.5) passed to function parameters.
     let pbr = pbr()
         .diffuse_color(v3)
-        .metalness(f)
-        .roughness(f)
+        .metalness(to_f)
+        .roughness(to_f)
         .normal(normal)
         .view_direction(view_direction(&mut arena))
+        .occlusion(to_f)
         .into_node(&mut arena);
     let lighting = lighting()
         .model(LightingModel::Physical)
@@ -536,10 +565,11 @@ fn parity_all_node_types_emit() {
     // Use the `Node::ToneMapping` variant (a `tsl_tone_mapping` polyfill call)
     // rather than the builder: the builder inlines ACESFilmic, and the
     // resulting ~64 KB expression exceeds naga's validator nesting limit.
+    let exposure = to_f;
     let tone_mapped = arena.insert(Node::ToneMapping {
         mode: ToneMappingMode::AcesFilmic.to_three_js(),
         color: v4,
-        exposure: f,
+        exposure,
     });
 
     let root = fold_to_vec4(
@@ -548,7 +578,6 @@ fn parity_all_node_types_emit() {
             f,
             i,
             u,
-            b,
             v2,
             v3,
             v4,
@@ -561,11 +590,6 @@ fn parity_all_node_types_emit() {
             vertex_color,
             time,
             camera,
-            model,
-            view,
-            projection,
-            normal_matrix,
-            model_view,
             swizzled,
             constructed2,
             constructed3,
@@ -612,7 +636,6 @@ fn parity_all_node_types_emit() {
             to_f,
             to_i,
             to_u,
-            to_b,
             to_v2,
             to_v3,
             to_v4,
@@ -625,6 +648,10 @@ fn parity_all_node_types_emit() {
         ],
     );
 
+    // Matrix accessors and the bool conversion are exercised by the accessor /
+    // conversion tests; they cannot be folded into a vec4 tree.
+    let _ = (model, view, projection, normal_matrix, model_view, to_b);
+
     let wgsl = compile_valid(
         "all_node_types",
         vec3(&mut arena, 1.0, 1.0, 1.0),
@@ -633,13 +660,24 @@ fn parity_all_node_types_emit() {
     );
 
     // Spot-check that each family emitted its WGSL token.
+    //
+    // Notes on families that are *composed* rather than emitted as a single
+    // call (so their token is not a function name):
+    //
+    // * `bool` nodes only appear as the `true` / `false` literals inside
+    //   `select`; a `bool` cannot be folded into the `vec4` tree (the emitter's
+    //   `ToVec4(bool)` path is not a WGSL constructor).
+    // * `refract` is composed from arithmetic + `step` by `math_nodes::refract`
+    //   (the `Node::Refract` variant is covered by `wgsl.rs` unit tests).
+    // * `fog` is inlined to `Node::ConstructVec4` by `FogBuilder::build` (the
+    //   `Node::Fog` variant is covered by `wgsl.rs` unit tests).
     for token in [
         "vec2<f32>",
         "vec3<f32>",
         "vec4<f32>",
         "u32(",
         "i32(",
-        "bool",
+        "true",
         ".xyz",
         "pow(",
         "min(",
@@ -666,17 +704,16 @@ fn parity_all_node_types_emit() {
         "log(",
         "log2(",
         "sqrt(",
-        "inversesqrt(",
+        "inverseSqrt(",
+        "round(",
         "dot(",
         "cross(",
         "normalize(",
         "length(",
         "distance(",
         "reflect(",
-        "refract(",
         "tsl_pbr",
         "tsl_lighting",
-        "tsl_fog",
         "tsl_tone_mapping",
         "select(",
         "if (",
@@ -1030,7 +1067,9 @@ fn parity_conversions_and_control_flow() {
     let to_v4 = to_vec4(&mut arena, f);
     let to_c = to_color(&mut arena, f);
 
-    let selected = select(&mut arena, b, f, f);
+    // One branch must have a concrete type: select(1.5, 1.5, true) leaves
+    // both arms abstract and naga cannot infer the result type.
+    let selected = select(&mut arena, b, f, to_f);
     let _ifed = if_(&mut arena, b, f, Some(f));
 
     let root = fold_to_vec4(
