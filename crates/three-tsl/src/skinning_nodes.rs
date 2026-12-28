@@ -699,7 +699,7 @@ impl SkinningNode {
 
     /// Emits `skin_previous_position`, indexing `bone_matrix_expr` (a
     /// `format!` template with an `{index}` placeholder, e.g.
-    /// `bone_matrices[{index}]` or `PREVIOUS_BONE_MATRICES_matrix({index})`).
+    /// `bone_matrices[{index}]` or `PREVIOUS_BONE_MATRICES[{index}]`).
     ///
     /// 1:1 port of the previous-frame branch of r188 `Skinning.js`
     /// (lines 283-292): `getSkinnedPosition(previousBoneMatricesNode,

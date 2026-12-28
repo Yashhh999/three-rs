@@ -5424,12 +5424,10 @@ mod tests {
         let delta: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
         let mut bin = Vec::new();
         push_f32_slice(&mut bin, &positions);
-        let mut accessors = vec![
-            serde_json::json!({
-                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
-                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
-            })
-        ];
+        let mut accessors = vec![serde_json::json!({
+            "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+            "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+        })];
         let mut targets = Vec::new();
         for _ in 0..target_count {
             let start = bin.len();
@@ -5568,9 +5566,8 @@ mod tests {
 
     #[test]
     fn gltf_skin_shared_skin_cache() {
-        let (mut json, _) = skinned_fixture([
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-        ]);
+        let (mut json, _) =
+            skinned_fixture([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
         // Two nodes reference the same mesh definition and the same skin.
         json["scenes"][0]["nodes"] = serde_json::json!([0, 1, 2]);
         json["nodes"]
@@ -5593,9 +5590,8 @@ mod tests {
     #[test]
     fn gltf_skin_normalize_weights() {
         // Malformed weights: vertex 0 sums to 2, vertex 1 to 0, vertex 2 to 1.
-        let (json, _) = skinned_fixture([
-            2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0,
-        ]);
+        let (json, _) =
+            skinned_fixture([2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]);
         let document = parse_skinned(json);
         let scene = &document.scenes[0];
         let mut meshes = Vec::new();
@@ -5620,9 +5616,8 @@ mod tests {
     fn gltf_skin_bind_before_children() {
         // The skin is on the parent node; the child mesh must NOT be bound
         // (upstream binds the skeleton before the children are added).
-        let (mut json, _) = skinned_fixture([
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-        ]);
+        let (mut json, _) =
+            skinned_fixture([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
         json["scenes"][0]["nodes"] = serde_json::json!([0, 1]);
         json["nodes"] = serde_json::json!([
             { "name": "Bone0", "translation": [0.0, 0.0, 0.0] },
@@ -5653,9 +5648,8 @@ mod tests {
         // The joint is loaded shallow by the skin *before* the scene graph
         // reaches it; its children must still be added (the upstream
         // dependency cache only short-circuits the full loadNode).
-        let (mut json, _) = skinned_fixture([
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-        ]);
+        let (mut json, _) =
+            skinned_fixture([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
         // Scene roots: Skinned first, then Bone0 (which has a child).
         json["scenes"][0]["nodes"] = serde_json::json!([1, 0]);
         json["nodes"] = serde_json::json!([
@@ -5752,13 +5746,9 @@ mod tests {
     #[test]
     fn gltf_morph_color_target() {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        let colors: [f32; 12] = [
-            1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0,
-        ];
+        let colors: [f32; 12] = [1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0];
         let morph_positions: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
-        let morph_colors: [f32; 12] = [
-            0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0,
-        ];
+        let morph_colors: [f32; 12] = [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0];
         let mut bin = Vec::new();
         push_f32_slice(&mut bin, &positions);
         let colors_start = bin.len();

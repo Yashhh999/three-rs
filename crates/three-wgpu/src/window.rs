@@ -48,9 +48,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use three_wgpu::window::{
-//!     EventDispatcher, EventType, InputEvent, InputState, WindowBuilder, WindowEventLoop,
-//! };
+//! use three_wgpu::window::{EventType, InputEvent, WindowBuilder, WindowEventLoop};
 //!
 //! # fn main() -> Result<(), three_wgpu::WindowError> {
 //! let mut event_loop = WindowEventLoop::new()?;
@@ -1894,12 +1892,15 @@ struct Listener {
 /// # Example
 ///
 /// ```
-/// use three_wgpu::window::{EventDispatcher, EventType, InputEvent, KeyboardEvent, Modifiers};
+/// use three_wgpu::window::{
+///     EventDispatcher, EventType, InputEvent, KeyboardEvent, Modifiers,
+/// };
+/// use std::sync::mpsc;
 ///
 /// let mut dispatcher = EventDispatcher::new();
-/// let mut seen = Vec::new();
-/// dispatcher.add_listener(EventType::KeyDown, move |event: &InputEvent| {
-///     seen.push(event.event_type());
+/// let (tx, rx) = mpsc::channel();
+/// dispatcher.add_listener(EventType::KeyDown, move |_event| {
+///     tx.send(EventType::KeyDown).unwrap();
 /// });
 /// let event = InputEvent::KeyDown(KeyboardEvent {
 ///     key: "a".to_string(),
@@ -1913,7 +1914,7 @@ struct Listener {
 ///     is_synthetic: false,
 /// });
 /// dispatcher.dispatch_event(&event);
-/// assert_eq!(seen, vec![EventType::KeyDown]);
+/// assert_eq!(rx.recv(), Ok(EventType::KeyDown));
 /// ```
 #[derive(Default)]
 pub struct EventDispatcher {
@@ -2005,9 +2006,7 @@ impl EventDispatcher {
     #[inline]
     #[must_use]
     pub fn listener_count(&self, event_type: EventType) -> usize {
-        self.listeners
-            .get(&event_type)
-            .map_or(0, |listeners| listeners.len())
+        self.listeners.get(&event_type).map_or(0, Vec::len)
     }
 
     /// The total number of registered listeners.
@@ -2530,10 +2529,9 @@ impl Window {
 
     /// Closes (drops) the underlying window.
     #[inline]
-    pub fn close(&mut self) -> WindowResult<()> {
+    pub fn close(&mut self) {
         self.inner.take();
         self.closed = true;
-        Ok(())
     }
 
     /// Synchronizes the cached state from an [`InputState`].
@@ -2878,15 +2876,10 @@ impl WindowEventLoopCtx<'_> {
     }
 
     /// Closes every window.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WindowError::InvalidState`] if a window is already closed.
-    pub fn close_all(&mut self) -> WindowResult<()> {
+    pub fn close_all(&mut self) {
         for window in self.windows.values_mut() {
-            window.close()?;
+            window.close();
         }
-        Ok(())
     }
 }
 

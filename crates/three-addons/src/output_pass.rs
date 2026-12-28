@@ -389,7 +389,7 @@ impl OutputPass {
                 label: Some("three-rs output"),
             });
         {
-            drop(begin_color_pass(
+            let mut render_pass = begin_color_pass(
                 &mut encoder,
                 &target,
                 "three-rs output",
@@ -607,7 +607,7 @@ mod tests {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("fill pass"),
                     });
-            let mut render_pass = begin_color_pass(
+            drop(begin_color_pass(
                 &mut encoder,
                 &target,
                 "fill pass",

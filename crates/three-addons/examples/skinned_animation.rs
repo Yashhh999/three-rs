@@ -490,6 +490,21 @@ impl App {
             cam.update_projection_matrix();
             cam.update_matrix_world_inverse(&camera_world);
         }
+        // TEMP DEBUG
+        {
+            let cam_pos = camera_world.extract_position();
+            eprintln!("[dbg] camera pos = ({:.3}, {:.3}, {:.3})", cam_pos.x, cam_pos.y, cam_pos.z);
+            let mut list = three_wgpu::RenderList::new();
+            list.build(&self.scene, self.scene.camera(self.camera), &renderer.device);
+            eprintln!("[dbg] opaque={} transparent={} transmissive={}", list.opaque.len(), list.transparent.len(), list.transmissive.len());
+            for item in list.opaque.iter() {
+                let obj = self.scene.object(item.object);
+                let pos = obj.matrix_world.extract_position();
+                let verts = self.scene.world.geometry::<three_geometries::BufferGeometry>(item.geometry).map_or(0, |g| g.vertex_count());
+                let scale = obj.matrix_world.extract_scale();
+                eprintln!("[dbg]   obj#{} name={:?} pos=({:.2},{:.2},{:.2}) scale=({:.2},{:.2},{:.2}) verts={}", item.object.index(), obj.name, pos.x, pos.y, pos.z, scale.x, scale.y, scale.z, verts);
+            }
+        }
         renderer.render(&self.scene, self.scene.camera(self.camera))?;
         renderer.capture_frame()
     }

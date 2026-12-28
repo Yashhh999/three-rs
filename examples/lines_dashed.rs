@@ -298,10 +298,10 @@ fn sync_bounding_spheres(scene: &mut Scene) {
             }
             geometry.bounding_sphere
         };
-        if let Some(sphere) = sphere {
-            if let Some(slot) = scene.world.bounding_spheres.get_mut(index) {
-                *slot = sphere;
-            }
+        if let Some(sphere) = sphere
+            && let Some(slot) = scene.world.bounding_spheres.get_mut(index)
+        {
+            *slot = sphere;
         }
     }
 }

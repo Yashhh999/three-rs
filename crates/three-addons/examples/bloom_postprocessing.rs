@@ -1043,9 +1043,7 @@ mod tests {
                 ..MeshStandardMaterialParameters::default()
             },
         ));
-        let knot = scene.create_mesh(knot_geometry, material);
-        scene.add(knot);
-        // Add the ground plane.
+        // Ground plane ONLY (no knot).
         let ground_geometry = scene.world.insert_geometry(
             PlaneGeometry::new(PlaneGeometryParameters {
                 width: 24.0,
@@ -1071,7 +1069,7 @@ mod tests {
         let mut renderer = make_renderer(320, 180)?;
         renderer.render(&scene, &camera)?;
         let frame = renderer.capture_frame()?;
-        println!("DEBUG minimal+ground: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
+        println!("DEBUG ground-only: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
         std::fs::create_dir_all(output_dir())?;
         std::fs::write(output_dir().join("debug_minimal.png"), frame.to_png()?)?;
         Ok(())
