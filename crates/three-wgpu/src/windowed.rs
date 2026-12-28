@@ -990,10 +990,20 @@ mod tests {
             outcome: outcome.clone(),
         };
         let _ = event_loop.run_app(Box::new(harness));
+        eprintln!("PHASE: run_app returned");
         match outcome.lock().ok()?.take() {
-            Some(Ok(value)) => Some(value),
-            Some(Err(panic)) => std::panic::resume_unwind(panic),
-            None => None,
+            Some(Ok(value)) => {
+                eprintln!("PHASE: outcome ok");
+                Some(value)
+            }
+            Some(Err(panic)) => {
+                eprintln!("PHASE: outcome panic");
+                std::panic::resume_unwind(panic)
+            }
+            None => {
+                eprintln!("PHASE: outcome none");
+                None
+            }
         }
     }
 

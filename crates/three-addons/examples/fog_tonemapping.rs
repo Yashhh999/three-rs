@@ -369,6 +369,8 @@ struct FogScene {
     camera: Camera,
     /// The camera arena handle (needed by the interactive loop).
     camera_handle: three_core::CameraHandle,
+    /// Every mesh handle (needed by the composited renderer workaround).
+    meshes: Vec<three_core::MeshHandle>,
     /// The fog colour (extracted from [`Fog::Exp2`]).
     fog_color: Color,
 }
@@ -433,6 +435,7 @@ fn build_scene(width: u32, height: u32) -> FogScene {
     );
 
     // --- sphere grid: x ∈ [-6, 6], z ∈ [0, -30] ---
+    let mut meshes = Vec::with_capacity(GRID_COLS * GRID_ROWS + 1);
     for row in 0..GRID_ROWS {
         for col in 0..GRID_COLS {
             let x = ((col) as f32 - (GRID_COLS - 1) as f32 / 2.0) * GRID_SPACING;
@@ -452,6 +455,7 @@ fn build_scene(width: u32, height: u32) -> FogScene {
             let sphere = scene.create_mesh(sphere_geometry, material);
             scene.add(sphere);
             scene.set_position(sphere, x, 0.6, z);
+            meshes.push(sphere);
         }
     }
 
@@ -468,6 +472,7 @@ fn build_scene(width: u32, height: u32) -> FogScene {
     scene.add(ground);
     scene.set_position(ground, 0.0, 0.0, -15.0);
     scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
+    meshes.push(ground);
 
     scene.update_matrix_world(true);
 
@@ -475,6 +480,7 @@ fn build_scene(width: u32, height: u32) -> FogScene {
         scene,
         camera,
         camera_handle,
+        meshes,
         fog_color,
     }
 }

@@ -574,7 +574,7 @@ mod tests {
         // The WGSL OutputUniform must be a 16-byte block (uniform address space).
         let uniform = OutputUniform::default();
         assert_eq!(bytemuck::bytes_of(&uniform).len(), 16);
-        assert_eq!(std::mem::align_of::<OutputUniform>(), 4);
+        assert_eq!(align_of::<OutputUniform>(), 4);
         let _ = TextureFormat::Rgba8Unorm;
     }
 
@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn test_output_pass_tone_maps_aces() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = crate::effect_composer::EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(FillPass {
             color: [0.5, 0.5, 0.5, 1.0],
@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn test_output_pass_srgb_transfer() {
         // sRGB OETF of 0.5 is ~0.735; the frame must be brighter than linear.
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = crate::effect_composer::EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(FillPass {
             color: [0.5, 0.5, 0.5, 1.0],

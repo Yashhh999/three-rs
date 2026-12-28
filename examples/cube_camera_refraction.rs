@@ -544,10 +544,26 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
 
     // DEBUG: determinism before the face render.
     let debug_second = render_frame(&mut renderer, &mut world)?;
-    assert_eq!(
-        first.rgba, debug_second.rgba,
-        "DEBUG: main-main render is not deterministic"
-    );
+    if first.rgba != debug_second.rgba {
+        let mut differing = 0usize;
+        let mut first_few = Vec::new();
+        for (index, (a, b)) in first
+            .rgba
+            .chunks_exact(4)
+            .zip(debug_second.rgba.chunks_exact(4))
+            .enumerate()
+        {
+            if a != b {
+                differing += 1;
+                if first_few.len() < 8 {
+                    first_few.push((index, a.to_vec(), b.to_vec()));
+                }
+            }
+        }
+        panic!(
+            "DEBUG: main-main not deterministic: {differing} pixels differ, e.g. {first_few:?}"
+        );
+    }
 
     // Frame 2: look through cube face +X (exercises the CubeCamera path).
     world.set_view_face(Some(0));

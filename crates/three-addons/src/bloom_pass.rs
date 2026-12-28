@@ -925,7 +925,7 @@ mod tests {
 
     #[test]
     fn test_bloom_renders_non_blank() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = crate::effect_composer::EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(FillPass {
             color: [1.0, 1.0, 1.0, 1.0],
@@ -951,7 +951,7 @@ mod tests {
 
     #[test]
     fn test_bloom_render_to_screen() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = crate::effect_composer::EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(FillPass {
             color: [1.0, 1.0, 1.0, 1.0],

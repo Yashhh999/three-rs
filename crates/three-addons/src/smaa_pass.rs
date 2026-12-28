@@ -1373,7 +1373,7 @@ mod tests {
 
     #[test]
     fn test_smaa_renders_non_blank() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = crate::effect_composer::EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(FillPass {
             color: [0.5, 0.5, 0.5, 1.0],
@@ -1394,7 +1394,7 @@ mod tests {
 
     #[test]
     fn test_smaa_render_to_screen() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = crate::effect_composer::EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(FillPass {
             color: [0.5, 0.5, 0.5, 1.0],

@@ -1788,10 +1788,16 @@ fn curve_functions_validate() {
 /// exponentially large WGSL string.
 #[test]
 fn noise_functions_validate() {
-    let cases: [(&str, fn(&mut NodeArena) -> NodeId); 1] = [
-        ("snoise", |arena| {
+    let cases: [(&str, fn(&mut NodeArena) -> NodeId); 2] = [
+        ("perlin_noise", |arena| {
             let v3 = vec3(arena, 0.5, 0.25, 0.75);
-            snoise(arena, v3)
+            perlin_noise(arena, v3)
+        }),
+        ("tri_noise_3d", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            let speed = float(arena, 1.0);
+            let time = float(arena, 0.5);
+            tri_noise_3d(arena, v3, speed, time)
         }),
     ];
     for (name, build) in cases {

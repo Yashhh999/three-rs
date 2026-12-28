@@ -17,7 +17,18 @@
     "agents_dispatched": 50,
     "agents_complete": 38,
     "agents_running": [
-      "04", "18", "19", "21", "23", "27", "28", "40", "41", "47", "48", "50"
+      "04",
+      "18",
+      "19",
+      "21",
+      "23",
+      "27",
+      "28",
+      "40",
+      "41",
+      "47",
+      "48",
+      "50"
     ],
     "objectives": [
       "Thread-safe AnimationMixer (Send+Sync)",
@@ -132,7 +143,7 @@
     },
     "three-materials": {
       "status": "complete",
-      "loc": 20073,
+      "loc": 19307,
       "tests": 392,
       "warnings": 0,
       "agents": [
@@ -143,7 +154,7 @@
         20,
         21
       ],
-      "test_loc": 6709
+      "test_loc": 6229
     },
     "three-lights": {
       "status": "complete",
@@ -172,7 +183,7 @@
     },
     "three-tsl": {
       "status": "complete",
-      "loc": 44551,
+      "loc": 44535,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -189,7 +200,7 @@
     },
     "three-wgpu": {
       "status": "complete",
-      "loc": 38339,
+      "loc": 38386,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -201,7 +212,7 @@
         42,
         43
       ],
-      "test_loc": 16295
+      "test_loc": 16343
     },
     "three-loaders": {
       "status": "complete",
@@ -218,7 +229,7 @@
     },
     "three-addons": {
       "status": "complete",
-      "loc": 26742,
+      "loc": 26915,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -226,7 +237,7 @@
         49,
         50
       ],
-      "test_loc": 6949
+      "test_loc": 6951
     }
   },
   "gates": {
@@ -289,9 +300,9 @@
     }
   },
   "storage": {
-    "source_loc": 247813,
-    "source_code_loc": 180863,
-    "test_loc": 90541,
+    "source_loc": 247252,
+    "source_code_loc": 181002,
+    "test_loc": 90111,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T18:21:12Z"

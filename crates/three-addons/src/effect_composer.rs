@@ -1442,7 +1442,7 @@ mod tests {
 
     #[test]
     fn test_composer_render_clears_to_screen() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(ClearPass::new(Color {
             r: 1.0,
