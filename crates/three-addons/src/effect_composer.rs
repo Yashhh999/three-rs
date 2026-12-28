@@ -1347,9 +1347,9 @@ mod tests {
         // JS isLastEnabledPass scans forward for the first enabled pass.
         let renderer = test_renderer();
         let mut composer = EffectComposer::new(&renderer, None);
-        let a = Box::new(ClearPass::new(Color::RED)) as Box<dyn Pass>;
-        let b = Box::new(ClearPass::new(Color::GREEN)) as Box<dyn Pass>;
-        let c = Box::new(ClearPass::new(Color::BLUE)) as Box<dyn Pass>;
+        let a: Box<dyn Pass> = Box::new(ClearPass::new(Color::RED));
+        let b: Box<dyn Pass> = Box::new(ClearPass::new(Color::GREEN));
+        let c: Box<dyn Pass> = Box::new(ClearPass::new(Color::BLUE));
         composer.add_pass(a);
         composer.add_pass(b);
         composer.add_pass(c);

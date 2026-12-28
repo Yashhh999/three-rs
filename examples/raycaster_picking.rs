@@ -46,9 +46,7 @@ use three_core::{
     Background, CameraHandle, CameraKind, GeometryHandle, Intersection, LightHandle, LightKind,
     MeshHandle, ObjectHandle, ObjectKind, Raycaster, Scene,
 };
-use three_geometries::{
-    BoxGeometry, BoxGeometryParameters, BufferGeometry, PlaneGeometry, PlaneGeometryParameters,
-};
+use three_geometries::{BoxGeometry, BoxGeometryParameters, BufferGeometry};
 use three_materials::{MeshBasicMaterial, MeshBasicMaterialParameters};
 use three_math::{Color, Vector2, Vector3};
 use three_wgpu::{Frame, RendererError, WebGpuRenderer};

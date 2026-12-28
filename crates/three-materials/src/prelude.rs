@@ -84,7 +84,6 @@
 //! [`image::ColorType`]: https://docs.rs/image/latest/image/enum.ColorType.html
 //! [`image::imageops::resize`]: https://docs.rs/image/latest/image/imageops/fn.resize.html
 //! [`image::imageops::FilterType::Triangle`]: https://docs.rs/image/latest/image/imageops/enum.FilterType.html#variant.Triangle
-
 // NOTE: `prelude` itself is intentionally NOT re-exported (that would be a
 // self-referential glob). Every other public module is.
 #![allow(
@@ -154,7 +153,6 @@ pub use crate::video_texture::*;
 /// ```
 #[must_use]
 #[inline]
-
 pub fn pixel_format_for_image(image: &DynamicImage) -> PixelFormat {
 
     match image.color() {
@@ -185,7 +183,6 @@ pub fn pixel_format_for_image(image: &DynamicImage) -> PixelFormat {
 /// ```
 #[must_use]
 #[inline]
-
 pub fn pixel_type_for_image(image: &DynamicImage) -> PixelType {
 
     match image.color() {
@@ -217,7 +214,6 @@ pub fn pixel_type_for_image(image: &DynamicImage) -> PixelType {
 /// ```
 #[must_use]
 #[inline]
-
 pub fn pixel_format_name(image: &DynamicImage) -> &'static str {
 
     match image.color() {
@@ -239,7 +235,6 @@ pub fn pixel_format_name(image: &DynamicImage) -> &'static str {
 ///
 /// The pixel layout of the input is preserved: RGBA8 stays RGBA8, Luma8 stays
 /// Luma8, and so on. Images with an unsupported layout are converted to RGBA8.
-
 fn halve_mipmap(level: &DynamicImage) -> DynamicImage {
 
     let next_width = (level.width() / 2).max(1);
@@ -297,7 +292,6 @@ fn halve_mipmap(level: &DynamicImage) -> DynamicImage {
 /// assert_eq!((mipmaps[3].width, mipmaps[3].height), (1, 1));
 /// ```
 #[must_use]
-
 pub fn generate_mipmaps(image: &DynamicImage) -> Vec<Mipmap> {
 
     let mut mipmaps = Vec::new();
@@ -348,7 +342,6 @@ pub fn generate_mipmaps(image: &DynamicImage) -> Vec<Mipmap> {
 /// assert_eq!(texture.mipmaps.len(), 2);
 /// ```
 #[must_use]
-
 pub fn texture_from_image(image: &DynamicImage) -> Texture {
 
     let mut texture = Texture::default();
@@ -391,7 +384,6 @@ pub fn texture_from_image(image: &DynamicImage) -> Texture {
 /// assert!(matches!(texture.texture.source.data, TextureData::Data(_)));
 /// ```
 #[must_use]
-
 pub fn data_texture_from_image(image: &DynamicImage) -> DataTexture {
 
     let data = image.as_bytes().to_vec();
@@ -431,7 +423,6 @@ pub fn data_texture_from_image(image: &DynamicImage) -> DataTexture {
 /// ```
 #[must_use]
 #[inline]
-
 pub fn image_from_texture(texture: &Texture) -> Option<&DynamicImage> {
 
     match &texture.source.data {
@@ -456,7 +447,6 @@ pub fn image_from_texture(texture: &Texture) -> Option<&DynamicImage> {
 /// assert_eq!(mipmaps.len(), 3); // 4x4 -> 2x2 -> 1x1
 /// assert_eq!((mipmaps[0].width, mipmaps[0].height), (4, 4));
 /// ```
-
 pub fn hdr_mipmaps_from_image(image: &DynamicImage) -> Result<Vec<HdrMipmap>, TextureError> {
 
     let rgb = image.to_rgb32f();
@@ -481,7 +471,6 @@ pub fn hdr_mipmaps_from_image(image: &DynamicImage) -> Result<Vec<HdrMipmap>, Te
 ///
 /// let _gen: fn(&DynamicImage) -> Result<PmremTexture, TextureError> = pmrem_from_image;
 /// ```
-
 pub fn pmrem_from_image(image: &DynamicImage) -> Result<PmremTexture, TextureError> {
 
     let texture = Texture::with_image(image.clone());
@@ -504,7 +493,6 @@ pub fn pmrem_from_image(image: &DynamicImage) -> Result<PmremTexture, TextureErr
 /// let _gen: fn(&DynamicImage, u32) -> Result<PmremTexture, TextureError> =
 ///     pmrem_from_image_with_size;
 /// ```
-
 pub fn pmrem_from_image_with_size(
     image: &DynamicImage,
     size: u32,

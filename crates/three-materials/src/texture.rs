@@ -70,7 +70,6 @@
 //! texture.transform_uv(&mut uv);
 //! assert_eq!(uv, Vector2::new(1.0, 1.0)); // ClampToEdge + flipY
 //! ```
-
 // 1:1 JS parity: upstream `Math.abs(Math.floor(uv.x) % 2) === 1` compares
 // exact integer-valued floats; a margin would change the behaviour.
 #![allow(
@@ -101,11 +100,9 @@ use crate::texture_source::TextureData;
 use crate::texture_source::TextureSource;
 
 /// Process-global texture id counter (upstream `let _textureId = 0`).
-
 static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Returns the next texture id (upstream `_textureId ++`).
-
 fn next_texture_id() -> u64 {
 
     NEXT_TEXTURE_ID.fetch_add(1, Ordering::Relaxed)
@@ -118,7 +115,6 @@ fn next_texture_id() -> u64 {
 /// serialized JSON translate mechanically from the JavaScript source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
-
 pub enum TextureMapping {
     /// Maps textures using the geometry's UV coordinates (default).
     #[default]
@@ -136,7 +132,6 @@ pub enum TextureMapping {
 impl TextureMapping {
     /// Returns the upstream numeric constant (`UVMapping`, ...).
     #[must_use]
-
     pub const fn as_u32(self) -> u32 {
 
         self as u32
@@ -146,7 +141,6 @@ impl TextureMapping {
     ///
     /// Returns `None` for values that are not valid mappings.
     #[must_use]
-
     pub const fn from_u32(value: u32) -> Option<Self> {
 
         match value {
@@ -162,7 +156,6 @@ impl TextureMapping {
 
 impl From<TextureMapping> for u32 {
     /// Converts the mapping into its upstream numeric constant.
-
     fn from(mapping: TextureMapping) -> Self {
 
         mapping.as_u32()
@@ -173,7 +166,6 @@ impl From<TextureMapping> for u32 {
 /// `MirroredRepeatWrapping`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
-
 pub enum Wrapping {
     /// The texture repeats to infinity.
     Repeat = 1000,
@@ -188,7 +180,6 @@ pub enum Wrapping {
 impl Wrapping {
     /// Returns the upstream numeric constant (`RepeatWrapping`, ...).
     #[must_use]
-
     pub const fn as_u32(self) -> u32 {
 
         self as u32
@@ -198,7 +189,6 @@ impl Wrapping {
     ///
     /// Returns `None` for values that are not valid wrapping modes.
     #[must_use]
-
     pub const fn from_u32(value: u32) -> Option<Self> {
 
         match value {
@@ -212,7 +202,6 @@ impl Wrapping {
 
 impl From<Wrapping> for u32 {
     /// Converts the wrapping mode into its upstream numeric constant.
-
     fn from(wrapping: Wrapping) -> Self {
 
         wrapping.as_u32()
@@ -226,7 +215,6 @@ impl From<Wrapping> for u32 {
 /// `min_filter = LinearMipmapLinear` explicitly.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
-
 pub enum TextureFilter {
     /// Returns the nearest texel (Manhattan distance) to the coordinates.
     Nearest = 1003,
@@ -246,7 +234,6 @@ pub enum TextureFilter {
 impl TextureFilter {
     /// Returns the upstream numeric constant (`NearestFilter`, ...).
     #[must_use]
-
     pub const fn as_u32(self) -> u32 {
 
         self as u32
@@ -256,7 +243,6 @@ impl TextureFilter {
     ///
     /// Returns `None` for values that are not valid filters.
     #[must_use]
-
     pub const fn from_u32(value: u32) -> Option<Self> {
 
         match value {
@@ -273,7 +259,6 @@ impl TextureFilter {
 
 impl From<TextureFilter> for u32 {
     /// Converts the filter into its upstream numeric constant.
-
     fn from(filter: TextureFilter) -> Self {
 
         filter.as_u32()
@@ -286,7 +271,6 @@ impl From<TextureFilter> for u32 {
 /// default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
-
 pub enum PixelFormat {
     /// Discards RGB and reads just the alpha component.
     Alpha = 1021,
@@ -316,7 +300,6 @@ pub enum PixelFormat {
 impl PixelFormat {
     /// Returns the upstream numeric constant (`RGBAFormat`, ...).
     #[must_use]
-
     pub const fn as_u32(self) -> u32 {
 
         self as u32
@@ -326,7 +309,6 @@ impl PixelFormat {
     ///
     /// Returns `None` for values that are not valid pixel formats.
     #[must_use]
-
     pub const fn from_u32(value: u32) -> Option<Self> {
 
         match value {
@@ -348,7 +330,6 @@ impl PixelFormat {
 
 impl From<PixelFormat> for u32 {
     /// Converts the pixel format into its upstream numeric constant.
-
     fn from(format: PixelFormat) -> Self {
 
         format.as_u32()
@@ -361,7 +342,6 @@ impl From<PixelFormat> for u32 {
 /// default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
-
 pub enum PixelType {
     /// Unsigned byte data type (default).
     #[default]
@@ -395,7 +375,6 @@ pub enum PixelType {
 impl PixelType {
     /// Returns the upstream numeric constant (`UnsignedByteType`, ...).
     #[must_use]
-
     pub const fn as_u32(self) -> u32 {
 
         self as u32
@@ -405,7 +384,6 @@ impl PixelType {
     ///
     /// Returns `None` for values that are not valid pixel types.
     #[must_use]
-
     pub const fn from_u32(value: u32) -> Option<Self> {
 
         match value {
@@ -429,7 +407,6 @@ impl PixelType {
 
 impl From<PixelType> for u32 {
     /// Converts the pixel type into its upstream numeric constant.
-
     fn from(pixel_type: PixelType) -> Self {
 
         pixel_type.as_u32()
@@ -445,7 +422,6 @@ impl From<PixelType> for u32 {
 /// assert_eq!(mipmap.width, 2);
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-
 pub struct Mipmap {
     /// Width of this mipmap level in pixels.
     pub width: u32,
@@ -460,7 +436,6 @@ pub struct Mipmap {
 /// Update ranges assume four components per texel (RGBA) and must stay within
 /// a single row of the texture (upstream `addUpdateRange` doc comment).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-
 pub struct UpdateRange {
     /// Index of the first array element to update.
     pub start: u32,
@@ -488,7 +463,6 @@ pub struct UpdateRange {
 /// texture.mark_needs_update();
 /// assert_eq!(texture.version, 1);
 /// ```
-
 pub struct Texture {
     /// The UUID of the texture (upstream `generateUUID()`).
     pub uuid: Uuid,
@@ -591,16 +565,13 @@ impl Texture {
     /// The default image for all textures (upstream `Texture.DEFAULT_IMAGE`).
     ///
     /// Rust has no `null` image; an empty [`TextureData`] is the equivalent.
-
     pub const DEFAULT_IMAGE: TextureData = TextureData::Empty;
 
     /// The default mapping for all textures (upstream `Texture.DEFAULT_MAPPING`).
-
     pub const DEFAULT_MAPPING: TextureMapping = TextureMapping::Uv;
 
     /// The default anisotropy value for all textures
     /// (upstream `Texture.DEFAULT_ANISOTROPY`).
-
     pub const DEFAULT_ANISOTROPY: f32 = 1.0;
 
     /// Creates a new texture with the upstream default values.
@@ -619,7 +590,6 @@ impl Texture {
     ///   `is_array_texture = false`, `pmrem_version = 0`,
     ///   `is_pmrem_texture = false`, `user_data = {}`
     #[must_use]
-
     pub fn new() -> Self {
 
         Self {
@@ -666,7 +636,6 @@ impl Texture {
     ///
     /// Upstream `new Texture(image)` with `image` being the data definition.
     #[must_use]
-
     pub fn with_data(data: TextureData) -> Self {
 
         let mut texture = Self::new();
@@ -678,7 +647,6 @@ impl Texture {
 
     /// Creates a new texture whose source data is the decoded `image`.
     #[must_use]
-
     pub fn with_image(image: Image) -> Self {
 
         Self::with_data(TextureData::Image(image))
@@ -686,7 +654,6 @@ impl Texture {
 
     /// Creates a new texture with the given `mapping`.
     #[must_use]
-
     pub fn with_mapping(mapping: TextureMapping) -> Self {
 
         let mut texture = Self::new();
@@ -701,7 +668,6 @@ impl Texture {
     ///
     /// Upstream `get width()`.
     #[must_use]
-
     pub fn width(&self) -> f32 {
 
         self.source.get_size().x
@@ -712,7 +678,6 @@ impl Texture {
     ///
     /// Upstream `get height()`.
     #[must_use]
-
     pub fn height(&self) -> f32 {
 
         self.source.get_size().y
@@ -723,7 +688,6 @@ impl Texture {
     ///
     /// Upstream `get depth()`.
     #[must_use]
-
     pub fn depth(&self) -> f32 {
 
         self.source.get_size().z
@@ -731,7 +695,6 @@ impl Texture {
 
     /// The image object holding the texture data (upstream `get image()`).
     #[must_use]
-
     pub fn image(&self) -> &TextureData {
 
         &self.source.data
@@ -739,7 +702,6 @@ impl Texture {
 
     /// Replaces the image object holding the texture data
     /// (upstream `set image(value)`).
-
     pub fn set_image(&mut self, data: TextureData) {
 
         self.source.data = data;
@@ -749,7 +711,6 @@ impl Texture {
     /// `rotation` and `center`.
     ///
     /// Upstream `updateMatrix()`.
-
     pub fn update_matrix(&mut self) {
 
         let offset = self.offset;
@@ -770,14 +731,12 @@ impl Texture {
     /// Update ranges assume four components per texel (RGBA) and each range
     /// must stay within a single row of the texture (upstream
     /// `addUpdateRange(start, count)`).
-
     pub fn add_update_range(&mut self, start: u32, count: u32) {
 
         self.update_ranges.push(UpdateRange { start, count });
     }
 
     /// Clears the update ranges (upstream `clearUpdateRanges()`).
-
     pub fn clear_update_ranges(&mut self) {
 
         self.update_ranges.clear();
@@ -792,7 +751,6 @@ impl Texture {
     /// matching upstream.
     ///
     /// Returns `self` for chaining.
-
     pub fn copy(&mut self, source: &Texture) -> &mut Self {
 
         self.name.clone_from(&source.name);
@@ -873,7 +831,6 @@ impl Texture {
     ///     }
     /// }
     /// ```
-
     pub fn set_needs_update(&mut self, value: bool) {
 
         if value {
@@ -885,7 +842,6 @@ impl Texture {
     }
 
     /// Shorthand for [`Texture::set_needs_update`] with `true`.
-
     pub fn mark_needs_update(&mut self) {
 
         self.set_needs_update(true);
@@ -895,7 +851,6 @@ impl Texture {
     /// [`Texture::pmrem_version`] so the renderer regenerates the PMREM.
     ///
     /// Upstream `set needsPMREMUpdate(value)`.
-
     pub fn set_needs_pmrem_update(&mut self, value: bool) {
 
         if value {
@@ -905,7 +860,6 @@ impl Texture {
     }
 
     /// Shorthand for [`Texture::set_needs_pmrem_update`] with `true`.
-
     pub fn mark_needs_pmrem_update(&mut self) {
 
         self.set_needs_pmrem_update(true);
@@ -923,7 +877,6 @@ impl Texture {
     /// * finally `uv.y = 1 - uv.y` when `flip_y` is set.
     ///
     /// Returns `uv` for chaining.
-
     pub fn transform_uv<'a>(&self, uv: &'a mut Vector2) -> &'a mut Vector2 {
 
         if self.mapping != TextureMapping::Uv {
@@ -1004,7 +957,6 @@ impl Texture {
     /// let mipmaps = texture.generate_hdr_mipmaps().expect("image texture");
     /// assert_eq!(mipmaps.len(), 3); // 4x4 -> 2x2 -> 1x1
     /// ```
-
     pub fn generate_hdr_mipmaps(&self) -> Result<Vec<HdrMipmap>, TextureError> {
 
         match &self.source.data {
@@ -1034,7 +986,6 @@ impl Texture {
     ///     three_materials::TextureError::EmptyTexture
     /// );
     /// ```
-
     pub fn generate_pmrem(&self) -> Result<PmremTexture, TextureError> {
 
         PmremGenerator::new().from_equirectangular(self)
@@ -1046,7 +997,6 @@ impl Texture {
     /// `dispose()`). Textures that belong to a render target are managed by
     /// the render target; calling this on such a texture only dispatches the
     /// event.
-
     pub fn dispose(&mut self) {
 
         let mut event = Event::new("dispose");
@@ -1066,7 +1016,6 @@ impl Texture {
     /// The frozen contract's `TextureSource` has no `uuid` field, so `image`
     /// is `null` (upstream would emit the source UUID).
     #[must_use]
-
     pub fn to_json(&self) -> Value {
 
         let mut output = json!({
@@ -1119,7 +1068,6 @@ impl Texture {
     // ------------------------------------------------------------------
 
     /// Registers a listener for `event_type`; returns its [`ListenerId`].
-
     pub fn add_event_listener<F>(&mut self, event_type: &str, listener: F) -> ListenerId
     where
         F: Fn(&Event) + Send + Sync + 'static,
@@ -1130,7 +1078,6 @@ impl Texture {
 
     /// Returns `true` if listener `id` is registered for `event_type`.
     #[must_use]
-
     pub fn has_event_listener(&self, event_type: &str, id: ListenerId) -> bool {
 
         self.events.has_event_listener(event_type, id)
@@ -1138,21 +1085,18 @@ impl Texture {
 
     /// Returns `true` if at least one listener is registered for `event_type`.
     #[must_use]
-
     pub fn has_listeners(&self, event_type: &str) -> bool {
 
         self.events.has_listeners(event_type)
     }
 
     /// Removes listener `id` from `event_type`.
-
     pub fn remove_event_listener(&mut self, event_type: &str, id: ListenerId) -> bool {
 
         self.events.remove_event_listener(event_type, id)
     }
 
     /// Dispatches `event` to this texture's listeners.
-
     pub fn dispatch_event(&mut self, event: &mut Event) {
 
         self.events.dispatch_event(event);
@@ -1161,7 +1105,6 @@ impl Texture {
 
 impl Default for Texture {
     /// Returns [`Texture::new`], i.e. the upstream default texture.
-
     fn default() -> Self {
 
         Self::new()
@@ -1174,7 +1117,6 @@ impl Clone for Texture {
     /// Upstream `clone()` is `new this.constructor().copy(this)`, so the clone
     /// has `version == 1` (the fresh instance starts at `0` and `copy()`
     /// increments it) and a fresh event dispatcher with no listeners.
-
     fn clone(&self) -> Self {
 
         let mut texture = Self::new();
@@ -1193,7 +1135,6 @@ impl PartialEq for Texture {
     /// a fresh one), so they are excluded: two textures with identical
     /// parameters compare equal regardless of identity. This is what makes
     /// `assert_eq!(texture, Texture::default())` useful in tests.
-
     fn eq(&self, other: &Self) -> bool {
 
         self.name == other.name
@@ -1239,7 +1180,6 @@ impl PartialEq for Texture {
 
 impl std::fmt::Debug for Texture {
     /// Formats the texture without the private event dispatcher.
-
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 
         f.debug_struct("Texture")
@@ -1300,7 +1240,6 @@ impl std::fmt::Debug for Texture {
 /// assert_eq!(mipmap.data.len(), 12); // 2x2 texels, 3 channels
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
-
 pub struct HdrMipmap {
     /// Width of this mipmap level in texels.
     pub width: u32,
@@ -1328,7 +1267,6 @@ pub struct HdrMipmap {
 /// );
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-
 pub enum TextureError {
     /// The flat data buffer does not match `width * height * channels`.
     #[error(
@@ -1401,7 +1339,6 @@ pub enum TextureError {
 /// // 2x2 box average of the four RGB texels.
 /// assert_eq!(mipmaps[1].data, vec![5.5, 6.5, 7.5]);
 /// ```
-
 pub fn generate_hdr_mipmaps(
     data: &[f32],
     width: u32,
@@ -1472,7 +1409,6 @@ pub fn generate_hdr_mipmaps(
 /// For even dimensions this is an exact 2×2 average; odd edge texels are
 /// weighted by their fractional coverage so a 3×3 level reduces to a correct
 /// 1×1 average.
-
 fn downsample_hdr(level: &HdrMipmap, channels: u32) -> HdrMipmap {
 
     let (width, height, data) = downsample_rgb(&level.data, level.width, level.height, channels);
@@ -1486,7 +1422,6 @@ fn downsample_hdr(level: &HdrMipmap, channels: u32) -> HdrMipmap {
 
 /// Halves one PMREM mip level (RGB `f32`) with the same box filter as
 /// [`downsample_hdr`].
-
 fn downsample_premrem(level: &PmremMipmap) -> PmremMipmap {
 
     let (width, height, data) = downsample_rgb(&level.data, level.width, level.height, 3);
@@ -1502,7 +1437,6 @@ fn downsample_premrem(level: &PmremMipmap) -> PmremMipmap {
 ///
 /// Returns the next `(width, height, data)`. See [`downsample_hdr`] for the
 /// filter description.
-
 fn downsample_rgb(data: &[f32], width: u32, height: u32, channels: u32) -> (u32, u32, Vec<f32>) {
 
     let next_width = (width / 2).max(1);
@@ -1615,37 +1549,30 @@ fn downsample_rgb(data: &[f32], width: u32, height: u32, channels: u32) -> (u32,
 /// The minimum cube face size for PMREM generation (upstream `MIN_SIZE`).
 ///
 /// Smaller inputs are upsampled so that every PMREM has enough mip levels.
-
 pub const PMREM_MIN_SIZE: u32 = 256;
 
 /// Log2 of the face size of the roughest mip level (upstream `LOD_MIN`).
 ///
 /// Smaller faces can't represent the diffuse irradiance that is stored in this
 /// level.
-
 pub const PMREM_LOD_MIN: u32 = 3;
 
 /// Spiral samples per pass of the initial `fromScene()` blur
 /// (upstream `BLUR_SAMPLES`).
-
 pub const PMREM_BLUR_SAMPLES: u32 = 20;
 
 /// GGX VNDF samples for the sharp mip levels (upstream `GGX_SAMPLES`).
-
 pub const PMREM_GGX_SAMPLES: u32 = 256;
 
 /// Integrate a small source mip for the rough levels to avoid sampling noise
 /// (upstream `INTEGRATION_SIZE`).
-
 pub const PMREM_INTEGRATION_SIZE: u32 = 16;
 
 /// Number of rough mip levels that use the integration kernel
 /// (upstream `INTEGRATION_LEVELS`).
-
 pub const PMREM_INTEGRATION_LEVELS: u32 = 3;
 
 /// Number of cube faces (`+X, -X, +Y, -Y, +Z, -Z`).
-
 const CUBE_FACE_COUNT: usize = 6;
 
 /// A single prefiltered mip level of one PMREM cube face.
@@ -1653,7 +1580,6 @@ const CUBE_FACE_COUNT: usize = 6;
 /// The texel layout is RGB `f32` (3 consecutive values per texel, row-major),
 /// matching the half-float cube render target upstream allocates.
 #[derive(Clone, Debug, Default, PartialEq)]
-
 pub struct PmremMipmap {
     /// Width of this mip level in texels (`size >> lod`).
     pub width: u32,
@@ -1667,7 +1593,6 @@ pub struct PmremMipmap {
 ///
 /// Mip level 0 is the sharpest (mirror) level; the last level is roughness 1.
 #[derive(Clone, Debug, Default, PartialEq)]
-
 pub struct PmremFace {
     /// The prefiltered mip chain, sharpest first.
     pub mipmaps: Vec<PmremMipmap>,
@@ -1676,7 +1601,6 @@ pub struct PmremFace {
 impl PmremFace {
     /// Returns the mipmap level at `lod`, or `None` when out of range.
     #[must_use]
-
     pub fn mipmap(&self, lod: usize) -> Option<&PmremMipmap> {
 
         self.mipmaps.get(lod)
@@ -1701,7 +1625,6 @@ impl PmremFace {
 /// assert!(pmrem.is_empty());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
-
 pub struct PmremTexture {
     /// Cube face size at mip level 0 (a power of two).
     pub size: u32,
@@ -1729,7 +1652,6 @@ pub struct PmremTexture {
 impl PmremTexture {
     /// Returns the face at `index` (`0` = `+X`, ..., `5` = `-Z`).
     #[must_use]
-
     pub fn face(&self, index: usize) -> Option<&PmremFace> {
 
         self.faces.get(index)
@@ -1737,7 +1659,6 @@ impl PmremTexture {
 
     /// Returns an exclusive reference to the face at `index`.
     #[must_use]
-
     pub fn face_mut(&mut self, index: usize) -> Option<&mut PmremFace> {
 
         self.faces.get_mut(index)
@@ -1745,7 +1666,6 @@ impl PmremTexture {
 
     /// Returns the number of mip levels (`max_lod + 1`).
     #[must_use]
-
     pub fn mipmap_count(&self) -> usize {
 
         self.max_lod as usize + 1
@@ -1753,7 +1673,6 @@ impl PmremTexture {
 
     /// Returns `true` when no faces are present.
     #[must_use]
-
     pub fn is_empty(&self) -> bool {
 
         self.faces.is_empty()
@@ -1770,7 +1689,6 @@ impl PmremTexture {
     /// assert_eq!(pmrem.lod_to_roughness(10), 1.0);
     /// ```
     #[must_use]
-
     pub fn lod_to_roughness(&self, lod: u32) -> f32 {
 
         PmremGenerator::lod_to_roughness(lod as f32, self.max_lod as f32)
@@ -1789,7 +1707,6 @@ impl PmremTexture {
     /// assert!((pmrem.roughness_to_lod(0.5) - 7.5).abs() < 1e-6);
     /// ```
     #[must_use]
-
     pub fn roughness_to_lod(&self, roughness: f32) -> f32 {
 
         let r = roughness.clamp(0.0, 1.0);
@@ -1800,7 +1717,6 @@ impl PmremTexture {
     /// Bilinearly samples face `index` at mip level `lod` and UV `u, v` in
     /// `[0, 1]` (ClampToEdge). Returns `None` for an out-of-range face or mip.
     #[must_use]
-
     pub fn sample(&self, index: usize, lod: u32, u: f32, v: f32) -> Option<[f32; 3]> {
 
         let face = self.faces.get(index)?;
@@ -1816,7 +1732,6 @@ impl PmremTexture {
     /// This is the CPU reference for the PBR shader's
     /// `textureCubeLod(envMap, reflectVec, roughnessToLod(roughness))`.
     #[must_use]
-
     pub fn sample_direction(&self, direction: &Vector3, lod: f32) -> [f32; 3] {
 
         let (face, u, v) = face_uv(direction);
@@ -1831,7 +1746,6 @@ impl PmremTexture {
 }
 
 /// Trilinear sample of a face mip chain at UV `u, v` and fractional `lod`.
-
 fn sample_face_chain(mipmaps: &[PmremMipmap], u: f32, v: f32, lod: f32) -> [f32; 3] {
 
     if mipmaps.is_empty() {
@@ -1877,7 +1791,6 @@ fn sample_face_chain(mipmaps: &[PmremMipmap], u: f32, v: f32, lod: f32) -> [f32;
 /// A cube map with a full mip chain (the PMREM source target, upstream
 /// `_sourceTarget`). Faces are ordered `+X, -X, +Y, -Y, +Z, -Z`.
 #[derive(Clone, Debug, Default, PartialEq)]
-
 struct CubeMap {
     /// Face size at mip level 0 (a power of two).
     size: u32,
@@ -1889,7 +1802,6 @@ struct CubeMap {
 impl CubeMap {
     /// Builds a cube map from an equirectangular RGB `f32` image and generates
     /// the full mip chain.
-
     fn from_equirect(
         data: &[f32],
         width: u32,
@@ -1951,7 +1863,6 @@ impl CubeMap {
     /// Builds a cube map from six RGB `f32` faces (each `input_size² * 3`
     /// values), resampling to `size` when the sizes differ, and generates the
     /// full mip chain.
-
     fn from_faces(faces: &[Vec<f32>], input_size: u32, size: u32) -> Result<Self, TextureError> {
 
         if faces.len() != CUBE_FACE_COUNT {
@@ -2040,7 +1951,6 @@ impl CubeMap {
 
     /// Samples the cube map at `direction` and fractional `lod` (trilinear
     /// across mips, bilinear within a face, ClampToEdge).
-
     fn sample(&self, direction: &Vector3, lod: f32) -> [f32; 3] {
 
         let (face, u, v) = face_uv(direction);
@@ -2060,7 +1970,6 @@ impl CubeMap {
 /// The result is **not** normalized (its length is up to `sqrt(3)`); the
 /// sampling helpers normalize internally.
 #[inline]
-
 fn face_direction(face: usize, x: u32, y: u32, size: u32) -> Vector3 {
 
     let s = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
@@ -2083,7 +1992,6 @@ fn face_direction(face: usize, x: u32, y: u32, size: u32) -> Vector3 {
 /// The direction need not be normalized. Ties on a cube edge resolve to the
 /// lower face index.
 #[inline]
-
 fn face_uv(direction: &Vector3) -> (usize, f32, f32) {
 
     let x = direction.x;
@@ -2138,7 +2046,6 @@ fn face_uv(direction: &Vector3) -> (usize, f32, f32) {
 /// RepeatWrapping in `u` (seamless at the atan2 wrap), ClampToEdge in `v`.
 /// The direction need not be normalized.
 #[inline]
-
 fn sample_equirect(data: &[f32], width: u32, height: u32, direction: &Vector3) -> [f32; 3] {
 
     let dir = (*direction).normalize();
@@ -2194,7 +2101,6 @@ fn sample_equirect(data: &[f32], width: u32, height: u32, direction: &Vector3) -
 /// Bilinearly samples an RGB `f32` mip level at UV `u, v` in `[0, 1]`
 /// (ClampToEdge).
 #[inline]
-
 fn bilinear_rgb(data: &[f32], width: u32, height: u32, u: f32, v: f32) -> [f32; 3] {
 
     let w = width as usize;
@@ -2244,7 +2150,6 @@ fn bilinear_rgb(data: &[f32], width: u32, height: u32, u: f32, v: f32) -> [f32; 
 
 /// Writes an RGB texel at `(x, y)` into a row-major RGB buffer.
 #[inline]
-
 fn write_rgb(data: &mut [f32], x: u32, y: u32, width: u32, color: [f32; 3]) {
 
     let idx = (y as usize * width as usize + x as usize) * 3;
@@ -2258,7 +2163,6 @@ fn write_rgb(data: &mut [f32], x: u32, y: u32, width: u32, color: [f32; 3]) {
 
 /// Builds a full mip chain from a level-0 RGB `f32` mip by repeated
 /// [`downsample_premrem`].
-
 fn build_mip_chain(level0: PmremMipmap) -> Vec<PmremMipmap> {
 
     let mut chain = Vec::new();
@@ -2287,7 +2191,6 @@ fn build_mip_chain(level0: PmremMipmap) -> Vec<PmremMipmap> {
 }
 
 /// Samples a level-0 cube (six RGB `f32` mips) at `direction`.
-
 fn sample_cube_level0(faces: &[PmremMipmap], direction: &Vector3) -> [f32; 3] {
 
     let (face, u, v) = face_uv(direction);
@@ -2303,7 +2206,6 @@ fn sample_cube_level0(faces: &[PmremMipmap], direction: &Vector3) -> [f32; 3] {
 /// Van der Corput radical inverse (base 2), 32-bit bit reversal
 /// (upstream `PMREMGenerator.radicalInverse_VdC`).
 #[inline]
-
 fn radical_inverse_vdc(bits: u32) -> f32 {
 
     let mut bits = bits;
@@ -2324,7 +2226,6 @@ fn radical_inverse_vdc(bits: u32) -> f32 {
 /// Hammersley sequence point `i / N` for low-discrepancy sampling
 /// (upstream `PMREMGenerator.hammersley`).
 #[inline]
-
 fn hammersley(i: u32, n: u32) -> Vector2 {
 
     Vector2::new(i as f32 / n as f32, radical_inverse_vdc(i))
@@ -2332,7 +2233,6 @@ fn hammersley(i: u32, n: u32) -> Vector2 {
 
 /// Orthonormal tangent frame around `n` (the `up`-vector trick).
 #[inline]
-
 fn tangent_frame(n: Vector3) -> (Vector3, Vector3) {
 
     let up = if n.z.abs() < 0.999 {
@@ -2365,7 +2265,6 @@ fn tangent_frame(n: Vector3) -> (Vector3, Vector3) {
 /// assert!((constant[0] - 1.0).abs() < 1e-3);
 /// ```
 #[must_use]
-
 pub fn ggx_convolution(
     sample: impl Fn(&Vector3, f32) -> [f32; 3],
     direction: &Vector3,
@@ -2452,7 +2351,6 @@ pub fn ggx_convolution(
 /// assert!((constant[0] - 1.0).abs() < 1e-3);
 /// ```
 #[must_use]
-
 pub fn ggx_integration(
     sample: impl Fn(&Vector3, f32) -> [f32; 3],
     direction: &Vector3,
@@ -2550,7 +2448,6 @@ pub fn ggx_integration(
 /// assert!((constant[0] - 1.0).abs() < 1e-3);
 /// ```
 #[must_use]
-
 pub fn spherical_gaussian_blur(
     sample: impl Fn(&Vector3) -> [f32; 3],
     direction: &Vector3,
@@ -2616,7 +2513,6 @@ pub fn spherical_gaussian_blur(
 /// Resolves a requested cube face size to
 /// `max(PMREM_MIN_SIZE, floor_power_of_two(size))` (upstream `_setSize`).
 #[inline]
-
 fn resolve_pmrem_size(size: u32) -> u32 {
 
     let floored = floor_power_of_two(size as f32);
@@ -2627,7 +2523,6 @@ fn resolve_pmrem_size(size: u32) -> u32 {
 /// Applies the two-pass spherical Gaussian blur to a cube map in place
 /// (upstream `_blur`: source → level 0 → source), then regenerates the mip
 /// chain from the blurred level 0.
-
 fn blur_cube_in_place(source: &mut CubeMap, sigma: f32, samples: u32) {
 
     if sigma <= 0.0 || samples == 0 {
@@ -2722,7 +2617,6 @@ fn blur_cube_in_place(source: &mut CubeMap, sigma: f32, samples: u32) {
 /// assert_ne!(format!("{generator:?}"), format!("{tuned:?}"));
 /// ```
 #[derive(Clone, Debug)]
-
 pub struct PmremGenerator {
     /// The resolved cube face size. `0` means "derive from the input"
     /// (upstream `_cubeSize`, set by `_setSize`).
@@ -2743,7 +2637,6 @@ impl Default for PmremGenerator {
     /// Returns [`PmremGenerator::new`]: the upstream default configuration
     /// (`GGX_SAMPLES`, `INTEGRATION_SIZE`, `INTEGRATION_LEVELS`), with the
     /// cube face size derived from the input.
-
     fn default() -> Self {
 
         Self {
@@ -2763,7 +2656,6 @@ impl PmremGenerator {
     /// width / 4, or the cubemap face size), rounded down to a power of two
     /// and clamped to [`PMREM_MIN_SIZE`] (upstream `_setSize`).
     #[must_use]
-
     pub fn new() -> Self {
 
         Self::default()
@@ -2774,7 +2666,6 @@ impl PmremGenerator {
     ///
     /// When unset, the size is derived from the input texture.
     #[must_use]
-
     pub fn with_size(mut self, size: u32) -> Self {
 
         self.cube_size = resolve_pmrem_size(size);
@@ -2785,7 +2676,6 @@ impl PmremGenerator {
     /// Sets the GGX VNDF sample count for the sharp mip levels
     /// (default [`PMREM_GGX_SAMPLES`]).
     #[must_use]
-
     pub fn with_ggx_samples(mut self, samples: u32) -> Self {
 
         self.ggx_samples = samples;
@@ -2796,7 +2686,6 @@ impl PmremGenerator {
     /// Sets the integration source size for the rough mip levels
     /// (default [`PMREM_INTEGRATION_SIZE`]).
     #[must_use]
-
     pub fn with_integration_size(mut self, size: u32) -> Self {
 
         self.integration_size = size;
@@ -2807,7 +2696,6 @@ impl PmremGenerator {
     /// Sets the number of rough mip levels that use the integration kernel
     /// (default [`PMREM_INTEGRATION_LEVELS`]).
     #[must_use]
-
     pub fn with_integration_levels(mut self, levels: u32) -> Self {
 
         self.integration_levels = levels;
@@ -2825,7 +2713,6 @@ impl PmremGenerator {
     /// assert_eq!(PmremGenerator::lod_to_roughness(10.0, 10.0), 1.0);
     /// ```
     #[must_use]
-
     pub fn lod_to_roughness(lod: f32, max_lod: f32) -> f32 {
 
         if max_lod > 0.0 {
@@ -2844,7 +2731,6 @@ impl PmremGenerator {
     /// power of two and at least [`PMREM_MIN_SIZE`]. The image is converted to
     /// RGB `f32`; returns [`TextureError::EmptyTexture`] when the source has no
     /// image data.
-
     pub fn from_equirectangular(
         &mut self,
         texture: &Texture,
@@ -2869,7 +2755,6 @@ impl PmremGenerator {
     /// (`width * height * 3` values).
     ///
     /// See [`PmremGenerator::from_equirectangular`] for the size resolution.
-
     pub fn from_equirectangular_f32(
         &mut self,
         data: &[f32],
@@ -2895,7 +2780,6 @@ impl PmremGenerator {
     /// and at least [`PMREM_MIN_SIZE`]. Returns [`TextureError::InvalidCubeFaces`],
     /// [`TextureError::NonSquareFace`] or [`TextureError::FaceSizeMismatch`]
     /// for malformed input.
-
     pub fn from_cubemap(&mut self, cubemap: &CubeTexture) -> Result<PmremTexture, TextureError> {
 
         if cubemap.images.len() != CUBE_FACE_COUNT {
@@ -2940,7 +2824,6 @@ impl PmremGenerator {
     /// Generates a PMREM from six raw RGB `f32` cube faces
     /// (each `input_size * input_size * 3` values), ordered
     /// `+X, -X, +Y, -Y, +Z, -Z`.
-
     pub fn from_cubemap_f32(
         &mut self,
         faces: &[Vec<f32>],
@@ -2960,7 +2843,6 @@ impl PmremGenerator {
     /// This is the CPU equivalent of the `fromScene(sigma)` blur step: upstream
     /// splits the variance between two passes (`sigma / sqrt(2)`). Returns
     /// `None` when no source has been generated yet.
-
     pub fn blur(&mut self, sigma: f32) -> Option<PmremTexture> {
 
         let pass_sigma = sigma.min(PI) / std::f32::consts::SQRT_2;
@@ -2981,14 +2863,12 @@ impl PmremGenerator {
     ///
     /// The PMREMs returned by this generator belong to the caller and are not
     /// disposed.
-
     pub fn dispose(&mut self) {
 
         self.source = None;
     }
 
     /// Resolves the cube face size from an input size (upstream `_setSize`).
-
     fn resolve_input_size(&self, input_size: u32) -> u32 {
 
         if self.cube_size > 0 {
@@ -3002,7 +2882,6 @@ impl PmremGenerator {
 
     /// Runs the prefiltering convolution over the source cube map
     /// (upstream `_applyPMREM`).
-
     fn generate_from_source(&mut self, source: CubeMap) -> Result<PmremTexture, TextureError> {
 
         let size = source.size;
@@ -3117,7 +2996,6 @@ impl PmremGenerator {
 }
 
 #[cfg(test)]
-
 mod tests {
 
     use three_math::Vector3;
@@ -3130,7 +3008,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_default_values() {
 
         let texture = Texture::new();
@@ -3215,7 +3092,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_flip_y_premultiply_alpha() {
 
         let mut texture = Texture::new();
@@ -3234,7 +3110,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_color_space() {
 
         let mut texture = Texture::new();
@@ -3255,7 +3130,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_min_mag_filter() {
 
         let mut texture = Texture::new();
@@ -3274,7 +3148,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_wrap_s_t() {
 
         let mut texture = Texture::new();
@@ -3293,7 +3166,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_anisotropy_mipmaps() {
 
         let mut texture = Texture::new();
@@ -3322,7 +3194,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_clone() {
 
         // Upstream clone() = new Texture().copy(this): version == 1 always.
@@ -3382,7 +3253,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_copy_increments_version_and_skips_uuid() {
 
         let mut target = Texture::new();
@@ -3405,7 +3275,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_transform_uv_clamp_and_flip() {
 
         let texture = Texture::new(); // ClampToEdge + flipY
@@ -3425,7 +3294,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_transform_uv_repeat() {
 
         let mut texture = Texture::new();
@@ -3446,7 +3314,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_transform_uv_mirrored_repeat() {
 
         let mut texture = Texture::new();
@@ -3486,7 +3353,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_transform_uv_non_uv_mapping_is_noop() {
 
         let texture = Texture::with_mapping(TextureMapping::CubeReflection);
@@ -3499,7 +3365,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_transform_uv_applies_matrix() {
 
         let mut texture = Texture::new();
@@ -3524,7 +3389,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_update_matrix() {
 
         let mut texture = Texture::new();
@@ -3557,7 +3421,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_add_clear_update_ranges() {
 
         let mut texture = Texture::new();
@@ -3590,7 +3453,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_set_needs_update_bumps_texture_and_source() {
 
         let mut texture = Texture::new();
@@ -3624,7 +3486,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_set_needs_pmrem_update() {
 
         let mut texture = Texture::new();
@@ -3645,7 +3506,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_image_getter_setter() {
 
         let mut texture = Texture::new();
@@ -3670,7 +3530,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_with_constructors() {
 
         let image = rgba(2, 2);
@@ -3689,7 +3548,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_dispose_event() {
 
         use std::sync::Arc;
@@ -3725,7 +3583,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_dispatch_event() {
 
         use std::sync::Arc;
@@ -3751,7 +3608,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_to_json() {
 
         let mut texture = Texture::new();
@@ -3858,7 +3714,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_id_is_unique_and_monotonic() {
 
         let a = Texture::new();
@@ -3880,7 +3735,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_uuid_is_well_formed() {
 
         let texture = Texture::new();
@@ -3893,7 +3747,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_enum_roundtrip() {
 
         // Every enum variant maps to its upstream numeric constant and back.
@@ -3997,7 +3850,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_enum_values_match_three_core_constants() {
 
         // The enums must stay in lock-step with three-core's numeric constants.
@@ -4070,7 +3922,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_debug_and_send_sync() {
 
         // Debug must not expose the private event dispatcher internals.
@@ -4097,7 +3948,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_source_version_through_texture() {
 
         // The task note: `TextureSource::needs_update` bumps version.
@@ -4114,7 +3964,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_get_size_into_vector3() {
 
         let texture = Texture::with_image(rgba(5, 7));
@@ -4131,7 +3980,6 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-
     fn hdr_mipmap() {
 
         // Acceptance test: a 4x4 RGB ramp reduces 4x4 -> 2x2 -> 1x1 with
@@ -4158,7 +4006,6 @@ mod tests {
     }
 
     #[test]
-
     fn hdr_mipmap_odd_dimensions() {
 
         // 3x1 -> 1x1: the area-weighted filter averages all three texels.
@@ -4184,7 +4031,6 @@ mod tests {
     }
 
     #[test]
-
     fn hdr_mipmap_preserves_hdr_values() {
 
         // HDR radiance > 1.0 must survive the downsample (no clamping).
@@ -4201,7 +4047,6 @@ mod tests {
     }
 
     #[test]
-
     fn hdr_mipmap_single_channel_and_rgba() {
 
         // 1 channel (luma) and 4 channels (RGBA) are both supported.
@@ -4219,7 +4064,6 @@ mod tests {
     }
 
     #[test]
-
     fn hdr_mipmap_errors() {
 
         assert_eq!(
@@ -4255,7 +4099,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_generate_hdr_mipmaps() {
 
         let texture = Texture::with_image(rgba(4, 4));
@@ -4279,7 +4122,6 @@ mod tests {
     }
 
     #[test]
-
     fn texture_generate_hdr_mipmaps_rgb_conversion() {
 
         // RGBA8 -> RGB f32 conversion normalizes to [0, 1] and drops alpha.
@@ -4314,7 +4156,6 @@ mod tests {
     /// The public [`PmremGenerator::with_size`] clamps to [`PMREM_MIN_SIZE`];
     /// the private override exercises the exact same pipeline at a fraction of
     /// the cost.
-
     fn pmrem_generator_at(size: u32) -> PmremGenerator {
 
         PmremGenerator {
@@ -4324,7 +4165,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_generate() {
 
         // Acceptance test: size 64 exercises both kernels — level 0 uses GGX
@@ -4413,7 +4253,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_constant_environment() {
 
         // A constant environment must survive every mip level unchanged
@@ -4459,7 +4298,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_lod_to_roughness_parity() {
 
         // Hard-coded upstream PMREMGenerator.lodToRoughness cases.
@@ -4476,7 +4314,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_roughness_to_lod_parity() {
 
         // Hard-coded upstream PMREMUtils.roughnessToMip cases.
@@ -4498,7 +4335,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_hammersley_vdc_parity() {
 
         // Hard-coded upstream radicalInverse_VdC / hammersley cases.
@@ -4520,7 +4356,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_cube_face_roundtrip() {
 
         // face_uv(face_direction(f, x, y, size)) recovers the texel center.
@@ -4546,7 +4381,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_equirect_sampling() {
 
         // A horizontal ramp equirect: u = atan2(z, x) / 2π + 0.5.
@@ -4582,7 +4416,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_from_cubemap() {
 
         // Six constant faces with distinct colors; resampled 8 -> 16.
@@ -4619,7 +4452,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_from_cube_texture() {
 
         let images: Vec<Image> = (0..6).map(|_| Image::new_rgba8(4, 4)).collect();
@@ -4642,7 +4474,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_cube_texture_errors() {
 
         let mut generator = pmrem_generator_at(8);
@@ -4686,7 +4517,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_from_texture() {
 
         let image = Image::new_rgba8(64, 32);
@@ -4715,7 +4545,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_errors() {
 
         let mut generator = pmrem_generator_at(16);
@@ -4764,7 +4593,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_with_size_clamps_to_min() {
 
         // Upstream _setSize: max(MIN_SIZE, floorPowerOfTwo(size)).
@@ -4776,7 +4604,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_builder_knobs_and_dispose() {
 
         let generator = PmremGenerator::new()
@@ -4806,7 +4633,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_blur() {
 
         // The fromScene blur preserves a constant environment.
@@ -4841,7 +4667,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_ggx_convolution_constant() {
 
         // Constant environment -> constant output for any roughness.
@@ -4860,7 +4685,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_ggx_integration_constant() {
 
         let constant = [2.0f32, 4.0, 8.0];
@@ -4878,7 +4702,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_blur_kernel_constant() {
 
         let constant = [1.0f32, 2.0, 3.0];
@@ -4901,7 +4724,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_texture_accessors() {
 
         let mut pmrem = PmremTexture {
@@ -4957,7 +4779,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_texture_default_is_empty() {
 
         let pmrem = PmremTexture::default();
@@ -4972,7 +4793,6 @@ mod tests {
     }
 
     #[test]
-
     fn pmrem_texture_send_sync() {
 
         // PMREM results are inserted into `World` as `Send + Sync` resources.

@@ -83,7 +83,7 @@ use three_materials::{
     DataTexture, MeshBasicMaterial, MeshBasicMaterialParameters, MeshStandardMaterial,
     MeshStandardMaterialParameters, PixelFormat, PixelType, TextureFilter, Wrapping,
 };
-use three_math::{Color, Euler, EulerOrder, Matrix4, Vector3};
+use three_math::{Color, Euler, EulerOrder, Vector3};
 use three_wgpu::{Frame, RendererError, WebGpuRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;

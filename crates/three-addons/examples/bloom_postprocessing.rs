@@ -1009,6 +1009,52 @@ mod tests {
         assert!(!dir.as_os_str().is_empty());
     }
 
+    /// TEMPORARY DEBUG: renders a minimal scene (one knot) to isolate the renderer.
+    #[test]
+    fn test_debug_minimal_scene() -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = three_core::Scene::new();
+        let aspect = 320.0 / 180.0;
+        let camera_handle = make_camera(
+            &mut scene,
+            40.0,
+            1.0,
+            100.0,
+            Vector3::new(0.0, 1.5, 7.0),
+            Vector3::new(0.0, 0.0, 0.0),
+            aspect,
+        );
+        let camera = *scene.camera(camera_handle);
+        let knot_geometry = scene.world.insert_geometry(
+            TorusKnotGeometry::new(TorusKnotParameters {
+                radius: 1.0,
+                tube: 0.32,
+                tubular_segments: 64,
+                radial_segments: 16,
+                p: 2.0,
+                q: 3.0,
+            })
+            .into_buffer_geometry(),
+        );
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::new_hex(0xff_ff_e0),
+                roughness: 0.35,
+                metalness: 0.1,
+                ..MeshStandardMaterialParameters::default()
+            },
+        ));
+        let knot = scene.create_mesh(knot_geometry, material);
+        scene.add(knot);
+        scene.update_matrix_world(true);
+        let mut renderer = make_renderer(320, 180)?;
+        renderer.render(&scene, &camera)?;
+        let frame = renderer.capture_frame()?;
+        println!("DEBUG minimal: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
+        std::fs::create_dir_all(output_dir())?;
+        std::fs::write(output_dir().join("debug_minimal.png"), frame.to_png()?)?;
+        Ok(())
+    }
+
     /// TEMPORARY DEBUG: renders the scene and prints bloom pipeline stats.
     #[test]
     fn test_debug_bloom_pipeline() -> Result<(), Box<dyn std::error::Error>> {
