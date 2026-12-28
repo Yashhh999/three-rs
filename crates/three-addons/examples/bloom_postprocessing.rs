@@ -1,4 +1,4 @@
-﻿//! `bloom_postprocessing` â€” UnrealBloomPass reference scene.
+//! `bloom_postprocessing` — UnrealBloomPass reference scene.
 //!
 //! **Upstream parity:** `examples/webgl_postprocessing_unreal_bloom.html`
 //! (three.js r188) and `examples/jsm/postprocessing/UnrealBloomPass.js`.
@@ -22,7 +22,7 @@
 //!    vertically with a separable Gaussian whose kernel radius is
 //!    `[6, 10, 14, 18, 22]` and `sigma = radius / 3` (the r188 coefficients,
 //!    PR #31528).
-//! 3. **Composite**: `bloom = 3.0 * strength * Î£ lerpBloomFactor(f_i) * mip_i`
+//! 3. **Composite**: `bloom = 3.0 * strength * Σ lerpBloomFactor(f_i) * mip_i`
 //!    with `f = [1.0, 0.8, 0.6, 0.4, 0.2]` and
 //!    `lerpBloomFactor(f) = mix(f, 1.2 - f, radius)`.
 //! 4. **Additive blend** over the base frame, clamped to `[0, 1]`.
@@ -96,7 +96,7 @@ struct Args {
 }
 
 impl Default for Args {
-    /// The default arguments: headless, 1280Ã—720, 60 interactive frames.
+    /// The default arguments: headless, 1280×720, 60 interactive frames.
     fn default() -> Self {
         Self {
             headless: false,
@@ -572,7 +572,7 @@ fn f32_to_rgba8(src: &[f32], width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-/// Box-downsamples an interleaved RGBA f32 buffer to `dw Ã— dh`.
+/// Box-downsamples an interleaved RGBA f32 buffer to `dw × dh`.
 fn downsample(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     let dw = dw.max(1);
     let dh = dh.max(1);
@@ -605,7 +605,7 @@ fn downsample(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     out
 }
 
-/// Bilinear-upsamples an interleaved RGBA f32 buffer to `dw Ã— dh`.
+/// Bilinear-upsamples an interleaved RGBA f32 buffer to `dw × dh`.
 fn upsample_bilinear(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     let mut out = vec![0.0f32; (dw as usize) * (dh as usize) * 4];
     if sw == 0 || sh == 0 {
@@ -658,7 +658,7 @@ fn bright_pass(
 }
 
 /// Computes the r188 Gaussian coefficients
-/// `0.39894 * exp(-0.5 * iÂ² / ÏƒÂ²) / Ïƒ` with `Ïƒ = radius / 3`.
+/// `0.39894 * exp(-0.5 * i² / σ²) / σ` with `σ = radius / 3`.
 fn gaussian_coefficients(radius: usize) -> Vec<f32> {
     let sigma = radius as f32 / 3.0;
     let mut coefficients = Vec::with_capacity(radius);
@@ -672,7 +672,7 @@ fn gaussian_coefficients(radius: usize) -> Vec<f32> {
 
 /// Bilinearly samples `src` at `(x, y)` in pixel coordinates along one axis
 /// (the other axis is an exact integer row / column), with clamp-to-edge
-/// wrapping â€” the GPU `texture2D` linear-filter behaviour the upstream blur
+/// wrapping — the GPU `texture2D` linear-filter behaviour the upstream blur
 /// relies on.
 fn sample_axis(
     src: &[f32],
@@ -711,7 +711,7 @@ fn sample_axis(
 ///
 /// The kernel is the r188 `UnrealBloomPass` separable blur: a centre tap
 /// (`coefficients[0]`) plus symmetric pairs at
-/// `Â±(iÂ·wa + (i+1)Â·wb) / (wa + wb)` with weight `wa + wb` (the merged
+/// `±(i·wa + (i+1)·wb) / (wa + wb)` with weight `wa + wb` (the merged
 /// bilinear-fetch pairs of `_getSeparableBlurMaterial`).
 fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f32> {
     let coefficients = gaussian_coefficients(radius);
@@ -736,15 +736,20 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
     let mut horizontal = vec![0.0f32; src.len()];
     let mut output = vec![0.0f32; src.len()];
 
-    // Horizontal pass.
+    // Horizontal pass: every tap is a symmetric pair (`+offset` and `-offset`),
+    // exactly like the upstream `sample1 + sample2` bilinear fetches.
     for y in 0..height {
         for x in 0..width {
             let mut sum = [0.0f32; 4];
             for (offset, weight) in &taps {
-                let sample_x = f32::from(x) + offset;
                 for c in 0..4 {
-                    sum[c] += sample_axis(src, width, height, sample_x, (y) as f32, true, c)
-                        * weight;
+                    let plus = sample_axis(src, width, height, (x) as f32 + offset, (y) as f32, true, c);
+                    let minus = if *offset > 0.0 {
+                        sample_axis(src, width, height, (x) as f32 - offset, (y) as f32, true, c)
+                    } else {
+                        0.0
+                    };
+                    sum[c] += (plus + minus) * weight;
                 }
             }
             let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
@@ -759,10 +764,14 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
         for x in 0..width {
             let mut sum = [0.0f32; 4];
             for (offset, weight) in &taps {
-                let sample_y = (y) as f32 + offset;
                 for c in 0..4 {
-                    sum[c] += sample_axis(&horizontal, width, height, (x) as f32, sample_y, false, c)
-                        * weight;
+                    let plus = sample_axis(&horizontal, width, height, (x) as f32, (y) as f32 + offset, false, c);
+                    let minus = if *offset > 0.0 {
+                        sample_axis(&horizontal, width, height, (x) as f32, (y) as f32 - offset, false, c)
+                    } else {
+                        0.0
+                    };
+                    sum[c] += (plus + minus) * weight;
                 }
             }
             let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
@@ -828,7 +837,7 @@ fn apply_bloom(base: &[u8], width: u32, height: u32) -> Vec<u8> {
 
 /// Resolves the output directory for PNG snapshots.
 ///
-/// Priority: `THREE_RS_EXAMPLE_OUTPUT` env var â†’ `CARGO_TARGET_DIR` env var â†’
+/// Priority: `THREE_RS_EXAMPLE_OUTPUT` env var → `CARGO_TARGET_DIR` env var →
 /// `<crate>/target/three-rs-examples`.
 fn output_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("THREE_RS_EXAMPLE_OUTPUT") {
@@ -981,7 +990,7 @@ mod tests {
         assert!(bundle.camera.is_perspective());
     }
 
-    /// `apply_bloom` is deterministic (same input â†’ same output).
+    /// `apply_bloom` is deterministic (same input → same output).
     #[test]
     fn test_bloom_deterministic() {
         let mut frame = vec![0u8; (32 * 32 * 4) as usize];
@@ -998,5 +1007,56 @@ mod tests {
     fn test_output_dir_exists() {
         let dir = output_dir();
         assert!(!dir.as_os_str().is_empty());
+    }
+
+    /// TEMPORARY DEBUG: renders the scene and prints bloom pipeline stats.
+    #[test]
+    fn test_debug_bloom_pipeline() -> Result<(), Box<dyn std::error::Error>> {
+        let bundle = build_scene(320, 180);
+        let cam_world = bundle.scene.object(bundle.camera_handle.into()).matrix_world;
+        println!("DEBUG camera world pos: {:?}", &cam_world.elements[12..15]);
+        println!("DEBUG camera proj: {:?}", bundle.camera.projection_matrix.elements);
+        let mut count = 0;
+        bundle.scene.traverse(bundle.scene.root(), &mut |object| {
+            if count < 8 {
+                println!("DEBUG object {:?} kind={:?} pos={:?} world={:?}", object.name, object.kind, object.position, &object.matrix_world.elements[12..15]);
+            }
+            count += 1;
+        });
+        let mut renderer = make_renderer(320, 180)?;
+        renderer.render(&bundle.scene, &bundle.camera)?;
+        println!("DEBUG render_list opaque={} transparent={}", renderer.render_list.opaque.len(), renderer.render_list.transparent.len());
+        for item in &renderer.render_list.opaque {
+            let obj = bundle.scene.object(item.object);
+            let mesh = bundle.scene.mesh(item.mesh);
+            let geo = bundle.scene.world.geometry::<three_geometries::BufferGeometry>(mesh.geometry);
+            let mat_color = three_wgpu::material_color(&bundle.scene.world, mesh.material);
+            println!("DEBUG draw obj={:?} geo_bounds={:?} mat={:?}", obj.name, geo.and_then(|g| g.bounding_sphere.clone()), mat_color);
+        }
+        let base = renderer.capture_frame()?;
+        let max_pixel = base.rgba.chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).max().unwrap_or(0);
+        let bright = base.rgba.chunks_exact(4).filter(|p| {
+            let l = luminance([p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]);
+            l > BLOOM_THRESHOLD
+        }).count();
+        println!("DEBUG base: {}x{} mean={} max_pixel={} bright_pixels={}", base.width, base.height, base.mean_luma(), max_pixel, bright);
+        let base_f32 = rgba8_to_f32(&base.rgba, base.width, base.height);
+        let hw = (base.width / 2).max(1);
+        let hh = (base.height / 2).max(1);
+        let half = downsample(&base_f32, base.width, base.height, hw, hh);
+        let bright_pass = bright_pass(&half, hw, hh, BLOOM_THRESHOLD, BLOOM_SMOOTH_WIDTH);
+        let bp_max = bright_pass.chunks_exact(4).map(|p| p[0]).fold(0.0f32, f32::max);
+        let bp_sum: f32 = bright_pass.iter().sum();
+        println!("DEBUG bright_pass: max={} sum={}", bp_max, bp_sum);
+        let blurred = blur_separable(&bright_pass, hw, hh, 6);
+        let bl_max = blurred.chunks_exact(4).map(|p| p[0]).fold(0.0f32, f32::max);
+        println!("DEBUG blurred: max={}", bl_max);
+        let bloomed = apply_bloom(&base.rgba, base.width, base.height);
+        let bloom_frame = Frame::new(base.width, base.height, bloomed.clone())?;
+        println!("DEBUG bloomed: mean={} equal_to_base={}", bloom_frame.mean_luma(), bloomed == base.rgba);
+        std::fs::create_dir_all(output_dir())?;
+        std::fs::write(output_dir().join("debug_base.png"), base.to_png()?)?;
+        std::fs::write(output_dir().join("debug_bloomed.png"), bloom_frame.to_png()?)?;
+        Ok(())
     }
 }

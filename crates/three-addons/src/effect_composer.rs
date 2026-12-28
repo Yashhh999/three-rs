@@ -715,12 +715,6 @@ impl FullscreenShader {
         }
     }
 
-    /// Returns the number of sampled-texture bindings.
-    #[must_use]
-    pub fn num_textures(&self) -> usize {
-        self.num_textures
-    }
-
     /// Renders the fullscreen quad into `dest`, sampling `source_views`.
     ///
     /// `uniform_bytes` must be exactly the size passed to [`FullscreenShader::new`].

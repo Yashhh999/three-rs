@@ -1096,7 +1096,7 @@ mod tests {
 
     #[test]
     fn test_windowed_renderer_new_is_not_ready() {
-        let renderer = WindowedRenderer::new(WindowedRendererConfig::default());
+        let mut renderer = WindowedRenderer::new(WindowedRendererConfig::default());
         assert!(!renderer.is_ready());
         assert!(renderer.window().is_none());
         assert!(renderer.surface().is_none());
@@ -1109,7 +1109,6 @@ mod tests {
         assert!(!renderer.is_close_requested());
         assert!(!renderer.has_focus());
         // Disposing a non-ready renderer is a no-op.
-        let mut renderer = renderer;
         renderer.dispose();
         assert!(!renderer.is_ready());
     }
@@ -1295,8 +1294,7 @@ mod tests {
             assert_eq!(renderer.surface_config().expect("surface config").width, 800);
 
             // ScaleFactorChanged updates the pixel ratio.
-            let surface_size =
-                std::sync::Arc::new(std::sync::Mutex::new(PhysicalSize::new(800u32, 600u32)));
+            let surface_size = Arc::new(Mutex::new(PhysicalSize::new(800u32, 600u32)));
             renderer
                 .handle_window_event(
                     event_loop,
@@ -1304,7 +1302,7 @@ mod tests {
                     WindowEvent::ScaleFactorChanged {
                         scale_factor: 2.0,
                         surface_size_writer: winit::event::SurfaceSizeWriter::new(
-                            std::sync::Arc::downgrade(&surface_size),
+                            Arc::downgrade(&surface_size),
                         ),
                     },
                 )

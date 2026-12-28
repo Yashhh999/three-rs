@@ -726,6 +726,27 @@ Freed **48.37 GB** (16.4 GB → 64.77 GB free on C:):
 5. 15 runnable reference examples + visual parity suite
 6. Optional CUDA compute backend (`three-cuda`)
 
+### UNSAFE entry (CONTRACTS.md §0.7)
+`crates/three-cuda/src/kernels.rs` contains exactly two `unsafe` blocks — the
+`cudarc` kernel launches (`CudaSkinningKernel`, `CudaMorphKernel`,
+`CudaInstancingKernel`). Each is covered by a `// SAFETY:` comment and a scoped
+`#[allow(unsafe_code)]`. The unsafety is confined to the FFI boundary of the
+`cudarc` launch API; all buffer-length validation happens in safe Rust before
+the launch. Approved by the Lead Orchestrator (D-027).
+
+### D-027 (v0.2.0)
+`cudarc` requires an explicit CUDA-version feature (`cuda-12080`) because its
+`build.rs` cannot auto-detect the CUDA toolkit in CI. Pinned in the workspace
+dependency table.
+
+### v0.2.0 agent completions (continued)
+| Agent | Mission | Result |
+| --- | --- | --- |
+| 10 | sheen/iridescence/anisotropy | ✅ 570 tests |
+| 13 | fog/FogExp2 | ✅ 570 tests |
+| 29 | glTF PBR extensions | ✅ 389 tests (2 morph failures = agent 30) |
+| 43 | CUDA skinning | ✅ 127 tests |
+
 ### v0.2.0 agent completions (so far)
 | Agent | Mission | Result |
 | --- | --- | --- |

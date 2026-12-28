@@ -25,9 +25,7 @@ use std::collections::HashMap;
 use three_wgpu::{RenderTarget, RenderTargetOptions, RendererError, WebGpuRenderer};
 use wgpu::{LoadOp, TextureFormat, TextureUsages, TextureView};
 
-use crate::effect_composer::{
-    MaskPassKind, Pass, FullscreenShader, PipelineKey, begin_color_pass, sample_view,
-};
+use crate::effect_composer::{MaskPassKind, Pass, FullscreenShader, PipelineKey, sample_view};
 
 /// SMAA edge-detection threshold (upstream `SMAA_THRESHOLD`).
 pub const SMAA_THRESHOLD: f32 = 0.1;
@@ -1215,6 +1213,7 @@ impl Pass for SMAAPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect_composer::begin_color_pass;
 
     // --- construction / defaults ---
 

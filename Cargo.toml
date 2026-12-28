@@ -54,7 +54,7 @@ env_logger = "0.11"
 # Pinned to the newest 0.31 beta (agent 19, see JOURNAL.md).
 winit = "0.31.0-beta.5"
 uuid = { version = "1", features = ["v4", "serde"] }
-cudarc = "0.19"
+cudarc = { version = "0.19", features = ["cuda-12080"] }
 ash = "0.38"
 
 [workspace.lints.rust]

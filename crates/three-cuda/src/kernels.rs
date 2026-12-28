@@ -4498,9 +4498,9 @@ mod morph_tests {
         };
         let info = kernel.device_info().unwrap();
         assert!(info.supports_sm_89());
-        assert_eq!(kernel.kernel_name(), MORPH_BLEND_KERNEL_NAME);
-        assert_eq!(kernel.batch_kernel_name(), MORPH_BLEND_BATCH_KERNEL_NAME);
-        assert_eq!(kernel.arch(), MORPH_ARCH);
+        assert_eq!(MorphKernel::kernel_name(), MORPH_BLEND_KERNEL_NAME);
+        assert_eq!(MorphKernel::batch_kernel_name(), MORPH_BLEND_BATCH_KERNEL_NAME);
+        assert_eq!(MorphKernel::arch(), MORPH_ARCH);
 
         let base = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
         let targets = vec![

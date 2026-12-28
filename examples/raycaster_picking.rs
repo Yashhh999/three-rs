@@ -72,16 +72,14 @@ const SPACING: f32 = 1.1;
 const CUBE_SIZE: f32 = 0.8;
 /// Background / clear colour (deep indigo).
 const BACKGROUND: u32 = 0x1a_1a_2e;
-/// Ground plane colour.
-const GROUND_COLOR: u32 = 0x2a_2a_3e;
-/// Shared cube colour (steel blue).
+/// Shared material colour (steel blue) for the ground plane and every cube.
 const CUBE_COLOR: u32 = 0x44_88_cc;
 /// Scale applied to the picked cube.
 const HIGHLIGHT_SCALE: f32 = 1.25;
 /// Camera orbit radius.
-const ORBIT_RADIUS: f32 = 16.0;
+const ORBIT_RADIUS: f32 = 17.0;
 /// Initial camera pitch (radians).
-const ORBIT_PITCH: f32 = 0.35;
+const ORBIT_PITCH: f32 = 0.7;
 
 /// A cube: its mesh handle plus the normal and highlighted geometry handles.
 struct Cube {
@@ -207,7 +205,7 @@ impl PickingWorld {
         };
         world.camera = make_camera(
             &mut world.scene,
-            Vector3::new(0.0, 5.5, 15.0),
+            Vector3::new(0.0, 11.0, 13.0),
             Vector3::ZERO,
         );
         sync_bounding_spheres(&mut world.scene);

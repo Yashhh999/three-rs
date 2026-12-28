@@ -3861,13 +3861,16 @@ impl ShadowSamplingNode {
         self
     }
 
-    /// Computes the shadow position (upstream `ShadowNode.setupShadow`,
-    /// high-precision path).
+    /// Computes the shadow position (upstream `ShadowNode.setupShadow`).
     ///
-    /// `shadowPosition = shadowMatrix * vec4(positionWorld + normalWorld * normalBias, 1)`.
-    /// The non-high-precision path (`highpShadowModelMatrix = shadowMatrix *
-    /// matrixWorld` applied to `positionLocal`) is the renderer's concern; it
-    /// produces the same clip-space result.
+    /// `shadowPosition = shadowMatrix * vec4(positionWorld + normalWorld * normalBias, 1)`
+    /// — the world-space branch upstream takes when `!renderer.highPrecision`,
+    /// when `material.receivedShadowPositionNode` is set, or when
+    /// `context.shadowPositionWorld` is set. The default high-precision branch
+    /// (`highpShadowModelMatrix = shadowMatrix * matrixWorld` precomputed on the
+    /// CPU, then applied to `positionLocal` plus `shadowMatrix * vec4(normalBias, 0)`)
+    /// is mathematically identical (`positionWorld = matrixWorld * positionLocal`);
+    /// the renderer owns that precomputation.
     #[must_use]
     pub fn shadow_position(&self, position_world: Vector3, normal_world: Vector3) -> Vector4 {
         let shadow_normal_bias = normal_world.multiply_scalar(self.sampler.normal_bias);

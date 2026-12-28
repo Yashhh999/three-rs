@@ -414,7 +414,6 @@ impl ExternalMemoryFeatureFlags {
     }
 
     /// Iterate the set flags.
-    #[must_use]
     pub fn iter(self) -> impl Iterator<Item = Self> {
         Self::ALL
             .into_iter()
@@ -553,7 +552,6 @@ impl ExternalMemoryHandleTypeFlags {
     }
 
     /// Iterate the set handle types.
-    #[must_use]
     pub fn iter(self) -> impl Iterator<Item = ExternalMemoryHandleType> {
         ExternalMemoryHandleType::ALL
             .into_iter()
@@ -868,7 +866,7 @@ impl TimelineSemaphoreCounter {
     }
 
     /// Return the next value to signal and advance the counter.
-    pub fn next(&mut self) -> u64 {
+    pub fn next_value(&mut self) -> u64 {
         let value = self.next;
         self.next = self.next.saturating_add(1);
         value
@@ -2874,15 +2872,15 @@ mod tests {
     fn timeline_counter_monotonic() {
         let mut counter = TimelineSemaphoreCounter::new(7);
         assert_eq!(counter.peek(), 7);
-        assert_eq!(counter.next(), 7);
-        assert_eq!(counter.next(), 8);
+        assert_eq!(counter.next_value(), 7);
+        assert_eq!(counter.next_value(), 8);
         assert_eq!(counter.peek(), 9);
         counter.reset(0);
-        assert_eq!(counter.next(), 0);
+        assert_eq!(counter.next_value(), 0);
         let mut saturated = TimelineSemaphoreCounter::new(u64::MAX - 1);
-        assert_eq!(saturated.next(), u64::MAX - 1);
-        assert_eq!(saturated.next(), u64::MAX);
-        assert_eq!(saturated.next(), u64::MAX);
+        assert_eq!(saturated.next_value(), u64::MAX - 1);
+        assert_eq!(saturated.next_value(), u64::MAX);
+        assert_eq!(saturated.next_value(), u64::MAX);
         assert!(saturated.is_saturated());
     }
 

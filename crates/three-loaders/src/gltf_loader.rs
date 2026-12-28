@@ -2271,9 +2271,9 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         // `node_cache` only holds the shallow object (joints are loaded
         // shallow by `load_skin` before the scene graph reaches them).
         if self.loaded_nodes.contains(&node_index) {
-            return Ok(self.node_cache.get(&node_index).copied().ok_or_else(|| {
+            return self.node_cache.get(&node_index).copied().ok_or_else(|| {
                 LoaderError::InvalidData(format!("node {node_index} out of range"))
-            })?);
+            });
         }
         let node = self.parser.node_def(node_index)?;
         let handle = self.load_node_shallow(node_index)?;
