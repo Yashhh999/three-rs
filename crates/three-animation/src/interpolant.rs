@@ -16,16 +16,15 @@
 //!   [`QuaternionLinearInterpolant`] — the four upstream strategies.
 //!
 //! Defined in this module:
-//! * [`InterpolationMode`] — the keyframe-track interpolation selector
-//!   (upstream `InterpolateDiscrete` / `InterpolateLinear` / `InterpolateSmooth`
-//!   / `InterpolateBezier`) with a [`InterpolationMode::create_interpolant`]
-//!   factory.
+//! * [`InterpolationMode`] — a type alias for the canonical
+//!   [`crate::keyframe_track::InterpolateMode`] enum (upstream
+//!   `InterpolateDiscrete` / `InterpolateLinear` / `InterpolateSmooth` /
+//!   `InterpolateBezier`). The alias exists so both historical names denote
+//!   the same type; new code should use [`InterpolateMode`].
 //!
 //! Upstream `BezierInterpolant.js` (COLLADA/Maya bezier tangents) is **not**
 //! ported: it is not part of the frozen contract, `three-math` does not provide
-//! it, and the keyframe-track crate maps `InterpolateBezier` to linear
-//! interpolation. [`InterpolationMode::Bezier`] is kept for numeric parity and
-//! falls back to [`LinearInterpolant`].
+//! it, and [`InterpolateMode::Bezier`] falls back to [`LinearInterpolant`].
 //!
 //! ```
 //! use three_animation::interpolant::{InterpolationMode, Interpolant};
@@ -40,112 +39,28 @@ pub use three_math::{
     InterpolantSettings, LinearInterpolant, QuaternionLinearInterpolant,
 };
 
+use crate::keyframe_track::InterpolateMode;
+
 /// The interpolation strategy of a keyframe track.
 ///
-/// The discriminants are the upstream numeric constants so that serialized
-/// tracks round-trip (`InterpolateDiscrete` = 2300, `InterpolateLinear` = 2301,
-/// `InterpolateSmooth` = 2302, `InterpolateBezier` = 2303).
+/// **Type alias:** this is an alias for [`InterpolateMode`], the canonical
+/// enum. Both names denote the same type, so values are freely interchangeable;
+/// new code should prefer [`InterpolateMode`].
 ///
-/// **Note:** the task notes for the keyframe-track crate use the legacy
-/// Three.js names `Cubic` / `CubicCentripetal` / `CubicChordal` /
-/// `CubicCatmullRom`; in r188 these were consolidated into
-/// `InterpolateSmooth` (a Catmull-Rom [`CubicInterpolant`]) and
-/// `InterpolateBezier`. This enum follows r188. The companion
-/// [`crate::keyframe_track::InterpolateMode`] enum keeps the legacy names and
-/// maps onto this one through [`InterpolationMode::from_u32`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[repr(u32)]
-pub enum InterpolationMode {
-    /// Upstream `InterpolateDiscrete` (2300): hold the preceding sample.
-    Discrete = 2300,
-    /// Upstream `InterpolateLinear` (2301): linear interpolation. Default.
-    #[default]
-    Linear = 2301,
-    /// Upstream `InterpolateSmooth` (2302): Catmull-Rom cubic spline.
-    Smooth = 2302,
-    /// Upstream `InterpolateBezier` (2303): COLLADA/Maya bezier tangents.
-    ///
-    /// No bezier interpolant is provided (see the module docs); the factory
-    /// falls back to linear interpolation.
-    Bezier = 2303,
-}
-
-impl InterpolationMode {
-    /// Upstream `InterpolateDiscrete` (2300).
-    pub const INTERPOLATE_DISCRETE: u32 = 2300;
-    /// Upstream `InterpolateLinear` (2301).
-    pub const INTERPOLATE_LINEAR: u32 = 2301;
-    /// Upstream `InterpolateSmooth` (2302).
-    pub const INTERPOLATE_SMOOTH: u32 = 2302;
-    /// Upstream `InterpolateBezier` (2303).
-    pub const INTERPOLATE_BEZIER: u32 = 2303;
-
-    /// Maps an upstream numeric constant to a mode, or `None` if unknown.
-    #[must_use]
-    pub const fn from_u32(value: u32) -> Option<Self> {
-        match value {
-            Self::INTERPOLATE_DISCRETE => Some(Self::Discrete),
-            Self::INTERPOLATE_LINEAR => Some(Self::Linear),
-            Self::INTERPOLATE_SMOOTH => Some(Self::Smooth),
-            Self::INTERPOLATE_BEZIER => Some(Self::Bezier),
-            _ => None,
-        }
-    }
-
-    /// Returns the upstream numeric constant.
-    #[must_use]
-    pub const fn to_u32(self) -> u32 {
-        self as u32
-    }
-
-    /// Returns the upstream constant name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Discrete => "InterpolateDiscrete",
-            Self::Linear => "InterpolateLinear",
-            Self::Smooth => "InterpolateSmooth",
-            Self::Bezier => "InterpolateBezier",
-        }
-    }
-
-    /// Builds the interpolant for this mode.
-    ///
-    /// `parameter_positions` are the ascending keyframe times, `sample_values`
-    /// the flat sample buffer and `value_size` the per-sample stride.
-    ///
-    /// [`InterpolationMode::Bezier`] falls back to a [`LinearInterpolant`]
-    /// because no bezier interpolant is provided (see the module docs).
-    #[must_use]
-    pub fn create_interpolant(
-        self,
-        parameter_positions: Vec<f32>,
-        sample_values: Vec<f32>,
-        value_size: usize,
-    ) -> Box<dyn Interpolant> {
-        match self {
-            Self::Discrete => Box::new(DiscreteInterpolant::new(
-                parameter_positions,
-                sample_values,
-                value_size,
-            )),
-            Self::Smooth => Box::new(CubicInterpolant::new(
-                parameter_positions,
-                sample_values,
-                value_size,
-            )),
-            Self::Linear | Self::Bezier => Box::new(LinearInterpolant::new(
-                parameter_positions,
-                sample_values,
-                value_size,
-            )),
-        }
-    }
-}
+/// The alias is retained for source compatibility with the historical
+/// `three_animation::interpolant::InterpolationMode` path. The upstream numeric
+/// constants (`InterpolateDiscrete` = 2300, `InterpolateLinear` = 2301,
+/// `InterpolateSmooth` = 2302, `InterpolateBezier` = 2303) are exposed as
+/// [`InterpolateMode::INTERPOLATE_DISCRETE`],
+/// [`InterpolateMode::INTERPOLATE_LINEAR`],
+/// [`InterpolateMode::INTERPOLATE_SMOOTH`] and
+/// [`InterpolateMode::INTERPOLATE_BEZIER`].
+pub type InterpolationMode = InterpolateMode;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyframe_track::InterpolateMode;
 
     fn near(a: f32, b: f32, eps: f32) -> bool {
         (a - b).abs() <= eps
@@ -331,7 +246,7 @@ mod tests {
     fn interpolation_mode_numeric_parity() {
         assert_eq!(InterpolationMode::Discrete.to_u32(), 2300);
         assert_eq!(InterpolationMode::Linear.to_u32(), 2301);
-        assert_eq!(InterpolationMode::Smooth.to_u32(), 2302);
+        assert_eq!(InterpolationMode::Cubic.to_u32(), 2302);
         assert_eq!(InterpolationMode::Bezier.to_u32(), 2303);
 
         assert_eq!(
@@ -344,7 +259,7 @@ mod tests {
         );
         assert_eq!(
             InterpolationMode::from_u32(2302),
-            Some(InterpolationMode::Smooth)
+            Some(InterpolationMode::Cubic)
         );
         assert_eq!(
             InterpolationMode::from_u32(2303),
@@ -352,7 +267,7 @@ mod tests {
         );
         assert_eq!(InterpolationMode::from_u32(0), None);
 
-        assert_eq!(InterpolationMode::Linear.as_str(), "InterpolateLinear");
+        assert_eq!(InterpolationMode::Linear.as_str(), "Linear");
         assert_eq!(InterpolationMode::default(), InterpolationMode::Linear);
         assert_eq!(InterpolationMode::INTERPOLATE_SMOOTH, 2302);
     }
@@ -371,12 +286,23 @@ mod tests {
         assert_slice_near(interpolant.evaluate(0.5), &[0.0], 1e-6);
 
         let mut interpolant =
-            InterpolationMode::Smooth.create_interpolant(times.clone(), values.clone(), 1);
+            InterpolationMode::Cubic.create_interpolant(times.clone(), values.clone(), 1);
         assert_slice_near(interpolant.evaluate(0.5), &[5.0], 1e-5);
 
         // Bezier falls back to linear (no bezier interpolant is provided).
         let mut interpolant = InterpolationMode::Bezier.create_interpolant(times, values, 1);
         assert_slice_near(interpolant.evaluate(0.5), &[5.0], 1e-6);
+    }
+
+    #[test]
+    fn interpolation_mode_is_interpolate_mode_alias() {
+        // `InterpolationMode` is a type alias for `InterpolateMode`: values
+        // flow freely between the two names and both expose the same API.
+        let mode: InterpolateMode = InterpolationMode::Cubic;
+        assert_eq!(mode, InterpolateMode::Cubic);
+        assert_eq!(InterpolationMode::from_u32(2302), Some(mode));
+        assert_eq!(InterpolateMode::from_upstream(2302), Some(mode));
+        assert_eq!(mode.to_u32(), mode.as_upstream() as u32);
     }
 
     #[test]

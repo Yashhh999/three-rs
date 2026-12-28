@@ -43,8 +43,11 @@
     clippy::float_cmp
 )]
 
+use std::fmt::Write as _;
+
 use crate::node::{Node, NodeArena, NodeId};
 use crate::types::SwizzleMask;
+use crate::validate::{NagaError, ValidatedShader, validate_wgsl};
 use three_math::{ColorManagement, ColorSpace, TransferFunction};
 
 // ============================================================================
@@ -938,6 +941,299 @@ pub fn tone_mapping_node(
     color: NodeId,
 ) -> NodeId {
     ToneMappingNode::with_color(mode, exposure, color).build(arena, color)
+}
+
+// ============================================================================
+// Standalone WGSL emission (v0.2.0)
+// ============================================================================
+//
+// The AST emitter (`crate::wgsl`) inlines every operator into a single
+// expression. That is fine for the cheap operators, but AgX's shared
+// sub-expression DAG expands exponentially without WGSL-level `let` hoisting
+// (see `tests/parity.rs`). This section therefore emits a *standalone* WGSL
+// module: one hand-written function per operator, a mode dispatcher, and a
+// `@fragment` smoke-test entry point. The module is self-contained (no
+// dependency on `node.rs` / `context.rs` / `wgsl.rs`) and is validated with
+// naga in the unit tests below, mirroring the `skinning_nodes.rs` pattern.
+//
+// The exposure is read from a `@binding(0) @group(0)` uniform, matching the
+// CONTRACTS.md §9.4 convention that every uniform lives in group 0.
+
+/// Formats an `f32` as a WGSL float literal.
+///
+/// `Debug` formatting of finite `f32` values always produces a valid WGSL
+/// literal (`1.0`, `0.1`, `1e-10`, `-0.0`). WGSL has no `inf`/`NaN` literals,
+/// so those clamp to `±f32::MAX` / `0.0` to keep the emitted module valid.
+#[inline]
+fn wgsl_float(value: f32) -> String {
+    if value.is_nan() {
+        return "0.0".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 {
+            "3.4028235e38".to_owned()
+        } else {
+            "-3.4028235e38".to_owned()
+        };
+    }
+    format!("{value:?}")
+}
+
+/// Formats a **row-major** 3×3 matrix as a WGSL `const mat3x3<f32>` declaration.
+///
+/// WGSL `mat3x3` constructors are column-major, so the row-major storage used
+/// by the CPU reference is transposed into columns. This is what makes the
+/// emitted shader numerically identical to the CPU reference.
+#[inline]
+fn wgsl_mat3_const(name: &str, matrix: &[f32; 9]) -> String {
+    let column = |j: usize| {
+        format!(
+            "vec3<f32>( {}, {}, {} )",
+            wgsl_float(matrix[j]),
+            wgsl_float(matrix[3 + j]),
+            wgsl_float(matrix[6 + j])
+        )
+    };
+    format!(
+        "const {name} : mat3x3<f32> = mat3x3<f32>( {}, {}, {} );\n",
+        column(0),
+        column(1),
+        column(2)
+    )
+}
+
+/// Linear tone mapping (upstream `linearToneMapping`).
+const TSL_LINEAR_TONE_MAPPING_WGSL: &str = r"fn tsl_linear_tone_mapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    return clamp( color * exposure, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+";
+
+/// Reinhard tone mapping (upstream `reinhardToneMapping`).
+const TSL_REINHARD_TONE_MAPPING_WGSL: &str = r"fn tsl_reinhard_tone_mapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    let c = color * exposure;
+    return clamp( c / ( c + vec3<f32>( 1.0 ) ), vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+";
+
+/// Cineon tone mapping (upstream `cineonToneMapping`, Hejl / Burgess-Dawson).
+const TSL_CINEON_TONE_MAPPING_WGSL: &str = r"fn tsl_cineon_tone_mapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    let c = max( color * exposure - vec3<f32>( 0.004 ), vec3<f32>( 0.0 ) );
+    let a = c * ( c * 6.2 + vec3<f32>( 0.5 ) );
+    let b = c * ( c * 6.2 + vec3<f32>( 1.7 ) ) + vec3<f32>( 0.06 );
+    return pow( a / b, vec3<f32>( 2.2 ) );
+}
+";
+
+/// ACES Filmic tone mapping (upstream `acesFilmicToneMapping`, RRT / ODT fit).
+const TSL_ACES_FILMIC_TONE_MAPPING_WGSL: &str = r"fn tsl_aces_filmic_tone_mapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    let c = color * exposure / 0.6;
+    let input = ACES_INPUT_MAT * c;
+    let a = input * ( input + vec3<f32>( 0.0245786 ) ) - vec3<f32>( 0.000090537 );
+    let b = input * ( input * 0.983729 + vec3<f32>( 0.432951 ) ) + vec3<f32>( 0.238081 );
+    let fitted = a / b;
+    let output = ACES_OUTPUT_MAT * fitted;
+    return clamp( output, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+";
+
+/// AgX default contrast approximation (upstream `agxDefaultContrastApprox`).
+const TSL_AGX_CONTRAST_APPROX_WGSL: &str = r"fn tsl_agx_contrast_approx( x : vec3<f32> ) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * ( x4 * x2 ) - 40.14 * ( x4 * x )
+        + ( 31.96 * x4 - 6.868 * ( x2 * x )
+        + ( 0.4298 * x2 + ( 0.1191 * x - vec3<f32>( 0.00232 ) ) ) );
+}
+";
+
+/// AgX tone mapping (upstream `agxToneMapping`).
+const TSL_AGX_TONE_MAPPING_WGSL: &str = r"fn tsl_agx_tone_mapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    var c = color * exposure;
+    c = LINEAR_SRGB_TO_LINEAR_REC2020_MAT * c;
+    c = AGX_INSET_MAT * c;
+    c = max( c, vec3<f32>( 1e-10 ) );
+    c = log2( c );
+    c = ( c - vec3<f32>( -12.47393 ) ) / ( 4.026069 - ( -12.47393 ) );
+    c = clamp( c, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+    c = tsl_agx_contrast_approx( c );
+    c = AGX_OUTSET_MAT * c;
+    c = pow( max( vec3<f32>( 0.0 ), c ), vec3<f32>( 2.2 ) );
+    c = LINEAR_REC2020_TO_LINEAR_SRGB_MAT * c;
+    return clamp( c, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+";
+
+/// Neutral tone mapping (upstream `neutralToneMapping`, Khronos PBR neutral).
+const TSL_NEUTRAL_TONE_MAPPING_WGSL: &str = r"fn tsl_neutral_tone_mapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    let c0 = color * exposure;
+    let x = min( c0.r, min( c0.g, c0.b ) );
+    let offset = select( x - 6.25 * x * x, 0.04, x >= 0.08 );
+    var c = c0 - vec3<f32>( offset );
+    let peak = max( c.r, max( c.g, c.b ) );
+    if ( peak < TONE_MAPPING_START_COMPRESSION ) {
+        return c;
+    }
+    let d = 1.0 - TONE_MAPPING_START_COMPRESSION;
+    let new_peak = 1.0 - ( d * d ) / ( peak + d - TONE_MAPPING_START_COMPRESSION );
+    c = c * ( new_peak / peak );
+    let g = 1.0 - 1.0 / ( TONE_MAPPING_DESATURATION * ( peak - new_peak ) + 1.0 );
+    return mix( c, vec3<f32>( new_peak ), g );
+}
+";
+
+/// Mode dispatcher (upstream `ToneMappingNode.setup`).
+///
+/// The numeric `case` labels are the Three.js `ToneMapping` constants
+/// (`NoToneMapping = 0`, `LinearToneMapping = 1`, `ReinhardToneMapping = 2`,
+/// `CineonToneMapping = 3`, `ACESFilmicToneMapping = 4`, `AgXToneMapping = 6`,
+/// `NeutralToneMapping = 7`). `CustomToneMapping = 5` and any unknown mode fall
+/// through to the pass-through `default`.
+const TSL_TONE_MAPPING_DISPATCH_WGSL: &str = r"fn tsl_tone_mapping_dispatch( mode : u32, color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    switch ( mode ) {
+        case 0u: { return color; }
+        case 1u: { return tsl_linear_tone_mapping( color, exposure ); }
+        case 2u: { return tsl_reinhard_tone_mapping( color, exposure ); }
+        case 3u: { return tsl_cineon_tone_mapping( color, exposure ); }
+        case 4u: { return tsl_aces_filmic_tone_mapping( color, exposure ); }
+        case 6u: { return tsl_agx_tone_mapping( color, exposure ); }
+        case 7u: { return tsl_neutral_tone_mapping( color, exposure ); }
+        default: { return color; }
+    }
+}
+";
+
+/// Emits the standalone WGSL operator library: one function per tone-mapping
+/// operator plus the mode dispatcher.
+///
+/// The library is a self-contained WGSL snippet (no entry point) that can be
+/// embedded in a larger module. Every function is a 1:1 transcription of the
+/// corresponding upstream r188 TSL function:
+///
+/// | WGSL function                  | Upstream                     |
+/// | ------------------------------ | ---------------------------- |
+/// | `tsl_linear_tone_mapping`      | `linearToneMapping`          |
+/// | `tsl_reinhard_tone_mapping`    | `reinhardToneMapping`        |
+/// | `tsl_cineon_tone_mapping`      | `cineonToneMapping`          |
+/// | `tsl_aces_filmic_tone_mapping` | `acesFilmicToneMapping`      |
+/// | `tsl_agx_tone_mapping`         | `agxToneMapping`             |
+/// | `tsl_neutral_tone_mapping`     | `neutralToneMapping`         |
+/// | `tsl_tone_mapping_dispatch`    | `ToneMappingNode.setup`      |
+///
+/// The six matrices are emitted as `const mat3x3<f32>` declarations with the
+/// row-major CPU storage transposed into WGSL column-major constructors, so
+/// the shader is numerically identical to the CPU reference.
+#[must_use]
+pub fn tone_mapping_wgsl_library() -> String {
+    let mut wgsl = String::new();
+    wgsl.push_str("// three-tsl tone mapping operator library\n");
+    wgsl.push_str("// 1:1 port of Three.js r188 src/nodes/display/ToneMappingFunctions.js\n\n");
+    wgsl.push_str(&wgsl_mat3_const("ACES_INPUT_MAT", &ACES_INPUT_MATRIX));
+    wgsl.push_str(&wgsl_mat3_const("ACES_OUTPUT_MAT", &ACES_OUTPUT_MATRIX));
+    wgsl.push_str(&wgsl_mat3_const("AGX_INSET_MAT", &AGX_INSET_MATRIX));
+    wgsl.push_str(&wgsl_mat3_const("AGX_OUTSET_MAT", &AGX_OUTSET_MATRIX));
+    wgsl.push_str(&wgsl_mat3_const(
+        "LINEAR_SRGB_TO_LINEAR_REC2020_MAT",
+        &LINEAR_SRGB_TO_LINEAR_REC2020,
+    ));
+    wgsl.push_str(&wgsl_mat3_const(
+        "LINEAR_REC2020_TO_LINEAR_SRGB_MAT",
+        &LINEAR_REC2020_TO_LINEAR_SRGB,
+    ));
+    wgsl.push_str("const TONE_MAPPING_START_COMPRESSION : f32 = 0.8 - 0.04;\n");
+    wgsl.push_str("const TONE_MAPPING_DESATURATION : f32 = 0.15;\n\n");
+    wgsl.push_str(TSL_LINEAR_TONE_MAPPING_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_REINHARD_TONE_MAPPING_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_CINEON_TONE_MAPPING_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_ACES_FILMIC_TONE_MAPPING_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_AGX_CONTRAST_APPROX_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_AGX_TONE_MAPPING_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_NEUTRAL_TONE_MAPPING_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(TSL_TONE_MAPPING_DISPATCH_WGSL);
+    wgsl
+}
+
+/// Emits a standalone, naga-validatable WGSL module for `mode`.
+///
+/// The module contains the full [`tone_mapping_wgsl_library`] plus a
+/// `@fragment` entry point that reads the exposure from a
+/// `@binding(0) @group(0)` uniform and applies `mode` to a `@location(0)`
+/// vec4 colour, preserving alpha (upstream
+/// `vec4(toneMappingFn(colorNode.rgb, exposureNode), colorNode.a)`).
+///
+/// # Example
+///
+/// ```ignore
+/// let source = tone_mapping_wgsl(ToneMappingMode::AcesFilmic);
+/// let shader = validate_wgsl(&source).expect("naga must accept the module");
+/// ```
+#[must_use]
+pub fn tone_mapping_wgsl(mode: ToneMappingMode) -> String {
+    let mut wgsl = tone_mapping_wgsl_library();
+    wgsl.push_str("\n@binding(0) @group(0) var<uniform> tone_mapping_exposure : f32;\n\n");
+    wgsl.push_str(
+        "@fragment\nfn main( @location(0) color : vec4<f32> ) -> @location(0) vec4<f32> {\n",
+    );
+    write!(
+        wgsl,
+        "    let rgb = tsl_tone_mapping_dispatch( {}u, color.rgb, tone_mapping_exposure );\n",
+        mode.to_three_js()
+    )
+    .expect("writing to a String is infallible");
+    wgsl.push_str("    return vec4<f32>( rgb, color.a );\n}\n");
+    wgsl
+}
+
+impl ToneMappingNode {
+    /// Emits a standalone, naga-validatable WGSL module implementing this node.
+    ///
+    /// See [`tone_mapping_wgsl`]. The node's [`exposure`](Self::exposure)
+    /// [`NodeId`] is not used (the standalone module reads the exposure from a
+    /// uniform); only [`mode`](Self::mode) selects the operator.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        tone_mapping_wgsl(self.mode)
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// Method-chaining surface for [`NodeId`], mirroring the upstream
+/// `addMethodChaining('toneMapping', ...)` (r188 `ToneMappingNode.js`).
+///
+/// ```ignore
+/// let mapped = color.tone_mapping(ToneMappingMode::AcesFilmic, exposure);
+/// ```
+pub trait NodeToneMapping {
+    /// Tone maps `self` (a vec4 colour) with `mode` and `exposure`.
+    ///
+    /// Allocates into the thread-local global arena (see
+    /// [`crate::math_nodes::with_global_arena`]), so `self` and `exposure`
+    /// must be [`NodeId`]s of that same arena.
+    #[must_use]
+    fn tone_mapping(self, mode: ToneMappingMode, exposure: NodeId) -> NodeId;
+}
+
+impl NodeToneMapping for NodeId {
+    #[inline]
+    fn tone_mapping(self, mode: ToneMappingMode, exposure: NodeId) -> NodeId {
+        crate::math_nodes::with_global_arena(|arena| {
+            ToneMappingNode::with_color(mode, exposure, self).build(arena, self)
+        })
+    }
 }
 
 // ============================================================================
@@ -2097,6 +2393,176 @@ mod tests {
         let out = blend_color_node(&mut a, base, blend);
         assert!(matches!(
             *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
+    }
+
+    // ---- standalone WGSL emission ---------------------------------------
+
+    #[test]
+    fn wgsl_float_formats_valid_literals() {
+        assert_eq!(wgsl_float(0.5), "0.5");
+        assert_eq!(wgsl_float(1.0), "1.0");
+        assert_eq!(wgsl_float(-0.0), "-0.0");
+        assert_eq!(wgsl_float(f32::NAN), "0.0");
+        assert_eq!(wgsl_float(f32::INFINITY), "3.4028235e38");
+        assert_eq!(wgsl_float(f32::NEG_INFINITY), "-3.4028235e38");
+        assert_eq!(wgsl_float(1e-10), "1e-10");
+    }
+
+    #[test]
+    fn wgsl_mat3_const_transposes_row_major_storage() {
+        let matrix = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+        let decl = wgsl_mat3_const("M", &matrix);
+        assert!(
+            decl.starts_with("const M : mat3x3<f32> = mat3x3<f32>("),
+            "{decl}"
+        );
+        // Row-major storage -> column-major WGSL constructor.
+        assert!(decl.contains("vec3<f32>( 1.0, 4.0, 7.0 )"), "{decl}");
+        assert!(decl.contains("vec3<f32>( 2.0, 5.0, 8.0 )"), "{decl}");
+        assert!(decl.contains("vec3<f32>( 3.0, 6.0, 9.0 )"), "{decl}");
+    }
+
+    #[test]
+    fn tone_mapping_wgsl_library_contains_all_operators() {
+        let library = tone_mapping_wgsl_library();
+        for name in [
+            "tsl_linear_tone_mapping",
+            "tsl_reinhard_tone_mapping",
+            "tsl_cineon_tone_mapping",
+            "tsl_aces_filmic_tone_mapping",
+            "tsl_agx_contrast_approx",
+            "tsl_agx_tone_mapping",
+            "tsl_neutral_tone_mapping",
+            "tsl_tone_mapping_dispatch",
+        ] {
+            assert!(
+                library.contains(&format!("fn {name}(")),
+                "missing {name}:\n{library}"
+            );
+        }
+        // The matrices are emitted as column-major constructors. ACES input
+        // column 0 is (m[0], m[3], m[6]) = (0.59719, 0.076, 0.0284).
+        assert!(
+            library.contains("const ACES_INPUT_MAT : mat3x3<f32>"),
+            "{library}"
+        );
+        assert!(
+            library.contains("vec3<f32>( 0.59719, 0.076, 0.0284 )"),
+            "{library}"
+        );
+        assert!(
+            library.contains("const AGX_INSET_MAT : mat3x3<f32>"),
+            "{library}"
+        );
+        assert!(
+            library.contains("const TONE_MAPPING_START_COMPRESSION : f32 = 0.8 - 0.04;"),
+            "{library}"
+        );
+    }
+
+    /// Acceptance: `tonemapping_aces_validates`.
+    #[test]
+    fn tonemapping_aces_validates() {
+        let source = tone_mapping_wgsl(ToneMappingMode::AcesFilmic);
+        assert!(
+            source.contains("fn tsl_aces_filmic_tone_mapping("),
+            "{source}"
+        );
+        assert!(source.contains("0.59719"), "{source}");
+        assert!(
+            source.contains("tsl_tone_mapping_dispatch( 4u,"),
+            "{source}"
+        );
+        assert!(
+            source.contains("@binding(0) @group(0) var<uniform> tone_mapping_exposure"),
+            "{source}"
+        );
+        let shader = validate_wgsl(&source).expect("ACES WGSL must validate");
+        assert!(
+            shader.has_entry_point("main", naga::ShaderStage::Fragment),
+            "{source}"
+        );
+        assert_eq!(shader.entry_point_count(), 1);
+        // The exposure uniform is a real global variable.
+        let globals: Vec<&str> = shader
+            .module
+            .global_variables
+            .iter()
+            .filter_map(|(_, variable)| variable.name.as_deref())
+            .collect();
+        assert!(globals.contains(&"tone_mapping_exposure"), "{globals:?}");
+    }
+
+    /// Acceptance: `tonemapping_agx_validates`.
+    #[test]
+    fn tonemapping_agx_validates() {
+        let source = tone_mapping_wgsl(ToneMappingMode::AgX);
+        assert!(source.contains("fn tsl_agx_tone_mapping("), "{source}");
+        assert!(
+            source.contains("fn tsl_agx_contrast_approx("),
+            "{source}"
+        );
+        assert!(
+            source.contains("tsl_tone_mapping_dispatch( 6u,"),
+            "{source}"
+        );
+        let shader = validate_wgsl(&source).expect("AgX WGSL must validate");
+        assert!(
+            shader.has_entry_point("main", naga::ShaderStage::Fragment),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn tonemapping_all_modes_validate() {
+        for mode in [
+            ToneMappingMode::None,
+            ToneMappingMode::Linear,
+            ToneMappingMode::Reinhard,
+            ToneMappingMode::Cineon,
+            ToneMappingMode::AcesFilmic,
+            ToneMappingMode::AgX,
+            ToneMappingMode::Neutral,
+        ] {
+            let source = tone_mapping_wgsl(mode);
+            validate_wgsl(&source).unwrap_or_else(|error| {
+                panic!("{mode:?}: {error}\n--- source ---\n{source}")
+            });
+            // Emission is deterministic.
+            assert_eq!(source, tone_mapping_wgsl(mode), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn tonemapping_node_emit_wgsl_uses_mode() {
+        let mut a = arena();
+        let exposure = f(&mut a, 1.0);
+        let node = ToneMappingNode::new(ToneMappingMode::Neutral, exposure);
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("tsl_tone_mapping_dispatch( 7u,"),
+            "{source}"
+        );
+        assert!(node.validate().is_ok());
+    }
+
+    #[test]
+    fn node_tone_mapping_chaining() {
+        // The chained method allocates into the thread-local global arena, so
+        // the colour and exposure must be built there too.
+        let _ = crate::math_nodes::drain_global_arena();
+        let (color, exposure) = crate::math_nodes::with_global_arena(|arena| {
+            let color = v4(arena, [0.5, 0.5, 0.5, 1.0]);
+            let exposure = f(arena, 1.0);
+            (color, exposure)
+        });
+        let mapped = color.tone_mapping(ToneMappingMode::AcesFilmic, exposure);
+        let global = crate::math_nodes::drain_global_arena();
+        assert!(global.len() > 0);
+        assert!(matches!(
+            *global.get(mapped).expect("root"),
             Node::ConstructVec4 { .. }
         ));
     }

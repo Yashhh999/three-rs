@@ -68,6 +68,17 @@
 //!   ready-to-upload textures.
 //! * [`image_from_texture`] extracts the image payload back out of a texture.
 //!
+//! # HDR & PMREM
+//!
+//! For image-based lighting the prelude also bridges [`image::DynamicImage`]
+//! into the floating-point pipeline:
+//!
+//! * [`hdr_mipmaps_from_image`] builds an [`HdrMipmap`] chain (raw `f32`
+//!   texels) so HDR radiance values greater than `1.0` survive the downsample.
+//! * [`pmrem_from_image`] generates a [`PmremTexture`] (Prefiltered Mipmap
+//!   Radiance Environment Map) from an equirectangular image, and
+//!   [`pmrem_from_image_with_size`] lets the caller pin the cube face size.
+//!
 //! [`image`]: https://docs.rs/image
 //! [`image::DynamicImage`]: https://docs.rs/image/latest/image/enum.DynamicImage.html
 //! [`image::ColorType`]: https://docs.rs/image/latest/image/enum.ColorType.html
@@ -391,4 +402,75 @@ pub fn image_from_texture(texture: &Texture) -> Option<&DynamicImage> {
         TextureData::Image(image) => Some(image),
         _ => None,
     }
+}
+
+/// Generates an HDR (floating-point) mipmap chain from an
+/// [`image::DynamicImage`].
+///
+/// The image is converted to RGB `f32` and passed to
+/// [`generate_hdr_mipmaps`], so HDR radiance values greater than `1.0` survive
+/// the downsample (unlike [`generate_mipmaps`], which stores `u8` texels).
+/// The chain always terminates at 1×1.
+///
+/// ```rust
+/// use image::DynamicImage;
+/// use three_materials::prelude::hdr_mipmaps_from_image;
+///
+/// let mipmaps = hdr_mipmaps_from_image(&DynamicImage::new_rgba8(4, 4)).unwrap();
+/// assert_eq!(mipmaps.len(), 3); // 4x4 -> 2x2 -> 1x1
+/// assert_eq!((mipmaps[0].width, mipmaps[0].height), (4, 4));
+/// ```
+#[must_use]
+pub fn hdr_mipmaps_from_image(image: &DynamicImage) -> Result<Vec<HdrMipmap>, TextureError> {
+    let rgb = image.to_rgb32f();
+    generate_hdr_mipmaps(rgb.as_raw(), rgb.width(), rgb.height(), 3)
+}
+
+/// Generates a [`PmremTexture`] from an equirectangular [`image::DynamicImage`].
+///
+/// Convenience for `PmremGenerator::new().from_equirectangular(...)`: the cube
+/// face size is one quarter of the image width, rounded down to a power of two
+/// and clamped to [`PMREM_MIN_SIZE`] (upstream `PMREMGenerator.fromEquirectangular`).
+///
+/// Generating a full PMREM is expensive (the default face size is 256), so the
+/// doctest only checks the signature; the unit tests exercise the small-size
+/// path.
+///
+/// ```rust
+/// use image::DynamicImage;
+/// use three_materials::{PmremTexture, TextureError};
+/// use three_materials::prelude::pmrem_from_image;
+///
+/// let _gen: fn(&DynamicImage) -> Result<PmremTexture, TextureError> = pmrem_from_image;
+/// ```
+#[must_use]
+pub fn pmrem_from_image(image: &DynamicImage) -> Result<PmremTexture, TextureError> {
+    let texture = Texture::with_image(image.clone());
+    PmremGenerator::new().from_equirectangular(&texture)
+}
+
+/// Generates a [`PmremTexture`] from an equirectangular [`image::DynamicImage`]
+/// with an explicit cube face size.
+///
+/// The size is clamped to `max(PMREM_MIN_SIZE, floor_power_of_two(size))`
+/// (upstream `_setSize`). Prefer [`pmrem_from_image`] when the default
+/// width-derived size is acceptable.
+///
+/// ```rust
+/// use image::DynamicImage;
+/// use three_materials::{PmremTexture, TextureError};
+/// use three_materials::prelude::pmrem_from_image_with_size;
+///
+/// let _gen: fn(&DynamicImage, u32) -> Result<PmremTexture, TextureError> =
+///     pmrem_from_image_with_size;
+/// ```
+#[must_use]
+pub fn pmrem_from_image_with_size(
+    image: &DynamicImage,
+    size: u32,
+) -> Result<PmremTexture, TextureError> {
+    let texture = Texture::with_image(image.clone());
+    PmremGenerator::new()
+        .with_size(size)
+        .from_equirectangular(&texture)
 }

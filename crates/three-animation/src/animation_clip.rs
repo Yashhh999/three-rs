@@ -20,8 +20,8 @@
 //! * [`AnimationBlendMode`] is a typed enum instead of the upstream numeric
 //!   constants (`NormalAnimationBlendMode = 2500`,
 //!   `AdditiveAnimationBlendMode = 2501`).
-//! * [`AnimationClip::uuid`] is a `String` (upstream `generateUUID()`); the
-//!   frozen contract's `Uuid` alias is not defined anywhere in the workspace.
+//! * [`AnimationClip::uuid`] is a [`uuid::Uuid`] (upstream `generateUUID()`),
+//!   minted with [`uuid::Uuid::new_v4`] (RFC 4122 version 4).
 //! * [`AnimationClip::clone`] generates a fresh UUID, matching upstream's
 //!   `new this.constructor(...)` (which re-runs the constructor).
 //! * JSON serialization (`parse` / `toJSON`) is not provided: `serde_json` is
@@ -35,7 +35,7 @@
 
 use std::cmp::Ordering;
 
-use three_math::math_utils::generate_uuid;
+use uuid::Uuid;
 
 use crate::keyframe_track::{
     BooleanKeyframeTrack, ColorKeyframeTrack, KeyframeTrack, NumberKeyframeTrack,
@@ -98,8 +98,9 @@ pub struct AnimationClip {
     pub duration: f32,
     /// An array of keyframe tracks.
     pub tracks: Vec<KeyframeTrack>,
-    /// The UUID of the animation clip (upstream `generateUUID()`).
-    pub uuid: String,
+    /// The UUID of the animation clip (upstream `generateUUID()`, a v4
+    /// [`uuid::Uuid`]).
+    pub uuid: Uuid,
     /// How the animation is blended with other animations.
     pub blend_mode: AnimationBlendMode,
 }
@@ -115,7 +116,7 @@ impl AnimationClip {
             name: name.to_string(),
             duration: -1.0,
             tracks: Vec::new(),
-            uuid: generate_uuid(),
+            uuid: Uuid::new_v4(),
             blend_mode: AnimationBlendMode::Normal,
         };
         clip.reset_duration();
@@ -197,10 +198,10 @@ impl AnimationClip {
         &self.tracks
     }
 
-    /// Returns the clip's UUID.
+    /// Returns the clip's UUID (a v4 [`uuid::Uuid`]).
     #[must_use]
-    pub fn uuid(&self) -> &str {
-        &self.uuid
+    pub fn uuid(&self) -> Uuid {
+        self.uuid
     }
 
     /// Returns the clip's blend mode.
@@ -394,7 +395,7 @@ impl Clone for AnimationClip {
             name: self.name.clone(),
             duration: self.duration,
             tracks: self.tracks.clone(),
-            uuid: generate_uuid(),
+            uuid: Uuid::new_v4(),
             blend_mode: self.blend_mode,
         }
     }
@@ -606,27 +607,42 @@ mod tests {
         let clip_a = AnimationClip::new("a");
         let clip_b = AnimationClip::new("b");
         assert_ne!(clip_a.uuid, clip_b.uuid);
-        // UUID v4 format: 8-4-4-4-12 hex digits.
-        assert_eq!(clip_a.uuid.len(), 36);
-        let parts: Vec<&str> = clip_a.uuid.split('-').collect();
+        // UUID v4: version 4 (random) and RFC 4122 variant 10xx.
+        assert_eq!(clip_a.uuid.get_version(), Some(uuid::Version::Random));
+        // Canonical text form: 8-4-4-4-12 lowercase hex digits.
+        let s = clip_a.uuid.to_string();
+        assert_eq!(s.len(), 36);
+        let parts: Vec<&str> = s.split('-').collect();
         assert_eq!(parts.len(), 5);
         assert_eq!(parts[0].len(), 8);
         assert_eq!(parts[1].len(), 4);
         assert_eq!(parts[2].len(), 4);
         assert_eq!(parts[3].len(), 4);
         assert_eq!(parts[4].len(), 12);
-        assert!(
-            clip_a
-                .uuid
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || c == '-')
-        );
-        // Version 4 and variant 10xx.
+        assert!(s.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
         assert_eq!(parts[2].chars().next(), Some('4'));
         assert!(matches!(
             parts[3].chars().next(),
             Some('8' | '9' | 'a' | 'b')
         ));
+    }
+
+    #[test]
+    fn clip_uuid_is_uuid() {
+        // Acceptance: `AnimationClip::uuid` is a real `uuid::Uuid` (v4).
+        let clip = AnimationClip::new("acceptance");
+        let uuid: Uuid = clip.uuid;
+        assert_eq!(uuid.get_version(), Some(uuid::Version::Random));
+        assert!(!uuid.is_nil());
+        // The canonical text form round-trips through the `uuid` parser.
+        let s = uuid.to_string();
+        assert_eq!(Uuid::parse_str(&s).expect("canonical uuid"), uuid);
+        // Unique per instance; `clone` mints a fresh v4 UUID (upstream parity).
+        let other = AnimationClip::new("acceptance");
+        assert_ne!(uuid, other.uuid);
+        let clone = clip.clone();
+        assert_ne!(uuid, clone.uuid);
+        assert_eq!(clone.uuid.get_version(), Some(uuid::Version::Random));
     }
 
     #[test]

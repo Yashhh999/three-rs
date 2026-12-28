@@ -13,10 +13,13 @@
 //! | [`SpotLightNode`], [`spot_attenuation`] | `lighting/SpotLightNode.js` |
 //! | [`HemisphereLightNode`] | `lighting/HemisphereLightNode.js` |
 //! | [`RectAreaLightNode`], [`LtcSample`], [`LtcMatrices`] | `lighting/RectAreaLightNode.js` |
-//! | [`LightProbeNode`], [`light_probe_irradiance`] | `lighting/LightProbeNode.js` |
+//! | [`LightProbeNode`] | `lighting/LightProbeNode.js` |
+//! | [`light_probe_irradiance`] | `lighting/LightProbeNode.js` (`getLightProbeIrradiance`) |
 //! | [`get_distance_attenuation`] | `lighting/LightUtils.js` (`getDistanceAttenuation`) |
 //! | [`brdf_lambert`] | `functions/BSDF/BRDF_Lambert.js` |
 //! | [`ltc_evaluate`], [`ltc_uv`], [`ltc_evaluate_volume`] | `functions/BSDF/LTC.js` |
+//! | [`HEMISPHERE_WGSL`], [`HemisphereLightNode::emit_wgsl`] | `lighting/HemisphereLightNode.js` (`setup` / `radianceAt`) |
+//! | [`LTC_WGSL`], [`RectAreaLightNode::emit_wgsl`] | `lighting/RectAreaLightNode.js` + `functions/BSDF/LTC.js` |
 //! | [`Light`], [`LightKind`] | `lights/*.js` (data descriptors, see below) |
 //! | [`LightingContext`] | `core/LightingContextNode.js` + `builder.context` |
 //! | [`LightModel`] (trait) | `core/LightingModel.js` |
@@ -45,9 +48,23 @@
 //!   lights uniform array (the CPU mirror of `LightsUniform`), builds/reuses one
 //!   [`LightNode`] per light (sorted by id, exactly like `sortLights`), runs the
 //!   lighting model and returns the outgoing light.
+//! * [`DirectionalLightNode::emit_wgsl`], [`PointLightNode::emit_wgsl`] and
+//!   [`SpotLightNode::emit_wgsl`] emit a standalone WGSL module per node
+//!   (v0.2.0 codegen mission). The module bakes the node's per-frame
+//!   `renderGroup` uniforms as `const` values, embeds the shared
+//!   [`DIRECT_LIGHTING_WGSL`] library and defines a `@fragment` smoke-test
+//!   entry point. Every module is validated with naga by the matching
+//!   `validate` method and by the `lighting_direct_validates` acceptance test.
 //!
-//! The WGSL emitter (`wgsl.rs`, agent 30) consumes the same data tuples when
-//! lowering `Node::Lighting`; nothing in this module emits strings.
+//! The AST emitter (`wgsl.rs`) consumes the same data tuples when lowering
+//! `Node::Lighting`. In addition, every direct light node
+//! ([`DirectionalLightNode`], [`PointLightNode`], [`SpotLightNode`]) carries a
+//! self-contained `emit_wgsl` (v0.2.0 codegen mission) that emits a standalone,
+//! naga-validated WGSL module — a 1:1 transcription of the upstream node
+//! graph. The emitted function names (`get_distance_attenuation`,
+//! `direct_point_light`, `direct_spot_light`, `direct_directional_light`,
+//! `light_target_direction`, `brdf_lambert`, `lambert_direct`, ...) are the
+//! integration surface for `three-wgpu`.
 //!
 //! # Numerical parity
 //!
@@ -68,14 +85,49 @@
 //! * `LightsNode::custom_cache_key` is `cyrb53` over the upstream `_hashData`
 //!   array (light id, castShadow flag, spot map/color hashes).
 //!
+//! # Shadow sampling
+//!
+//! The shadow section is a 1:1 port of the upstream shadow nodes:
+//!
+//! | Rust item | Upstream file |
+//! | --- | --- |
+//! | [`ShadowMapType`], [`ShadowSampler`], [`ShadowSamplingNode`] | `lighting/ShadowNode.js` |
+//! | [`basic_shadow_filter`], [`pcf_shadow_filter`], [`vsm_shadow_filter`] | `lighting/ShadowFilterNode.js` |
+//! | [`point_shadow_filter`], [`point_shadow_depth`] | `lighting/PointShadowNode.js` |
+//! | [`setup_shadow_coord`], [`shadow_frustum_test`], [`shadow_depth_compare`] | `lighting/ShadowNode.js` (`setupShadowCoord` / `setupShadowFilter`) |
+//! | [`view_z_to_orthographic_depth`], [`view_z_to_logarithmic_depth`], ... | `display/ViewportDepthNode.js` |
+//! | [`interleaved_gradient_noise`], [`vogel_disk_sample`] | `utils/PostProcessingUtils.js` |
+//! | [`CsmSplitMode`], [`CsmShadowNode`], [`uniform_split`], [`logarithmic_split`], [`practical_split`] | `examples/jsm/csm/CSMShadowNode.js` |
+//!
+//! Every formula is copied operation-for-operation from the JavaScript,
+//! including its quirks (the `1 - shadowCoord.y` WebGPU flip, the
+//! `coordZ ± bias` reversed-depth branch, the Chebyshev `p_max` remap, the
+//! Vogel-disk 5-tap PCF with IGN rotation, the `0.25 * closestEdge²` CSM fade
+//! margin). The CPU functions are the numerical reference; each node also
+//! emits a standalone WGSL module ([`ShadowSamplingNode::emit_wgsl`],
+//! [`CsmShadowNode::emit_wgsl`]) that is validated with naga in the unit
+//! tests (`shadow_sampling_validates`, `cascaded_shadow_validates`).
+//!
+//! The emitted WGSL uses the frozen bind-group layout of CONTRACTS.md §9.4:
+//! `@binding(5) @group(0) var<uniform> shadow: ShadowUniform;` and
+//! `@binding(10) @group(1) var shadow_map: texture_depth_2d_array;`. The
+//! comparison sampler lives at `@binding(11) @group(1)` (the frozen layout
+//! stops at binding 10; the comparison sampler is the minimal extension the
+//! hardware PCF path requires — documented deviation below).
+//!
 //! # Documented deviations (no contract amendment required)
 //!
-//! * **Shadows.** `ShadowNode.js` is not part of this task. The
-//!   [`AnalyticLightNode::setup_shadow`] hook is a no-op; the renderer
-//!   (three-wgpu) evaluates shadow maps and writes the resulting factor into
-//!   [`AnalyticLightNode::shadow_factor`] (default `1.0`), which every direct
-//!   light multiplies into its color — exactly the upstream
-//!   `colorNode.mul(shadowNode)` wiring.
+//! * **Shadows.** [`AnalyticLightNode::setup_shadow`] evaluates a configured
+//!   [`ShadowSamplingNode`] (see [`AnalyticLightNode::shadow_sampling`]) and
+//!   writes the factor into [`AnalyticLightNode::shadow_factor`] (default
+//!   `1.0`), which every direct light multiplies into its color — exactly the
+//!   upstream `colorNode.mul(shadowNode)` wiring. When no sampling node is
+//!   configured the hook is a no-op and the renderer (three-wgpu) may write
+//!   [`AnalyticLightNode::shadow_factor`] directly. The shadow-map *rendering*
+//!   (the depth pass) is owned by three-wgpu; this crate only *samples* the
+//!   resulting depth texture. The comparison sampler at `@binding(11)
+//!   @group(1)` extends the frozen §9.4 layout (which ends at binding 10) by
+//!   one entry — the minimum needed for `textureSampleCompare`.
 //! * **Spot projected textures.** `light.map` / `light.colorNode` projection
 //!   requires the shadow matrix ([`light_projection_uv`] provides the math);
 //!   the texture lookup itself is a bind-group concern of three-wgpu.
@@ -117,9 +169,12 @@
 #![allow(clippy::many_single_char_names)] // upstream JS math uses x/y/a/b/v names
 
 use std::f32::consts::PI;
+use std::fmt::Write as _;
 
 use three_math::math_utils::{clamp, smoothstep as math_smoothstep};
 use three_math::{Color, Matrix3, Matrix4, SphericalHarmonics3, Vector2, Vector3, Vector4};
+
+use crate::validate::{NagaError, ValidatedShader, validate_wgsl};
 
 /// `1 / Math.PI` as an `f32` (upstream `RECIPROCAL_PI`).
 ///
@@ -1393,6 +1448,203 @@ impl AnalyticLightNode {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// WGSL emission — direct lighting (directional / point / spot)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// The v0.2.0 codegen mission ("Full TSL PBR shading & lighting WGSL codegen,
+// 100% naga-validated") closes the v0.1.0 gap documented in JOURNAL.md
+// ("TSL Lighting/Pbr/... emitters are first-pass polyfills"). Each direct light
+// node emits a standalone WGSL module that is a 1:1 transcription of the
+// upstream r188 node graph:
+//
+//   DirectionalLightNode.setupDirect   -> direct_directional_light
+//   PointLightNode.directPointLight    -> direct_point_light
+//   SpotLightNode.setupDirect          -> direct_spot_light
+//   LightUtils.getDistanceAttenuation  -> get_distance_attenuation
+//   Lights.lightTargetDirection        -> light_target_direction
+//   AnalyticLightNode.getLightVector   -> get_light_vector
+//   BRDF_Lambert                       -> brdf_lambert
+//   LambertLightingModel.direct        -> lambert_direct
+//
+// Following the `skinning_nodes.rs` precedent, the module bakes the node's
+// per-frame `renderGroup` uniforms as `const` values and defines a `@fragment`
+// smoke-test entry point. The renderer (three-wgpu) replaces the consts with
+// the frozen CONTRACTS.md §9.4 `LightsUniform` binding at integration time;
+// the emitted function signatures are the integration surface.
+
+/// Formats an `f32` as a WGSL float literal.
+///
+/// `Debug` formatting of finite `f32` values always produces a valid WGSL
+/// literal (`1.0`, `0.1`, `1e-10`, `-0.0`). WGSL has no `inf`/`NaN` literals,
+/// so those clamp to `±f32::MAX` / `0.0` to keep the emitted module valid.
+#[inline]
+fn wgsl_float(value: f32) -> String {
+    if value.is_nan() {
+        return "0.0".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 {
+            "3.4028235e38".to_owned()
+        } else {
+            "-3.4028235e38".to_owned()
+        };
+    }
+    format!("{value:?}")
+}
+
+/// Formats a `vec3<f32>` constructor expression from a [`Vector3`].
+#[inline]
+fn wgsl_vec3_expr(v: &Vector3) -> String {
+    let x = wgsl_float(v.x);
+    let y = wgsl_float(v.y);
+    let z = wgsl_float(v.z);
+    format!("vec3<f32>({x}, {y}, {z})")
+}
+
+/// Formats a `vec3<f32>` constructor expression from a [`Color`] (TSL treats
+/// colors as `vec3`).
+#[inline]
+fn wgsl_color_expr(color: Color) -> String {
+    let r = wgsl_float(color.r);
+    let g = wgsl_float(color.g);
+    let b = wgsl_float(color.b);
+    format!("vec3<f32>({r}, {g}, {b})")
+}
+
+/// Formats a `mat4x4<f32>` constructor expression from column-major elements
+/// (Three.js `elements[0..4]` is column 0, matching WGSL `m[0]`).
+#[inline]
+fn wgsl_mat4_expr(m: &Matrix4) -> String {
+    let elements = m
+        .elements
+        .iter()
+        .map(|element| wgsl_float(*element))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("mat4x4<f32>({elements})")
+}
+
+/// The shared direct-lighting WGSL library emitted by every direct light node.
+///
+/// 1:1 transcription of the upstream r188 node graph (see the section docs).
+/// The `DirectLightData` struct mirrors the CPU [`DirectLightData`]; every
+/// function takes its runtime inputs as parameters so the renderer can bind
+/// real uniforms instead of the smoke-test `const` defaults.
+const DIRECT_LIGHTING_WGSL: &str = r#"// DirectLightData — WGSL mirror of the CPU DirectLightData struct
+// (upstream AnalyticLightNode.setupDirect() return value).
+struct DirectLightData {
+	light_direction : vec3<f32>,
+	light_color : vec3<f32>,
+};
+
+// LightUtils.getDistanceAttenuation — Frostbite 3 "Moving to Physically-based
+// Rendering", page 32, equation 26: E[window1].
+// NOTE: the CPU mirror (get_distance_attenuation) reproduces JS Math.max NaN
+// propagation; WGSL max returns the non-NaN operand instead.
+fn get_distance_attenuation( light_distance : f32, cutoff_distance : f32, decay_exponent : f32 ) -> f32 {
+	let distance_falloff = 1.0 / max( pow( light_distance, decay_exponent ), 0.01 );
+	let window = light_distance / cutoff_distance;
+	let window = window * window * window * window; // .pow4()
+	let window = clamp( 1.0 - window, 0.0, 1.0 ); // .oneMinus().clamp()
+	let window = window * window; // .pow2()
+	let attenuated = distance_falloff * window;
+	return select( distance_falloff, attenuated, cutoff_distance > 0.0 );
+}
+
+// Vector3.transformDirection — upper-left 3x3 sub-matrix, then normalize.
+fn transform_direction( m : mat4x4<f32>, v : vec3<f32> ) -> vec3<f32> {
+	return normalize( vec3<f32>(
+		m[0].x * v.x + m[1].x * v.y + m[2].x * v.z,
+		m[0].y * v.x + m[1].y * v.y + m[2].y * v.z,
+		m[0].z * v.x + m[1].z * v.y + m[2].z * v.z
+	) );
+}
+
+// Lights.lightTargetDirection — cameraViewMatrix.transformDirection( lightPosition - lightTargetPosition ).
+fn light_target_direction( light_position : vec3<f32>, light_target_position : vec3<f32>, camera_view_matrix : mat4x4<f32> ) -> vec3<f32> {
+	return transform_direction( camera_view_matrix, light_position - light_target_position );
+}
+
+// Lights.lightViewPosition — ( cameraViewMatrix * vec4( lightPosition, 1 ) ).xyz
+fn light_view_position( light_position : vec3<f32>, camera_view_matrix : mat4x4<f32> ) -> vec3<f32> {
+	return ( camera_view_matrix * vec4<f32>( light_position, 1.0 ) ).xyz;
+}
+
+// AnalyticLightNode.getLightVector — lightViewPosition( light ) - positionView
+fn get_light_vector( light_position : vec3<f32>, camera_view_matrix : mat4x4<f32>, position_view : vec3<f32> ) -> vec3<f32> {
+	return light_view_position( light_position, camera_view_matrix ) - position_view;
+}
+
+// PointLightNode.directPointLight
+fn direct_point_light( color : vec3<f32>, light_vector : vec3<f32>, cutoff_distance : f32, decay_exponent : f32 ) -> DirectLightData {
+	let light_direction = normalize( light_vector );
+	let light_distance = length( light_vector );
+	let attenuation = get_distance_attenuation( light_distance, cutoff_distance, decay_exponent );
+	let light_color = color * attenuation;
+	return DirectLightData( light_direction, light_color );
+}
+
+// SpotLightNode.getSpotAttenuation — smoothstep( coneCos, penumbraCos, angleCosine )
+fn get_spot_attenuation( angle_cosine : f32, cone_cos : f32, penumbra_cos : f32 ) -> f32 {
+	return smoothstep( cone_cos, penumbra_cos, angle_cosine );
+}
+
+// SpotLightNode.setupDirect — the projected-texture branch (light.map /
+// light.colorNode) is omitted: it is a bind-group concern of three-wgpu
+// (see light_projection_uv).
+fn direct_spot_light( color : vec3<f32>, light_vector : vec3<f32>, target_direction : vec3<f32>, cone_cos : f32, penumbra_cos : f32, cutoff_distance : f32, decay_exponent : f32 ) -> DirectLightData {
+	let light_direction = normalize( light_vector );
+	let angle_cos = dot( light_direction, target_direction );
+	let spot_attenuation = get_spot_attenuation( angle_cos, cone_cos, penumbra_cos );
+	let light_distance = length( light_vector );
+	let light_attenuation = get_distance_attenuation( light_distance, cutoff_distance, decay_exponent );
+	let light_color = color * spot_attenuation * light_attenuation;
+	return DirectLightData( light_direction, light_color );
+}
+
+// DirectionalLightNode.setupDirect
+fn direct_directional_light( color : vec3<f32>, light_direction : vec3<f32> ) -> DirectLightData {
+	return DirectLightData( light_direction, color );
+}
+
+// BRDF_Lambert — diffuseColor * ( 1 / PI ), RECIPROCAL_PI as f32.
+fn brdf_lambert( diffuse_color : vec3<f32> ) -> vec3<f32> {
+	return diffuse_color * 0.31830987;
+}
+
+// LambertLightingModel.direct — irradiance * BRDF_Lambert( diffuseContribution ).
+fn lambert_direct( data : DirectLightData, normal_view : vec3<f32>, diffuse_contribution : vec3<f32> ) -> vec3<f32> {
+	let dot_nl = clamp( dot( normal_view, data.light_direction ), 0.0, 1.0 );
+	let irradiance = data.light_color * dot_nl;
+	let brdf = brdf_lambert( diffuse_contribution );
+	return irradiance * brdf;
+}
+"#;
+
+/// Appends the `const` declarations shared by every direct-lighting WGSL
+/// module: the effective light color (upstream `colorNode`, including the
+/// shadow factor), the world-space light position / target position, and the
+/// smoke-test camera / shading-point defaults.
+///
+/// The camera view matrix, shading point, normal and diffuse color are baked
+/// as identity / origin / white defaults; the renderer supplies the real
+/// per-frame values when it binds the module's functions to uniforms.
+fn push_common_light_consts(wgsl: &mut String, analytic: &AnalyticLightNode) {
+    let light_color = wgsl_color_expr(color_mul_scalar(analytic.color, analytic.shadow_factor));
+    let light_position = wgsl_vec3_expr(&analytic.light.world_position());
+    let target_position = wgsl_vec3_expr(&analytic.light.target_position);
+    let camera_view_matrix = wgsl_mat4_expr(&Matrix4::IDENTITY);
+
+    wgsl.push_str(&format!("const LIGHT_COLOR: vec3<f32> = {light_color};\n"));
+    wgsl.push_str(&format!("const LIGHT_POSITION: vec3<f32> = {light_position};\n"));
+    wgsl.push_str(&format!("const LIGHT_TARGET_POSITION: vec3<f32> = {target_position};\n"));
+    wgsl.push_str(&format!("const CAMERA_VIEW_MATRIX: mat4x4<f32> = {camera_view_matrix};\n"));
+    wgsl.push_str("const POSITION_VIEW: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);\n");
+    wgsl.push_str("const NORMAL_VIEW: vec3<f32> = vec3<f32>(0.0, 0.0, 1.0);\n");
+    wgsl.push_str("const DIFFUSE_COLOR: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);\n");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Concrete light nodes
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1460,6 +1712,51 @@ impl DirectionalLightNode {
             analytic: AnalyticLightNode::new(light),
         }
     }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the
+    /// directional direct-lighting path
+    /// (upstream `DirectionalLightNode.setupDirect`).
+    ///
+    /// The module bakes the node's per-frame uniforms as `const` values
+    /// (upstream `renderGroup`), embeds the shared direct-lighting library
+    /// ([`DIRECT_LIGHTING_WGSL`]) and defines a `@fragment` smoke-test entry
+    /// point evaluating `setup_direct` + [`LambertLightingModel::direct`].
+    ///
+    /// ```text
+    /// let light_direction = light_target_direction( LIGHT_POSITION, LIGHT_TARGET_POSITION, CAMERA_VIEW_MATRIX );
+    /// let data = direct_directional_light( LIGHT_COLOR, light_direction );
+    /// let outgoing = lambert_direct( data, NORMAL_VIEW, DIFFUSE_COLOR );
+    /// ```
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str("// three-tsl DirectionalLightNode — 1:1 port of Three.js r188 `src/nodes/lighting/DirectionalLightNode.js`\n");
+        wgsl.push_str("// Direct lighting: Lights.lightTargetDirection + DirectionalLightNode.setupDirect + LambertLightingModel.direct\n\n");
+        push_common_light_consts(&mut wgsl, &self.analytic);
+        wgsl.push('\n');
+        wgsl.push_str(DIRECT_LIGHTING_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+	let light_direction = light_target_direction( LIGHT_POSITION, LIGHT_TARGET_POSITION, CAMERA_VIEW_MATRIX );
+	let data = direct_directional_light( LIGHT_COLOR, light_direction );
+	let outgoing = lambert_direct( data, NORMAL_VIEW, DIFFUSE_COLOR );
+	return vec4<f32>( outgoing, 1.0 );
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
 }
 
 impl LightNode for DirectionalLightNode {
@@ -1524,6 +1821,54 @@ impl PointLightNode {
             self.cutoff_distance = distance;
             self.decay_exponent = decay;
         }
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the
+    /// point direct-lighting path (upstream `PointLightNode.directPointLight`).
+    ///
+    /// The module bakes the node's per-frame uniforms as `const` values
+    /// (upstream `renderGroup`), embeds the shared direct-lighting library
+    /// ([`DIRECT_LIGHTING_WGSL`]) and defines a `@fragment` smoke-test entry
+    /// point evaluating `setup_direct` + [`LambertLightingModel::direct`].
+    ///
+    /// ```text
+    /// let light_vector = get_light_vector( LIGHT_POSITION, CAMERA_VIEW_MATRIX, POSITION_VIEW );
+    /// let data = direct_point_light( LIGHT_COLOR, light_vector, CUTOFF_DISTANCE, DECAY_EXPONENT );
+    /// let outgoing = lambert_direct( data, NORMAL_VIEW, DIFFUSE_COLOR );
+    /// ```
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str("// three-tsl PointLightNode — 1:1 port of Three.js r188 `src/nodes/lighting/PointLightNode.js`\n");
+        wgsl.push_str("// Direct lighting: LightUtils.getDistanceAttenuation + PointLightNode.directPointLight + LambertLightingModel.direct\n\n");
+        push_common_light_consts(&mut wgsl, &self.analytic);
+        let cutoff_distance = wgsl_float(self.cutoff_distance);
+        let decay_exponent = wgsl_float(self.decay_exponent);
+        wgsl.push_str(&format!("const CUTOFF_DISTANCE: f32 = {cutoff_distance};\n"));
+        wgsl.push_str(&format!("const DECAY_EXPONENT: f32 = {decay_exponent};\n"));
+        wgsl.push('\n');
+        wgsl.push_str(DIRECT_LIGHTING_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+	let light_vector = get_light_vector( LIGHT_POSITION, CAMERA_VIEW_MATRIX, POSITION_VIEW );
+	let data = direct_point_light( LIGHT_COLOR, light_vector, CUTOFF_DISTANCE, DECAY_EXPONENT );
+	let outgoing = lambert_direct( data, NORMAL_VIEW, DIFFUSE_COLOR );
+	return vec4<f32>( outgoing, 1.0 );
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
     }
 }
 
@@ -1614,6 +1959,63 @@ impl SpotLightNode {
     #[must_use]
     pub fn get_spot_attenuation(&self, angle_cosine: f32) -> f32 {
         spot_attenuation(angle_cosine, self.cone_cos, self.penumbra_cos)
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the
+    /// spot direct-lighting path (upstream `SpotLightNode.setupDirect`).
+    ///
+    /// The module bakes the node's per-frame uniforms as `const` values
+    /// (upstream `renderGroup`), embeds the shared direct-lighting library
+    /// ([`DIRECT_LIGHTING_WGSL`]) and defines a `@fragment` smoke-test entry
+    /// point evaluating `setup_direct` + [`LambertLightingModel::direct`].
+    /// The projected-texture branch (`light.map` / `light.colorNode`) is a
+    /// bind-group concern of three-wgpu and is omitted (see
+    /// [`light_projection_uv`]).
+    ///
+    /// ```text
+    /// let light_vector = get_light_vector( LIGHT_POSITION, CAMERA_VIEW_MATRIX, POSITION_VIEW );
+    /// let target_direction = light_target_direction( LIGHT_POSITION, LIGHT_TARGET_POSITION, CAMERA_VIEW_MATRIX );
+    /// let data = direct_spot_light( LIGHT_COLOR, light_vector, target_direction, CONE_COS, PENUMBRA_COS, CUTOFF_DISTANCE, DECAY_EXPONENT );
+    /// let outgoing = lambert_direct( data, NORMAL_VIEW, DIFFUSE_COLOR );
+    /// ```
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str("// three-tsl SpotLightNode — 1:1 port of Three.js r188 `src/nodes/lighting/SpotLightNode.js`\n");
+        wgsl.push_str("// Direct lighting: LightUtils.getDistanceAttenuation + SpotLightNode.getSpotAttenuation + LambertLightingModel.direct\n\n");
+        push_common_light_consts(&mut wgsl, &self.analytic);
+        let cutoff_distance = wgsl_float(self.cutoff_distance);
+        let decay_exponent = wgsl_float(self.decay_exponent);
+        let cone_cos = wgsl_float(self.cone_cos);
+        let penumbra_cos = wgsl_float(self.penumbra_cos);
+        wgsl.push_str(&format!("const CUTOFF_DISTANCE: f32 = {cutoff_distance};\n"));
+        wgsl.push_str(&format!("const DECAY_EXPONENT: f32 = {decay_exponent};\n"));
+        wgsl.push_str(&format!("const CONE_COS: f32 = {cone_cos};\n"));
+        wgsl.push_str(&format!("const PENUMBRA_COS: f32 = {penumbra_cos};\n"));
+        wgsl.push('\n');
+        wgsl.push_str(DIRECT_LIGHTING_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+	let light_vector = get_light_vector( LIGHT_POSITION, CAMERA_VIEW_MATRIX, POSITION_VIEW );
+	let target_direction = light_target_direction( LIGHT_POSITION, LIGHT_TARGET_POSITION, CAMERA_VIEW_MATRIX );
+	let data = direct_spot_light( LIGHT_COLOR, light_vector, target_direction, CONE_COS, PENUMBRA_COS, CUTOFF_DISTANCE, DECAY_EXPONENT );
+	let outgoing = lambert_direct( data, NORMAL_VIEW, DIFFUSE_COLOR );
+	return vec4<f32>( outgoing, 1.0 );
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
     }
 }
 
@@ -2226,6 +2628,1516 @@ fn cyrb53(values: &[u32]) -> u64 {
 
     4294967296u64 * u64::from(h2 & 2097151) + u64::from(h1)
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shadow sampling — 1:1 port of Three.js r188
+//   src/nodes/lighting/ShadowNode.js
+//   src/nodes/lighting/ShadowFilterNode.js
+//   src/nodes/lighting/PointShadowNode.js
+//   src/nodes/lighting/ShadowBaseNode.js
+//   src/nodes/display/ViewportDepthNode.js
+//   src/nodes/utils/PostProcessingUtils.js
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// `EPSILON` from `src/nodes/math/MathNode.js` (`float(1e-6)`).
+const EPSILON: f32 = 1e-6;
+
+/// Bind group 0, binding 5: the shadow uniform (CONTRACTS.md §9.4).
+pub const SHADOW_UNIFORM_BINDING: u32 = 5;
+
+/// Bind group 1, binding 10: the shadow depth texture (CONTRACTS.md §9.4).
+pub const SHADOW_MAP_BINDING: u32 = 10;
+
+/// Bind group 1, binding 11: the shadow comparison sampler.
+///
+/// Extends the frozen CONTRACTS.md §9.4 layout (which stops at binding 10) by
+/// one entry — the minimum needed for `textureSampleCompare` hardware PCF.
+pub const SHADOW_SAMPLER_BINDING: u32 = 11;
+
+/// The shadow map filter type (upstream `BasicShadowMap` / `PCFShadowMap` / `VSMShadowMap`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShadowMapType {
+    /// `BasicShadowMap` (0): unfiltered, binary `[0, 1]` result.
+    Basic,
+    /// `PCFShadowMap` (1): 5-tap Vogel-disk PCF with IGN rotation (default).
+    #[default]
+    Pcf,
+    /// `VSMShadowMap` (3): variance shadow maps with Chebyshev's inequality.
+    Vsm,
+}
+
+impl ShadowMapType {
+    /// The upstream numeric constant (`BasicShadowMap = 0`, `PCFShadowMap = 1`, `VSMShadowMap = 3`).
+    #[must_use]
+    pub const fn as_u32(self) -> u32 {
+        match self {
+            Self::Basic => 0,
+            Self::Pcf => 1,
+            Self::Vsm => 3,
+        }
+    }
+
+    /// Parses the upstream numeric constant.
+    ///
+    /// Returns `None` for `2` (the removed `PCFSoftShadowMap`) and any other
+    /// unknown value, mirroring the upstream `_shadowFilterLib` table whose
+    /// index 2 is `null`.
+    #[must_use]
+    pub const fn from_u32(value: u32) -> Option<Self> {
+        match value {
+            0 => Some(Self::Basic),
+            1 => Some(Self::Pcf),
+            3 => Some(Self::Vsm),
+            _ => None,
+        }
+    }
+}
+
+/// The per-light shadow configuration (upstream `LightShadow` + renderer flags).
+///
+/// CPU mirror of the uniforms the shadow filters read: `mapSize`, `bias`,
+/// `normalBias`, `radius`, `blurSamples`, `intensity`, the shadow camera
+/// `near`/`far`, the depth-array layer, and the renderer flags that select the
+/// depth-conversion path. Defaults mirror `DirectionalLightShadow`
+/// (`OrthographicCamera(-5, 5, 5, -5, 0.5, 500)`, `mapSize 512×512`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowSampler {
+    /// `shadow.mapSize` (upstream `Vector2`, default `512×512`).
+    pub map_size: Vector2,
+    /// `shadow.bias` (default `0`).
+    pub bias: f32,
+    /// `shadow.normalBias` (default `0`).
+    pub normal_bias: f32,
+    /// `shadow.radius` — PCF/VSM sampling radius in texels (default `1`).
+    pub radius: f32,
+    /// `shadow.blurSamples` — VSM blur-pass sample count (default `8`).
+    pub blur_samples: u32,
+    /// `shadow.intensity` in `[0, 1]` (default `1`).
+    pub intensity: f32,
+    /// `shadow.camera.near` (default `0.5`).
+    pub camera_near: f32,
+    /// `shadow.camera.far` (default `500`).
+    pub camera_far: f32,
+    /// The depth-array layer index (upstream `ShadowNode.depthLayer`, default `0`).
+    pub depth_layer: u32,
+    /// The filter type (selects the emitted WGSL filter function).
+    pub shadow_map_type: ShadowMapType,
+    /// Whether this is a point light (cube shadow map, upstream `isPointLightShadow`).
+    pub is_point: bool,
+    /// Whether the shadow camera is orthographic (directional light).
+    pub is_orthographic: bool,
+    /// `renderer.reversedDepthBuffer`.
+    pub reversed_depth_buffer: bool,
+    /// `renderer.logarithmicDepthBuffer`.
+    pub logarithmic_depth_buffer: bool,
+    /// `renderer.highPrecision` (selects the highp shadow-model-matrix path).
+    pub high_precision: bool,
+    /// `renderer.shadowMap.transmitted` (the transmitted-shadow-color path).
+    pub transmitted: bool,
+}
+
+impl Default for ShadowSampler {
+    /// Returns the `DirectionalLightShadow` defaults (see [`ShadowSampler`]).
+    fn default() -> Self {
+        Self {
+            map_size: Vector2::new(512.0, 512.0),
+            bias: 0.0,
+            normal_bias: 0.0,
+            radius: 1.0,
+            blur_samples: 8,
+            intensity: 1.0,
+            camera_near: 0.5,
+            camera_far: 500.0,
+            depth_layer: 0,
+            shadow_map_type: ShadowMapType::Pcf,
+            is_point: false,
+            is_orthographic: true,
+            reversed_depth_buffer: false,
+            logarithmic_depth_buffer: false,
+            high_precision: false,
+            transmitted: false,
+        }
+    }
+}
+
+impl ShadowSampler {
+    /// Constructs the [`ShadowSampler::default`] configuration.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Builder: sets [`ShadowSampler::map_size`].
+    #[must_use]
+    pub fn with_map_size(mut self, map_size: Vector2) -> Self {
+        self.map_size = map_size;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::bias`].
+    #[must_use]
+    pub fn with_bias(mut self, bias: f32) -> Self {
+        self.bias = bias;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::normal_bias`].
+    #[must_use]
+    pub fn with_normal_bias(mut self, normal_bias: f32) -> Self {
+        self.normal_bias = normal_bias;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::radius`].
+    #[must_use]
+    pub fn with_radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::blur_samples`].
+    #[must_use]
+    pub fn with_blur_samples(mut self, blur_samples: u32) -> Self {
+        self.blur_samples = blur_samples;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::intensity`].
+    #[must_use]
+    pub fn with_intensity(mut self, intensity: f32) -> Self {
+        self.intensity = intensity;
+        self
+    }
+
+    /// Builder: sets the shadow camera near/far.
+    #[must_use]
+    pub fn with_camera_range(mut self, camera_near: f32, camera_far: f32) -> Self {
+        self.camera_near = camera_near;
+        self.camera_far = camera_far;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::depth_layer`].
+    #[must_use]
+    pub fn with_depth_layer(mut self, depth_layer: u32) -> Self {
+        self.depth_layer = depth_layer;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::shadow_map_type`].
+    #[must_use]
+    pub fn with_shadow_map_type(mut self, shadow_map_type: ShadowMapType) -> Self {
+        self.shadow_map_type = shadow_map_type;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::is_point`].
+    #[must_use]
+    pub fn with_is_point(mut self, is_point: bool) -> Self {
+        self.is_point = is_point;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::is_orthographic`].
+    #[must_use]
+    pub fn with_is_orthographic(mut self, is_orthographic: bool) -> Self {
+        self.is_orthographic = is_orthographic;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::reversed_depth_buffer`].
+    #[must_use]
+    pub fn with_reversed_depth_buffer(mut self, reversed_depth_buffer: bool) -> Self {
+        self.reversed_depth_buffer = reversed_depth_buffer;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::logarithmic_depth_buffer`].
+    #[must_use]
+    pub fn with_logarithmic_depth_buffer(mut self, logarithmic_depth_buffer: bool) -> Self {
+        self.logarithmic_depth_buffer = logarithmic_depth_buffer;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::high_precision`].
+    #[must_use]
+    pub fn with_high_precision(mut self, high_precision: bool) -> Self {
+        self.high_precision = high_precision;
+        self
+    }
+
+    /// Builder: sets [`ShadowSampler::transmitted`].
+    #[must_use]
+    pub fn with_transmitted(mut self, transmitted: bool) -> Self {
+        self.transmitted = transmitted;
+        self
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ViewportDepthNode.js — depth conversions
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Converts a viewZ value to an orthographic depth value
+/// (upstream `viewZToOrthographicDepth`): `(viewZ + near) / (near - far)`.
+///
+/// `viewZ` is the camera-space z coordinate, **negative** in front of the
+/// camera. The result is in `[0, 1]` (near → 0, far → 1).
+#[must_use]
+pub fn view_z_to_orthographic_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    (view_z + near) / (near - far)
+}
+
+/// Converts a viewZ value to a *reversed* orthographic depth value
+/// (upstream `viewZToReversedOrthographicDepth`): `(viewZ + far) / (far - near)`.
+#[must_use]
+pub fn view_z_to_reversed_orthographic_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    (view_z + far) / (far - near)
+}
+
+/// Converts an orthographic depth value to a viewZ value
+/// (upstream `orthographicDepthToViewZ`).
+///
+/// `reversed` mirrors `builder.renderer.reversedDepthBuffer`.
+#[must_use]
+pub fn orthographic_depth_to_view_z(depth: f32, near: f32, far: f32, reversed: bool) -> f32 {
+    if reversed {
+        (far - near) * depth - far
+    } else {
+        (near - far) * depth - near
+    }
+}
+
+/// Converts a viewZ value to a perspective depth value
+/// (upstream `viewZToPerspectiveDepth`): `(near + viewZ) * far / ((far - near) * viewZ)`.
+#[must_use]
+pub fn view_z_to_perspective_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    (near + view_z) * far / ((far - near) * view_z)
+}
+
+/// Converts a viewZ value to a *reversed* perspective depth value
+/// (upstream `viewZToReversedPerspectiveDepth`): `near * (viewZ + far) / (viewZ * (near - far))`.
+#[must_use]
+pub fn view_z_to_reversed_perspective_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    near * (view_z + far) / (view_z * (near - far))
+}
+
+/// Converts a perspective depth value to a viewZ value
+/// (upstream `perspectiveDepthToViewZ`).
+///
+/// `reversed` mirrors `builder.renderer.reversedDepthBuffer`.
+#[must_use]
+pub fn perspective_depth_to_view_z(depth: f32, near: f32, far: f32, reversed: bool) -> f32 {
+    if reversed {
+        near * far / ((near - far) * depth - near)
+    } else {
+        near * far / ((far - near) * depth - far)
+    }
+}
+
+/// Converts a viewZ value to a logarithmic depth value
+/// (upstream `viewZToLogarithmicDepth`).
+///
+/// `viewZ` must be negative. The near plane is clamped to [`EPSILON`] to avoid
+/// a division by zero; `log2` is used (shaders implement `log` via `log2`).
+#[must_use]
+pub fn view_z_to_logarithmic_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    let near = near.max(EPSILON);
+    let numerator = (-view_z / near).log2();
+    let denominator = (far / near).log2();
+    numerator / denominator
+}
+
+/// Converts a logarithmic depth value to a viewZ value
+/// (upstream `logarithmicDepthToViewZ`).
+///
+/// The result is negated (like the other `*ToViewZ` functions, viewZ is
+/// negative in front of the camera).
+#[must_use]
+pub fn logarithmic_depth_to_view_z(depth: f32, near: f32, far: f32) -> f32 {
+    let exponent = depth * (far / near).ln();
+    (exponent.exp() * near).negate()
+}
+
+/// Converts a depth-buffer value to a viewZ value (upstream `depthToViewZ`).
+///
+/// Dispatches on the camera type (`is_orthographic`) and the renderer flags
+/// (`logarithmic`, `reversed`).
+#[must_use]
+pub fn depth_to_view_z(
+    depth: f32,
+    near: f32,
+    far: f32,
+    is_orthographic: bool,
+    logarithmic: bool,
+    reversed: bool,
+) -> f32 {
+    if is_orthographic {
+        orthographic_depth_to_view_z(depth, near, far, reversed)
+    } else if logarithmic {
+        logarithmic_depth_to_view_z(depth, near, far)
+    } else {
+        perspective_depth_to_view_z(depth, near, far, reversed)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PostProcessingUtils.js — IGN + Vogel disk
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// GLSL `fract(x)` = `x - floor(x)` (the TSL `fract` node → WGSL `fract`).
+fn fract(x: f32) -> f32 {
+    x - x.floor()
+}
+
+/// GLSL `step(edge, x)` = `x >= edge ? 1 : 0` (the TSL `step` node → WGSL `step`).
+fn step(edge: f32, x: f32) -> f32 {
+    if x >= edge {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Interleaved Gradient Noise (IGN) from Jimenez 2014
+/// (upstream `interleavedGradientNoise`).
+///
+/// `fract(52.9829189 * fract(dot(position, vec2(0.06711056, 0.00583715))))`.
+/// A low-discrepancy sequence in `[0, 1)` used to rotate the PCF sample
+/// pattern per pixel.
+#[must_use]
+pub fn interleaved_gradient_noise(position: Vector2) -> f32 {
+    fract(52.9829189
+        * fract(position.dot(&Vector2::new(0.06711056, 0.00583715))))
+}
+
+/// Vogel disk sampling for a uniform circular distribution
+/// (upstream `vogelDiskSample`).
+///
+/// `r = sqrt((sampleIndex + 0.5) / samplesCount)`,
+/// `theta = sampleIndex * goldenAngle + phi`,
+/// returns `vec2(cos(theta), sin(theta)) * r` on the unit disk. `phi` is the
+/// per-pixel rotation (typically `IGN * 2π`).
+#[must_use]
+pub fn vogel_disk_sample(sample_index: i32, samples_count: i32, phi: f32) -> Vector2 {
+    let golden_angle = 2.399963229728653; // 2π * (2 - φ), φ = golden ratio
+    let r = ((f32::from(sample_index) + 0.5) / f32::from(samples_count)).sqrt();
+    let theta = f32::from(sample_index) * golden_angle + phi;
+    Vector2::new(theta.cos(), theta.sin()).multiply_scalar(r)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ShadowNode.js — shadow coordinate setup + frustum test
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Sets up the shadow coordinates (upstream `ShadowNode.setupShadowCoord`).
+///
+/// * Orthographic camera **or** non-logarithmic depth: `shadowCoord =
+///   shadowPosition.xyz / shadowPosition.w`, `coordZ = shadowCoord.z`.
+/// * Otherwise (perspective + logarithmic): only X/Y are divided by `w`;
+///   `coordZ = viewZToLogarithmicDepth(-w, near, far)`.
+///
+/// The Y component is flipped (`1 - y`, the WebGPU convention) and the bias is
+/// added (`coordZ + bias`) or subtracted (`coordZ - bias`) for reversed depth.
+#[must_use]
+pub fn setup_shadow_coord(
+    shadow_position: Vector4,
+    sampler: &ShadowSampler,
+    is_orthographic_camera: bool,
+) -> Vector3 {
+    let (x, y, coord_z);
+    if is_orthographic_camera || !sampler.logarithmic_depth_buffer {
+        let w = shadow_position.w;
+        x = shadow_position.x / w;
+        y = shadow_position.y / w;
+        coord_z = shadow_position.z / w;
+    } else {
+        let w = shadow_position.w;
+        x = shadow_position.x / w;
+        y = shadow_position.y / w;
+        coord_z = view_z_to_logarithmic_depth(-w, sampler.camera_near, sampler.camera_far);
+    }
+    let z = if sampler.reversed_depth_buffer {
+        coord_z - sampler.bias
+    } else {
+        coord_z + sampler.bias
+    };
+    Vector3::new(x, 1.0 - y, z)
+}
+
+/// The shadow frustum test (upstream `ShadowNode.setupShadowFilter`).
+///
+/// `x ∈ [0, 1] && y ∈ [0, 1] && z <= 1`. When it fails the shadow filter
+/// result is replaced by `1.0` (fully lit).
+#[must_use]
+pub fn shadow_frustum_test(shadow_coord: Vector3) -> bool {
+    shadow_coord.x >= 0.0
+        && shadow_coord.x <= 1.0
+        && shadow_coord.y >= 0.0
+        && shadow_coord.y <= 1.0
+        && shadow_coord.z <= 1.0
+}
+
+/// Hardware depth comparison (upstream `texture.compare`).
+///
+/// Mirrors `textureSampleCompare` with `LessEqualCompare` (normal) or
+/// `GreaterEqualCompare` (reversed depth): returns `1.0` when the reference
+/// depth passes the comparison against the stored depth, else `0.0`.
+#[must_use]
+pub fn shadow_depth_compare(stored_depth: f32, reference_depth: f32, reversed: bool) -> f32 {
+    if reversed {
+        if reference_depth >= stored_depth {
+            1.0
+        } else {
+            0.0
+        }
+    } else if reference_depth <= stored_depth {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ShadowFilterNode.js — basic / PCF / VSM filters
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Basic (unfiltered) shadow filter (upstream `BasicShadowFilter`).
+///
+/// Samples the depth at `shadowCoord.xy` and compares it against
+/// `shadowCoord.z`, returning a binary `[0, 1]` result. `depth_at` performs
+/// the (array-layer-aware) depth lookup.
+#[must_use]
+pub fn basic_shadow_filter<F>(depth_at: F, shadow_coord: Vector3, reversed: bool) -> f32
+where
+    F: Fn(Vector2) -> f32,
+{
+    let depth = depth_at(Vector2::new(shadow_coord.x, shadow_coord.y));
+    shadow_depth_compare(depth, shadow_coord.z, reversed)
+}
+
+/// Percentage-closer filtering with 5 Vogel-disk samples and IGN rotation
+/// (upstream `PCFShadowFilter`).
+///
+/// Each of the 5 samples offsets `shadowCoord.xy` by
+/// `vogelDiskSample(i, 5, phi) * radius * texelSize` and compares the stored
+/// depth against `shadowCoord.z`; the results are averaged (`* 1/5`).
+/// `phi = interleavedGradientNoise(screenCoordinate) * 2π` rotates the
+/// pattern per pixel to break up banding.
+#[must_use]
+pub fn pcf_shadow_filter<F>(
+    depth_at: F,
+    shadow_coord: Vector3,
+    map_size: Vector2,
+    radius: f32,
+    screen_coordinate: Vector2,
+    reversed: bool,
+) -> f32
+where
+    F: Fn(Vector2) -> f32,
+{
+    let texel_size = Vector2::new(1.0, 1.0).divide(&map_size);
+    let radius_scaled = texel_size.multiply_scalar(radius);
+    let phi = interleaved_gradient_noise(screen_coordinate) * 6.28318530718;
+
+    let mut result = 0.0;
+    for i in 0..5 {
+        let offset = vogel_disk_sample(i, 5, phi).multiply(&radius_scaled);
+        let uv = Vector2::new(shadow_coord.x, shadow_coord.y).add(&offset);
+        result += shadow_depth_compare(depth_at(uv), shadow_coord.z, reversed);
+    }
+    result * (1.0 / 5.0)
+}
+
+/// Variance shadow map filter (upstream `VSMShadowFilter`).
+///
+/// Reads the `(mean, squaredMean)` distribution at `shadowCoord.xy` and
+/// applies Chebyshev's inequality. `distribution_at` returns the raw `rg`
+/// sample. The hard shadow is `step`-selected by the reversed-depth flag; when
+/// it is `0`, `p_max = variance / (variance + d²)` is remapped from
+/// `[0.3, 1]` to `[0, 1]` to reduce light bleeding and combined with
+/// `max(hardShadow, p_max)`.
+#[must_use]
+pub fn vsm_shadow_filter<F>(
+    distribution_at: F,
+    shadow_coord: Vector3,
+    reversed: bool,
+) -> f32
+where
+    F: Fn(Vector2) -> Vector2,
+{
+    let distribution = distribution_at(Vector2::new(shadow_coord.x, shadow_coord.y));
+    let mean = distribution.x;
+    let variance = (distribution.y * distribution.y).max(1e-7);
+
+    let hard_shadow = if reversed {
+        step(mean, shadow_coord.z)
+    } else {
+        step(shadow_coord.z, mean)
+    };
+
+    let mut output = 1.0; // default, fully lit
+    if hard_shadow != 1.0 {
+        let d = shadow_coord.z - mean;
+        let mut p_max = variance / (variance + d * d);
+        // Reduce light bleeding by remapping [0.3, 1] to [0, 1].
+        p_max = ((p_max - 0.3) / 0.65).clamp(0.0, 1.0);
+        output = hard_shadow.max(p_max);
+    }
+    output
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PointShadowNode.js — point light shadow filter
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The depth a point shadow cube map stores for a point at `direction * distance`
+/// (upstream `getPointShadowDepthFn`).
+///
+/// `max_abs` is the largest absolute component of the (normalized) direction.
+/// Each cube face stores the depth along its own axis, and perspective depth
+/// is `depthA + depthB / max(|x|, |y|, |z|)`, so everything but the division
+/// is computed once. Logarithmic depth uses a separate formula.
+#[must_use]
+pub fn point_shadow_depth(
+    distance: f32,
+    near: f32,
+    far: f32,
+    bias: f32,
+    max_abs: f32,
+    reversed: bool,
+    logarithmic: bool,
+) -> f32 {
+    if logarithmic {
+        return view_z_to_logarithmic_depth(-max_abs * distance, near, far) + bias;
+    }
+
+    let depth_range = far - near;
+    let near_far = near * far / (depth_range * distance);
+
+    let (depth_a, depth_b) = if reversed {
+        (-(near / depth_range + bias), near_far)
+    } else {
+        (far / depth_range + bias, -near_far)
+    };
+
+    depth_a + depth_b / max_abs
+}
+
+/// Point-light shadow filtering with 5 Vogel-disk samples in tangent space
+/// (upstream `PointShadowFilter`).
+///
+/// `shadow_position` is the vector from the light to the world-space fragment
+/// (the re-purposed `vShadowCoord`). The result is `1.0` when the fragment is
+/// outside the shadow camera's `[near, far]` range. Otherwise a tangent-space
+/// basis is built around the light→fragment direction, rotated per pixel by
+/// IGN, and 5 Vogel-disk samples are compared against the cube map.
+/// `depth_compare_at(direction, compare_value)` performs the cube
+/// `textureSampleCompare`.
+#[must_use]
+pub fn point_shadow_filter<F>(
+    depth_compare_at: F,
+    shadow_position: Vector3,
+    sampler: &ShadowSampler,
+    screen_coordinate: Vector2,
+) -> f32
+where
+    F: Fn(Vector3, f32) -> f32,
+{
+    let shadow_position_abs = shadow_position.abs();
+    let view_z = shadow_position_abs
+        .x
+        .max(shadow_position_abs.y)
+        .max(shadow_position_abs.z);
+
+    let mut result = 1.0;
+
+    if view_z - sampler.camera_far <= 0.0 && view_z - sampler.camera_near >= 0.0 {
+        // bd3D = base direction 3D (direction from light to fragment).
+        let bd3d = shadow_position.normalize();
+        let distance = shadow_position.length();
+
+        let texel_size = sampler.radius / sampler.map_size.x;
+
+        // Tangent-space basis for applying the disk offsets.
+        let abs_dir = bd3d.abs();
+        let tangent = if abs_dir.x > abs_dir.z {
+            bd3d.cross(&Vector3::new(0.0, 1.0, 0.0))
+        } else {
+            bd3d.cross(&Vector3::new(1.0, 0.0, 0.0))
+        }
+        .normalize();
+        let bitangent = bd3d.cross(&tangent);
+
+        let phi = interleaved_gradient_noise(screen_coordinate) * 6.28318530718;
+
+        let mut sum = 0.0;
+        for i in 0..5 {
+            let sample = vogel_disk_sample(i, 5, phi);
+            let direction = bd3d.add(
+                &tangent
+                    .multiply_scalar(sample.x)
+                    .add(&bitangent.multiply_scalar(sample.y))
+                    .multiply_scalar(texel_size),
+            );
+            let abs_direction = direction.abs();
+            let max_abs = abs_direction.x.max(abs_direction.y).max(abs_direction.z);
+            let dp = point_shadow_depth(
+                distance,
+                sampler.camera_near,
+                sampler.camera_far,
+                sampler.bias,
+                max_abs,
+                sampler.reversed_depth_buffer,
+                sampler.logarithmic_depth_buffer,
+            );
+            sum += depth_compare_at(direction, dp);
+        }
+        result = sum * (1.0 / 5.0);
+    }
+
+    result
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ShadowSamplingNode — the directional/spot + point shadow node
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Directional/spot/point shadow sampling node (upstream `ShadowNode`).
+///
+/// Wraps a [`ShadowSampler`] configuration plus the light's shadow matrix
+/// (`light.shadow.matrix`). The CPU reference math ([`ShadowSamplingNode::shadow_position`],
+/// [`ShadowSamplingNode::setup_shadow_coord`], [`ShadowSamplingNode::sample`],
+/// [`ShadowSamplingNode::sample_point`]) mirrors the upstream node graph;
+/// [`ShadowSamplingNode::emit_wgsl`] emits a standalone, naga-validated WGSL
+/// module that the renderer can drop into a pipeline.
+///
+/// ```rust
+/// use three_math::{Matrix4, Vector2, Vector3, Vector4};
+/// use three_tsl::lighting_nodes::{ShadowSampler, ShadowSamplingNode};
+///
+/// let node = ShadowSamplingNode::new()
+///     .with_shadow_matrix(Matrix4::make_orthographic(-5.0, 5.0, 5.0, -5.0, 0.5, 500.0));
+/// let position = node.shadow_position(Vector3::ZERO, Vector3::UNIT_Y);
+/// let coord = node.setup_shadow_coord(position);
+/// assert!(coord.x.is_finite() && coord.y.is_finite());
+/// let _ = Vector2::new(1.0, 1.0);
+/// let _ = Vector4::new(0.0, 0.0, 0.0, 1.0);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowSamplingNode {
+    /// The per-light shadow configuration.
+    pub sampler: ShadowSampler,
+    /// `light.shadow.matrix` — the world→light projection matrix.
+    pub shadow_matrix: Matrix4,
+}
+
+impl Default for ShadowSamplingNode {
+    /// Returns a node with the [`ShadowSampler::default`] configuration and an
+    /// identity shadow matrix.
+    fn default() -> Self {
+        Self {
+            sampler: ShadowSampler::default(),
+            shadow_matrix: Matrix4::IDENTITY,
+        }
+    }
+}
+
+impl ShadowSamplingNode {
+    /// Constructs a node with the [`ShadowSampler::default`] configuration and
+    /// an identity shadow matrix.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Builder: sets [`ShadowSamplingNode::sampler`].
+    #[must_use]
+    pub fn with_sampler(mut self, sampler: ShadowSampler) -> Self {
+        self.sampler = sampler;
+        self
+    }
+
+    /// Builder: sets [`ShadowSamplingNode::shadow_matrix`].
+    #[must_use]
+    pub fn with_shadow_matrix(mut self, shadow_matrix: Matrix4) -> Self {
+        self.shadow_matrix = shadow_matrix;
+        self
+    }
+
+    /// Computes the shadow position (upstream `ShadowNode.setupShadow`,
+    /// high-precision path).
+    ///
+    /// `shadowPosition = shadowMatrix * vec4(positionWorld + normalWorld * normalBias, 1)`.
+    /// The non-high-precision path (`highpShadowModelMatrix = shadowMatrix *
+    /// matrixWorld` applied to `positionLocal`) is the renderer's concern; it
+    /// produces the same clip-space result.
+    #[must_use]
+    pub fn shadow_position(&self, position_world: Vector3, normal_world: Vector3) -> Vector4 {
+        let shadow_normal_bias = normal_world.multiply_scalar(self.sampler.normal_bias);
+        let position = position_world.add(&shadow_normal_bias);
+        mat4_mul_vec4(
+            &self.shadow_matrix,
+            &Vector4::new(position.x, position.y, position.z, 1.0),
+        )
+    }
+
+    /// Sets up the shadow coordinates (see [`setup_shadow_coord`]).
+    #[must_use]
+    pub fn setup_shadow_coord(&self, shadow_position: Vector4) -> Vector3 {
+        setup_shadow_coord(
+            shadow_position,
+            &self.sampler,
+            self.sampler.is_orthographic,
+        )
+    }
+
+    /// Samples a directional/spot shadow (upstream `ShadowNode.setupShadow` +
+    /// the selected filter).
+    ///
+    /// `depth_at` performs the (array-layer-aware) depth lookup at a UV. The
+    /// result is the filter output mixed with [`ShadowSampler::intensity`]
+    /// (`mix(1, shadow, intensity)`) and gated by the frustum test.
+    #[must_use]
+    pub fn sample<F>(&self, shadow_coord: Vector3, screen_coordinate: Vector2, depth_at: F) -> f32
+    where
+        F: Fn(Vector2) -> f32,
+    {
+        let value = match self.sampler.shadow_map_type {
+            ShadowMapType::Basic => {
+                basic_shadow_filter(depth_at, shadow_coord, self.sampler.reversed_depth_buffer)
+            }
+            ShadowMapType::Pcf => pcf_shadow_filter(
+                depth_at,
+                shadow_coord,
+                self.sampler.map_size,
+                self.sampler.radius,
+                screen_coordinate,
+                self.sampler.reversed_depth_buffer,
+            ),
+            ShadowMapType::Vsm => {
+                // VSM reads an RG distribution rather than a raw depth; the
+                // caller wraps the depth lookup to return (mean, squaredMean).
+                vsm_shadow_filter(
+                    |uv| {
+                        let depth = depth_at(uv);
+                        Vector2::new(depth, depth * depth)
+                    },
+                    shadow_coord,
+                    self.sampler.reversed_depth_buffer,
+                )
+            }
+        };
+        let selected = if shadow_frustum_test(shadow_coord) {
+            value
+        } else {
+            1.0
+        };
+        1.0 + (selected - 1.0) * self.sampler.intensity
+    }
+
+    /// Samples a point-light shadow (upstream `PointShadowNode.setupShadowFilter`).
+    ///
+    /// `shadow_position` is the vector from the light to the world-space
+    /// fragment. `depth_compare_at(direction, compare_value)` performs the cube
+    /// `textureSampleCompare`. The result is mixed with
+    /// [`ShadowSampler::intensity`].
+    #[must_use]
+    pub fn sample_point<F>(
+        &self,
+        shadow_position: Vector3,
+        screen_coordinate: Vector2,
+        depth_compare_at: F,
+    ) -> f32
+    where
+        F: Fn(Vector3, f32) -> f32,
+    {
+        let value = point_shadow_filter(depth_compare_at, shadow_position, &self.sampler, screen_coordinate);
+        1.0 + (value - 1.0) * self.sampler.intensity
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The module declares the frozen `@binding(5) @group(0)` shadow uniform
+    /// and the `@binding(10) @group(1)` depth texture (plus the `@binding(11)`
+    /// comparison sampler), embeds the selected filter, and defines a
+    /// `@fragment` smoke-test entry point. Point lights emit a cube depth
+    /// texture and the point filter; VSM emits an RG color texture.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl ShadowSamplingNode — 1:1 port of Three.js r188\n",
+        );
+        wgsl.push_str("//   src/nodes/lighting/ShadowNode.js\n");
+        wgsl.push_str("//   src/nodes/lighting/ShadowFilterNode.js\n");
+        wgsl.push_str("//   src/nodes/lighting/PointShadowNode.js\n");
+        wgsl.push_str("//   src/nodes/display/ViewportDepthNode.js\n");
+        wgsl.push_str("//   src/nodes/utils/PostProcessingUtils.js\n");
+        wgsl.push_str("// BindGroup 0: shadow uniform (CONTRACTS.md §9.4 binding 5)\n");
+        wgsl.push_str(SHADOW_UNIFORM_WGSL);
+        wgsl.push('\n');
+
+        if self.sampler.is_point {
+            wgsl.push_str("// BindGroup 1: point shadow cube depth texture\n");
+            wgsl.push_str(
+                "@binding(10) @group(1) var shadow_map: texture_depth_cube;\n",
+            );
+            wgsl.push_str(
+                "@binding(11) @group(1) var shadow_sampler: sampler_comparison;\n\n",
+            );
+            wgsl.push_str(SHADOW_COMMON_WGSL);
+            wgsl.push_str(POINT_SHADOW_DEPTH_WGSL);
+            wgsl.push_str(POINT_SHADOW_FILTER_WGSL);
+            wgsl.push_str(POINT_SHADOW_SAMPLE_WGSL);
+            wgsl.push_str(POINT_SHADOW_MAIN_WGSL);
+        } else {
+            match self.sampler.shadow_map_type {
+                ShadowMapType::Vsm => {
+                    wgsl.push_str("// BindGroup 1: VSM distribution texture (RG)\n");
+                    wgsl.push_str("@binding(10) @group(1) var vsm_map: texture_2d<f32>;\n");
+                    wgsl.push_str("@binding(11) @group(1) var vsm_sampler: sampler;\n\n");
+                    wgsl.push_str(SHADOW_COMMON_WGSL);
+                    wgsl.push_str(VSM_SHADOW_FILTER_WGSL);
+                    wgsl.push_str(VSM_SHADOW_SAMPLE_WGSL);
+                    wgsl.push_str(DIRECTIONAL_SHADOW_MAIN_WGSL);
+                }
+                ShadowMapType::Basic | ShadowMapType::Pcf => {
+                    wgsl.push_str("// BindGroup 1: shadow depth texture (CONTRACTS.md §9.4 binding 10)\n");
+                    wgsl.push_str(
+                        "@binding(10) @group(1) var shadow_map: texture_depth_2d_array;\n",
+                    );
+                    wgsl.push_str(
+                        "@binding(11) @group(1) var shadow_sampler: sampler_comparison;\n\n",
+                    );
+                    wgsl.push_str(SHADOW_COMMON_WGSL);
+                    if self.sampler.shadow_map_type == ShadowMapType::Basic {
+                        wgsl.push_str(BASIC_SHADOW_FILTER_WGSL);
+                        wgsl.push_str(BASIC_SHADOW_SAMPLE_WGSL);
+                    } else {
+                        wgsl.push_str(PCF_SHADOW_FILTER_WGSL);
+                        wgsl.push_str(PCF_SHADOW_SAMPLE_WGSL);
+                    }
+                    wgsl.push_str(DIRECTIONAL_SHADOW_MAIN_WGSL);
+                }
+            }
+        }
+
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// Column-major `mat4x4<f32> * vec4<f32>` — no perspective divide.
+fn mat4_mul_vec4(m: &Matrix4, v: &Vector4) -> Vector4 {
+    let e = &m.elements;
+    Vector4::new(
+        e[0] * v.x + e[4] * v.y + e[8] * v.z + e[12] * v.w,
+        e[1] * v.x + e[5] * v.y + e[9] * v.z + e[13] * v.w,
+        e[2] * v.x + e[6] * v.y + e[10] * v.z + e[14] * v.w,
+        e[3] * v.x + e[7] * v.y + e[11] * v.z + e[15] * v.w,
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Emitted WGSL building blocks (validated by the unit tests below)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The shadow uniform struct + binding (shared by every shadow module).
+const SHADOW_UNIFORM_WGSL: &str = r"struct ShadowUniform {
+    shadow_matrix: mat4x4<f32>,
+    bias: f32,
+    normal_bias: f32,
+    radius: f32,
+    intensity: f32,
+    map_size: vec2<f32>,
+    camera_near: f32,
+    camera_far: f32,
+    depth_layer: u32,
+    reversed_depth: u32,
+    logarithmic_depth: u32,
+    is_orthographic: u32,
+};
+@binding(5) @group(0) var<uniform> shadow: ShadowUniform;
+";
+
+/// Depth conversions, IGN, Vogel disk, shadow-coord setup and the frustum test.
+const SHADOW_COMMON_WGSL: &str = r"fn view_z_to_orthographic_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    return (view_z + near) / (near - far);
+}
+fn view_z_to_logarithmic_depth(view_z: f32, near: f32, far: f32) -> f32 {
+    let n = max(near, 1e-6);
+    return log2(-view_z / n) / log2(far / n);
+}
+fn interleaved_gradient_noise(position: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(position, vec2<f32>(0.06711056, 0.00583715))));
+}
+fn vogel_disk_sample(sample_index: i32, samples_count: i32, phi: f32) -> vec2<f32> {
+    let golden_angle = 2.399963229728653;
+    let r = sqrt((f32(sample_index) + 0.5) / f32(samples_count));
+    let theta = f32(sample_index) * golden_angle + phi;
+    return vec2<f32>(cos(theta), sin(theta)) * r;
+}
+fn setup_shadow_coord(shadow_position: vec4<f32>) -> vec3<f32> {
+    var x: f32;
+    var y: f32;
+    var coord_z: f32;
+    if (shadow.is_orthographic != 0u || shadow.logarithmic_depth == 0u) {
+        let w = shadow_position.w;
+        x = shadow_position.x / w;
+        y = shadow_position.y / w;
+        coord_z = shadow_position.z / w;
+    } else {
+        let w = shadow_position.w;
+        x = shadow_position.x / w;
+        y = shadow_position.y / w;
+        coord_z = view_z_to_logarithmic_depth(-w, shadow.camera_near, shadow.camera_far);
+    }
+    let z = select(coord_z + shadow.bias, coord_z - shadow.bias, shadow.reversed_depth != 0u);
+    return vec3<f32>(x, 1.0 - y, z);
+}
+fn shadow_frustum_test(shadow_coord: vec3<f32>) -> bool {
+    return shadow_coord.x >= 0.0 && shadow_coord.x <= 1.0 && shadow_coord.y >= 0.0 && shadow_coord.y <= 1.0 && shadow_coord.z <= 1.0;
+}
+";
+
+/// Basic (unfiltered) shadow filter + sample.
+const BASIC_SHADOW_FILTER_WGSL: &str = r"fn basic_shadow_filter(shadow_coord: vec3<f32>) -> f32 {
+    return textureSampleCompare(shadow_map, shadow_sampler, shadow_coord.xy, shadow.depth_layer, shadow_coord.z);
+}
+";
+const BASIC_SHADOW_SAMPLE_WGSL: &str = r"fn shadow_sample(shadow_coord: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let value = basic_shadow_filter(shadow_coord);
+    let selected = select(1.0, value, shadow_frustum_test(shadow_coord));
+    return mix(1.0, selected, shadow.intensity);
+}
+";
+
+/// PCF shadow filter (5 Vogel-disk taps) + sample.
+const PCF_SHADOW_FILTER_WGSL: &str = r"fn pcf_shadow_filter(shadow_coord: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let texel_size = vec2<f32>(1.0) / shadow.map_size;
+    let radius_scaled = shadow.radius * texel_size;
+    let phi = interleaved_gradient_noise(screen_coordinate) * 6.28318530718;
+    var result = 0.0;
+    for (var i = 0; i < 5; i++) {
+        let offset = vogel_disk_sample(i, 5, phi) * radius_scaled;
+        let uv = shadow_coord.xy + offset;
+        result = result + textureSampleCompare(shadow_map, shadow_sampler, uv, shadow.depth_layer, shadow_coord.z);
+    }
+    return result * (1.0 / 5.0);
+}
+";
+const PCF_SHADOW_SAMPLE_WGSL: &str = r"fn shadow_sample(shadow_coord: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let value = pcf_shadow_filter(shadow_coord, screen_coordinate);
+    let selected = select(1.0, value, shadow_frustum_test(shadow_coord));
+    return mix(1.0, selected, shadow.intensity);
+}
+";
+
+/// VSM shadow filter (Chebyshev) + sample.
+const VSM_SHADOW_FILTER_WGSL: &str = r"fn vsm_shadow_filter(shadow_coord: vec3<f32>) -> f32 {
+    let distribution = textureSampleLevel(vsm_map, vsm_sampler, shadow_coord.xy, 0.0).rg;
+    let mean = distribution.x;
+    let variance = max(1e-7, distribution.y * distribution.y);
+    let hard_shadow = select(step(shadow_coord.z, mean), step(mean, shadow_coord.z), shadow.reversed_depth != 0u);
+    var output = 1.0;
+    if (hard_shadow != 1.0) {
+        let d = shadow_coord.z - mean;
+        var p_max = variance / (variance + d * d);
+        p_max = clamp((p_max - 0.3) / 0.65, 0.0, 1.0);
+        output = max(hard_shadow, p_max);
+    }
+    return output;
+}
+";
+const VSM_SHADOW_SAMPLE_WGSL: &str = r"fn shadow_sample(shadow_coord: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let value = vsm_shadow_filter(shadow_coord);
+    let selected = select(1.0, value, shadow_frustum_test(shadow_coord));
+    return mix(1.0, selected, shadow.intensity);
+}
+";
+
+/// Point shadow depth function + filter + sample.
+const POINT_SHADOW_DEPTH_WGSL: &str = r"fn point_shadow_depth(distance: f32, near: f32, far: f32, bias: f32, max_abs: f32) -> f32 {
+    if (shadow.logarithmic_depth != 0u) {
+        return view_z_to_logarithmic_depth(-max_abs * distance, near, far) + bias;
+    }
+    let depth_range = far - near;
+    let near_far = near * far / (depth_range * distance);
+    var depth_a: f32;
+    var depth_b: f32;
+    if (shadow.reversed_depth != 0u) {
+        depth_a = -(near / depth_range + bias);
+        depth_b = near_far;
+    } else {
+        depth_a = far / depth_range + bias;
+        depth_b = -near_far;
+    }
+    return depth_a + depth_b / max_abs;
+}
+";
+const POINT_SHADOW_FILTER_WGSL: &str = r"fn point_shadow_filter(shadow_position: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let shadow_position_abs = abs(shadow_position);
+    let view_z = max(shadow_position_abs.x, max(shadow_position_abs.y, shadow_position_abs.z));
+    var result = 1.0;
+    if (view_z - shadow.camera_far <= 0.0 && view_z - shadow.camera_near >= 0.0) {
+        let bd3d = normalize(shadow_position);
+        let distance = length(shadow_position);
+        let abs_dir = abs(bd3d);
+        let tangent = normalize(cross(bd3d, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs_dir.x > abs_dir.z)));
+        let bitangent = cross(bd3d, tangent);
+        let phi = interleaved_gradient_noise(screen_coordinate) * 6.28318530718;
+        let texel_size = shadow.radius / shadow.map_size.x;
+        var sum = 0.0;
+        for (var i = 0; i < 5; i++) {
+            let sample = vogel_disk_sample(i, 5, phi);
+            let direction = bd3d + (tangent * sample.x + bitangent * sample.y) * texel_size;
+            let abs_direction = abs(direction);
+            let max_abs = max(abs_direction.x, max(abs_direction.y, abs_direction.z));
+            let dp = point_shadow_depth(distance, shadow.camera_near, shadow.camera_far, shadow.bias, max_abs);
+            sum = sum + textureSampleCompare(shadow_map, shadow_sampler, direction, dp);
+        }
+        result = sum * (1.0 / 5.0);
+    }
+    return result;
+}
+";
+const POINT_SHADOW_SAMPLE_WGSL: &str = r"fn point_shadow_sample(shadow_position: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let value = point_shadow_filter(shadow_position, screen_coordinate);
+    return mix(1.0, value, shadow.intensity);
+}
+";
+
+/// Directional/spot smoke-test entry point.
+const DIRECTIONAL_SHADOW_MAIN_WGSL: &str = r"@fragment
+fn main(@location(0) shadow_position: vec4<f32>, @location(1) screen_coordinate: vec2<f32>) -> @location(0) vec4<f32> {
+    let coord = setup_shadow_coord(shadow_position);
+    let value = shadow_sample(coord, screen_coordinate);
+    return vec4<f32>(value);
+}
+";
+
+/// Point smoke-test entry point.
+const POINT_SHADOW_MAIN_WGSL: &str = r"@fragment
+fn main(@location(0) shadow_position: vec3<f32>, @location(1) screen_coordinate: vec2<f32>) -> @location(0) vec4<f32> {
+    let value = point_shadow_sample(shadow_position, screen_coordinate);
+    return vec4<f32>(value);
+}
+";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CSMShadowNode.js — cascaded shadow maps (examples/jsm/csm)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The CSM frustum split mode (upstream `CSMShadowNode.mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CsmSplitMode {
+    /// Uniform splits: `(near + (far - near) * i / cascades) / far`.
+    Uniform,
+    /// Logarithmic splits: `(near * (far / near)^(i / cascades)) / far`.
+    Logarithmic,
+    /// Practical splits: `lerp(uniform, logarithmic, 0.5)` (default).
+    #[default]
+    Practical,
+    /// Custom splits via [`CsmShadowNode::custom_splits`].
+    Custom,
+}
+
+/// Uniform split scheme (upstream `uniformSplit`).
+///
+/// Pushes `(near + (far - near) * i / cascades) / far` for `i` in `1..cascades`,
+/// then `1.0`. The result has `cascades` entries in `(0, 1]`.
+pub fn uniform_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>) {
+    let cascades_f = f32::from(cascades);
+    for i in 1..cascades {
+        target.push((near + (far - near) * f32::from(i) / cascades_f) / far);
+    }
+    target.push(1.0);
+}
+
+/// Logarithmic split scheme (upstream `logarithmicSplit`).
+///
+/// Pushes `(near * (far / near)^(i / cascades)) / far` for `i` in `1..cascades`,
+/// then `1.0`.
+pub fn logarithmic_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>) {
+    for i in 1..cascades {
+        let ratio = f32::from(i) / f32::from(cascades);
+        target.push((near * (far / near).powf(ratio)) / far);
+    }
+    target.push(1.0);
+}
+
+/// Practical split scheme (upstream `practicalSplit`, `lambda = 0.5`).
+///
+/// The component-wise `lerp(uniform, logarithmic, 0.5)` of the two schemes,
+/// then `1.0`.
+pub fn practical_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>) {
+    let mut log_array = Vec::new();
+    let mut uniform_array = Vec::new();
+    logarithmic_split(cascades, near, far, &mut log_array);
+    uniform_split(cascades, near, far, &mut uniform_array);
+    let split_count = usize::try_from(cascades.saturating_sub(1)).unwrap_or(0);
+    for (uniform, log) in uniform_array
+        .iter()
+        .zip(log_array.iter())
+        .take(split_count)
+    {
+        target.push(uniform + (log - uniform) * 0.5);
+    }
+    target.push(1.0);
+}
+
+/// Cascaded shadow map node (upstream `examples/jsm/csm/CSMShadowNode.js`).
+///
+/// Computes the cascade split points ([`CsmShadowNode::get_breaks`]), the
+/// per-cascade `(near, far)` bounds ([`CsmShadowNode::set_light_breaks`]) and
+/// selects the active cascade for a linear depth
+/// ([`CsmShadowNode::sample_standard`] / [`CsmShadowNode::sample_fade`]).
+/// [`CsmShadowNode::emit_wgsl`] emits a standalone, naga-validated WGSL module
+/// implementing the cascade selection + PCF shadow sampling.
+///
+/// The full frustum splitting (`CSMFrustum.split`) and the light-space bbox
+/// texel snapping (`_updateShadowBounds` / `updateBefore`) are renderer-side:
+/// they need the camera frustum and the scene bounding boxes, which live in
+/// three-core / three-wgpu. This node owns the *sampling* contract: given the
+/// cascade bounds and the raw per-cascade shadow factors, it returns the
+/// blended shadow value exactly like the upstream `_setupStandard` /
+/// `_setupFade` (including the per-cascade `intensity` mix).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CsmShadowNode {
+    /// Number of cascades (upstream `cascades`, default `3`).
+    pub cascades: u32,
+    /// Maximum far value (upstream `maxFar`, default `100000`).
+    pub max_far: f32,
+    /// Frustum split mode (upstream `mode`, default [`CsmSplitMode::Practical`]).
+    pub mode: CsmSplitMode,
+    /// Light margin (upstream `lightMargin`, default `200`).
+    pub light_margin: f32,
+    /// Whether to fade between cascades (upstream `fade`, default `false`).
+    pub fade: bool,
+    /// Shadow intensity in `[0, 1]` applied per cascade (default `1`).
+    pub intensity: f32,
+    /// The split points in `(0, 1]` (upstream `breaks`), length `cascades`.
+    pub breaks: Vec<f32>,
+    /// Per-cascade `(near, far)` bounds (upstream `_cascades`), length `cascades`.
+    pub cascade_bounds: Vec<Vector2>,
+    /// `camera.near` (default `0.1`).
+    pub camera_near: f32,
+    /// `camera.far` (default `2000`).
+    pub camera_far: f32,
+    /// Custom split callback for [`CsmSplitMode::Custom`]
+    /// (upstream `customSplitsCallback`).
+    pub custom_splits: Option<fn(cascades: u32, near: f32, far: f32, breaks: &mut Vec<f32>)>,
+}
+
+impl Default for CsmShadowNode {
+    /// Returns the upstream defaults: 3 cascades, `maxFar 100000`, practical
+    /// split, `lightMargin 200`, no fade, intensity `1`, `camera.near 0.1`,
+    /// `camera.far 2000`.
+    fn default() -> Self {
+        Self {
+            cascades: 3,
+            max_far: 100000.0,
+            mode: CsmSplitMode::Practical,
+            light_margin: 200.0,
+            fade: false,
+            intensity: 1.0,
+            breaks: Vec::new(),
+            cascade_bounds: Vec::new(),
+            camera_near: 0.1,
+            camera_far: 2000.0,
+            custom_splits: None,
+        }
+    }
+}
+
+impl CsmShadowNode {
+    /// Constructs a node with the upstream defaults (see [`CsmShadowNode`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Builder: sets [`CsmShadowNode::cascades`].
+    #[must_use]
+    pub fn with_cascades(mut self, cascades: u32) -> Self {
+        self.cascades = cascades;
+        self
+    }
+
+    /// Builder: sets [`CsmShadowNode::max_far`].
+    #[must_use]
+    pub fn with_max_far(mut self, max_far: f32) -> Self {
+        self.max_far = max_far;
+        self
+    }
+
+    /// Builder: sets [`CsmShadowNode::mode`].
+    #[must_use]
+    pub fn with_mode(mut self, mode: CsmSplitMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Builder: sets [`CsmShadowNode::light_margin`].
+    #[must_use]
+    pub fn with_light_margin(mut self, light_margin: f32) -> Self {
+        self.light_margin = light_margin;
+        self
+    }
+
+    /// Builder: sets [`CsmShadowNode::fade`].
+    #[must_use]
+    pub fn with_fade(mut self, fade: bool) -> Self {
+        self.fade = fade;
+        self
+    }
+
+    /// Builder: sets [`CsmShadowNode::intensity`].
+    #[must_use]
+    pub fn with_intensity(mut self, intensity: f32) -> Self {
+        self.intensity = intensity;
+        self
+    }
+
+    /// Builder: sets the camera near/far.
+    #[must_use]
+    pub fn with_camera_range(mut self, camera_near: f32, camera_far: f32) -> Self {
+        self.camera_near = camera_near;
+        self.camera_far = camera_far;
+        self
+    }
+
+    /// Builder: sets [`CsmShadowNode::custom_splits`].
+    #[must_use]
+    pub fn with_custom_splits(
+        mut self,
+        custom_splits: fn(cascades: u32, near: f32, far: f32, breaks: &mut Vec<f32>),
+    ) -> Self {
+        self.custom_splits = Some(custom_splits);
+        self.mode = CsmSplitMode::Custom;
+        self
+    }
+
+    /// Computes the split points (upstream `_getBreaks`), storing them in
+    /// [`CsmShadowNode::breaks`].
+    ///
+    /// The far value is `min(camera.far, maxFar)`. With [`CsmSplitMode::Custom`]
+    /// and no callback configured, the practical scheme is used as a fallback so
+    /// the node still produces a usable cascade set.
+    pub fn get_breaks(&mut self) {
+        let far = self.camera_far.min(self.max_far);
+        self.breaks.clear();
+        match self.mode {
+            CsmSplitMode::Uniform => {
+                uniform_split(self.cascades, self.camera_near, far, &mut self.breaks);
+            }
+            CsmSplitMode::Logarithmic => {
+                logarithmic_split(self.cascades, self.camera_near, far, &mut self.breaks);
+            }
+            CsmSplitMode::Practical => {
+                practical_split(self.cascades, self.camera_near, far, &mut self.breaks);
+            }
+            CsmSplitMode::Custom => {
+                if let Some(callback) = self.custom_splits {
+                    callback(self.cascades, self.camera_near, far, &mut self.breaks);
+                } else {
+                    practical_split(self.cascades, self.camera_near, far, &mut self.breaks);
+                }
+            }
+        }
+    }
+
+    /// Sets the per-cascade bounds (upstream `_setLightBreaks`).
+    ///
+    /// `cascade_bounds[i] = (breaks[i - 1] || 0, breaks[i])`.
+    pub fn set_light_breaks(&mut self) {
+        self.cascade_bounds.clear();
+        for i in 0..self.cascades {
+            let amount = self.breaks.get(i as usize).copied().unwrap_or(1.0);
+            let prev = if i == 0 {
+                0.0
+            } else {
+                self.breaks.get((i - 1) as usize).copied().unwrap_or(0.0)
+            };
+            self.cascade_bounds.push(Vector2::new(prev, amount));
+        }
+    }
+
+    /// Recomputes the breaks and the per-cascade bounds (the sampling part of
+    /// upstream `updateFrustums`).
+    pub fn update_frustums(&mut self) {
+        self.get_breaks();
+        self.set_light_breaks();
+    }
+
+    /// The linear (orthographic) depth used for cascade selection
+    /// (upstream `viewZToOrthographicDepth(positionView.z, cameraNear, shadowFar)`).
+    #[must_use]
+    pub fn linear_depth(&self, view_z: f32, shadow_far: f32) -> f32 {
+        view_z_to_orthographic_depth(view_z, self.camera_near, shadow_far)
+    }
+
+    /// The active cascade index for a linear depth (upstream `_setupStandard`).
+    ///
+    /// Returns `None` when the depth falls outside every cascade (e.g. an empty
+    /// cascade set).
+    #[must_use]
+    pub fn cascade_index(&self, linear_depth: f32) -> Option<u32> {
+        for (i, cascade) in self.cascade_bounds.iter().enumerate() {
+            if linear_depth >= cascade.x && linear_depth <= cascade.y {
+                return Some(i as u32);
+            }
+        }
+        None
+    }
+
+    /// The standard (no-fade) cascade selection (upstream `_setupStandard`).
+    ///
+    /// `shadow_values` holds the **raw** per-cascade shadow factors; the
+    /// per-cascade `intensity` mix (`mix(1, value, intensity)`) is applied
+    /// here, matching the emitted WGSL. Cascades are non-overlapping, so the
+    /// last matching cascade wins (upstream assigns `ret` for every match).
+    #[must_use]
+    pub fn sample_standard(&self, shadow_values: &[f32], linear_depth: f32) -> f32 {
+        let mut result = 1.0;
+        for (i, cascade) in self.cascade_bounds.iter().enumerate() {
+            if linear_depth >= cascade.x && linear_depth <= cascade.y {
+                let value = shadow_values.get(i).copied().unwrap_or(1.0);
+                result = 1.0 + (value - 1.0) * self.intensity;
+            }
+        }
+        result
+    }
+
+    /// The fade cascade selection (upstream `_setupFade`).
+    ///
+    /// Each cascade is expanded by a `0.25 * closestEdge²` margin and the
+    /// shadow factors are blended across the overlap with
+    /// `ratio = clamp(dist / margin, 0, 1)`. The first cascade does not fade at
+    /// its nearest edge. `shadow_values` holds the raw per-cascade factors; the
+    /// `intensity` mix is applied per cascade.
+    #[must_use]
+    pub fn sample_fade(&self, shadow_values: &[f32], linear_depth: f32) -> f32 {
+        let last_cascade = self.cascades.saturating_sub(1);
+        let mut result = 1.0;
+        for (i, cascade) in self.cascade_bounds.iter().enumerate() {
+            let cascade_center = (cascade.x + cascade.y) / 2.0;
+            let closest_edge = if linear_depth < cascade_center {
+                cascade.x
+            } else {
+                cascade.y
+            };
+            let margin = 0.25 * closest_edge * closest_edge;
+            let csm_x = cascade.x - margin / 2.0;
+            let csm_y = if i as u32 == last_cascade {
+                cascade.y
+            } else {
+                cascade.y + margin / 2.0
+            };
+            if linear_depth >= csm_x && linear_depth <= csm_y {
+                let dist = (linear_depth - csm_x).min(csm_y - linear_depth);
+                let mut ratio = (dist / margin).clamp(0.0, 1.0);
+                if i == 0 {
+                    // don't fade at nearest edge
+                    ratio = if linear_depth > cascade_center {
+                        ratio
+                    } else {
+                        1.0
+                    };
+                }
+                let value = shadow_values.get(i).copied().unwrap_or(1.0);
+                let shadow_value = 1.0 + (value - 1.0) * self.intensity;
+                result -= (1.0 - shadow_value) * ratio;
+            }
+        }
+        result
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The module declares the shadow uniform (with the `cascades` array), the
+    /// `@binding(10) @group(1)` depth texture and the `@binding(11)` comparison
+    /// sampler, reuses the shared depth/PCF helpers, and defines a `csm_sample`
+    /// function plus a `@fragment` smoke-test entry point. Both the standard and
+    /// the fade selection paths are emitted (selected at runtime by the `fade`
+    /// uniform flag).
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let cascade_count = self.cascades.max(1);
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl CsmShadowNode — 1:1 port of Three.js r188 examples/jsm/csm/CSMShadowNode.js\n",
+        );
+        wgsl.push_str("// BindGroup 0: shadow + cascade uniform (CONTRACTS.md §9.4 binding 5)\n");
+        write!(
+            wgsl,
+            "struct ShadowUniform {{\n    cascades: array<vec4<f32>, {cascade_count}>,\n    cascade_count: u32,\n    fade: u32,\n    shadow_matrix: mat4x4<f32>,\n    bias: f32,\n    normal_bias: f32,\n    radius: f32,\n    intensity: f32,\n    map_size: vec2<f32>,\n    camera_near: f32,\n    camera_far: f32,\n    shadow_far: f32,\n    depth_layer: u32,\n    reversed_depth: u32,\n    logarithmic_depth: u32,\n    is_orthographic: u32,\n}};\n@binding({SHADOW_UNIFORM_BINDING}) @group(0) var<uniform> shadow: ShadowUniform;\n\n",
+        )
+        .expect("writing to a String is infallible");
+        wgsl.push_str("// BindGroup 1: shadow depth texture (CONTRACTS.md §9.4 binding 10)\n");
+        wgsl.push_str("@binding(10) @group(1) var shadow_map: texture_depth_2d_array;\n");
+        wgsl.push_str("@binding(11) @group(1) var shadow_sampler: sampler_comparison;\n\n");
+        wgsl.push_str(SHADOW_COMMON_WGSL);
+        wgsl.push_str(PCF_SHADOW_FILTER_WGSL);
+        wgsl.push_str(CSM_SELECTION_WGSL);
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// The cascade selection (standard + fade) and smoke-test entry point.
+const CSM_SELECTION_WGSL: &str = r"fn csm_linear_depth(view_z: f32) -> f32 {
+    return (view_z + shadow.camera_near) / (shadow.camera_near - shadow.shadow_far);
+}
+fn csm_sample(view_z: f32, shadow_coord: vec3<f32>, screen_coordinate: vec2<f32>) -> f32 {
+    let linear_depth = csm_linear_depth(view_z);
+    var result = 1.0;
+    for (var i = 0u; i < shadow.cascade_count; i++) {
+        let cascade = shadow.cascades[i];
+        if (shadow.fade == 0u) {
+            if (linear_depth >= cascade.x && linear_depth <= cascade.y) {
+                result = mix(1.0, pcf_shadow_filter(shadow_coord, screen_coordinate), shadow.intensity);
+            }
+        } else {
+            let cascade_center = (cascade.x + cascade.y) / 2.0;
+            let closest_edge = select(cascade.y, cascade.x, linear_depth < cascade_center);
+            let margin = 0.25 * closest_edge * closest_edge;
+            let csm_x = cascade.x - margin / 2.0;
+            let csm_y = select(cascade.y + margin / 2.0, cascade.y, i == shadow.cascade_count - 1u);
+            if (linear_depth >= csm_x && linear_depth <= csm_y) {
+                let dist = min(linear_depth - csm_x, csm_y - linear_depth);
+                var ratio = clamp(dist / margin, 0.0, 1.0);
+                if (i == 0u) { ratio = select(1.0, ratio, linear_depth > cascade_center); }
+                let shadow_value = mix(1.0, pcf_shadow_filter(shadow_coord, screen_coordinate), shadow.intensity);
+                result = result - (1.0 - shadow_value) * ratio;
+            }
+        }
+    }
+    return result;
+}
+@fragment
+fn main(@location(0) view_z: f32, @location(1) shadow_coord: vec3<f32>, @location(2) screen_coordinate: vec2<f32>) -> @location(0) vec4<f32> {
+    let value = csm_sample(view_z, shadow_coord, screen_coordinate);
+    return vec4<f32>(value);
+}
+";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests

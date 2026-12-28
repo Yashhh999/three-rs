@@ -53,6 +53,7 @@ pub mod device;
 pub mod headless;
 pub mod msaa;
 pub mod pipeline_cache;
+pub mod postprocessing;
 pub mod prelude;
 pub mod render_list;
 pub mod render_target;
@@ -76,6 +77,8 @@ pub use headless::*;
 pub use msaa::*;
 #[allow(unused_imports)]
 pub use pipeline_cache::*;
+#[allow(unused_imports)]
+pub use postprocessing::*;
 #[allow(unused_imports)]
 pub use render_list::*;
 #[allow(unused_imports)]

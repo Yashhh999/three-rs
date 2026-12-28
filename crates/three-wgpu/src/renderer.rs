@@ -34,13 +34,14 @@ use std::{
     collections::HashMap,
     fmt,
     future::Future,
+    mem::size_of,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use three_core::{
     Camera, GeometryHandle, LightHandle, MaterialHandle, ObjectKind, Scene, World,
 };
-use three_geometries::BufferGeometry;
+use three_geometries::{Attribute, BufferGeometry, InstancedBufferGeometry};
 use three_materials::{
     LineBasicMaterial, LineDashedMaterial, MeshBasicMaterial, MeshLambertMaterial,
     MeshMatcapMaterial, MeshPhongMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
@@ -59,11 +60,14 @@ use wgpu::{
 
 use crate::bind_group_cache::BindGroupCache;
 use crate::bind_groups::{CameraUniform, MaterialUniform, ObjectUniform};
-use crate::device::{Device, RendererError, Surface};
+use crate::device::{
+    Device, RendererError, Surface, create_instance, default_limits, request_adapter,
+    request_device, supported_features,
+};
 use crate::headless::Frame;
 use crate::msaa::Msaa;
 use crate::pipeline_cache::{PipelineCache, VertexBufferLayout, VertexLayout};
-use crate::render_list::RenderList;
+use crate::render_list::{RenderItem, RenderList, batch_instanced};
 use crate::render_target::{RenderTarget, RenderTargetHandle};
 use crate::shadow_pass::ShadowPass;
 
@@ -139,6 +143,104 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
 }
 ";
 
+/// Storage-backed shader used for instancing and multi-draw-indirect batching.
+///
+/// Bind group 0 remains the frozen uniform layout. Bind group 1 contains three
+/// read-only storage buffers:
+///
+/// * `draw_ids[instance_index]` selects the per-draw object/material record;
+/// * `draw_objects[draw_id]` contains the object's world transform and the
+///   material colour (so multi-draw does not depend on `draw_index`);
+/// * `instances[instance_index]` contains the local instance transform/colour.
+///
+/// Nonzero `first_instance` offsets make `instance_index` span the whole batch.
+/// The same pipeline therefore serves direct instanced draws and indirect
+/// multi-draws without requiring the optional `SHADER_DRAW_INDEX` feature.
+const STORAGE_SHADER_WGSL: &str = r"
+struct CameraUniform {
+    view_proj : mat4x4<f32>,
+    view : mat4x4<f32>,
+    proj : mat4x4<f32>,
+    position : vec4<f32>,
+    near_far : vec2<f32>,
+    _pad : vec2<f32>,
+}
+
+struct ObjectUniform {
+    model : mat4x4<f32>,
+    model_view : mat4x4<f32>,
+    normal : mat4x4<f32>,
+    color : vec4<f32>,
+    _pad : vec4<f32>,
+}
+
+struct MaterialUniform {
+    color : vec4<f32>,
+    emissive : vec4<f32>,
+    roughness_metalness : vec2<f32>,
+    opacity_alpha_test : vec2<f32>,
+    _pad : vec4<f32>,
+}
+
+struct DrawObject {
+    object : ObjectUniform,
+    material : MaterialUniform,
+}
+
+struct InstanceData {
+    matrix : mat4x4<f32>,
+    color : vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> camera : CameraUniform;
+@group(0) @binding(1) var<uniform> object : ObjectUniform;
+@group(0) @binding(2) var<uniform> material : MaterialUniform;
+
+@group(1) @binding(0) var<storage, read> draw_ids : array<u32>;
+@group(1) @binding(1) var<storage, read> draw_objects : array<DrawObject>;
+@group(1) @binding(2) var<storage, read> instances : array<InstanceData>;
+
+struct VertexInput {
+    @location(0) position : vec3<f32>,
+    @location(1) normal : vec3<f32>,
+}
+
+struct VertexOutput {
+    @builtin(position) clip_pos : vec4<f32>,
+    @location(0) world_normal : vec3<f32>,
+    @location(1) world_pos : vec3<f32>,
+    @location(2) base_color : vec4<f32>,
+    @location(3) emissive : vec4<f32>,
+}
+
+@vertex
+fn vs_main(
+    input : VertexInput,
+    @builtin(instance_index) instance_index : u32,
+) -> VertexOutput {
+    var output : VertexOutput;
+    let draw_object = draw_objects[draw_ids[instance_index]];
+    let instance = instances[instance_index];
+    let world_pos = draw_object.object.model * instance.matrix * vec4<f32>(input.position, 1.0);
+    output.clip_pos = camera.view_proj * world_pos;
+    output.world_normal = normalize((draw_object.object.normal * instance.matrix * vec4<f32>(input.normal, 0.0)).xyz);
+    output.world_pos = world_pos.xyz;
+    output.base_color = draw_object.material.color * draw_object.object.color * instance.color;
+    output.emissive = draw_object.material.emissive;
+    return output;
+}
+
+@fragment
+fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
+    let light_dir = normalize(vec3<f32>(0.5, 1.0, 0.75));
+    let n = normalize(input.world_normal);
+    let diffuse = max(dot(n, light_dir), 0.0);
+    let ambient = 0.25;
+    let lit = input.base_color.rgb * (ambient + diffuse) + input.emissive.rgb;
+    return vec4<f32>(lit, input.base_color.a);
+}
+";
+
 /// Renderer configuration.
 ///
 /// The default is 1920×1080, pixel ratio 1.0, all backends,
@@ -178,6 +280,138 @@ impl Default for RendererConfig {
             enable_shadows: true,
             enable_multidraw: true,
             shader_validation: true,
+        }
+    }
+}
+
+/// Native multi-draw feature mask used by wgpu 31.
+///
+/// wgpu 31 renamed the historical `MULTI_DRAW_INDIRECT` feature to
+/// [`wgpu::Features::MULTI_DRAW_INDIRECT_COUNT`]. The latter is optional:
+/// `RenderPass::multi_draw_indirect` itself only requires
+/// `DownlevelFlags::INDIRECT_EXECUTION`, and wgpu emulates the multi-draw form
+/// when this native feature is absent. This alias preserves the task-facing
+/// `MULTI_DRAW_INDIRECT` name without pretending that the native feature is
+/// required.
+pub const MULTI_DRAW_INDIRECT: wgpu::Features = wgpu::Features::MULTI_DRAW_INDIRECT_COUNT;
+
+/// Bytes per object/material dynamic-uniform slot (both offsets are 256-aligned).
+const UNIFORM_SLOT_BYTES: u64 = 512;
+/// Bytes per non-indexed or indexed indirect argument record.
+const INDIRECT_ARGS_SIZE: usize = size_of::<wgpu::util::DrawIndirectArgs>();
+
+/// Capability snapshot controlling indirect and instanced rendering.
+///
+/// `active` is the strict multi-draw path. The storage-backed direct instanced
+/// path only needs `vertex_storage`; devices without it use the legacy uniform
+/// pipeline and direct draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MultidrawCapabilities {
+    /// Whether `RendererConfig::enable_multidraw` (or `set_multidraw`) is on.
+    pub enabled: bool,
+    /// Whether the adapter supports indirect draw/dispatch execution.
+    pub indirect_execution: bool,
+    /// Whether the adapter supports storage buffers in vertex shaders.
+    pub vertex_storage: bool,
+    /// Whether nonzero indirect `first_instance` values are enabled.
+    ///
+    /// The batching scheme uses `first_instance` to select per-draw data, so
+    /// this is required in addition to indirect execution.
+    pub first_instance: bool,
+    /// Whether the optional native, non-emulated multi-draw feature is enabled.
+    pub native: bool,
+}
+
+impl MultidrawCapabilities {
+    /// Returns `true` when compatible runs may use `multi_draw_indirect`.
+    #[must_use]
+    pub fn active(&self) -> bool {
+        self.enabled && self.indirect_execution && self.vertex_storage && self.first_instance
+    }
+
+    /// Returns `true` when the storage-backed direct instanced path is usable.
+    #[must_use]
+    pub fn storage_instancing(&self) -> bool {
+        self.vertex_storage
+    }
+}
+
+/// Per-draw object and material records uploaded to a storage buffer.
+///
+/// The nested layout matches the WGSL `DrawObject` struct in
+/// [`STORAGE_SHADER_WGSL`]. Keeping material data here means every command in a
+/// multi-draw can use different objects without depending on `draw_index`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct DrawObject {
+    /// Object transform and tint (224 bytes).
+    pub object: ObjectUniform,
+    /// Material colour and shading parameters (64 bytes).
+    pub material: MaterialUniform,
+}
+
+impl DrawObject {
+    /// The WGSL struct size in bytes.
+    pub const SIZE: usize = 288;
+
+    /// Creates a record from object and material uniforms.
+    #[must_use]
+    pub const fn new(object: ObjectUniform, material: MaterialUniform) -> Self {
+        Self { object, material }
+    }
+}
+
+/// A column-major 4×4 matrix with WGSL `mat4x4` alignment.
+///
+/// [`Matrix4`] is the Three.js-compatible CPU representation; this wrapper
+/// adds the 16-byte alignment required for an element of a WGSL storage array.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct InstanceMatrix {
+    /// Column-major matrix elements.
+    pub matrix: Matrix4,
+}
+
+impl InstanceMatrix {
+    /// The WGSL matrix size in bytes.
+    pub const SIZE: usize = 64;
+
+    /// Creates an instance matrix from `matrix`.
+    #[must_use]
+    pub const fn new(matrix: Matrix4) -> Self {
+        Self { matrix }
+    }
+
+    /// Creates the identity instance matrix.
+    #[must_use]
+    pub const fn identity() -> Self {
+        Self::new(Matrix4::IDENTITY)
+    }
+}
+
+/// Per-instance transform and colour in a storage-backed draw.
+///
+/// The 80-byte layout matches the WGSL `InstanceData` struct. A white, opaque
+/// colour is used when a geometry has no `instanceColor` attribute.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct InstanceData {
+    /// Local instance transform.
+    pub matrix: InstanceMatrix,
+    /// Instance tint (rgb) and opacity (a).
+    pub color: Vector4,
+}
+
+impl InstanceData {
+    /// The WGSL struct size in bytes.
+    pub const SIZE: usize = 80;
+
+    /// Creates instance data with an opaque white colour.
+    #[must_use]
+    pub const fn from_matrix(matrix: Matrix4) -> Self {
+        Self {
+            matrix: InstanceMatrix::new(matrix),
+            color: Vector4::new(1.0, 1.0, 1.0, 1.0),
         }
     }
 }
@@ -279,6 +513,29 @@ pub struct GeometryGpu {
     pub index_count: u32,
 }
 
+/// Per-frame draw statistics accumulated across all three render buckets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DrawStats {
+    /// Rendered triangles, including all instances.
+    triangles: u32,
+    /// Multi-draw commands (not single direct draws).
+    batches: u32,
+    /// Render items submitted by those multi-draw commands.
+    indirect_draws: u32,
+    /// Total instances across direct and indirect draws.
+    instances: u32,
+}
+
+impl DrawStats {
+    /// Adds `other` using saturating statistics arithmetic.
+    fn accumulate(&mut self, other: Self) {
+        self.triangles = self.triangles.saturating_add(other.triangles);
+        self.batches = self.batches.saturating_add(other.batches);
+        self.indirect_draws = self.indirect_draws.saturating_add(other.indirect_draws);
+        self.instances = self.instances.saturating_add(other.instances);
+    }
+}
+
 /// The WebGPU renderer.
 pub struct WebGpuRenderer {
     /// The device bundle.
@@ -319,12 +576,27 @@ pub struct WebGpuRenderer {
     pipeline: Option<RenderPipeline>,
     bind_group_layout: Option<BindGroupLayout>,
     pipeline_layout: Option<PipelineLayout>,
+    storage_bind_group_layout: Option<BindGroupLayout>,
     camera_buffer: Option<Buffer>,
-    object_buffer: Option<Buffer>,
-    material_buffer: Option<Buffer>,
+    dynamic_uniform_buffer: Option<Buffer>,
+    dynamic_uniform_slots: usize,
+    draw_id_buffer: Option<Buffer>,
+    draw_object_buffer: Option<Buffer>,
+    instance_data_buffer: Option<Buffer>,
+    indirect_buffer: Option<Buffer>,
     bind_group: Option<BindGroup>,
+    storage_bind_group: Option<BindGroup>,
     readback_buffer: Option<Buffer>,
     geometry_cache: HashMap<GeometryHandle, GeometryGpu>,
+    draw_ids: Vec<u32>,
+    draw_objects: Vec<DrawObject>,
+    instance_data: Vec<InstanceData>,
+    indirect_data: Vec<u8>,
+    multidraw_capabilities: MultidrawCapabilities,
+    storage_pipeline: bool,
+    frame_batches: u32,
+    frame_indirect_draws: u32,
+    frame_instances: u32,
     colour_format: TextureFormat,
     sort_objects: bool,
     disposed: bool,
@@ -346,6 +618,74 @@ impl fmt::Debug for WebGpuRenderer {
     }
 }
 
+/// Creates a device with the optional native features required by batching.
+///
+/// `Device::new` deliberately requests only the WebGPU feature mask. Multi-draw
+/// count is a native-only wgpu feature, so the renderer performs the same
+/// adapter/device sequence itself and adds it only when both enabled and
+/// supported. `INDIRECT_FIRST_INSTANCE` is already part of the WebGPU mask but
+/// is included explicitly to make the batching requirement self-documenting.
+fn create_renderer_device(config: &RendererConfig) -> Result<Device, RendererError> {
+    let instance = create_instance(config.backends);
+    let adapter = request_adapter(&instance, config.backends, config.power_preference)?;
+    let mut features = supported_features(&adapter);
+    if config.enable_multidraw {
+        let optional = wgpu::Features::INDIRECT_FIRST_INSTANCE | MULTI_DRAW_INDIRECT;
+        features |= adapter.features() & optional;
+    }
+    let limits = default_limits();
+    let (inner, queue) = request_device(&adapter, features, limits.clone())?;
+    let info = adapter.get_info();
+    Ok(Device::from_parts(
+        inner, adapter, instance, queue, features, limits, info,
+    ))
+}
+
+/// Creates bind group 1 for the storage-backed instancing shader.
+fn create_storage_bind_group_layout(device: &Device) -> BindGroupLayout {
+    let entries = [0u32, 1, 2].map(|binding| BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::VERTEX,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    });
+    device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("three-rs instancing storage bgl"),
+        entries: &entries,
+    })
+}
+
+/// Returns a replacement buffer only when `required_bytes` exceeds the current
+/// allocation. `usage` is combined with `COPY_DST` for CPU uploads.
+fn ensure_gpu_buffer(
+    device: &Device,
+    current: Option<&Buffer>,
+    required_bytes: u64,
+    usage: BufferUsages,
+    label: &'static str,
+) -> Result<Option<Buffer>, RendererError> {
+    if let Some(current) = current
+        && current.size() >= required_bytes
+    {
+        return Ok(None);
+    }
+    if required_bytes == 0 || required_bytes > device.limits.max_buffer_size {
+        return Err(RendererError::InvalidState(format!(
+            "invalid GPU buffer capacity {required_bytes} bytes"
+        )));
+    }
+    Ok(Some(device.create_buffer(&BufferDescriptor {
+        label: Some(label),
+        size: required_bytes,
+        usage: usage | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })))
+}
+
 impl WebGpuRenderer {
     /// Creates a new renderer from a configuration.
     #[allow(
@@ -354,7 +694,7 @@ impl WebGpuRenderer {
         reason = "CONTRACTS.md §10.1 freezes `new` as an async constructor"
     )]
     pub async fn new(config: RendererConfig) -> Result<Self, RendererError> {
-        let device = Device::new(&config)?;
+        let device = create_renderer_device(&config)?;
         Self::from_device(device, config, None)
     }
 
@@ -367,7 +707,7 @@ impl WebGpuRenderer {
             power_preference: wgpu::PowerPreference::LowPower,
             ..RendererConfig::default()
         };
-        let device = Device::new(&config)?;
+        let device = create_renderer_device(&config)?;
         Self::from_device(device, config, None)
     }
 
@@ -379,6 +719,20 @@ impl WebGpuRenderer {
     ) -> Result<Self, RendererError> {
         let width = config.width.max(1);
         let height = config.height.max(1);
+        let downlevel = device.adapter.get_downlevel_capabilities();
+        let multidraw_capabilities = MultidrawCapabilities {
+            enabled: config.enable_multidraw,
+            indirect_execution: downlevel
+                .flags
+                .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+            vertex_storage: downlevel
+                .flags
+                .contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
+            first_instance: device
+                .features
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
+            native: device.features.contains(MULTI_DRAW_INDIRECT),
+        };
         let colour_format = match &surface {
             Some(surface) => {
                 let capabilities = surface.get_capabilities(&device.adapter);
@@ -433,12 +787,27 @@ impl WebGpuRenderer {
             pipeline: None,
             bind_group_layout: None,
             pipeline_layout: None,
+            storage_bind_group_layout: None,
             camera_buffer: None,
-            object_buffer: None,
-            material_buffer: None,
+            dynamic_uniform_buffer: None,
+            dynamic_uniform_slots: 0,
+            draw_id_buffer: None,
+            draw_object_buffer: None,
+            instance_data_buffer: None,
+            indirect_buffer: None,
             bind_group: None,
+            storage_bind_group: None,
             readback_buffer: None,
             geometry_cache: HashMap::new(),
+            draw_ids: Vec::new(),
+            draw_objects: Vec::new(),
+            instance_data: Vec::new(),
+            indirect_data: Vec::new(),
+            multidraw_capabilities,
+            storage_pipeline: false,
+            frame_batches: 0,
+            frame_indirect_draws: 0,
+            frame_instances: 0,
             colour_format,
             sort_objects: true,
             disposed: false,
@@ -489,6 +858,64 @@ impl WebGpuRenderer {
     /// Sets whether objects are sorted.
     pub fn set_sort_objects(&mut self, value: bool) {
         self.sort_objects = value;
+    }
+
+    /// Enables or disables multi-draw-indirect batching at runtime.
+    ///
+    /// Disabling batching does not disable storage-backed instancing. Direct
+    /// draws remain available on every device, including devices that lack
+    /// indirect execution or nonzero `first_instance` support.
+    pub fn set_multidraw(&mut self, enabled: bool) {
+        self.multidraw_capabilities.enabled = enabled;
+    }
+
+    /// Returns the current multi-draw capability snapshot.
+    #[must_use]
+    pub fn multidraw_capabilities(&self) -> MultidrawCapabilities {
+        self.multidraw_capabilities
+    }
+
+    /// Returns `true` when compatible runs will be submitted indirectly.
+    #[must_use]
+    pub fn multidraw_active(&self) -> bool {
+        self.multidraw_capabilities.active()
+    }
+
+    /// Returns `true` when the device supports multi-draw, ignoring the
+    /// renderer's runtime enable flag.
+    #[must_use]
+    pub fn multidraw_supported(&self) -> bool {
+        self.multidraw_capabilities.indirect_execution
+            && self.multidraw_capabilities.vertex_storage
+            && self.multidraw_capabilities.first_instance
+    }
+
+    /// Returns `true` when the optional native multi-draw feature is enabled.
+    ///
+    /// `false` does not disable batching: wgpu emulates multi-draw on devices
+    /// without `MULTI_DRAW_INDIRECT_COUNT`.
+    #[must_use]
+    pub fn native_multidraw_supported(&self) -> bool {
+        self.multidraw_capabilities.native
+    }
+
+    /// Returns the number of multi-draw commands in the last rendered frame.
+    #[must_use]
+    pub fn frame_batches(&self) -> u32 {
+        self.frame_batches
+    }
+
+    /// Returns the number of render items submitted by multi-draw in the last
+    /// rendered frame. Single-item runs use direct draws and are not counted.
+    #[must_use]
+    pub fn frame_indirect_draws(&self) -> u32 {
+        self.frame_indirect_draws
+    }
+
+    /// Returns the total number of instances drawn in the last frame.
+    #[must_use]
+    pub fn frame_instances(&self) -> u32 {
+        self.frame_instances
     }
 
     /// Returns the drawing buffer width.
@@ -558,6 +985,10 @@ impl WebGpuRenderer {
         let opaque = self.render_list.opaque.clone();
         let transparent = self.render_list.transparent.clone();
         let transmissive = self.render_list.transmissive.clone();
+        let total_slots = u32::try_from(self.render_list.len()).map_err(|_| {
+            RendererError::InvalidState("render list exceeds the u32 draw-item limit".to_string())
+        })?;
+        self.ensure_uniform_capacity(total_slots as usize)?;
 
         let mut encoder = self
             .device
@@ -599,18 +1030,47 @@ impl WebGpuRenderer {
             ..Default::default()
         });
 
-        let mut triangles = 0u32;
-        for item in opaque.iter().chain(transparent.iter()).chain(transmissive.iter()) {
-            triangles += self.draw_item(&mut render_pass, scene, camera, *item)?;
-        }
+        let mut next_slot = 0u32;
+        let mut stats = DrawStats::default();
+        stats.accumulate(self.draw_list(
+            &mut render_pass,
+            scene,
+            camera,
+            &opaque,
+            &mut next_slot,
+        )?);
+        stats.accumulate(self.draw_list(
+            &mut render_pass,
+            scene,
+            camera,
+            &transparent,
+            &mut next_slot,
+        )?);
+        stats.accumulate(self.draw_list(
+            &mut render_pass,
+            scene,
+            camera,
+            &transmissive,
+            &mut next_slot,
+        )?);
         drop(render_pass);
 
         self.queue.submit(Some(encoder.finish()));
 
-        self.info.render.draw_calls = self.info.render.draw_calls.wrapping_add(
-            (opaque.len() + transparent.len() + transmissive.len()) as u32,
-        );
-        self.info.render.triangles = self.info.render.triangles.wrapping_add(triangles);
+        let actual_draw_calls = total_slots
+            .saturating_sub(stats.indirect_draws)
+            .saturating_add(stats.batches);
+        self.info
+            .render
+            .draw_calls
+            .wrapping_add_assign(actual_draw_calls);
+        self.info
+            .render
+            .triangles
+            .wrapping_add_assign(stats.triangles);
+        self.frame_batches = stats.batches;
+        self.frame_indirect_draws = stats.indirect_draws;
+        self.frame_instances = stats.instances;
         self.info.memory.geometries = self.geometry_cache.len() as u32;
         self.info.memory.programs = self.pipelines.len() as u32;
 
@@ -749,11 +1209,24 @@ impl WebGpuRenderer {
         self.pipeline = None;
         self.bind_group_layout = None;
         self.pipeline_layout = None;
+        self.storage_bind_group_layout = None;
         self.camera_buffer = None;
-        self.object_buffer = None;
-        self.material_buffer = None;
+        self.dynamic_uniform_buffer = None;
+        self.dynamic_uniform_slots = 0;
+        self.draw_id_buffer = None;
+        self.draw_object_buffer = None;
+        self.instance_data_buffer = None;
+        self.indirect_buffer = None;
         self.bind_group = None;
+        self.storage_bind_group = None;
         self.readback_buffer = None;
+        self.draw_ids.clear();
+        self.draw_objects.clear();
+        self.instance_data.clear();
+        self.indirect_data.clear();
+        self.frame_batches = 0;
+        self.frame_indirect_draws = 0;
+        self.frame_instances = 0;
         self.disposed = true;
     }
 
@@ -778,8 +1251,14 @@ impl WebGpuRenderer {
         if self.pipeline.is_some() {
             return;
         }
+        self.storage_pipeline = self.multidraw_capabilities.vertex_storage;
         let device = &self.device;
-        let shader = device.create_shader_module_from_wgsl("three-rs main", MAIN_SHADER_WGSL);
+        let (shader_source, label) = if self.storage_pipeline {
+            (STORAGE_SHADER_WGSL, "three-rs storage main")
+        } else {
+            (MAIN_SHADER_WGSL, "three-rs main")
+        };
+        let shader = device.create_shader_module_from_wgsl(label, shader_source);
         // The bind-group layout is created here (not in `ensure_bind_group`)
         // so the render pipeline and the bind group share the *exact same*
         // layout object — wgpu validates `set_bind_group` against the
@@ -802,7 +1281,7 @@ impl WebGpuRenderer {
                     visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: None,
                     },
                     count: None,
@@ -812,16 +1291,27 @@ impl WebGpuRenderer {
                     visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: None,
                     },
                     count: None,
                 },
             ],
         });
+        let storage_bind_group_layout = if self.storage_pipeline {
+            Some(create_storage_bind_group_layout(device))
+        } else {
+            None
+        };
+        let bind_group_layouts: &[Option<&BindGroupLayout>] =
+            if let Some(storage_layout) = &storage_bind_group_layout {
+                &[Some(&bind_group_layout), Some(storage_layout)]
+            } else {
+                &[Some(&bind_group_layout)]
+            };
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("three-rs main layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts,
             immediate_size: 0,
         });
         // Position (location 0) + normal (location 1), 24-byte stride.
@@ -846,7 +1336,7 @@ impl WebGpuRenderer {
             .depth_format()
             .unwrap_or(TextureFormat::Depth24Plus);
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("three-rs main"),
+            label,
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -890,6 +1380,7 @@ impl WebGpuRenderer {
         });
         self.bind_group_layout = Some(bind_group_layout);
         self.pipeline_layout = Some(pipeline_layout);
+        self.storage_bind_group_layout = storage_bind_group_layout;
         self.pipeline = Some(pipeline);
     }
 
@@ -897,10 +1388,6 @@ impl WebGpuRenderer {
         if self.bind_group.is_some() {
             return Ok(());
         }
-        let bind_group_layout = self
-            .bind_group_layout
-            .clone()
-            .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
         let device = &self.device;
         let camera_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("three-rs camera uniform"),
@@ -908,19 +1395,40 @@ impl WebGpuRenderer {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let object_buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("three-rs object uniform"),
-            size: ObjectUniform::SIZE as u64,
+        let dynamic_uniform_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("three-rs dynamic object/material uniforms"),
+            size: UNIFORM_SLOT_BYTES,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let material_buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("three-rs material uniform"),
-            size: MaterialUniform::SIZE as u64,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        self.camera_buffer = Some(camera_buffer);
+        self.dynamic_uniform_buffer = Some(dynamic_uniform_buffer);
+        self.dynamic_uniform_slots = 1;
+        self.bind_group = None;
+        self.storage_bind_group = None;
+        if self.storage_pipeline {
+            self.ensure_indirect_resources(1, 1)?;
+        } else {
+            self.rebuild_bind_groups()?;
+        }
+        Ok(())
+    }
 
+    /// Rebuilds bind groups after any dynamically sized buffer is replaced.
+    fn rebuild_bind_groups(&mut self) -> Result<(), RendererError> {
+        let bind_group_layout = self
+            .bind_group_layout
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
+        let camera_buffer = self
+            .camera_buffer
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("camera buffer not initialised".to_string()))?;
+        let dynamic_uniform_buffer = self
+            .dynamic_uniform_buffer
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("uniform buffer not initialised".to_string()))?;
+        let device = &self.device;
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("three-rs main bg"),
             layout: &bind_group_layout,
@@ -931,19 +1439,163 @@ impl WebGpuRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: object_buffer.as_entire_binding(),
+                    resource: dynamic_uniform_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: material_buffer.as_entire_binding(),
+                    resource: dynamic_uniform_buffer.as_entire_binding(),
                 },
             ],
         });
 
-        self.camera_buffer = Some(camera_buffer);
-        self.object_buffer = Some(object_buffer);
-        self.material_buffer = Some(material_buffer);
+        let storage_bind_group = if let Some(layout) = self.storage_bind_group_layout.clone() {
+            let draw_id_buffer = self
+                .draw_id_buffer
+                .clone()
+                .ok_or_else(|| RendererError::InvalidState("draw-id buffer not initialised".to_string()))?;
+            let draw_object_buffer = self
+                .draw_object_buffer
+                .clone()
+                .ok_or_else(|| RendererError::InvalidState("draw-object buffer not initialised".to_string()))?;
+            let instance_data_buffer = self
+                .instance_data_buffer
+                .clone()
+                .ok_or_else(|| RendererError::InvalidState("instance buffer not initialised".to_string()))?;
+            Some(device.create_bind_group(&BindGroupDescriptor {
+                label: Some("three-rs instancing storage bg"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: draw_id_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: draw_object_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: instance_data_buffer.as_entire_binding(),
+                    },
+                ],
+            }))
+        } else {
+            None
+        };
         self.bind_group = Some(bind_group);
+        self.storage_bind_group = storage_bind_group;
+        Ok(())
+    }
+
+    /// Grows the dynamic uniform buffer to `slots` 512-byte object/material slots.
+    fn ensure_uniform_capacity(&mut self, slots: usize) -> Result<(), RendererError> {
+        let required_slots = slots.max(1);
+        if required_slots <= self.dynamic_uniform_slots {
+            return Ok(());
+        }
+        let Some(bytes) = required_slots.checked_mul(UNIFORM_SLOT_BYTES as usize) else {
+            return Err(RendererError::InvalidState(
+                "dynamic uniform buffer capacity overflow".to_string(),
+            ));
+        };
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            RendererError::InvalidState("dynamic uniform buffer capacity overflow".to_string())
+        })?;
+        let Some(buffer) = ensure_gpu_buffer(
+            &self.device,
+            self.dynamic_uniform_buffer.as_ref(),
+            bytes,
+            BufferUsages::UNIFORM,
+            "three-rs dynamic object/material uniforms",
+        )? else {
+            self.dynamic_uniform_slots = required_slots;
+            return Ok(());
+        };
+        self.dynamic_uniform_buffer = Some(buffer);
+        self.dynamic_uniform_slots = required_slots;
+        self.rebuild_bind_groups()
+    }
+
+    /// Grows the four buffers used by direct instancing and indirect batches.
+    ///
+    /// Capacities are always at least one element so bind groups remain valid
+    /// for empty draws. Existing buffers are reused across frames.
+    fn ensure_indirect_resources(
+        &mut self,
+        draw_count: usize,
+        instance_count: usize,
+    ) -> Result<(), RendererError> {
+        let draws = draw_count.max(1);
+        let instances = instance_count.max(1);
+        let draw_id_bytes = instances
+            .checked_mul(size_of::<u32>())
+            .ok_or_else(|| RendererError::InvalidState("draw-id capacity overflow".to_string()))?;
+        let draw_object_bytes = draws
+            .checked_mul(DrawObject::SIZE)
+            .ok_or_else(|| RendererError::InvalidState("draw-object capacity overflow".to_string()))?;
+        let instance_bytes = instances
+            .checked_mul(InstanceData::SIZE)
+            .ok_or_else(|| RendererError::InvalidState("instance capacity overflow".to_string()))?;
+        let indirect_bytes = draws
+            .checked_mul(INDIRECT_ARGS_SIZE)
+            .ok_or_else(|| RendererError::InvalidState("indirect capacity overflow".to_string()))?;
+        let draw_id_bytes = u64::try_from(draw_id_bytes).map_err(|_| {
+            RendererError::InvalidState("draw-id capacity overflow".to_string())
+        })?;
+        let draw_object_bytes = u64::try_from(draw_object_bytes).map_err(|_| {
+            RendererError::InvalidState("draw-object capacity overflow".to_string())
+        })?;
+        let instance_bytes = u64::try_from(instance_bytes).map_err(|_| {
+            RendererError::InvalidState("instance capacity overflow".to_string())
+        })?;
+        let indirect_bytes = u64::try_from(indirect_bytes).map_err(|_| {
+            RendererError::InvalidState("indirect capacity overflow".to_string())
+        })?;
+
+        let mut changed = false;
+        if let Some(buffer) = ensure_gpu_buffer(
+            &self.device,
+            self.draw_id_buffer.as_ref(),
+            draw_id_bytes,
+            BufferUsages::STORAGE,
+            "three-rs draw ids",
+        )? {
+            self.draw_id_buffer = Some(buffer);
+            changed = true;
+        }
+        if let Some(buffer) = ensure_gpu_buffer(
+            &self.device,
+            self.draw_object_buffer.as_ref(),
+            draw_object_bytes,
+            BufferUsages::STORAGE,
+            "three-rs draw objects",
+        )? {
+            self.draw_object_buffer = Some(buffer);
+            changed = true;
+        }
+        if let Some(buffer) = ensure_gpu_buffer(
+            &self.device,
+            self.instance_data_buffer.as_ref(),
+            instance_bytes,
+            BufferUsages::STORAGE,
+            "three-rs instance data",
+        )? {
+            self.instance_data_buffer = Some(buffer);
+            changed = true;
+        }
+        if let Some(buffer) = ensure_gpu_buffer(
+            &self.device,
+            self.indirect_buffer.as_ref(),
+            indirect_bytes,
+            BufferUsages::INDIRECT,
+            "three-rs indirect arguments",
+        )? {
+            self.indirect_buffer = Some(buffer);
+            changed = true;
+        }
+        if changed {
+            self.rebuild_bind_groups()?;
+        }
         Ok(())
     }
 

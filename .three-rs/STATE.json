@@ -129,7 +129,7 @@
     },
     "three-materials": {
       "status": "complete",
-      "loc": 17073,
+      "loc": 19285,
       "tests": 392,
       "warnings": 0,
       "agents": [
@@ -140,7 +140,7 @@
         20,
         21
       ],
-      "test_loc": 5529
+      "test_loc": 6222
     },
     "three-lights": {
       "status": "complete",
@@ -156,7 +156,7 @@
     },
     "three-animation": {
       "status": "complete",
-      "loc": 14446,
+      "loc": 14725,
       "tests": 297,
       "warnings": 0,
       "agents": [
@@ -165,11 +165,11 @@
         27,
         28
       ],
-      "test_loc": 4593
+      "test_loc": 4727
     },
     "three-tsl": {
       "status": "complete",
-      "loc": 30832,
+      "loc": 34684,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -182,11 +182,11 @@
         35,
         36
       ],
-      "test_loc": 10514
+      "test_loc": 11785
     },
     "three-wgpu": {
       "status": "complete",
-      "loc": 23182,
+      "loc": 28347,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -198,11 +198,11 @@
         42,
         43
       ],
-      "test_loc": 8145
+      "test_loc": 9409
     },
     "three-loaders": {
       "status": "complete",
-      "loc": 25357,
+      "loc": 25723,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -211,11 +211,11 @@
         46,
         47
       ],
-      "test_loc": 13335
+      "test_loc": 13469
     },
     "three-addons": {
       "status": "complete",
-      "loc": 6865,
+      "loc": 7773,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -223,7 +223,7 @@
         49,
         50
       ],
-      "test_loc": 2644
+      "test_loc": 3191
     }
   },
   "gates": {
@@ -286,9 +286,9 @@
     }
   },
   "storage": {
-    "source_loc": 183508,
-    "source_code_loc": 133312,
-    "test_loc": 67254,
+    "source_loc": 199333,
+    "source_code_loc": 143875,
+    "test_loc": 71862,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T18:21:12Z"

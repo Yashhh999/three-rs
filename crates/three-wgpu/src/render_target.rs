@@ -60,15 +60,40 @@
 //!   renderer owns a pool; the handle is a `#[repr(transparent)]` newtype over
 //!   [`three_core::Handle`] so it can be stored in `Option` / arenas for free.
 //!
+//! # v0.2.0: render contexts and ping-pong
+//!
+//! * [`RenderContext`] / [`RenderContexts`] — 1:1 ports of
+//!   `src/renderers/common/RenderContext.js` and `RenderContexts.js`: the
+//!   per-call renderer state (active target, attachments, clear values,
+//!   viewport / scissor, cube face, mipmap level, sample count) and its keyed
+//!   cache. Nested renders (shadow maps, cube faces, post-processing) get
+//!   independent contexts so they never overwrite each other's state.
+//! * [`PingPong`] — the `renderTarget1` / `renderTarget2` / `writeBuffer` /
+//!   `readBuffer` / `swapBuffers()` quartet of `EffectComposer.js`. Passes
+//!   render into [`PingPong::write`] while sampling [`PingPong::read`];
+//!   [`PingPong::swap`] flips the pair in O(1).
+//! * [`RenderTarget::deep_clone`] / [`RenderTarget::copy_settings`] — the
+//!   structural `clone()` / `copy()` of `RenderTarget.js` (fresh GPU
+//!   resources, no sharing).
+//! * [`RenderTargetPool::create_pair`] / [`RenderTargetPool::get_pair`] /
+//!   [`RenderTargetPool::swap_pair`] / [`RenderTargetPool::remove_pair`] —
+//!   allocate and manage ping-pong pairs from the generational pool.
+//!
 //! No `unwrap()` is used outside of tests.
 
-use three_core::Handle;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use hashbrown::HashMap;
+use three_core::{Camera, CameraKind, Handle};
+use three_math::FrustumArray;
 use wgpu::{
     CommandEncoder, Device, Extent3d, LoadOp, Operations, RenderPass, RenderPassColorAttachment,
     RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp, Texture, TextureAspect,
     TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
+
+use crate::pipeline_cache::hash_array;
 
 /// The colour format used by [`RenderTargetOptions::default`].
 ///
@@ -584,28 +609,153 @@ impl RenderTarget {
         if width == self.width && height == self.height {
             return;
         }
-        let options = RenderTargetOptions {
-            width,
-            height,
-            format: self.format,
-            sample_count: self.sample_count,
-            depth_buffer: self.depth.is_some(),
-            stencil_buffer: self
-                .depth
-                .as_ref()
-                .is_some_and(|depth| depth.format().is_depth_stencil_format()),
-            depth_format: self.depth_format(),
-            mip_level_count: self.texture.mip_level_count(),
-            usage: self.texture.usage(),
-            resolve: self.resolve_target.is_some(),
-            label: None,
-        };
+        let mut options = self.options();
+        options.width = width;
+        options.height = height;
         *self = Self::new_with_options(device, options);
     }
 
     /// Alias of [`RenderTarget::resize`] matching upstream `setSize`.
     pub fn set_size(&mut self, device: &Device, width: u32, height: u32) {
         self.resize(device, width, height);
+    }
+
+    /// Returns the [`RenderTargetOptions`] that would recreate this target.
+    ///
+    /// The width, height, format, sample count, depth / stencil flags, mip
+    /// level count, usage flags and resolve flag are all recovered from the
+    /// live GPU resources, so [`RenderTarget::resize`],
+    /// [`RenderTarget::deep_clone`] and [`RenderTarget::copy_settings`] can
+    /// round-trip a target without losing its configuration. The label is
+    /// dropped (debug labels are not part of the target's identity).
+    #[must_use]
+    pub fn options(&self) -> RenderTargetOptions {
+        RenderTargetOptions {
+            width: self.width,
+            height: self.height,
+            format: self.format,
+            sample_count: self.sample_count,
+            depth_buffer: self.depth_buffer(),
+            stencil_buffer: self.stencil_buffer(),
+            depth_format: self.depth_format(),
+            mip_level_count: self.texture.mip_level_count(),
+            usage: self.texture.usage(),
+            resolve: self.resolve_target.is_some(),
+            label: None,
+        }
+    }
+
+    /// Creates an independent copy of this target with fresh GPU resources.
+    ///
+    /// Upstream `RenderTarget#clone` / `#copy` performs a *structural* copy:
+    /// the new target shares no GPU resources with the source. `wgpu` handles
+    /// are ref-counted, so the derived [`Clone`] shares them; this method is
+    /// the 1:1 `clone()` equivalent.
+    ///
+    /// Cube targets stay cube targets (six array layers); every other target
+    /// is recreated from [`RenderTarget::options`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects the recreated texture descriptor.
+    #[must_use]
+    pub fn deep_clone(&self, device: &Device) -> Self {
+        if self.is_cube() {
+            Self::new_cube(device, self.width, self.format, self.sample_count)
+        } else {
+            Self::new_with_options(device, self.options())
+        }
+    }
+
+    /// Copies the settings of `source` into `self`, recreating the GPU
+    /// resources.
+    ///
+    /// 1:1 with upstream `RenderTarget#copy`: a structural copy, so `self` and
+    /// `source` never share GPU resources afterwards. Equivalent to
+    /// `*self = source.deep_clone(device)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects the recreated texture descriptor.
+    pub fn copy_settings(&mut self, device: &Device, source: &Self) {
+        *self = source.deep_clone(device);
+    }
+
+    /// Returns `true` when this is a cube render target (a 2D-array texture
+    /// with six layers).
+    #[must_use]
+    pub fn is_cube(&self) -> bool {
+        self.texture.dimension() == TextureDimension::D2
+            && self.texture.depth_or_array_layers() == 6
+    }
+
+    /// Returns the full-target viewport rectangle `[0, 0, width, height]`.
+    ///
+    /// Upstream `RenderTarget#viewport` is reset to this rectangle by
+    /// `setSize`; [`RenderContext::bind_render_target`] performs the same
+    /// reset on the active context.
+    #[must_use]
+    pub fn viewport_rect(&self) -> [f32; 4] {
+        [0.0, 0.0, f32::from(self.width), f32::from(self.height)]
+    }
+
+    /// Returns the full-target scissor rectangle `[0, 0, width, height]`.
+    ///
+    /// Upstream `RenderTarget#scissor` is reset to this rectangle by `setSize`;
+    /// [`RenderContext::bind_render_target`] performs the same reset on the
+    /// active context.
+    #[must_use]
+    pub fn scissor_rect(&self) -> [f32; 4] {
+        self.viewport_rect()
+    }
+
+    /// Returns the upstream `attachmentState` cache-key fragment.
+    ///
+    /// Upstream `RenderContexts#get` builds
+    /// `` `${count}:${format}:${type}:${depthBuffer}:${stencilBuffer}` ``.
+    /// `wgpu`'s [`TextureFormat`] subsumes both the layout *and* the component
+    /// type (e.g. `Rgba16Float`), so the `type` field collapses into `format`
+    /// and the fragment is `` `${count}:${format}:${depth}:${stencil}` ``.
+    /// The sample count is deliberately **not** part of this fragment: it
+    /// belongs to the `contextKey`, not the `buildKey` (see
+    /// [`RenderContexts::get`]).
+    #[must_use]
+    pub fn attachment_state(&self) -> String {
+        format!(
+            "{}:{:?}:{}:{}",
+            self.color_attachment_count(),
+            self.format,
+            self.depth_buffer(),
+            self.stencil_buffer()
+        )
+    }
+
+    /// Returns `true` when a depth attachment is allocated.
+    ///
+    /// Mirrors upstream `RenderTarget#depthBuffer`.
+    #[must_use]
+    pub fn depth_buffer(&self) -> bool {
+        self.depth.is_some()
+    }
+
+    /// Returns `true` when the depth attachment has a stencil aspect.
+    ///
+    /// Mirrors upstream `RenderTarget#stencilBuffer`.
+    #[must_use]
+    pub fn stencil_buffer(&self) -> bool {
+        self.depth
+            .as_ref()
+            .is_some_and(|depth| depth.format().is_depth_stencil_format())
+    }
+
+    /// Returns the number of colour attachments (always `1`).
+    ///
+    /// Mirrors upstream `RenderTarget#textures.length`; MRT targets are not
+    /// part of the frozen contract, so a target always has exactly one colour
+    /// attachment.
+    #[must_use]
+    pub const fn color_attachment_count(&self) -> u32 {
+        1
     }
 
     /// Destroys the underlying GPU textures immediately.
@@ -941,6 +1091,88 @@ impl RenderTargetPool {
         true
     }
 
+    /// Allocates a ping-pong pair of render targets.
+    ///
+    /// Both targets are created with the same size, format and MSAA count, so
+    /// they are interchangeable as the read / write buffers of a
+    /// [`PingPong`]-style post-processing chain. The returned handles are
+    /// independent: removing or swapping one does not invalidate the other.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either texture descriptor.
+    #[must_use]
+    pub fn create_pair(
+        &mut self,
+        device: &Device,
+        width: u32,
+        height: u32,
+        format: TextureFormat,
+        samples: u32,
+    ) -> (RenderTargetHandle, RenderTargetHandle) {
+        let a = self.create(device, width, height, format, samples);
+        let b = self.create(device, width, height, format, samples);
+        (a, b)
+    }
+
+    /// Allocates a ping-pong pair from a full [`RenderTargetOptions`]
+    /// description.
+    ///
+    /// Like [`RenderTargetPool::create_pair`], but every option (depth /
+    /// stencil buffers, mip levels, usage flags, resolve) is honoured.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either texture descriptor.
+    #[must_use]
+    pub fn create_pair_with_options(
+        &mut self,
+        device: &Device,
+        options: RenderTargetOptions,
+    ) -> (RenderTargetHandle, RenderTargetHandle) {
+        let a = self.create_with_options(device, options.clone());
+        let b = self.create_with_options(device, options);
+        (a, b)
+    }
+
+    /// Returns the targets addressed by a ping-pong pair of handles.
+    ///
+    /// Either side is `None` when its handle is stale or null. The pair is
+    /// returned as two independent borrows, so both targets can be inspected
+    /// (or one mutated through [`RenderTargetPool::get_mut`]) without
+    /// aliasing.
+    #[must_use]
+    pub fn get_pair(
+        &self,
+        a: RenderTargetHandle,
+        b: RenderTargetHandle,
+    ) -> (Option<&RenderTarget>, Option<&RenderTarget>) {
+        (self.get(a), self.get(b))
+    }
+
+    /// Swaps the targets addressed by a ping-pong pair of handles.
+    ///
+    /// Convenience wrapper around [`RenderTargetPool::swap`]; returns `false`
+    /// when either handle is stale.
+    pub fn swap_pair(&mut self, a: RenderTargetHandle, b: RenderTargetHandle) -> bool {
+        self.swap(a, b)
+    }
+
+    /// Removes both targets of a ping-pong pair.
+    ///
+    /// Either side is `None` when its handle was already stale. Both slots are
+    /// recycled by the next [`RenderTargetPool::create`] with incremented
+    /// generations.
+    pub fn remove_pair(
+        &mut self,
+        a: RenderTargetHandle,
+        b: RenderTargetHandle,
+    ) -> (Option<RenderTarget>, Option<RenderTarget>) {
+        let removed_a = self.remove(a);
+        let removed_b = self.remove(b);
+        (removed_a, removed_b)
+    }
+
     /// Removes every target and resets the pool.
     pub fn clear(&mut self) {
         self.slots.clear();
@@ -986,6 +1218,817 @@ impl std::fmt::Debug for RenderTargetPool {
             .field("len", &self.len)
             .field("capacity", &self.slots.len())
             .finish_non_exhaustive()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.0 — render contexts (upstream `RenderContext.js` / `RenderContexts.js`)
+// ---------------------------------------------------------------------------
+
+/// A global counter for [`RenderContext::id`], mirroring the module-level
+/// `let _id = 0;` of upstream `RenderContext.js`.
+///
+/// Every context — including one produced by [`RenderContext::default`] —
+/// receives a unique id. The counter is `Relaxed` because ids only need to be
+/// unique within the process, not ordered across threads.
+static NEXT_RENDER_CONTEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// The per-call renderer state, 1:1 with Three.js r188's
+/// [`RenderContext`](https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderContext.js).
+///
+/// A `RenderContext` is the *per-call* snapshot of the renderer state: which
+/// render target is active, which attachments it has, the clear values, the
+/// viewport / scissor rectangles, the active cube face and mipmap level, and
+/// the MSAA sample count. The renderer creates one context per
+/// `(render target, MRT, call depth)` combination and reuses it across frames;
+/// nested renders (shadow maps, cube faces, post-processing) therefore never
+/// overwrite each other's state.
+///
+/// # Upstream mapping
+///
+/// | Three.js r188 | `three-wgpu` |
+/// | --- | --- |
+/// | `RenderContext#id` | [`RenderContext::id`] |
+/// | `RenderContext#buildKey` | [`RenderContext::build_key`] |
+/// | `RenderContext#frustumArray` | [`RenderContext::frustum_array`] |
+/// | `RenderContext#mrt` | [`RenderContext::mrt`] (MRT node id) |
+/// | `RenderContext#color` / `#clearColor` / `#clearColorValue` | [`RenderContext::color`] / [`RenderContext::clear_color`] / [`RenderContext::clear_color_value`] |
+/// | `RenderContext#depth` / `#clearDepth` / `#clearDepthValue` | [`RenderContext::depth`] / [`RenderContext::clear_depth`] / [`RenderContext::clear_depth_value`] |
+/// | `RenderContext#stencil` / `#clearStencil` / `#clearStencilValue` | [`RenderContext::stencil`] / [`RenderContext::clear_stencil`] / [`RenderContext::clear_stencil_value`] |
+/// | `RenderContext#viewport` / `#viewportValue` | [`RenderContext::viewport`] / [`RenderContext::viewport_value`] |
+/// | `RenderContext#scissor` / `#scissorValue` | [`RenderContext::scissor`] / [`RenderContext::scissor_value`] |
+/// | `RenderContext#renderTarget` / `#textures` / `#depthTexture` | [`RenderContext::render_target`] / [`RenderContext::textures`] / [`RenderContext::depth_texture`] |
+/// | `RenderContext#activeCubeFace` / `#activeMipmapLevel` | [`RenderContext::active_cube_face`] / [`RenderContext::active_mipmap_level`] |
+/// | `RenderContext#sampleCount` / `#width` / `#height` | [`RenderContext::sample_count`] / [`RenderContext::width`] / [`RenderContext::height`] |
+/// | `RenderContext#occlusionQueryCount` | [`RenderContext::occlusion_query_count`] |
+/// | `RenderContext#clippingContext` | [`RenderContext::clipping_context`] (context id) |
+/// | `RenderContext#camera` / `#fullscreenPass` | [`RenderContext::camera`] / [`RenderContext::fullscreen_pass`] |
+/// | `RenderContext#isRenderContext` | [`RenderContext::is_render_context`] |
+/// | `RenderContext#getCacheKey()` | [`RenderContext::get_cache_key`] |
+///
+/// # Representation notes
+///
+/// * `textures` / `depth_texture` store **opaque texture ids** (upstream
+///   `Texture#id`), not `wgpu` handles: the context is a cheap state object and
+///   must not keep GPU resources alive. [`RenderContext::bind_render_target`]
+///   fills them in from the active [`RenderTarget`].
+/// * `mrt` / `clipping_context` store node / context ids for the same reason.
+/// * `clear_color_value` is a [`wgpu::Color`] (f64 components), matching the
+///   WebGPU clear colour.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderContext {
+    /// The context's id, assigned from a process-global counter.
+    ///
+    /// Upstream `this.id = _id++`. Unlike the texture / node ids stored in
+    /// this struct, the id is unique per context and never recycled.
+    pub id: u64,
+    /// Identifies the context state a node build depends on.
+    ///
+    /// Unlike [`RenderContext::id`], it is the same for contexts that only
+    /// differ in call depth or sample count, so render objects use it in their
+    /// cache key to share node builds. Upstream `this.buildKey = ''`.
+    pub build_key: String,
+    /// Cached sub-camera frustums shared by render-list and backend culling.
+    ///
+    /// Kept per context so nested renders do not overwrite the active
+    /// frustums. Upstream `this.frustumArray = null`.
+    pub frustum_array: Option<FrustumArray>,
+    /// The MRT (multiple-render-target) configuration id.
+    ///
+    /// Upstream `this.mrt = null` stores the `MRTNode` itself; this port
+    /// stores its id so the context stays a cheap, dependency-free state
+    /// object.
+    pub mrt: Option<u64>,
+    /// Whether the current active framebuffer has a colour attachment.
+    ///
+    /// Upstream `this.color = true`.
+    pub color: bool,
+    /// Whether the colour attachment should be cleared.
+    ///
+    /// Upstream `this.clearColor = true`.
+    pub clear_color: bool,
+    /// The clear colour value.
+    ///
+    /// Upstream `this.clearColorValue = { r: 0, g: 0, b: 0, a: 1 }`.
+    pub clear_color_value: wgpu::Color,
+    /// Whether the current active framebuffer has a depth attachment.
+    ///
+    /// Upstream `this.depth = true`.
+    pub depth: bool,
+    /// Whether the depth attachment should be cleared.
+    ///
+    /// Upstream `this.clearDepth = true`.
+    pub clear_depth: bool,
+    /// The clear depth value.
+    ///
+    /// Upstream `this.clearDepthValue = 1`.
+    pub clear_depth_value: f32,
+    /// Whether the current active framebuffer has a stencil attachment.
+    ///
+    /// Upstream `this.stencil = false`.
+    pub stencil: bool,
+    /// Whether the stencil attachment should be cleared.
+    ///
+    /// Upstream `this.clearStencil = true`.
+    pub clear_stencil: bool,
+    /// The clear stencil value.
+    ///
+    /// Upstream `this.clearStencilValue = 1`.
+    pub clear_stencil_value: u32,
+    /// Whether a manually defined (smaller-than-framebuffer) viewport is
+    /// active.
+    ///
+    /// Upstream `this.viewport = false`; the renderer sets it to `true` when
+    /// [`RenderContext::set_viewport`] is called.
+    pub viewport: bool,
+    /// The viewport value `[x, y, width, height]` in physical pixels.
+    ///
+    /// Upstream `this.viewportValue = new Vector4()`.
+    pub viewport_value: [f32; 4],
+    /// Whether the scissor test is active.
+    ///
+    /// Upstream `this.scissor = false`; the renderer sets it to `true` when
+    /// [`RenderContext::set_scissor`] is called.
+    pub scissor: bool,
+    /// The scissor rectangle `[x, y, width, height]` in physical pixels.
+    ///
+    /// Upstream `this.scissorValue = new Vector4()`.
+    pub scissor_value: [f32; 4],
+    /// The active render target, or `None` for the default framebuffer.
+    ///
+    /// Upstream `this.renderTarget = null`.
+    pub render_target: Option<RenderTargetHandle>,
+    /// The opaque texture ids of the active render target.
+    ///
+    /// `None` when no render target is set. Upstream `this.textures = null`.
+    pub textures: Option<Vec<u32>>,
+    /// The opaque depth-texture id of the active render target.
+    ///
+    /// `None` when no render target (or no depth texture) is set. Upstream
+    /// `this.depthTexture = null`.
+    pub depth_texture: Option<u32>,
+    /// The active cube face (`0..6`).
+    ///
+    /// Upstream `this.activeCubeFace = 0`.
+    pub active_cube_face: u32,
+    /// The active mipmap level.
+    ///
+    /// Upstream `this.activeMipmapLevel = 0`.
+    pub active_mipmap_level: u32,
+    /// The number of MSAA samples (`1` when MSAA is not used).
+    ///
+    /// Upstream `this.sampleCount = 1`.
+    pub sample_count: u32,
+    /// The active render target's width in physical pixels.
+    ///
+    /// Upstream `this.width = 0`.
+    pub width: u32,
+    /// The active render target's height in physical pixels.
+    ///
+    /// Upstream `this.height = 0`.
+    pub height: u32,
+    /// The occlusion query count.
+    ///
+    /// Upstream `this.occlusionQueryCount = 0`.
+    pub occlusion_query_count: u32,
+    /// The current clipping context id.
+    ///
+    /// Upstream `this.clippingContext = null` stores the `ClippingContext`
+    /// itself; this port stores its id.
+    pub clipping_context: Option<u64>,
+    /// The current camera.
+    ///
+    /// Upstream `this.camera = null`.
+    pub camera: Option<Camera>,
+    /// Whether a fullscreen pass is being rendered.
+    ///
+    /// Upstream `this.fullscreenPass = false`.
+    pub fullscreen_pass: bool,
+    /// Type-testing flag, always `true`.
+    ///
+    /// Upstream `this.isRenderContext = true` (`@readonly`).
+    pub is_render_context: bool,
+}
+
+impl RenderContext {
+    /// Constructs a new context with the upstream defaults and a fresh
+    /// [`RenderContext::id`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            id: NEXT_RENDER_CONTEXT_ID.fetch_add(1, Ordering::Relaxed),
+            build_key: String::new(),
+            frustum_array: None,
+            mrt: None,
+            color: true,
+            clear_color: true,
+            clear_color_value: wgpu::Color::BLACK,
+            depth: true,
+            clear_depth: true,
+            clear_depth_value: 1.0,
+            stencil: false,
+            clear_stencil: true,
+            clear_stencil_value: 1,
+            viewport: false,
+            viewport_value: [0.0; 4],
+            scissor: false,
+            scissor_value: [0.0; 4],
+            render_target: None,
+            textures: None,
+            depth_texture: None,
+            active_cube_face: 0,
+            active_mipmap_level: 0,
+            sample_count: 1,
+            width: 0,
+            height: 0,
+            occlusion_query_count: 0,
+            clipping_context: None,
+            camera: None,
+            fullscreen_pass: false,
+            is_render_context: true,
+        }
+    }
+
+    /// Returns the cache key of this context.
+    ///
+    /// 1:1 with upstream `RenderContext#getCacheKey()`: the value list is
+    /// `[activeCubeFace, activeMipmapLevel, ...textureIds, depthTextureId]`
+    /// hashed with [`hash_array`] (upstream `hashArray` / cyrb53). The key
+    /// identifies the render-target state so the backend can configure the
+    /// correct attachments.
+    #[must_use]
+    pub fn get_cache_key(&self) -> u64 {
+        let mut values = Vec::with_capacity(
+            self.textures
+                .as_ref()
+                .map_or(2, |textures| textures.len() + 2),
+        );
+        values.push(self.active_cube_face);
+        values.push(self.active_mipmap_level);
+        if let Some(textures) = &self.textures {
+            values.extend(textures.iter().copied());
+        }
+        if let Some(depth_texture) = self.depth_texture {
+            values.push(depth_texture);
+        }
+        hash_array(&values)
+    }
+
+    /// Binds `target` as the active render target.
+    ///
+    /// Mirrors the renderer's `setRenderTarget` + `RenderContexts#get` pair:
+    /// the handle, the opaque texture ids, the size and the sample count are
+    /// recorded, and the viewport / scissor rectangles are reset to the full
+    /// target (upstream `RenderTarget#setSize`).
+    pub fn bind_render_target(
+        &mut self,
+        handle: RenderTargetHandle,
+        target: &RenderTarget,
+        texture_ids: &[u32],
+        depth_texture_id: Option<u32>,
+    ) {
+        self.render_target = Some(handle);
+        self.textures = Some(texture_ids.to_vec());
+        self.depth_texture = depth_texture_id;
+        self.width = target.width;
+        self.height = target.height;
+        self.sample_count = target.sample_count.max(1);
+        self.viewport = false;
+        self.viewport_value = target.viewport_rect();
+        self.scissor = false;
+        self.scissor_value = target.scissor_rect();
+    }
+
+    /// Clears the active render target (back to the default framebuffer).
+    pub fn unbind_render_target(&mut self) {
+        self.render_target = None;
+        self.textures = None;
+        self.depth_texture = None;
+        self.width = 0;
+        self.height = 0;
+        self.sample_count = 1;
+    }
+
+    /// Sets the viewport rectangle `[x, y, width, height]` and marks
+    /// [`RenderContext::viewport`] as active.
+    pub fn set_viewport(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.viewport = true;
+        self.viewport_value = [x, y, width, height];
+    }
+
+    /// Sets the scissor rectangle `[x, y, width, height]` and marks
+    /// [`RenderContext::scissor`] as active.
+    pub fn set_scissor(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.scissor = true;
+        self.scissor_value = [x, y, width, height];
+    }
+
+    /// Returns the viewport rectangle `[x, y, width, height]`.
+    #[must_use]
+    pub const fn viewport_rect(&self) -> [f32; 4] {
+        self.viewport_value
+    }
+
+    /// Returns the scissor rectangle `[x, y, width, height]`.
+    #[must_use]
+    pub const fn scissor_rect(&self) -> [f32; 4] {
+        self.scissor_value
+    }
+
+    /// Returns `true` when this context describes the default framebuffer
+    /// (no render target bound).
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        self.render_target.is_none()
+    }
+}
+
+impl Default for RenderContext {
+    /// Returns [`RenderContext::new`] with a fresh, unique
+    /// [`RenderContext::id`].
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A cache of [`RenderContext`]s keyed by the upstream `contextKey`.
+///
+/// 1:1 with Three.js r188's
+/// [`RenderContexts`](https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderContexts.js).
+///
+/// The renderer owns one `RenderContexts` and calls [`RenderContexts::get`]
+/// once per render call. The key is
+///
+/// ```text
+/// buildKey = attachmentState + '-' + mrtState + '-' + cameraState
+/// contextKey = buildKey + '-' + samples + '-' + callDepth
+/// ```
+///
+/// so contexts that only differ in call depth or sample count stay separate
+/// (nested renders keep their own bindings) while repeated calls with the same
+/// state reuse the same context. The clear depth / stencil values are applied
+/// on every [`RenderContexts::get`] because they are renderer-global.
+///
+/// # Examples
+///
+/// ```ignore
+/// let mut contexts = RenderContexts::new();
+/// let camera = Camera::new();
+/// let context = contexts.get(Some(&target), None, 0, Some(camera));
+/// context.bind_render_target(handle, &target, &[0], None);
+/// ```
+#[derive(Clone, Debug)]
+pub struct RenderContexts {
+    contexts: HashMap<String, RenderContext>,
+    clear_depth: f32,
+    clear_stencil: u32,
+}
+
+impl RenderContexts {
+    /// Creates an empty context cache with the upstream clear values
+    /// (`depth = 1`, `stencil = 1`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            contexts: HashMap::new(),
+            clear_depth: 1.0,
+            clear_stencil: 1,
+        }
+    }
+
+    /// Returns the context for the given render target, MRT, call depth and
+    /// camera, creating it on first use.
+    ///
+    /// * `render_target` — the active render target (`None` for the default
+    ///   framebuffer). Its attachment state and sample count participate in the
+    ///   key.
+    /// * `mrt` — the MRT node id (`None` for the default MRT).
+    /// * `call_depth` — the renderer's call depth; one context per depth keeps
+    ///   the bindings of nested renders separate.
+    /// * `camera` — the active camera; its kind (`Orthographic` vs
+    ///   `Perspective` / `Array` / `Cube`) participates in the key because
+    ///   materials check the camera type at build time.
+    ///
+    /// The returned context always has [`RenderContext::clear_depth_value`]
+    /// and [`RenderContext::clear_stencil_value`] synchronised from
+    /// [`RenderContexts::set_clear_depth`] /
+    /// [`RenderContexts::set_clear_stencil`], and its
+    /// [`RenderContext::camera`] / [`RenderContext::sample_count`] updated.
+    pub fn get(
+        &mut self,
+        render_target: Option<&RenderTarget>,
+        mrt: Option<u64>,
+        call_depth: u32,
+        camera: Option<Camera>,
+    ) -> &mut RenderContext {
+        let attachment_state = match render_target {
+            None => "default".to_owned(),
+            Some(target) => target.attachment_state(),
+        };
+        let mrt_state = match mrt {
+            None => "default".to_owned(),
+            Some(id) => id.to_string(),
+        };
+        // Materials check the camera type at build time, so camera types must
+        // not share render objects.
+        let camera_state = if camera.is_some_and(|camera| {
+            matches!(camera.kind, CameraKind::Orthographic { .. })
+        }) {
+            "orthographic"
+        } else {
+            "perspective"
+        };
+        let build_key = format!("{attachment_state}-{mrt_state}-{camera_state}");
+        let samples = render_target.map_or(0, |target| target.sample_count);
+        let context_key = format!("{build_key}-{samples}-{call_depth}");
+
+        let clear_depth = self.clear_depth;
+        let clear_stencil = self.clear_stencil;
+        let context = self
+            .contexts
+            .entry(context_key)
+            .or_insert_with(|| {
+                let mut context = RenderContext::new();
+                context.mrt = mrt;
+                context.build_key = build_key;
+                context
+            });
+        if let Some(target) = render_target {
+            context.sample_count = if target.sample_count == 0 {
+                1
+            } else {
+                target.sample_count
+            };
+        }
+        context.clear_depth_value = clear_depth;
+        context.clear_stencil_value = clear_stencil;
+        context.camera = camera;
+        context
+    }
+
+    /// Sets the renderer-global clear depth value applied by
+    /// [`RenderContexts::get`].
+    pub fn set_clear_depth(&mut self, depth: f32) {
+        self.clear_depth = depth;
+    }
+
+    /// Sets the renderer-global clear stencil value applied by
+    /// [`RenderContexts::get`].
+    pub fn set_clear_stencil(&mut self, stencil: u32) {
+        self.clear_stencil = stencil;
+    }
+
+    /// Returns the renderer-global clear depth value.
+    #[must_use]
+    pub const fn clear_depth(&self) -> f32 {
+        self.clear_depth
+    }
+
+    /// Returns the renderer-global clear stencil value.
+    #[must_use]
+    pub const fn clear_stencil(&self) -> u32 {
+        self.clear_stencil
+    }
+
+    /// Returns the context cached under the raw `contextKey`, if any.
+    #[must_use]
+    pub fn get_by_key(&self, key: &str) -> Option<&RenderContext> {
+        self.contexts.get(key)
+    }
+
+    /// Iterates over the cached contexts and their keys.
+    #[must_use]
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &RenderContext)> {
+        self.contexts.iter()
+    }
+
+    /// Returns the number of cached contexts.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.contexts.len()
+    }
+
+    /// Returns `true` when no context is cached.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.contexts.is_empty()
+    }
+
+    /// Frees every cached context.
+    ///
+    /// Upstream `RenderContexts#dispose` replaces the dictionary with a fresh
+    /// object; the clear values are kept.
+    pub fn dispose(&mut self) {
+        self.contexts.clear();
+    }
+
+    /// Alias of [`RenderContexts::dispose`].
+    pub fn clear(&mut self) {
+        self.dispose();
+    }
+}
+
+impl Default for RenderContexts {
+    /// Returns [`RenderContexts::new`].
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.0 — ping-pong buffer pairs (upstream `EffectComposer.js`)
+// ---------------------------------------------------------------------------
+
+/// A pair of render targets used for ping-pong rendering.
+///
+/// 1:1 with the `renderTarget1` / `renderTarget2` / `writeBuffer` /
+/// `readBuffer` / `swapBuffers()` quartet of Three.js r188's
+/// [`EffectComposer`](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/postprocessing/EffectComposer.js).
+///
+/// Post-processing passes render into [`PingPong::write`] while sampling
+/// [`PingPong::read`]; after each pass the composer calls [`PingPong::swap`]
+/// (upstream `swapBuffers()`) so the next pass reads what the previous one
+/// wrote. Both targets are always allocated, so a swap is a single boolean
+/// flip — no GPU resources are recreated.
+///
+/// # Examples
+///
+/// ```rust
+/// use three_wgpu::render_target::PingPong;
+/// use wgpu::TextureFormat;
+///
+/// # fn demo(device: &wgpu::Device) {
+/// let mut pair = PingPong::new(device, 800, 600, TextureFormat::Rgba8Unorm, 1);
+/// assert_eq!(pair.write_index(), 0);
+/// assert_eq!(pair.read_index(), 1);
+///
+/// // A pass renders into `write` while sampling `read`.
+/// assert_eq!(pair.write().width, 800);
+/// assert_eq!(pair.read().width, 800);
+///
+/// // `swapBuffers()` flips the pair in O(1).
+/// pair.swap_buffers();
+/// assert_eq!(pair.write_index(), 1);
+/// assert_eq!(pair.read_index(), 0);
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct PingPong {
+    target_a: RenderTarget,
+    target_b: RenderTarget,
+    write_a: bool,
+}
+
+impl PingPong {
+    /// Creates a ping-pong pair of `width × height` targets with the given
+    /// colour format and MSAA sample count, using every other upstream
+    /// default (depth buffer on, stencil off, one mip level, resolve on).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either texture descriptor.
+    #[must_use]
+    pub fn new(
+        device: &Device,
+        width: u32,
+        height: u32,
+        format: TextureFormat,
+        samples: u32,
+    ) -> Self {
+        Self::new_with_options(device, RenderTargetOptions::new(width, height, format, samples))
+    }
+
+    /// Creates a ping-pong pair from a full [`RenderTargetOptions`]
+    /// description.
+    ///
+    /// Both targets are created from the same options, so they are
+    /// interchangeable as read / write buffers.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either texture descriptor.
+    #[must_use]
+    pub fn new_with_options(device: &Device, options: RenderTargetOptions) -> Self {
+        Self {
+            target_a: RenderTarget::new_with_options(device, options.clone()),
+            target_b: RenderTarget::new_with_options(device, options),
+            write_a: true,
+        }
+    }
+
+    /// Creates a ping-pong pair of cube render targets (six `size × size`
+    /// faces each).
+    ///
+    /// Useful for cube-map filtering chains that ping-pong between two cube
+    /// maps.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either texture descriptor.
+    #[must_use]
+    pub fn new_cube(device: &Device, size: u32, format: TextureFormat, samples: u32) -> Self {
+        Self {
+            target_a: RenderTarget::new_cube(device, size, format, samples),
+            target_b: RenderTarget::new_cube(device, size, format, samples),
+            write_a: true,
+        }
+    }
+
+    /// Adopts two existing render targets as a ping-pong pair.
+    ///
+    /// The first target is the initial write buffer (upstream
+    /// `renderTarget1` / `writeBuffer`), the second is the initial read buffer
+    /// (upstream `renderTarget2` / `readBuffer`).
+    #[must_use]
+    pub const fn from_targets(target_a: RenderTarget, target_b: RenderTarget) -> Self {
+        Self {
+            target_a,
+            target_b,
+            write_a: true,
+        }
+    }
+
+    /// Returns the read buffer (the target passes sample from).
+    ///
+    /// Upstream `readBuffer`.
+    #[must_use]
+    pub const fn read(&self) -> &RenderTarget {
+        if self.write_a {
+            &self.target_b
+        } else {
+            &self.target_a
+        }
+    }
+
+    /// Returns the write buffer (the target passes render into).
+    ///
+    /// Upstream `writeBuffer`.
+    #[must_use]
+    pub const fn write(&self) -> &RenderTarget {
+        if self.write_a {
+            &self.target_a
+        } else {
+            &self.target_b
+        }
+    }
+
+    /// Returns an exclusive reference to the read buffer.
+    #[must_use]
+    pub fn read_mut(&mut self) -> &mut RenderTarget {
+        if self.write_a {
+            &mut self.target_b
+        } else {
+            &mut self.target_a
+        }
+    }
+
+    /// Returns an exclusive reference to the write buffer.
+    #[must_use]
+    pub fn write_mut(&mut self) -> &mut RenderTarget {
+        if self.write_a {
+            &mut self.target_a
+        } else {
+            &mut self.target_b
+        }
+    }
+
+    /// Swaps the read and write buffers (ping-pong).
+    ///
+    /// Upstream `EffectComposer#swapBuffers`. O(1): only the direction flag
+    /// flips, no GPU resource is touched.
+    pub fn swap(&mut self) {
+        self.write_a = !self.write_a;
+    }
+
+    /// Alias of [`PingPong::swap`] matching upstream `swapBuffers`.
+    pub fn swap_buffers(&mut self) {
+        self.swap();
+    }
+
+    /// Returns `true` when the write buffer is target A.
+    #[must_use]
+    pub const fn is_write_a(&self) -> bool {
+        self.write_a
+    }
+
+    /// Returns the index of the write buffer (`0` = target A, `1` = target B).
+    #[must_use]
+    pub const fn write_index(&self) -> usize {
+        usize::from(!self.write_a)
+    }
+
+    /// Returns the index of the read buffer (`0` = target A, `1` = target B).
+    #[must_use]
+    pub const fn read_index(&self) -> usize {
+        usize::from(self.write_a)
+    }
+
+    /// Returns both targets as `[target_a, target_b]`.
+    #[must_use]
+    pub const fn both(&self) -> [&RenderTarget; 2] {
+        [&self.target_a, &self.target_b]
+    }
+
+    /// Returns exclusive references to both targets as
+    /// `[target_a, target_b]`.
+    #[must_use]
+    pub fn both_mut(&mut self) -> [&mut RenderTarget; 2] {
+        [&mut self.target_a, &mut self.target_b]
+    }
+
+    /// Returns target A (the initial write buffer, upstream `renderTarget1`).
+    #[must_use]
+    pub const fn target_a(&self) -> &RenderTarget {
+        &self.target_a
+    }
+
+    /// Returns target B (the initial read buffer, upstream `renderTarget2`).
+    #[must_use]
+    pub const fn target_b(&self) -> &RenderTarget {
+        &self.target_b
+    }
+
+    /// Resizes both targets.
+    ///
+    /// Mirrors upstream `EffectComposer#setSize`: both the read and the write
+    /// buffer are resized to the same dimensions.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either recreated texture descriptor.
+    pub fn set_size(&mut self, device: &Device, width: u32, height: u32) {
+        self.target_a.resize(device, width, height);
+        self.target_b.resize(device, width, height);
+    }
+
+    /// Alias of [`PingPong::set_size`].
+    pub fn resize(&mut self, device: &Device, width: u32, height: u32) {
+        self.set_size(device, width, height);
+    }
+
+    /// Recreates both targets from `options` and resets the write direction.
+    ///
+    /// Mirrors upstream `EffectComposer#reset`: the pair is rebuilt from
+    /// scratch and `writeBuffer` / `readBuffer` are re-assigned to
+    /// `renderTarget1` / `renderTarget2`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects either texture descriptor.
+    pub fn reset(&mut self, device: &Device, options: RenderTargetOptions) {
+        self.target_a = RenderTarget::new_with_options(device, options.clone());
+        self.target_b = RenderTarget::new_with_options(device, options);
+        self.write_a = true;
+    }
+
+    /// Destroys the GPU resources of both targets.
+    ///
+    /// Safe to call more than once.
+    pub fn dispose(&mut self) {
+        self.target_a.dispose();
+        self.target_b.dispose();
+    }
+
+    /// Returns the width of both targets.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.target_a.width
+    }
+
+    /// Returns the height of both targets.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.target_a.height
+    }
+
+    /// Returns the colour format of both targets.
+    #[must_use]
+    pub const fn format(&self) -> TextureFormat {
+        self.target_a.format
+    }
+
+    /// Returns the MSAA sample count of both targets.
+    #[must_use]
+    pub const fn sample_count(&self) -> u32 {
+        self.target_a.sample_count
+    }
+
+    /// Returns `true` when both targets are multisampled.
+    #[must_use]
+    pub fn is_msaa(&self) -> bool {
+        self.target_a.is_msaa()
+    }
+
+    /// Returns `true` when both targets have a resolve texture.
+    #[must_use]
+    pub fn has_resolve(&self) -> bool {
+        self.target_a.has_resolve()
+    }
+
+    /// Returns `true` when both targets have a depth attachment.
+    #[must_use]
+    pub fn has_depth(&self) -> bool {
+        self.target_a.has_depth()
     }
 }
 
@@ -1395,5 +2438,472 @@ mod tests {
         assert_eq!(options.sample_count, 4);
         assert_eq!(options.resolved_sample_count(), 4);
         assert!(options.needs_resolve());
+    }
+
+    // ------------------------------------------------------------------
+    // v0.2.0 — render contexts / ping-pong
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn render_context_defaults_and_ids() {
+        let a = RenderContext::new();
+        let b = RenderContext::new();
+        let c = RenderContext::default();
+        assert_ne!(a.id, b.id);
+        assert_ne!(b.id, c.id);
+        assert!(a.build_key.is_empty());
+        assert!(a.frustum_array.is_none());
+        assert!(a.mrt.is_none());
+        assert!(a.color);
+        assert!(a.clear_color);
+        assert_eq!(a.clear_color_value, wgpu::Color::BLACK);
+        assert!(a.depth);
+        assert!(a.clear_depth);
+        assert_eq!(a.clear_depth_value.to_bits(), 1.0_f32.to_bits());
+        assert!(!a.stencil);
+        assert!(a.clear_stencil);
+        assert_eq!(a.clear_stencil_value, 1);
+        assert!(!a.viewport);
+        assert_eq!(a.viewport_value, [0.0; 4]);
+        assert!(!a.scissor);
+        assert_eq!(a.scissor_value, [0.0; 4]);
+        assert!(a.render_target.is_none());
+        assert!(a.textures.is_none());
+        assert!(a.depth_texture.is_none());
+        assert_eq!(a.active_cube_face, 0);
+        assert_eq!(a.active_mipmap_level, 0);
+        assert_eq!(a.sample_count, 1);
+        assert_eq!(a.width, 0);
+        assert_eq!(a.height, 0);
+        assert_eq!(a.occlusion_query_count, 0);
+        assert!(a.clipping_context.is_none());
+        assert!(a.camera.is_none());
+        assert!(!a.fullscreen_pass);
+        assert!(a.is_render_context);
+        assert!(a.is_default());
+    }
+
+    #[test]
+    fn render_context_cache_key() {
+        let mut context = RenderContext::new();
+        // Empty context: hashArray([0, 0]).
+        assert_eq!(context.get_cache_key(), hash_array(&[0, 0]));
+
+        context.active_cube_face = 3;
+        context.active_mipmap_level = 2;
+        assert_eq!(context.get_cache_key(), hash_array(&[3, 2]));
+
+        context.textures = Some(vec![10, 11, 12]);
+        assert_eq!(context.get_cache_key(), hash_array(&[3, 2, 10, 11, 12]));
+
+        context.depth_texture = Some(99);
+        assert_eq!(
+            context.get_cache_key(),
+            hash_array(&[3, 2, 10, 11, 12, 99])
+        );
+
+        // The key is stable and distinguishes contexts.
+        let same = RenderContext {
+            active_cube_face: 3,
+            active_mipmap_level: 2,
+            textures: Some(vec![10, 11, 12]),
+            depth_texture: Some(99),
+            ..RenderContext::new()
+        };
+        assert_eq!(same.get_cache_key(), context.get_cache_key());
+
+        let other = RenderContext {
+            textures: Some(vec![10, 11, 13]),
+            ..context.clone()
+        };
+        assert_ne!(other.get_cache_key(), context.get_cache_key());
+    }
+
+    #[test]
+    fn render_context_bind_unbind() {
+        let device = require_device();
+        let target = RenderTarget::new(&device, 64, 32, TextureFormat::Rgba8Unorm, 4);
+        let handle = RenderTargetHandle::new(Handle::new(5, 2));
+        let mut context = RenderContext::new();
+        context.bind_render_target(handle, &target, &[7, 8], Some(9));
+        assert_eq!(context.render_target, Some(handle));
+        assert_eq!(context.textures, Some(vec![7, 8]));
+        assert_eq!(context.depth_texture, Some(9));
+        assert_eq!(context.width, 64);
+        assert_eq!(context.height, 32);
+        assert_eq!(context.sample_count, 4);
+        assert!(!context.viewport);
+        assert_eq!(context.viewport_value, [0.0, 0.0, 64.0, 32.0]);
+        assert!(!context.scissor);
+        assert_eq!(context.scissor_value, [0.0, 0.0, 64.0, 32.0]);
+        assert!(!context.is_default());
+
+        context.set_viewport(1.0, 2.0, 3.0, 4.0);
+        assert!(context.viewport);
+        assert_eq!(context.viewport_rect(), [1.0, 2.0, 3.0, 4.0]);
+        context.set_scissor(5.0, 6.0, 7.0, 8.0);
+        assert!(context.scissor);
+        assert_eq!(context.scissor_rect(), [5.0, 6.0, 7.0, 8.0]);
+
+        context.unbind_render_target();
+        assert!(context.render_target.is_none());
+        assert!(context.textures.is_none());
+        assert!(context.depth_texture.is_none());
+        assert_eq!(context.width, 0);
+        assert_eq!(context.height, 0);
+        assert_eq!(context.sample_count, 1);
+        assert!(context.is_default());
+    }
+
+    #[test]
+    fn render_contexts_keying() {
+        let device = require_device();
+        let target = RenderTarget::new(&device, 16, 16, TextureFormat::Rgba8Unorm, 1);
+        let msaa_target = RenderTarget::new(&device, 16, 16, TextureFormat::Rgba8Unorm, 4);
+        let camera = Camera::new();
+        let ortho = Camera::new_with_kind(CameraKind::Orthographic {
+            left: -1.0,
+            right: 1.0,
+            top: 1.0,
+            bottom: -1.0,
+        });
+        let mut contexts = RenderContexts::new();
+        assert!(contexts.is_empty());
+        assert_eq!(contexts.len(), 0);
+        assert_eq!(contexts.clear_depth().to_bits(), 1.0_f32.to_bits());
+        assert_eq!(contexts.clear_stencil(), 1);
+
+        let id = {
+            let context = contexts.get(Some(&target), None, 0, Some(camera));
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm-default-perspective"
+            );
+            assert_eq!(context.sample_count, 1);
+            assert_eq!(context.clear_depth_value.to_bits(), 1.0_f32.to_bits());
+            assert_eq!(context.clear_stencil_value, 1);
+            assert_eq!(context.camera, Some(camera));
+            assert!(context.mrt.is_none());
+            context.id
+        };
+
+        // Same key -> same context (same id).
+        {
+            let context = contexts.get(Some(&target), None, 0, Some(camera));
+            assert_eq!(context.id, id);
+        }
+
+        // Different call depth -> different context.
+        {
+            let context = contexts.get(Some(&target), None, 1, Some(camera));
+            assert_ne!(context.id, id);
+        }
+
+        // Different MRT -> different context, and mrt is recorded.
+        {
+            let context = contexts.get(Some(&target), Some(42), 0, Some(camera));
+            assert_ne!(context.id, id);
+            assert_eq!(context.mrt, Some(42));
+            assert_eq!(context.build_key, "1:Rgba8Unorm-42-perspective");
+        }
+
+        // Orthographic camera -> different context.
+        {
+            let context = contexts.get(Some(&target), None, 0, Some(ortho));
+            assert_ne!(context.id, id);
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm-default-orthographic"
+            );
+        }
+
+        // Default framebuffer -> its own context.
+        {
+            let context = contexts.get(None, None, 0, None);
+            assert_ne!(context.id, id);
+            assert_eq!(context.build_key, "default-default-perspective");
+            assert_eq!(context.sample_count, 1);
+        }
+
+        // MSAA sample count participates in the contextKey, not the buildKey.
+        {
+            let context = contexts.get(Some(&msaa_target), None, 0, Some(camera));
+            assert_ne!(context.id, id);
+            assert_eq!(context.sample_count, 4);
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm-default-perspective"
+            );
+        }
+
+        assert_eq!(contexts.len(), 6);
+        assert!(!contexts.is_empty());
+
+        // Clear values are propagated from the manager.
+        contexts.set_clear_depth(0.5);
+        contexts.set_clear_stencil(7);
+        {
+            let context = contexts.get(Some(&target), None, 0, Some(camera));
+            assert_eq!(context.clear_depth_value.to_bits(), 0.5_f32.to_bits());
+            assert_eq!(context.clear_stencil_value, 7);
+        }
+
+        // get_by_key / iter.
+        assert!(
+            contexts
+                .get_by_key("1:Rgba8Unorm-default-perspective-1-0")
+                .is_some()
+        );
+        assert_eq!(contexts.iter().count(), contexts.len());
+
+        contexts.dispose();
+        assert!(contexts.is_empty());
+        assert_eq!(contexts.len(), 0);
+        assert!(
+            contexts
+                .get_by_key("1:Rgba8Unorm-default-perspective-1-0")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn render_contexts_debug_clone() {
+        let contexts = RenderContexts::new();
+        let debug = format!("{contexts:?}");
+        assert!(debug.contains("RenderContexts"));
+        let cloned = contexts.clone();
+        assert!(cloned.is_empty());
+        assert_eq!(cloned.clear_depth().to_bits(), 1.0_f32.to_bits());
+        assert_eq!(cloned.clear_stencil(), 1);
+    }
+
+    #[test]
+    fn render_target_deep_clone_and_options() {
+        let device = require_device();
+        let target = RenderTarget::new_with_options(
+            &device,
+            RenderTargetOptions {
+                width: 32,
+                height: 16,
+                format: TextureFormat::Rgba8Unorm,
+                sample_count: 4,
+                stencil_buffer: true,
+                ..RenderTargetOptions::default()
+            },
+        );
+        let options = target.options();
+        assert_eq!(options.width, 32);
+        assert_eq!(options.height, 16);
+        assert_eq!(options.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(options.resolved_sample_count(), 4);
+        assert!(options.stencil_buffer);
+        assert_eq!(
+            options.resolved_depth_format(),
+            Some(TextureFormat::Depth24PlusStencil8)
+        );
+        assert!(options.resolve);
+
+        // deep_clone recreates the GPU resources (no sharing).
+        let clone = target.deep_clone(&device);
+        assert_eq!(clone.width, 32);
+        assert_eq!(clone.height, 16);
+        assert_eq!(clone.sample_count, 4);
+        assert_ne!(clone.texture, target.texture);
+        assert!(clone.has_resolve());
+        assert!(clone.has_depth());
+
+        // copy_settings replaces self with a structural copy of source.
+        let mut copy = RenderTarget::new(&device, 4, 4, TextureFormat::Rgba8Unorm, 1);
+        copy.copy_settings(&device, &target);
+        assert_eq!(copy.width, 32);
+        assert_eq!(copy.sample_count, 4);
+        assert_ne!(copy.texture, target.texture);
+
+        // is_cube / viewport_rect / scissor_rect.
+        let cube = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 1);
+        assert!(cube.is_cube());
+        assert!(!target.is_cube());
+        let cube_clone = cube.deep_clone(&device);
+        assert!(cube_clone.is_cube());
+        assert_eq!(cube_clone.texture.depth_or_array_layers(), 6);
+
+        assert_eq!(target.viewport_rect(), [0.0, 0.0, 32.0, 16.0]);
+        assert_eq!(target.scissor_rect(), [0.0, 0.0, 32.0, 16.0]);
+    }
+
+    #[test]
+    fn render_target_attachment_state() {
+        let device = require_device();
+        let target = RenderTarget::new(&device, 16, 16, TextureFormat::Rgba8Unorm, 1);
+        assert_eq!(target.color_attachment_count(), 1);
+        assert!(target.depth_buffer());
+        assert!(!target.stencil_buffer());
+        assert_eq!(target.attachment_state(), "1:Rgba8Unorm:false:false");
+
+        let stencil = RenderTarget::new_with_options(
+            &device,
+            RenderTargetOptions {
+                width: 16,
+                height: 16,
+                stencil_buffer: true,
+                ..RenderTargetOptions::default()
+            },
+        );
+        assert!(stencil.stencil_buffer());
+        assert_eq!(stencil.attachment_state(), "1:Rgba8Unorm:false:true");
+
+        let no_depth = RenderTarget::new_with_options(
+            &device,
+            RenderTargetOptions {
+                width: 16,
+                height: 16,
+                depth_buffer: false,
+                ..RenderTargetOptions::default()
+            },
+        );
+        assert!(!no_depth.depth_buffer());
+        assert!(!no_depth.stencil_buffer());
+        assert_eq!(no_depth.attachment_state(), "1:Rgba8Unorm:false:false");
+    }
+
+    #[test]
+    fn render_target_pingpong() {
+        let device = require_device();
+        let mut pair = PingPong::new(&device, 32, 32, TextureFormat::Rgba8Unorm, 1);
+        assert_eq!(pair.width(), 32);
+        assert_eq!(pair.height(), 32);
+        assert_eq!(pair.format(), TextureFormat::Rgba8Unorm);
+        assert_eq!(pair.sample_count(), 1);
+        assert!(!pair.is_msaa());
+        assert!(pair.has_depth());
+        assert!(pair.is_write_a());
+        assert_eq!(pair.write_index(), 0);
+        assert_eq!(pair.read_index(), 1);
+
+        // write() is target A while read() is target B.
+        assert_eq!(pair.write().texture, pair.target_a().texture);
+        assert_eq!(pair.read().texture, pair.target_b().texture);
+
+        // Asymmetric sizes make the swap observable.
+        pair.write_mut().resize(&device, 64, 64);
+        assert_eq!(pair.write().width, 64);
+        assert_eq!(pair.read().width, 32);
+
+        pair.swap_buffers();
+        assert!(!pair.is_write_a());
+        assert_eq!(pair.write_index(), 1);
+        assert_eq!(pair.read_index(), 0);
+        assert_eq!(pair.write().width, 32);
+        assert_eq!(pair.read().width, 64);
+
+        // both()/both_mut() expose the pair without the read/write split.
+        {
+            let both = pair.both();
+            assert_eq!(both[0].width, 64);
+            assert_eq!(both[1].width, 32);
+        }
+        {
+            let both = pair.both_mut();
+            both[0].resize(&device, 16, 16);
+            both[1].resize(&device, 16, 16);
+        }
+        assert_eq!(pair.width(), 16);
+
+        // set_size resizes both targets.
+        pair.set_size(&device, 128, 64);
+        assert_eq!(pair.width(), 128);
+        assert_eq!(pair.height(), 64);
+        assert_eq!(pair.read().width, 128);
+        assert_eq!(pair.write().width, 128);
+
+        // reset recreates both targets and resets the write index.
+        pair.reset(
+            &device,
+            RenderTargetOptions::new(8, 8, TextureFormat::Rgba8Unorm, 4),
+        );
+        assert!(pair.is_write_a());
+        assert_eq!(pair.width(), 8);
+        assert_eq!(pair.height(), 8);
+        assert_eq!(pair.sample_count(), 4);
+        assert!(pair.is_msaa());
+        assert!(pair.has_resolve());
+
+        // from_targets adopts existing targets.
+        let a = RenderTarget::new(&device, 4, 4, TextureFormat::Rgba8Unorm, 1);
+        let b = RenderTarget::new(&device, 2, 2, TextureFormat::Rgba8Unorm, 1);
+        let mut adopted = PingPong::from_targets(a, b);
+        assert_eq!(adopted.write().width, 4);
+        assert_eq!(adopted.read().width, 2);
+        adopted.swap();
+        assert_eq!(adopted.write().width, 2);
+        assert_eq!(adopted.read().width, 4);
+
+        // Clone shares the wgpu handles (ref-counted); swap is independent.
+        let mut cloned = pair.clone();
+        assert_eq!(cloned, pair);
+        cloned.swap();
+        assert_ne!(cloned.is_write_a(), pair.is_write_a());
+
+        pair.dispose();
+        cloned.dispose();
+        adopted.dispose();
+    }
+
+    #[test]
+    fn render_target_pingpong_pool_pair() {
+        let device = require_device();
+        let mut pool = RenderTargetPool::new();
+        let (a, b) = pool.create_pair(&device, 32, 32, TextureFormat::Rgba8Unorm, 1);
+        assert_eq!(pool.len(), 2);
+        assert!(pool.get(a).is_some());
+        assert!(pool.get(b).is_some());
+
+        // Give the pair different sizes so the swap is observable.
+        pool.get_mut(a).unwrap().resize(&device, 64, 64);
+        {
+            let (left, right) = pool.get_pair(a, b);
+            assert_eq!(left.map(|target| target.width), Some(64));
+            assert_eq!(right.map(|target| target.width), Some(32));
+        }
+
+        assert!(pool.swap_pair(a, b));
+        {
+            let (left, right) = pool.get_pair(a, b);
+            assert_eq!(left.map(|target| target.width), Some(32));
+            assert_eq!(right.map(|target| target.width), Some(64));
+        }
+
+        // Stale handles are rejected.
+        let stale = RenderTargetHandle::new(Handle::new(a.index() as u32, a.generation() + 1));
+        assert!(!pool.swap_pair(stale, b));
+
+        let (removed_a, removed_b) = pool.remove_pair(a, b);
+        assert_eq!(removed_a.map(|target| target.width), Some(32));
+        assert_eq!(removed_b.map(|target| target.width), Some(64));
+        assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn ping_pong_cube() {
+        let device = require_device();
+        let mut pair = PingPong::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 1);
+        assert!(pair.write().is_cube());
+        assert!(pair.read().is_cube());
+        assert_eq!(pair.write().texture.depth_or_array_layers(), 6);
+        pair.swap();
+        assert!(pair.write().is_cube());
+        assert_eq!(pair.read().texture.depth_or_array_layers(), 6);
+        pair.dispose();
+    }
+
+    #[test]
+    fn ping_pong_debug_clone() {
+        let device = require_device();
+        let pair = PingPong::new(&device, 8, 8, TextureFormat::Rgba8Unorm, 1);
+        let debug = format!("{pair:?}");
+        assert!(debug.contains("PingPong"));
+        assert!(debug.contains("target_a"));
+        let cloned = pair.clone();
+        assert_eq!(cloned, pair);
     }
 }

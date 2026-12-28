@@ -62,6 +62,9 @@
 //!   [`RenderList::iter`], [`RenderList::is_empty`].
 //! * [`MaterialView`] — a `Copy` snapshot of the material state the list needs,
 //!   plus deterministic `material_id` / `program_id` hashes.
+//! * [`InstancedBatch`] / [`batch_instanced`] — contiguous, pipeline-compatible
+//!   runs consumed by the renderer's multi-draw-indirect path. Batching never
+//!   reorders render items: each batch is a slice of its source list.
 //!
 //! # Frustum culling
 //!
@@ -208,6 +211,90 @@ impl RenderItem {
     #[must_use]
     pub fn group_material_index(&self) -> u32 {
         self.group.map_or(0, |group| group.material_index)
+    }
+
+    /// Returns the state that must match for two draws to share an indirect
+    /// render pass state.
+    ///
+    /// The key deliberately excludes the object, draw group, depth and instance
+    /// count: those values are encoded in the renderer's per-draw storage and
+    /// indirect argument buffers. It includes the geometry and material handles
+    /// (and therefore their GPU buffers), all shader-affecting material state,
+    /// and the upstream sort keys that must not be changed by batching.
+    #[must_use]
+    pub fn batch_key(&self) -> InstancedBatchKey {
+        InstancedBatchKey {
+            geometry: self.geometry,
+            material: self.material,
+            program_id: self.program_id,
+            material_id: self.material_id,
+            group_order: self.group_order,
+            render_order: self.render_order,
+            needs_double_pass: self.needs_double_pass,
+        }
+    }
+}
+
+/// Pipeline and render-state compatibility key for [`InstancedBatch`].
+///
+/// Two items with equal keys can be submitted by one
+/// `multi_draw_(indexed_)indirect` call. The key is computed entirely from
+/// [`RenderItem`], so it does not depend on a GPU device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InstancedBatchKey {
+    /// Shared vertex and index buffers.
+    pub geometry: GeometryHandle,
+    /// Shared material resource and CPU-side colour lookup.
+    pub material: MaterialHandle,
+    /// Shared shader program / pipeline state.
+    pub program_id: u64,
+    /// Shared material uniforms.
+    pub material_id: u64,
+    /// Upstream `groupOrder`; retained to preserve sort semantics.
+    pub group_order: u32,
+    /// Upstream `renderOrder`; retained to preserve sort semantics.
+    pub render_order: i32,
+    /// Double-pass items must not be mixed with single-pass items.
+    pub needs_double_pass: bool,
+}
+
+/// A contiguous run of pipeline-compatible render items.
+///
+/// The slice borrows the source [`RenderList`] bucket, so batching allocates no
+/// copies of [`RenderItem`] and cannot reorder draws. A one-item batch is valid;
+/// the renderer submits it directly and reserves indirect draws for runs of at
+/// least two items.
+#[derive(Clone, Copy, Debug)]
+pub struct InstancedBatch<'a> {
+    /// The compatible items, in their original draw order.
+    pub items: &'a [RenderItem],
+    /// The common state of every item in `items`.
+    pub key: InstancedBatchKey,
+}
+
+impl InstancedBatch<'_> {
+    /// Returns the number of render items (and indirect draw commands when the
+    /// run is submitted indirectly).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Returns `true` when the run contains no render items.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Returns the total instance count, saturating at `u32::MAX`.
+    ///
+    /// This is a statistics/planning helper; the renderer performs checked
+    /// arithmetic before writing GPU indirect arguments.
+    #[must_use]
+    pub fn instance_count(&self) -> u32 {
+        self.items.iter().fold(0u32, |total, item| {
+            total.saturating_add(item.instance_count)
+        })
     }
 }
 
@@ -368,6 +455,16 @@ impl RenderList {
             RenderBucket::Transparent => self.transparent.push(item),
             RenderBucket::Transmissive => self.transmissive.push(item),
         }
+    }
+
+    /// Groups the opaque list into contiguous [`InstancedBatch`] runs.
+    ///
+    /// This is a convenience wrapper around the free [`batch_instanced`]
+    /// function. Use that function directly for the transparent and transmissive
+    /// buckets.
+    #[must_use]
+    pub fn batch_instanced(&self) -> Vec<InstancedBatch<'_>> {
+        batch_instanced(&self.opaque)
     }
 
     /// Pushes a light handle (upstream `RenderList#pushLight`).
@@ -580,6 +677,43 @@ pub fn reverse_painter_sort_stable(a: &RenderItem, b: &RenderItem) -> Ordering {
         .then_with(|| a.render_order.cmp(&b.render_order))
         .then_with(|| b.z.total_cmp(&a.z))
         .then_with(|| a.id.cmp(&b.id))
+}
+
+/// Splits `items` into contiguous runs that can share one indirect draw state.
+///
+/// The algorithm is linear in the number of render items. It never sorts,
+/// clones or otherwise reorders `items`; every batch is a borrowed slice of the
+/// input. Empty input returns an empty vector. A one-element run is returned as
+/// a batch so callers can use one uniform iteration for direct and indirect
+/// submission.
+///
+/// ```ignore
+/// for batch in batch_instanced(&render_list.opaque) {
+///     if batch.len() >= 2 {
+///         // multi_draw_(indexed_)indirect(batch.items)
+///     } else {
+///         // draw(batch.items[0])
+///     }
+/// }
+/// ```
+#[must_use]
+pub fn batch_instanced(items: &[RenderItem]) -> Vec<InstancedBatch<'_>> {
+    let mut batches = Vec::new();
+    let mut start = 0usize;
+    let mut index = 1usize;
+    while index <= items.len() {
+        let starts_new_run = index == items.len()
+            || items[index].batch_key() != items[start].batch_key();
+        if starts_new_run {
+            batches.push(InstancedBatch {
+                items: &items[start..index],
+                key: items[start].batch_key(),
+            });
+            start = index;
+        }
+        index += 1;
+    }
+    batches
 }
 
 /// Returns the clip-space z of `center` transformed by `matrix_world` then
@@ -1371,6 +1505,81 @@ mod tests {
         let list = build(&scene, &camera, &device);
         assert_eq!(list.opaque.len(), 1);
         assert_eq!(list.opaque[0].instance_count, 8);
+    }
+
+    #[test]
+    fn instanced_batch_groups_only_compatible_contiguous_items() {
+        let object = ObjectHandle::from_handle(three_core::Handle::new(0, 0));
+        let mesh = MeshHandle::from_handle(three_core::Handle::new(0, 0));
+        let geometry = GeometryHandle::from_handle(three_core::Handle::new(0, 0));
+        let material = MaterialHandle::from_handle(three_core::Handle::new(0, 0));
+        let other_material = MaterialHandle::from_handle(three_core::Handle::new(1, 0));
+        let make = |id: u64, z: f32, instances: u32, material: MaterialHandle| RenderItem {
+            id,
+            z,
+            instance_count: instances,
+            material,
+            ..RenderItem::new(object, mesh, geometry, material, z, 0, 0, 12, 34)
+        };
+
+        let items = [
+            make(0, 1.0, 1, material),
+            make(1, 2.0, 4, material),
+            make(2, 3.0, 1, other_material),
+            make(3, 4.0, 2, material),
+            make(4, 5.0, 8, material),
+        ];
+        let batches = batch_instanced(&items);
+        assert_eq!(batches.len(), 3);
+        assert_eq!(batches[0].len(), 2);
+        assert_eq!(batches[0].items[0].id, 0);
+        assert_eq!(batches[0].items[1].id, 1);
+        assert_eq!(batches[0].instance_count(), 5);
+        assert_eq!(batches[1].len(), 1);
+        assert_eq!(batches[2].len(), 2);
+        assert_eq!(batches[2].instance_count(), 10);
+        assert!(batches.iter().all(|batch| batch.key == items[0].batch_key()
+            || batch.key == items[2].batch_key()));
+
+        // The method form uses the opaque bucket without copying items.
+        let mut list = RenderList::new();
+        list.opaque = items.to_vec();
+        let method_batches = list.batch_instanced();
+        assert_eq!(method_batches.len(), batches.len());
+        assert_eq!(method_batches[0].items.as_ptr(), list.opaque.as_ptr());
+
+        assert!(batch_instanced(&[]).is_empty());
+    }
+
+    #[test]
+    fn instanced_batch_key_includes_render_state_but_not_draw_parameters() {
+        let object = ObjectHandle::from_handle(three_core::Handle::new(0, 0));
+        let mesh = MeshHandle::from_handle(three_core::Handle::new(0, 0));
+        let geometry = GeometryHandle::from_handle(three_core::Handle::new(0, 0));
+        let material = MaterialHandle::from_handle(three_core::Handle::new(0, 0));
+        let base = RenderItem::new(object, mesh, geometry, material, 1.0, 0, 0, 1, 2);
+
+        let other_group = RenderItem {
+            group: Some(Group::new(3, 6, 0)),
+            instance_count: 9,
+            z: f32::NAN,
+            id: 100,
+            object: ObjectHandle::from_handle(three_core::Handle::new(99, 0)),
+            ..base
+        };
+        assert_eq!(base.batch_key(), other_group.batch_key());
+
+        let other_geometry = RenderItem {
+            geometry: GeometryHandle::from_handle(three_core::Handle::new(8, 0)),
+            ..base
+        };
+        assert_ne!(base.batch_key(), other_geometry.batch_key());
+
+        let double_pass = RenderItem {
+            needs_double_pass: true,
+            ..base
+        };
+        assert_ne!(base.batch_key(), double_pass.batch_key());
     }
 
     #[test]

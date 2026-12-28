@@ -11,7 +11,8 @@
 //!
 //! * `roughness` defaults to `1.0`, `metalness` to `0.0`.
 //! * `normal_scale` defaults to `Vector2(1, 1)`.
-//! * `normal_map_type` defaults to [`TangentSpaceNormalMap`] (`0`).
+//! * `normal_map_type` is the [`NormalMapType`] enum, defaulting to
+//!   [`NormalMapType::TangentSpace`] (upstream `TangentSpaceNormalMap`, `0`).
 //! * Every texture slot is `Option<TextureHandle>` (`null` in JavaScript).
 //! * `alpha_test` bumps `version` when it crosses the `0` boundary, exactly like
 //!   the upstream setter.
@@ -40,12 +41,13 @@ use std::any::Any;
 
 use serde_json::Value;
 
-use three_core::{TangentSpaceNormalMap, TextureHandle};
+use three_core::TextureHandle;
 use three_math::{Color, Euler, Plane, Vector2};
 
 use crate::material::{
-    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc,
-    StencilOp, Uuid, copy_accessors, impl_material, material_parameters, ref_accessors,
+    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, NormalMapType, Precision,
+    Side, StencilFunc, StencilOp, Uuid, copy_accessors, impl_material, material_parameters,
+    ref_accessors,
 };
 
 material_parameters! {
@@ -79,8 +81,8 @@ material_parameters! {
         bump_scale: f32 = 1.0,
         /// Normal map (tangent or object space). Default `null`.
         normal_map: Option<TextureHandle> = None,
-        /// The type of normal map: [`TangentSpaceNormalMap`] or [`ObjectSpaceNormalMap`]. Default [`TangentSpaceNormalMap`].
-        normal_map_type: u32 = TangentSpaceNormalMap,
+        /// The type of normal map (upstream `normalMapType`): [`NormalMapType::TangentSpace`] or [`NormalMapType::ObjectSpace`]. Default [`NormalMapType::TangentSpace`].
+        normal_map_type: NormalMapType = NormalMapType::TangentSpace,
         /// How much the normal map affects the material. Default `Vector2(1, 1)`.
         normal_scale: Vector2 = Vector2::new(1.0, 1.0),
         /// Displacement map (repositions vertices). Default `null`.
@@ -229,7 +231,7 @@ impl MeshStandardMaterial {
         bump_map => set_bump_map: Option<TextureHandle>,
         bump_scale => set_bump_scale: f32,
         normal_map => set_normal_map: Option<TextureHandle>,
-        normal_map_type => set_normal_map_type: u32,
+        normal_map_type => set_normal_map_type: NormalMapType,
         normal_scale => set_normal_scale: Vector2,
         displacement_map => set_displacement_map: Option<TextureHandle>,
         displacement_scale => set_displacement_scale: f32,
@@ -324,7 +326,7 @@ mod tests {
     #![allow(clippy::unnecessary_wraps, clippy::field_reassign_with_default)]
 
     use super::*;
-    use three_core::{Handle, ObjectSpaceNormalMap};
+    use three_core::{Handle, ObjectSpaceNormalMap, TangentSpaceNormalMap};
 
     /// Builds a texture handle with a known dense index.
     fn texture(index: u32) -> Option<TextureHandle> {
@@ -384,7 +386,7 @@ mod tests {
         assert_eq!(p.alpha_test, 0.0);
         assert!(!p.vertex_colors);
         assert!(p.user_data.is_object());
-        assert_eq!(p.normal_map_type, TangentSpaceNormalMap);
+        assert_eq!(p.normal_map_type, NormalMapType::TangentSpace);
         assert_eq!(p.depth_func, DepthFunc::LessEqual);
         assert_eq!(p.stencil_func, StencilFunc::Always);
         assert_eq!(p.stencil_write_mask, 0xff);
@@ -397,15 +399,63 @@ mod tests {
     #[test]
     fn standard_normal_map_type_scale() {
         let mut m = MeshStandardMaterial::default();
-        assert_eq!(TangentSpaceNormalMap, 0);
-        assert_eq!(ObjectSpaceNormalMap, 1);
-        assert_eq!(m.normal_map_type(), TangentSpaceNormalMap);
-        m.set_normal_map_type(ObjectSpaceNormalMap);
-        assert_eq!(m.normal_map_type(), ObjectSpaceNormalMap);
+        assert_eq!(NormalMapType::TangentSpace.as_u32(), TangentSpaceNormalMap);
+        assert_eq!(NormalMapType::ObjectSpace.as_u32(), ObjectSpaceNormalMap);
+        assert_eq!(m.normal_map_type(), NormalMapType::TangentSpace);
+        m.set_normal_map_type(NormalMapType::ObjectSpace);
+        assert_eq!(m.normal_map_type(), NormalMapType::ObjectSpace);
         m.set_normal_scale(Vector2::new(0.5, 2.0));
         assert_eq!(m.normal_scale(), Vector2::new(0.5, 2.0));
         m.set_normal_scale(Vector2::new(1.0, -1.0));
         assert_eq!(m.normal_scale(), Vector2::new(1.0, -1.0));
+    }
+
+    /// Acceptance: `normal_map_type_enum` — `normal_map_type` is the
+    /// [`NormalMapType`] enum (not a raw `u32`), consistent with the Lambert /
+    /// Phong / Normal / Toon / Matcap materials.
+    #[test]
+    fn normal_map_type_enum() {
+        // Compile-time proof that the parameter field is exactly `NormalMapType`.
+        let parameters = MeshStandardMaterialParameters::default();
+        let map_type: NormalMapType = parameters.normal_map_type;
+        assert_eq!(map_type, NormalMapType::TangentSpace);
+        assert_eq!(map_type.as_u32(), TangentSpaceNormalMap);
+
+        // Getter / setter roundtrip through the enum.
+        let mut material = MeshStandardMaterial::default();
+        material.set_normal_map_type(NormalMapType::ObjectSpace);
+        let got: NormalMapType = material.normal_map_type();
+        assert_eq!(got, NormalMapType::ObjectSpace);
+        assert_eq!(got.as_u32(), ObjectSpaceNormalMap);
+
+        // Numeric interop with the upstream `constants.js` values.
+        assert_eq!(
+            NormalMapType::from_u32(TangentSpaceNormalMap),
+            NormalMapType::TangentSpace
+        );
+        assert_eq!(
+            NormalMapType::from_u32(ObjectSpaceNormalMap),
+            NormalMapType::ObjectSpace
+        );
+        assert_eq!(
+            NormalMapType::from_u32(2),
+            NormalMapType::TangentSpace,
+            "unknown values fall back to the default variant"
+        );
+        assert_eq!(u32::from(NormalMapType::TangentSpace), TangentSpaceNormalMap);
+        assert_eq!(u32::from(NormalMapType::ObjectSpace), ObjectSpaceNormalMap);
+
+        // Cross-material consistency: Lambert / Phong / Normal already store
+        // the enum and must agree on the default.
+        let lambert = crate::mesh_lambert::MeshLambertMaterial::default();
+        assert_eq!(lambert.normal_map_type(), NormalMapType::TangentSpace);
+        let phong = crate::mesh_phong::MeshPhongMaterial::default();
+        assert_eq!(phong.normal_map_type(), NormalMapType::TangentSpace);
+        let normal = crate::mesh_normal::MeshNormalMaterial::default();
+        assert_eq!(
+            normal.parameters.normal_map_type,
+            NormalMapType::TangentSpace
+        );
     }
 
     #[test]

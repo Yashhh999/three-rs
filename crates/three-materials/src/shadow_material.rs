@@ -185,15 +185,15 @@ mod tests {
     fn shadow_color_opacity() {
         let material = ShadowMaterial::default();
 
-        // Contract defaults: color = 0x000000, opacity = 0.2.
+        // Upstream defaults: color = 0x000000, opacity = 1.0 (base Material).
         assert_eq!(material.color(), Color::BLACK);
         assert_eq!(material.color().get_hex(), 0x000000);
-        assert_eq!(material.opacity(), 0.2);
+        assert_eq!(material.opacity(), 1.0);
         assert!(material.transparent()); // overridden: shadow materials are transparent
         assert!(material.fog());
 
         // Trait getters agree.
-        assert_eq!(material.opacity(), 0.2);
+        assert_eq!(material.opacity(), 1.0);
         assert!(material.transparent());
         assert!(material.fog());
         assert!(material.color_write());
@@ -201,16 +201,28 @@ mod tests {
 
     #[test]
     fn shadow_parameters_default_overrides() {
-        // The parameters struct itself carries the contract overrides.
+        // The parameters struct itself carries the upstream override
+        // (`transparent = true`); every other field keeps the base default.
         let parameters = ShadowMaterialParameters::default();
         assert!(parameters.transparent);
-        assert_eq!(parameters.opacity, 0.2);
+        assert_eq!(parameters.opacity, 1.0);
         assert_eq!(parameters.color, Color::BLACK);
         assert!(parameters.fog);
     }
 
+    /// Acceptance: `shadow_opacity_one` — upstream r188 leaves `opacity` at
+    /// the base `Material` default of `1.0` (the doc example's `0.2` is set
+    /// manually, not by the constructor).
     #[test]
-    fn shadow_default_values_match_upstream_except_opacity() {
+    fn shadow_opacity_one() {
+        let material = ShadowMaterial::default();
+        assert_eq!(material.opacity(), 1.0);
+        assert_eq!(material.parameters.opacity, 1.0);
+        assert_eq!(ShadowMaterialParameters::default().opacity, 1.0);
+    }
+
+    #[test]
+    fn shadow_default_values_match_upstream() {
         let material = ShadowMaterial::default();
 
         // Base Material defaults.
@@ -229,9 +241,9 @@ mod tests {
         assert!(!material.flat_shading());
         assert!(!material.dithering());
 
-        // Upstream r188 leaves opacity at the base default of 1; the frozen
-        // contract pins it to 0.2 (documented divergence).
-        assert_eq!(material.opacity(), 0.2);
+        // Upstream r188 does not override opacity: the base default of 1.0
+        // applies (the doc example sets 0.2 manually).
+        assert_eq!(material.opacity(), 1.0);
     }
 
     #[test]

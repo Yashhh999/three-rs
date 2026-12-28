@@ -11,6 +11,10 @@
 //!   identical bytes (and identical PNGs).
 //! * `headless_frame_time` — `timestamp_ns` is a real Unix-epoch timestamp.
 //! * `headless_msaa` — 1×/2×/4× MSAA and out-of-range clamping.
+//! * `headless_luminance_bounds` — BT.709 mean luma of known scenes lands in
+//!   the expected band and never leaves `[0, 1]`.
+//! * `headless_contrast_bounds` — population luma stddev (contrast) stays in
+//!   `(0, 0.5]` for non-uniform scenes and collapses to `0` for uniform ones.
 //! * `prelude_reexports` lives in `tests/parity.rs`.
 //!
 //! The device is shared across tests (`OnceLock`): creation is expensive and
@@ -335,6 +339,13 @@ fn headless_deterministic_across_devices() {
         a.rgba, b.rgba,
         "a solid triangle is adapter-independent: two devices must agree"
     );
+    // Deterministic PNG: identical pixels must encode to identical bytes on
+    // both devices (the png crate embeds no timestamp or device metadata).
+    assert_eq!(
+        a.to_png().unwrap(),
+        b.to_png().unwrap(),
+        "PNG exports of adapter-independent frames must be byte-identical"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -480,4 +491,136 @@ fn headless_primary_backends() {
         .expect("primary backends must yield an adapter (GL fallback included)");
     let frame = headless.render_triangle(&TriangleSpec::new(8, 8)).unwrap();
     assert!(!frame.is_blank(0));
+}
+
+// ---------------------------------------------------------------------------
+// luminance / contrast bounds
+// ---------------------------------------------------------------------------
+
+/// BT.709 luma of magenta `(1, 0, 1)`: `0.2126 + 0.0722 = 0.2848`.
+const MAGENTA_LUMA: f32 = 0.2126 + 0.0722;
+
+/// Fraction of the framebuffer covered by the smoke-test triangle: the NDC
+/// triangle `(-0.5,-0.5) (0.5,-0.5) (0,0.5)` has area `0.5` inside the
+/// 4-square NDC viewport (`[-1,1]²`), i.e. 12.5%.
+const TRIANGLE_COVERAGE: f32 = 0.125;
+
+#[test]
+fn headless_luminance_bounds() {
+    let headless = device();
+
+    // White triangle on opaque black: the mean BT.709 luma must land near
+    // `TRIANGLE_COVERAGE` (rasterization fill rules move the edge by a few
+    // pixels at most, so allow a generous band).
+    let spec = TriangleSpec::new(64, 64)
+        .with_clear(Color::BLACK)
+        .with_color(Color::WHITE);
+    let frame = headless.render_triangle(&spec).unwrap();
+
+    // Normalized invariants: mean luma in [0, 1], contrast in [0, 0.5].
+    let mean = frame.mean_luma();
+    let stddev = frame.luma_stddev();
+    assert!(
+        (0.0..=1.0).contains(&mean),
+        "mean luma must be normalized to [0, 1], got {mean}"
+    );
+    assert!(
+        (0.0..=0.5).contains(&stddev),
+        "luma stddev must be normalized to [0, 0.5], got {stddev}"
+    );
+    assert!(
+        (mean - TRIANGLE_COVERAGE).abs() < 0.075,
+        "mean luma {mean} outside the 12.5%-coverage band"
+    );
+    // Strong contrast: black background against a white triangle.
+    assert!(
+        (0.20..0.50).contains(&stddev),
+        "contrast {stddev} outside the triangle band"
+    );
+    assert!(frame.unique_colors() >= 2);
+    assert!(!frame.is_blank(0));
+
+    // Saturated white: mean luma is exactly 1.0 and contrast collapses to 0.
+    let white = headless
+        .render_triangle(
+            &TriangleSpec::new(32, 32)
+                .with_clear(Color::WHITE)
+                .with_color(Color::WHITE),
+        )
+        .unwrap();
+    assert!((white.mean_luma() - 1.0).abs() < 1e-6);
+    assert!(white.luma_stddev() < 1e-6);
+
+    // Saturated black: mean luma is exactly 0.0.
+    let black = headless
+        .render_triangle(
+            &TriangleSpec::new(32, 32)
+                .with_clear(Color::BLACK)
+                .with_color(Color::BLACK),
+        )
+        .unwrap();
+    assert_eq!(black.mean_luma(), 0.0);
+    assert!(black.luma_stddev() < 1e-6);
+}
+
+#[test]
+fn headless_contrast_bounds() {
+    let headless = device();
+
+    // CPU-side reference: a 2x1 half-black/half-white frame has the maximum
+    // possible binary-luma contrast (population stddev 0.5) and mean 0.5.
+    let half = Frame::new(2, 1, vec![0, 0, 0, 255, 255, 255, 255, 255]).unwrap();
+    assert!((half.mean_luma() - 0.5).abs() < 1e-6);
+    assert!((half.luma_stddev() - 0.5).abs() < 1e-6);
+
+    // GPU-rendered magenta triangle: mean luma is `MAGENTA_LUMA * coverage`
+    // and contrast is `MAGENTA_LUMA * sqrt(p (1 - p))` for coverage p.
+    let spec = TriangleSpec::new(64, 64)
+        .with_clear(Color::BLACK)
+        .with_color(magenta());
+    let frame = headless.render_triangle(&spec).unwrap();
+    let mean = frame.mean_luma();
+    let stddev = frame.luma_stddev();
+    let expected_mean = MAGENTA_LUMA * TRIANGLE_COVERAGE;
+    let expected_stddev = MAGENTA_LUMA * (TRIANGLE_COVERAGE * (1.0 - TRIANGLE_COVERAGE)).sqrt();
+    assert!(
+        (mean - expected_mean).abs() < 0.02,
+        "magenta mean luma {mean} deviates from {expected_mean}"
+    );
+    assert!(
+        (stddev - expected_stddev).abs() < 0.02,
+        "magenta contrast {stddev} deviates from {expected_stddev}"
+    );
+
+    // MSAA must not collapse contrast: the 4x resolve keeps interior and
+    // exterior pixels exact, so the stddev stays in the same band.
+    let msaa = headless
+        .render_triangle(
+            &TriangleSpec::new(64, 64)
+                .with_samples(4)
+                .with_clear(Color::BLACK)
+                .with_color(magenta()),
+        )
+        .unwrap();
+    assert!(
+        msaa.luma_stddev() > 0.05,
+        "MSAA resolve collapsed contrast: {}",
+        msaa.luma_stddev()
+    );
+    assert!(
+        (msaa.luma_stddev() - stddev).abs() < 0.02,
+        "MSAA resolve shifted contrast from {stddev} to {}",
+        msaa.luma_stddev()
+    );
+
+    // Uniform frames have zero contrast at any tolerance.
+    let uniform = headless
+        .render_triangle(
+            &TriangleSpec::new(32, 32)
+                .with_clear(Color::RED)
+                .with_color(Color::RED),
+        )
+        .unwrap();
+    assert!(uniform.luma_stddev() < 1e-6);
+    assert_eq!(uniform.unique_colors(), 1);
 }

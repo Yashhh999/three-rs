@@ -87,7 +87,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use three_animation::{AnimationClip, InterpolateMode, KeyframeTrack, Skeleton, SkeletonStore};
+use three_animation::{
+    AnimationClip, InterpolateMode, KeyframeTrack, Skeleton, SkeletonStore, update_morph_targets,
+};
 use three_core::{
     Camera, CameraKind, GeometryHandle, Light, LightKind, MaterialHandle, Mesh, MeshHandle,
     Object3D, ObjectHandle, ObjectKind, Scene, SkeletonHandle, TextureHandle, World, object3d,
@@ -529,7 +531,23 @@ impl GltfLoader {
     /// The URL is resolved against [`GltfLoader::path`]; external buffers and
     /// images are resolved against [`GltfLoader::resource_path`] (or the
     /// asset's directory when `resource_path` is empty).
+    ///
+    /// Like the upstream `FileLoader`, `url` may also be a `data:` URI holding
+    /// the whole asset (1:1 with upstream `GLTFLoader.load`: *"This can also be
+    /// a data URI"*). Both `;base64` and percent-encoded data URIs are
+    /// accepted.
     pub fn load(&self, url: &str) -> Result<GltfDocument> {
+        // Upstream `FileLoader` fetches `data:` URIs directly instead of
+        // touching the file system.
+        if url.to_ascii_lowercase().starts_with("data:") {
+            let data = read_uri_bytes(url, Path::new(""))?;
+            let base = if self.resource_path.as_os_str().is_empty() {
+                self.path.clone()
+            } else {
+                self.resource_path.clone()
+            };
+            return self.parse_with_base(&data, &base);
+        }
         let file_path = if Path::new(url).is_absolute() {
             PathBuf::from(url)
         } else {
@@ -565,11 +583,17 @@ impl GltfLoader {
     }
 
     /// Parses an already-loaded glTF byte buffer with an explicit base path.
+    ///
+    /// Embedded buffers (`data:` URIs and the GLB `BIN` chunk) are decoded
+    /// in-memory; external buffers are resolved against `base` (1:1 with
+    /// upstream `GLTFParser.loadBuffer`, which resolves the URI against
+    /// `options.path`).
     pub fn parse_with_base(&self, data: &[u8], base: &Path) -> Result<GltfDocument> {
-        let gltf = gltf::Gltf::from_slice_without_validation(data)?;
+        let gltf = gltf::Gltf::from_slice_without_validation(data).map_err(map_gltf_error)?;
         let json = parse_json(data)?;
+        validate_buffer_types(&json)?;
         let gltf::Gltf { document, blob } = gltf;
-        let buffers = gltf::import_buffers(&document, Some(base), blob)?;
+        let buffers = gltf::import_buffers(&document, Some(base), blob).map_err(map_gltf_error)?;
         let images = load_images(&document, &buffers, base)?;
         let parser = GltfParser {
             document,
@@ -664,6 +688,56 @@ fn extract_glb_json(data: &[u8]) -> Result<Vec<u8>> {
     ))
 }
 
+/// Validates the `type` field of every buffer definition.
+///
+/// 1:1 with upstream `GLTFParser.loadBuffer`:
+///
+/// ```js
+/// if ( bufferDef.type && bufferDef.type !== 'arraybuffer' ) {
+///     throw new Error( 'THREE.GLTFLoader: ' + bufferDef.type +
+///                      ' buffer type is not supported.' );
+/// }
+/// ```
+///
+/// The `gltf` crate ignores the non-standard `type` field, so the check is
+/// performed on the raw JSON before the buffers are imported.
+fn validate_buffer_types(json: &Value) -> Result<()> {
+    let Some(buffers) = json.get("buffers").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for buffer in buffers {
+        if let Some(type_) = buffer.get("type").and_then(Value::as_str) {
+            if type_ != "arraybuffer" {
+                return Err(LoaderError::InvalidData(format!(
+                    "THREE.GLTFLoader: {type_} buffer type is not supported."
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Maps a `gltf` crate error onto [`LoaderError`], preserving the dedicated
+/// buffer / I/O variants frozen in `.three-rs/CONTRACTS.md` §11 instead of
+/// burying them inside [`LoaderError::Gltf`].
+fn map_gltf_error(error: gltf::Error) -> LoaderError {
+    match error {
+        gltf::Error::BufferLength {
+            buffer,
+            expected,
+            actual,
+        } => LoaderError::BufferLength {
+            buffer,
+            expected,
+            actual,
+        },
+        gltf::Error::MissingBlob => LoaderError::MissingBlob,
+        gltf::Error::ExternalReferenceInSliceImport => LoaderError::ExternalReferenceInSliceImport,
+        gltf::Error::Io(io) => LoaderError::Io(io),
+        other => LoaderError::Gltf(other),
+    }
+}
+
 /// Loads every image source into raw bytes plus a MIME type.
 fn load_images(
     document: &gltf::Document,
@@ -705,6 +779,11 @@ fn load_images(
 }
 
 /// Reads a resource URI (data URI, `file://`, or relative path) into bytes.
+///
+/// `data:` URIs are decoded in-memory: `;base64` payloads with
+/// [`base64_decode`], everything else percent-decoded (1:1 with the browser
+/// `fetch` behaviour upstream `FileLoader` relies on). `file://` URIs and
+/// relative paths are resolved against `base` and read from disk.
 fn read_uri_bytes(uri: &str, base: &Path) -> Result<Vec<u8>> {
     let lower = uri.to_ascii_lowercase();
     if lower.starts_with("data:") {
@@ -716,14 +795,37 @@ fn read_uri_bytes(uri: &str, base: &Path) -> Result<Vec<u8>> {
         let header = &uri[..comma];
         let payload = &uri[comma + 1..];
         if !header.to_ascii_lowercase().contains(";base64") {
-            return Err(LoaderError::UnsupportedFeature(
-                "THREE.GLTFLoader: non-base64 data URI.".to_string(),
-            ));
+            return Ok(percent_decode_bytes(payload));
         }
         return base64_decode(payload);
     }
     let path = resolve_path(base, uri)?;
     read_file(&path)
+}
+
+/// Decodes `%XX` percent-encoding into raw bytes.
+///
+/// Unlike [`crate::loader::percent_decode`] (which returns a `String` and is
+/// therefore lossy for non-UTF-8 payloads) this keeps the exact byte values,
+/// which is required for binary image / buffer data URIs.
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
 }
 
 /// Guesses a MIME type from the URI extension or the image magic bytes.
@@ -1049,12 +1151,12 @@ impl GltfParser {
                 let property = path_property(&channel.target.path);
 
                 if channel.target.path == "weights" {
+                    // Upstream creates one track per mesh in the node's
+                    // shallow subtree; a node without any mesh contributes no
+                    // tracks at all.
                     let mut names = Vec::new();
                     if let Some(&handle) = node_cache.get(&channel.target.node) {
                         collect_morph_target_names(world, handle, &mut names);
-                    }
-                    if names.is_empty() {
-                        names.push(node_name);
                     }
                     for target_name in names {
                         let track_name = format!("{target_name}.{property}");
@@ -2007,6 +2109,19 @@ struct SceneBuilder<'p, 's> {
     node_names_used: HashMap<String, u32>,
     textures: Vec<TextureHandle>,
     bone_nodes: HashSet<usize>,
+    /// Mesh definitions marked `isSkinnedMesh` by a node's `skin` reference
+    /// (upstream `_markDefs`).
+    skinned_mesh_defs: HashSet<usize>,
+    /// Geometry handles of meshes that upstream would instantiate as a
+    /// `SkinnedMesh` (skinned mesh definition + `skinIndex` / `skinWeight`
+    /// attributes). Shared by every instance of the mesh definition.
+    skinned_geometries: HashSet<GeometryHandle>,
+    /// Skeleton cache, one entry per glTF skin index (upstream
+    /// `getDependency('skin', index)`).
+    skin_cache: HashMap<usize, SkeletonHandle>,
+    /// Nodes whose full `load_node` (children + skin binding) has completed
+    /// (upstream `getDependency('node', index)` cache).
+    loaded_nodes: HashSet<usize>,
 }
 
 impl<'p, 's> SceneBuilder<'p, 's> {
@@ -2018,6 +2133,20 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 if let Some(joints) = skin.get("joints").and_then(Value::as_array) {
                     for joint in joints.iter().filter_map(Value::as_u64) {
                         bone_nodes.insert(joint as usize);
+                    }
+                }
+            }
+        }
+
+        // `_markDefs`: a mesh definition referenced by a node carrying a
+        // `skin` is instantiated as a `SkinnedMesh` for *every* node that
+        // references it.
+        let mut skinned_mesh_defs = HashSet::new();
+        if let Some(nodes) = parser.json.get("nodes").and_then(Value::as_array) {
+            for node in nodes {
+                if node.get("skin").and_then(Value::as_u64).is_some() {
+                    if let Some(mesh) = node.get("mesh").and_then(Value::as_u64) {
+                        skinned_mesh_defs.insert(mesh as usize);
                     }
                 }
             }
@@ -2062,6 +2191,10 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             node_names_used: HashMap::new(),
             textures: Vec::new(),
             bone_nodes,
+            skinned_mesh_defs,
+            skinned_geometries: HashSet::new(),
+            skin_cache: HashMap::new(),
+            loaded_nodes: HashSet::new(),
         }
     }
 
@@ -2122,21 +2255,28 @@ impl<'p, 's> SceneBuilder<'p, 's> {
     // -- nodes ---------------------------------------------------------------
 
     fn load_node(&mut self, node_index: usize) -> Result<ObjectHandle> {
-        if let Some(&handle) = self.node_cache.get(&node_index) {
-            return Ok(handle);
+        // Upstream caches the full `loadNode` promise in the dependency cache;
+        // `node_cache` only holds the shallow object (joints are loaded
+        // shallow by `load_skin` before the scene graph reaches them).
+        if self.loaded_nodes.contains(&node_index) {
+            return Ok(self.node_cache.get(&node_index).copied().ok_or_else(|| {
+                LoaderError::InvalidData(format!("node {node_index} out of range"))
+            })?);
         }
         let node = self.parser.node_def(node_index)?;
         let handle = self.load_node_shallow(node_index)?;
-        self.node_cache.insert(node_index, handle);
+        self.loaded_nodes.insert(node_index);
+
+        // Upstream binds the skeleton *before* the child nodes are added, so
+        // the traverse only visits the objects created by `_loadNodeShallow`.
+        if let Some(skin_index) = node.skin {
+            let skeleton = self.load_skin(skin_index)?;
+            self.bind_skin(handle, skeleton);
+        }
 
         for child_index in node.children {
             let child = self.load_node(child_index)?;
             object3d::add(&mut self.world.objects, handle, child);
-        }
-
-        if let Some(skin_index) = node.skin {
-            let skeleton = self.load_skin(skin_index)?;
-            self.bind_skin(handle, skeleton);
         }
         Ok(handle)
     }
@@ -2198,6 +2338,12 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     object.scale = Vector3::new(scale[0], scale[1], scale[2]);
                 }
             }
+        }
+
+        // `createNodeMesh`: node-level `weights` override the mesh-level
+        // weights on every mesh in the node's (shallow) subtree.
+        if let Some(weights) = &node.weights {
+            apply_node_weights(&mut self.world, handle, weights);
         }
 
         self.node_cache.insert(node_index, handle);
@@ -2298,35 +2444,36 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 flags,
                 MaterialKind::from_mode(primitive.mode),
             )?;
+            // `Mesh.updateMorphTargets()` is only invoked when the geometry
+            // actually has morph attributes (`Object.keys(morphAttributes)`).
             let morph_count = self
                 .world
                 .geometry::<BufferGeometry>(geometry_handle)
+                .filter(|geometry| !geometry.morph_attributes.is_empty())
                 .and_then(|geometry| geometry.morph_attributes.values().next())
-                .map_or(0, Vec::len);
+                .map(Vec::len);
             let (object, mesh_handle) =
                 create_mesh_object(&mut self.world, geometry_handle, material);
             if let Some(mesh) = self.world.mesh_mut(mesh_handle) {
-                // `Mesh.updateMorphTargets()` initialises the influences to
-                // zero for every morph target, even when the glTF mesh has no
-                // explicit `weights`.
-                if morph_count > 0 {
-                    mesh.morph_target_influences = vec![0.0; morph_count];
-                }
-                if let Some(weights) = &mesh_def.weights {
-                    mesh.morph_target_influences.clone_from(weights);
-                }
-                if let Some(extras) = &mesh_def.extras {
-                    if let Some(target_names) = extras.get("targetNames").and_then(Value::as_array)
-                    {
-                        if target_names.len() == mesh.morph_target_influences.len() {
-                            for (i, name) in target_names.iter().enumerate() {
-                                if let Some(name) = name.as_str() {
-                                    mesh.morph_target_dictionary
-                                        .insert(name.to_string(), i as u32);
-                                }
-                            }
-                        }
-                    }
+                update_morph_targets_from_def(mesh, &mesh_def, morph_count);
+            }
+            // `_markDefs` + `loadMesh`: a skinned mesh definition is
+            // instantiated as a `SkinnedMesh` (and its weights normalized)
+            // only when the geometry carries the skinning attributes.
+            if self.skinned_mesh_defs.contains(&mesh_index) {
+                let has_skinning_attributes = self
+                    .world
+                    .geometry::<BufferGeometry>(geometry_handle)
+                    .is_some_and(|geometry| {
+                        geometry.has_attribute("skinIndex") && geometry.has_attribute("skinWeight")
+                    });
+                if has_skinning_attributes {
+                    self.skinned_geometries.insert(geometry_handle);
+                } else {
+                    log::warn!(
+                        "THREE.GLTFLoader: Missing skinIndex or skinWeight attributes. \
+                         Skinning disabled."
+                    );
                 }
             }
             if let Some(object) = self.world.object_mut(object) {
@@ -2362,7 +2509,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         primitive_index: usize,
         primitive: &PrimitiveDef,
     ) -> Result<GeometryHandle> {
-        let _ = (mesh_index, primitive_index);
+        let _ = primitive_index;
         let key = create_primitive_key(primitive);
         if let Some(geometry) = self.primitive_cache.get(&key) {
             let geometry = geometry.clone();
@@ -2385,6 +2532,16 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             Some(5) => to_triangles_draw_mode(&mut geometry, true)?,
             Some(6) => to_triangles_draw_mode(&mut geometry, false)?,
             _ => {}
+        }
+
+        // `SkinnedMesh.normalizeSkinWeights()` runs once per skinned mesh
+        // creation; normalizing before the primitive cache stores the geometry
+        // keeps every instance (and the cached copy) consistent.
+        if self.skinned_mesh_defs.contains(&mesh_index)
+            && geometry.has_attribute("skinIndex")
+            && geometry.has_attribute("skinWeight")
+        {
+            normalize_skin_weights(&mut geometry);
         }
 
         self.primitive_cache.insert(key, geometry.clone());
@@ -3160,15 +3317,25 @@ impl<'p, 's> SceneBuilder<'p, 's> {
     }
 
     fn load_skin(&mut self, skin_index: usize) -> Result<SkeletonHandle> {
+        // Upstream caches the skin dependency: every node referencing the same
+        // glTF skin shares one `Skeleton`.
+        if let Some(&handle) = self.skin_cache.get(&skin_index) {
+            return Ok(handle);
+        }
         let skin = self.parser.skin_def(skin_index)?;
+        let inverse_bind_matrices = skin
+            .inverse_bind_matrices
+            .map(|index| self.parser.accessor_f32(index))
+            .transpose()?;
         let mut bones = Vec::with_capacity(skin.joints.len());
         let mut bone_inverses = Vec::with_capacity(skin.joints.len());
         for (i, &joint_index) in skin.joints.iter().enumerate() {
+            // Joints are loaded shallow: their children are added when the
+            // scene graph reaches them (upstream `_loadNodeShallow`).
             let joint = self.load_node_shallow(joint_index)?;
             bones.push(joint);
             let mut matrix = Matrix4::identity();
-            if let Some(inverse_bind_matrices) = skin.inverse_bind_matrices {
-                let values = self.parser.accessor_f32(inverse_bind_matrices)?;
+            if let Some(values) = &inverse_bind_matrices {
                 let start = i * 16;
                 if start + 16 <= values.len() {
                     matrix = Matrix4::from_slice(&values[start..start + 16]);
@@ -3178,7 +3345,9 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
         let mut skeleton = Skeleton::with_bone_inverses(bones, bone_inverses);
         skeleton.init(&self.world);
-        Ok(self.skeletons.insert(skeleton))
+        let handle = self.skeletons.insert(skeleton);
+        self.skin_cache.insert(skin_index, handle);
+        Ok(handle)
     }
 
     fn bind_skin(&mut self, root: ObjectHandle, skeleton: SkeletonHandle) {
@@ -3199,17 +3368,16 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             let Some(mesh_handle) = mesh_handle else {
                 continue;
             };
-            // Only skinned meshes (those carrying JOINTS_0 / WEIGHTS_0) are
-            // bound, mirroring upstream's `if (!mesh.isSkinnedMesh) return`.
+            // Only meshes marked `isSkinnedMesh` by `_markDefs` are bound,
+            // mirroring upstream's `if (!mesh.isSkinnedMesh) return`.
             let geometry_handle = self.world.mesh(mesh_handle).map(|mesh| mesh.geometry);
-            let is_skinned = geometry_handle
-                .and_then(|handle| self.world.geometry::<BufferGeometry>(handle))
-                .is_some_and(|geometry| {
-                    geometry.has_attribute("skinIndex") && geometry.has_attribute("skinWeight")
-                });
-            if !is_skinned {
+            let Some(geometry_handle) = geometry_handle else {
+                continue;
+            };
+            if !self.skinned_geometries.contains(&geometry_handle) {
                 continue;
             }
+            // `mesh.bind(skeleton, _identityMatrix)`.
             if let Some(mesh) = self.world.mesh_mut(mesh_handle) {
                 mesh.skeleton = Some(skeleton);
                 mesh.bind_matrix = Matrix4::identity();
@@ -3771,6 +3939,10 @@ fn compute_bounds(
 
 /// Adds morph target attributes to a geometry (1:1 with upstream
 /// `addMorphTargets`).
+///
+/// Handles `POSITION`, `NORMAL` and `COLOR_0` morph targets. A target that
+/// omits a semantic falls back to the geometry's base attribute (upstream
+/// `geometry.attributes.<name>`).
 fn add_morph_targets(
     geometry: &mut BufferGeometry,
     targets: &[BTreeMap<String, usize>],
@@ -3778,6 +3950,7 @@ fn add_morph_targets(
 ) -> Result<()> {
     let mut has_position = false;
     let mut has_normal = false;
+    let mut has_color = false;
     for target in targets {
         if target.contains_key("POSITION") {
             has_position = true;
@@ -3785,13 +3958,17 @@ fn add_morph_targets(
         if target.contains_key("NORMAL") {
             has_normal = true;
         }
+        if target.contains_key("COLOR_0") {
+            has_color = true;
+        }
     }
-    if !has_position && !has_normal {
+    if !has_position && !has_normal && !has_color {
         return Ok(());
     }
 
     let mut positions: Vec<Attribute> = Vec::with_capacity(targets.len());
     let mut normals: Vec<Attribute> = Vec::with_capacity(targets.len());
+    let mut colors: Vec<Attribute> = Vec::with_capacity(targets.len());
     for target in targets {
         if has_position {
             let accessor = if let Some(index) = target.get("POSITION") {
@@ -3817,6 +3994,19 @@ fn add_morph_targets(
             };
             normals.push(accessor);
         }
+        if has_color {
+            let accessor = if let Some(index) = target.get("COLOR_0") {
+                parser.read_accessor(*index)?
+            } else {
+                geometry.get_attribute("color").cloned().ok_or_else(|| {
+                    LoaderError::InvalidData(
+                        "morph target is missing COLOR_0 and the geometry has no color attribute"
+                            .to_string(),
+                    )
+                })?
+            };
+            colors.push(accessor);
+        }
     }
     if has_position {
         geometry
@@ -3827,6 +4017,11 @@ fn add_morph_targets(
         geometry
             .morph_attributes
             .insert("normal".to_string(), normals);
+    }
+    if has_color {
+        geometry
+            .morph_attributes
+            .insert("color".to_string(), colors);
     }
     geometry.morph_targets_relative = true;
     Ok(())
@@ -3895,24 +4090,40 @@ fn extract_cubic_spline_vertices(values: &[f32], value_size: usize) -> Vec<f32> 
     out
 }
 
-/// Collects the names of meshes with morph target influences in a subtree.
+/// Collects the morph target track names of a node (1:1 with upstream
+/// `_createAnimationTracks.collectMorphTargets`).
+///
+/// Every `Mesh` owns a `morphTargetInfluences` array (possibly empty), so
+/// every mesh in the *shallow* subtree contributes its name: the node itself,
+/// plus its direct children when the node is a `Group` (multi-primitive
+/// meshes). Empty names are skipped because `Object3D` has no `uuid` fallback
+/// in three-rs and an empty track name cannot be bound.
 fn collect_morph_target_names(world: &World, root: ObjectHandle, names: &mut Vec<String>) {
-    let mut stack = vec![root];
-    while let Some(handle) = stack.pop() {
-        let Some(object) = world.object(handle) else {
-            continue;
-        };
-        let children = object.children.clone();
-        let has_morph = match object.kind {
-            ObjectKind::Mesh(mesh_handle) => world
-                .mesh(mesh_handle)
-                .is_some_and(|mesh| !mesh.morph_target_influences.is_empty()),
-            _ => false,
-        };
-        if has_morph && !object.name.is_empty() {
-            names.push(object.name.clone());
+    collect_morph_target_name(world, root, names);
+    let is_group = world
+        .object(root)
+        .is_some_and(|object| object.kind == ObjectKind::Group);
+    if is_group {
+        let children = world
+            .object(root)
+            .map_or_else(Vec::new, |object| object.children.clone());
+        for child in children {
+            collect_morph_target_name(world, child, names);
         }
-        stack.extend(children);
+    }
+}
+
+/// Collects `object.name` when `object` is a mesh (upstream
+/// `collectMorphTargets`).
+fn collect_morph_target_name(world: &World, handle: ObjectHandle, names: &mut Vec<String>) {
+    let Some(object) = world.object(handle) else {
+        return;
+    };
+    if !matches!(object.kind, ObjectKind::Mesh(_)) {
+        return;
+    }
+    if !object.name.is_empty() {
+        names.push(object.name.clone());
     }
 }
 
@@ -6093,5 +6304,705 @@ mod tests {
             .unwrap()
             .bone_inverses[0];
         assert!((inverse.elements[12] - -2.0).abs() < 1e-5);
+    }
+
+    // ------------------------------------------------------------------
+    // Acceptance: gltf_embedded / gltf_external (agent 31 — buffers)
+    //
+    // These tests pin the 1:1 behaviour of upstream `GLTFParser.loadBuffer`,
+    // `loadBufferView` and `GLTFBinaryExtension`:
+    //
+    // * embedded buffers — `data:` URIs (base64 and percent-encoded) and the
+    //   GLB `BIN` chunk (`bufferDef.uri === undefined && bufferIndex === 0`);
+    // * external buffers — relative / `file://` / percent-encoded URIs
+    //   resolved against the asset base path (`LoaderUtils.resolveURL`);
+    // * the upstream `bufferDef.type !== 'arraybuffer'` rejection;
+    // * `byteLength` validation and the `MissingBlob` / `Io` error paths.
+    // ------------------------------------------------------------------
+
+    use std::fmt::Write as _;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::Ordering;
+
+    /// A unique temporary directory that is removed on drop.
+    struct TestTempDir {
+        path: PathBuf,
+    }
+
+    impl TestTempDir {
+        fn new(name: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "three_rs_gltf_buffers_{}_{n}_{name}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.path).ok();
+        }
+    }
+
+    /// Extends `bin` with little-endian `f32` values, returning the start offset.
+    fn push_f32(bin: &mut Vec<u8>, values: &[f32]) -> usize {
+        let start = bin.len();
+        for value in values {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        start
+    }
+
+    /// Extends `bin` with little-endian `u16` values, returning the start offset.
+    fn push_u16(bin: &mut Vec<u8>, values: &[u16]) -> usize {
+        let start = bin.len();
+        for value in values {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        start
+    }
+
+    /// Percent-encodes every byte of `data` (RFC 2397 non-base64 data URI).
+    fn percent_encode(data: &[u8]) -> String {
+        let mut out = String::new();
+        for byte in data {
+            let _ = write!(out, "%{byte:02X}");
+        }
+        out
+    }
+
+    /// Builds a complete triangle asset with a single buffer.
+    ///
+    /// The buffer layout (all little-endian) exercises every buffer-reading
+    /// path: multiple bufferViews, an accessor `byteOffset` inside a
+    /// bufferView, an index accessor and a material factor.
+    ///
+    /// ```text
+    ///   0..36    POSITION    3 x VEC3 f32   (bufferView 0)
+    ///  36..40    padding                 (bufferView 1 starts here)
+    ///  40..76    NORMAL     3 x VEC3 f32   (accessor byteOffset 4)
+    ///  76..100   TEXCOORD_0 3 x VEC2 f32   (bufferView 2)
+    /// 100..106   indices    3 x u16        (bufferView 3)
+    /// ```
+    ///
+    /// The returned JSON has an empty buffer URI; the caller fills in
+    /// `json["buffers"][0]["uri"]` (or removes it for GLB).
+    fn triangle_asset_json() -> (Value, Vec<u8>) {
+        let positions = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let normals = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0];
+        let indices = [0u16, 1, 2];
+
+        let mut bin = Vec::new();
+        push_f32(&mut bin, &positions); // 0..36
+        bin.extend_from_slice(&[0u8; 4]); // 36..40
+        push_f32(&mut bin, &normals); // 40..76
+        push_f32(&mut bin, &uvs); // 76..100
+        push_u16(&mut bin, &indices); // 100..106
+
+        let json = serde_json::json!({
+            "asset": { "version": "2.0", "generator": "three-rs-agent-31" },
+            "scene": 0,
+            "scenes": [{ "name": "Scene", "nodes": [0] }],
+            "nodes": [{ "name": "Triangle", "mesh": 0 }],
+            "meshes": [{
+                "name": "TriMesh",
+                "primitives": [{
+                    "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 },
+                    "indices": 3,
+                    "material": 0,
+                    "mode": 4
+                }]
+            }],
+            "materials": [{
+                "name": "Red",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [1.0, 0.0, 0.0, 1.0],
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 1.0
+                }
+            }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 1, "byteOffset": 4, "componentType": 5126, "count": 3,
+                  "type": "VEC3" },
+                { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+                { "bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR" }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962 },
+                { "buffer": 0, "byteOffset": 36, "byteLength": 40, "target": 34962 },
+                { "buffer": 0, "byteOffset": 76, "byteLength": 24, "target": 34962 },
+                { "buffer": 0, "byteOffset": 100, "byteLength": 6, "target": 34963 }
+            ],
+            "buffers": [{ "byteLength": bin.len(), "uri": "" }]
+        });
+        (json, bin)
+    }
+
+    /// Sets the single buffer URI to an embedded base64 `data:` URI.
+    fn embed_buffer(json: &mut Value, bin: &[u8]) {
+        json["buffers"][0]["uri"] = Value::String(format!(
+            "data:application/octet-stream;base64,{}",
+            base64_encode(bin)
+        ));
+    }
+
+    /// Removes the buffer URI (GLB: the `BIN` chunk supplies the bytes).
+    fn remove_buffer_uri(json: &mut Value) {
+        json["buffers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("uri");
+    }
+
+    /// Extracts the flat `f32` values of a named attribute.
+    fn f32_attribute_values(geometry: &BufferGeometry, name: &str) -> Vec<f32> {
+        match geometry.get_attribute(name).unwrap() {
+            Attribute::F32(attribute) => attribute.array.clone(),
+            other => panic!("expected F32 attribute {name}, got {other:?}"),
+        }
+    }
+
+    /// Extracts the index values of a geometry as `u32`.
+    fn index_values(geometry: &BufferGeometry) -> Vec<u32> {
+        let index = geometry.index().unwrap();
+        (0..index.count()).map(|i| index.get(i)).collect()
+    }
+
+    /// Asserts the full triangle asset payload (positions / normals / uvs /
+    /// indices / bounds / material) of [`triangle_asset_json`].
+    fn assert_triangle_asset(document: &GltfDocument) {
+        assert_eq!(document.scenes.len(), 1);
+        assert_eq!(document.scene, 0);
+        assert_eq!(document.asset.version, "2.0");
+        assert_eq!(document.asset.generator, "three-rs-agent-31");
+
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+
+        assert_eq!(
+            f32_attribute_values(geometry, "position"),
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        );
+        assert_eq!(
+            f32_attribute_values(geometry, "normal"),
+            vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            f32_attribute_values(geometry, "uv"),
+            vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!(index_values(geometry), vec![0, 1, 2]);
+        assert_eq!(geometry.get_attribute("position").unwrap().count(), 3);
+        assert_eq!(geometry.get_attribute("normal").unwrap().item_size(), 3);
+
+        let bbox = geometry.bounding_box.as_ref().unwrap();
+        assert!((bbox.min.x - 0.0).abs() < 1e-6);
+        assert!((bbox.max.x - 1.0).abs() < 1e-6);
+        assert!((bbox.max.y - 1.0).abs() < 1e-6);
+        let sphere = geometry.bounding_sphere.as_ref().unwrap();
+        assert!((sphere.radius - 0.5f32.sqrt()).abs() < 1e-5);
+
+        let material = scene
+            .world
+            .material::<MeshStandardMaterial>(mesh.material)
+            .unwrap();
+        assert_eq!(material.name, "Red");
+        assert!((material.parameters.color.r - 1.0).abs() < 1e-6);
+        assert!((material.parameters.color.g - 0.0).abs() < 1e-6);
+        assert!((material.parameters.opacity - 1.0).abs() < 1e-6);
+    }
+
+    /// Acceptance `gltf_embedded`: a complete asset whose buffer is an
+    /// embedded base64 `data:` URI.
+    #[test]
+    fn gltf_embedded() {
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        let document = GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// Embedded GLB: the `BIN` chunk supplies buffer 0 (no URI), 1:1 with
+    /// upstream `bufferDef.uri === undefined && bufferIndex === 0`.
+    #[test]
+    fn gltf_embedded_glb() {
+        let (mut json, bin) = triangle_asset_json();
+        remove_buffer_uri(&mut json);
+        let bytes = glb_from(&json, &bin);
+        let document = GltfLoader::new().parse(&bytes).unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// A GLB may still reference an external buffer by URI; the `BIN` chunk is
+    /// then ignored (upstream `loadBuffer` only uses the body when the URI is
+    /// absent).
+    #[test]
+    fn gltf_embedded_glb_external_buffer() {
+        let dir = TestTempDir::new("glb_external");
+        let (mut json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
+        std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
+        let bytes = glb_from(&json, &[]);
+        let document = GltfLoader::new()
+            .parse_with_base(&bytes, dir.path())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// The whole asset as a base64 `data:` URI passed to `load` (upstream
+    /// `GLTFLoader.load`: *"This can also be a data URI"*).
+    #[test]
+    fn gltf_embedded_data_uri_url() {
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        let bytes = serde_json::to_vec(&json).unwrap();
+        let url = format!(
+            "data:model/gltf+json;base64,{}",
+            base64_encode(&bytes)
+        );
+        let document = GltfLoader::new().load(&url).unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// The whole asset as a percent-encoded (non-base64) `data:` URI.
+    #[test]
+    fn gltf_embedded_percent_encoded_asset_url() {
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        let bytes = serde_json::to_vec(&json).unwrap();
+        let url = format!("data:model/gltf+json,{}", percent_encode(&bytes));
+        let document = GltfLoader::new().load(&url).unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// Acceptance `gltf_external`: a `.gltf` file referencing an external
+    /// `.bin` buffer, loaded through `GltfLoader::load`.
+    #[test]
+    fn gltf_external() {
+        let dir = TestTempDir::new("external");
+        let (json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
+        std::fs::write(dir.path().join("model.gltf"), serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
+
+        let url = dir
+            .path()
+            .join("model.gltf")
+            .to_str()
+            .unwrap()
+            .to_string();
+        let document = GltfLoader::new().load(&url).unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// External buffer resolved against an explicit base (`parse_with_base`).
+    #[test]
+    fn gltf_external_parse_with_base() {
+        let dir = TestTempDir::new("parse_with_base");
+        let (json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
+        std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
+        let document = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// External buffer resolved against `resource_path` when parsing a slice.
+    #[test]
+    fn gltf_external_resource_path() {
+        let dir = TestTempDir::new("resource_path");
+        let (json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
+        std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
+        let mut loader = GltfLoader::new();
+        let _ = loader.set_resource_path(dir.path());
+        let document = loader
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// External buffer resolved against `path` when loading by file name.
+    #[test]
+    fn gltf_external_set_path() {
+        let dir = TestTempDir::new("set_path");
+        let (json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("model.bin".to_string());
+        std::fs::write(dir.path().join("model.gltf"), serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        std::fs::write(dir.path().join("model.bin"), &bin).unwrap();
+        let mut loader = GltfLoader::new();
+        let _ = loader.set_path(dir.path());
+        let document = loader.load("model.gltf").unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// `file://` buffer URIs are stripped of the scheme and read from disk
+    /// (upstream `FileLoader` / `LoaderUtils.resolveURL`).
+    #[test]
+    fn gltf_external_file_scheme() {
+        let dir = TestTempDir::new("file_scheme");
+        let (_, bin) = triangle_asset_json();
+        let bin_path = dir.path().join("model.bin");
+        std::fs::write(&bin_path, &bin).unwrap();
+        let file_uri = format!(
+            "file://{}",
+            bin_path.to_str().unwrap().replace('\\', "/")
+        );
+        let (mut json, _) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String(file_uri);
+        let document = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// Percent-encoded relative buffer URIs are decoded before the file is
+    /// opened (the `gltf` crate decodes relative URIs with `urlencoding`).
+    #[test]
+    fn gltf_external_percent_encoded_uri() {
+        let dir = TestTempDir::new("percent_uri");
+        let (mut json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("my%20model.bin".to_string());
+        std::fs::write(dir.path().join("my model.bin"), &bin).unwrap();
+        let document = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// Buffer URIs may point into a subdirectory of the base path.
+    #[test]
+    fn gltf_external_subdirectory() {
+        let dir = TestTempDir::new("subdirectory");
+        let (mut json, bin) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("sub/model.bin".to_string());
+        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/model.bin"), &bin).unwrap();
+        let document = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap();
+        assert_triangle_asset(&document);
+    }
+
+    /// Mixed buffers: buffer 0 embedded (`data:` URI), buffer 1 external.
+    #[test]
+    fn gltf_external_mixed_buffers() {
+        let dir = TestTempDir::new("mixed");
+        let positions_a = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let positions_b = [2.0f32, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0, 1.0, 0.0];
+        let mut bin_a = Vec::new();
+        push_f32(&mut bin_a, &positions_a);
+        let mut bin_b = Vec::new();
+        push_f32(&mut bin_b, &positions_b);
+        std::fs::write(dir.path().join("b.bin"), &bin_b).unwrap();
+
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0, 1] }],
+            "nodes": [
+                { "name": "Embedded", "mesh": 0 },
+                { "name": "External", "mesh": 1 }
+            ],
+            "meshes": [
+                { "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] },
+                { "primitives": [{ "attributes": { "POSITION": 1 }, "mode": 4 }] }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [2.0, 0.0, 0.0], "max": [3.0, 1.0, 0.0] }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteLength": 36 },
+                { "buffer": 1, "byteLength": 36 }
+            ],
+            "buffers": [
+                { "byteLength": 36, "uri": format!(
+                    "data:application/octet-stream;base64,{}",
+                    base64_encode(&bin_a)
+                ) },
+                { "byteLength": 36, "uri": "b.bin" }
+            ]
+        });
+        let document = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap();
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let children = scene.object(root).children.clone();
+        assert_eq!(children.len(), 2);
+
+        let mesh0 = match scene.object(children[0]).kind {
+            ObjectKind::Mesh(mesh) => mesh,
+            other => panic!("expected mesh, got {other:?}"),
+        };
+        let geometry0 = scene
+            .world
+            .geometry::<BufferGeometry>(scene.mesh(mesh0).geometry)
+            .unwrap();
+        assert_eq!(
+            f32_attribute_values(geometry0, "position"),
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        );
+
+        let mesh1 = match scene.object(children[1]).kind {
+            ObjectKind::Mesh(mesh) => mesh,
+            other => panic!("expected mesh, got {other:?}"),
+        };
+        let geometry1 = scene
+            .world
+            .geometry::<BufferGeometry>(scene.mesh(mesh1).geometry)
+            .unwrap();
+        assert_eq!(
+            f32_attribute_values(geometry1, "position"),
+            vec![2.0, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0, 1.0, 0.0]
+        );
+    }
+
+    /// A missing external buffer surfaces as [`LoaderError::Io`] (upstream
+    /// rejects with `Failed to load buffer "..."`).
+    #[test]
+    fn gltf_external_missing_file() {
+        let dir = TestTempDir::new("missing_file");
+        let (mut json, _) = triangle_asset_json();
+        json["buffers"][0]["uri"] = Value::String("missing.bin".to_string());
+        let error = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap_err();
+        assert!(matches!(error, LoaderError::Io(_)));
+    }
+
+    /// Upstream `loadBuffer` rejects buffers whose `type` is present and not
+    /// `"arraybuffer"`.
+    #[test]
+    fn gltf_external_buffer_type() {
+        // `type: "arraybuffer"` is accepted.
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        json["buffers"][0]["type"] = Value::String("arraybuffer".to_string());
+        let document = GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        assert_triangle_asset(&document);
+
+        // Any other type is rejected with the upstream message.
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        json["buffers"][0]["type"] = Value::String("invalid".to_string());
+        let error = GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap_err();
+        assert!(matches!(error, LoaderError::InvalidData(_)));
+        assert_eq!(
+            error.to_string(),
+            "invalid data: THREE.GLTFLoader: invalid buffer type is not supported."
+        );
+    }
+
+    /// A GLB whose buffer 0 has no URI but whose `BIN` chunk is absent is
+    /// rejected with [`LoaderError::MissingBlob`].
+    #[test]
+    fn gltf_external_missing_blob() {
+        let (mut json, _) = triangle_asset_json();
+        remove_buffer_uri(&mut json);
+        let mut json_bytes = serde_json::to_vec(&json).unwrap();
+        while json_bytes.len() % 4 != 0 {
+            json_bytes.push(b' ');
+        }
+        let total = 12 + 8 + json_bytes.len();
+        let mut glb = Vec::with_capacity(total);
+        glb.extend_from_slice(BINARY_EXTENSION_HEADER_MAGIC);
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&(total as u32).to_le_bytes());
+        glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&BINARY_EXTENSION_CHUNK_TYPE_JSON.to_le_bytes());
+        glb.extend_from_slice(&json_bytes);
+
+        let error = GltfLoader::new().parse(&glb).unwrap_err();
+        assert!(matches!(error, LoaderError::MissingBlob));
+    }
+
+    /// A buffer shorter than its declared `byteLength` is rejected with
+    /// [`LoaderError::BufferLength`] (the `gltf` crate pads to 4-byte
+    /// alignment before comparing).
+    #[test]
+    fn gltf_external_buffer_length() {
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        json["buffers"][0]["byteLength"] = Value::from(1000);
+        let error = GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            LoaderError::BufferLength {
+                buffer: 0,
+                expected: 1000,
+                ..
+            }
+        ));
+    }
+
+    /// An external image URI is read from disk and decoded.
+    #[test]
+    fn gltf_external_image() {
+        let dir = TestTempDir::new("external_image");
+        let png = red_png();
+        std::fs::write(dir.path().join("texture.png"), &png).unwrap();
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        json["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] =
+            serde_json::json!({ "index": 0 });
+        json["textures"] = serde_json::json!([{ "source": 0 }]);
+        json["images"] = serde_json::json!([
+            { "uri": "texture.png", "mimeType": "image/png" }
+        ]);
+        let document = GltfLoader::new()
+            .parse_with_base(&serde_json::to_vec(&json).unwrap(), dir.path())
+            .unwrap();
+        assert_eq!(document.textures.len(), 1);
+        let scene = &document.scenes[0];
+        let texture = scene
+            .world
+            .texture::<Texture>(document.textures[0])
+            .unwrap();
+        assert_eq!(texture.name, "texture.png");
+        let image = texture.source.data.as_image().unwrap();
+        assert_eq!(image.width(), 2);
+        assert_eq!(image.height(), 2);
+    }
+
+    /// Embedded image URIs: base64 and percent-encoded forms.
+    #[test]
+    fn gltf_embedded_image_uri() {
+        let png = red_png();
+        let (mut json, bin) = triangle_asset_json();
+        embed_buffer(&mut json, &bin);
+        json["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] =
+            serde_json::json!({ "index": 0 });
+        json["textures"] = serde_json::json!([{ "source": 0 }]);
+
+        // Base64 form.
+        json["images"] = serde_json::json!([{
+            "uri": format!("data:image/png;base64,{}", base64_encode(&png)),
+            "mimeType": "image/png"
+        }]);
+        let document = GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        assert_eq!(document.textures.len(), 1);
+        let scene = &document.scenes[0];
+        let texture = scene
+            .world
+            .texture::<Texture>(document.textures[0])
+            .unwrap();
+        assert_eq!(texture.source.data.as_image().unwrap().width(), 2);
+
+        // Percent-encoded form.
+        json["images"] = serde_json::json!([{
+            "uri": format!("data:image/png,{}", percent_encode(&png)),
+            "mimeType": "image/png"
+        }]);
+        let document = GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap();
+        assert_eq!(document.textures.len(), 1);
+        let scene = &document.scenes[0];
+        let texture = scene
+            .world
+            .texture::<Texture>(document.textures[0])
+            .unwrap();
+        let image = texture.source.data.as_image().unwrap();
+        assert_eq!(image.width(), 2);
+        assert_eq!(image.height(), 2);
+    }
+
+    /// [`percent_decode_bytes`] keeps non-UTF-8 byte values intact.
+    #[test]
+    fn test_percent_decode_bytes() {
+        assert_eq!(percent_decode_bytes("plain"), b"plain");
+        assert_eq!(percent_decode_bytes("a%20b"), b"a b");
+        assert_eq!(percent_decode_bytes("%00%FF%FE"), vec![0x00, 0xFF, 0xFE]);
+        assert_eq!(percent_decode_bytes("%zz"), b"%zz");
+        assert_eq!(percent_decode_bytes("%"), b"%");
+        assert_eq!(percent_decode_bytes(""), Vec::<u8>::new());
+    }
+
+    /// [`validate_buffer_types`] accepts missing / `arraybuffer` types and
+    /// rejects everything else with the upstream message.
+    #[test]
+    fn test_validate_buffer_types() {
+        assert!(validate_buffer_types(&serde_json::json!({})).is_ok());
+        assert!(validate_buffer_types(&serde_json::json!({ "buffers": [] })).is_ok());
+        assert!(
+            validate_buffer_types(&serde_json::json!({
+                "buffers": [{ "byteLength": 0 }, { "byteLength": 0, "type": "arraybuffer" }]
+            }))
+            .is_ok()
+        );
+        let error = validate_buffer_types(&serde_json::json!({
+            "buffers": [{ "byteLength": 0, "type": "element" }]
+        }))
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid data: THREE.GLTFLoader: element buffer type is not supported."
+        );
+    }
+
+    /// [`map_gltf_error`] preserves the dedicated buffer / I/O variants.
+    #[test]
+    fn test_map_gltf_error() {
+        let buffer_length = map_gltf_error(gltf::Error::BufferLength {
+            buffer: 3,
+            expected: 100,
+            actual: 4,
+        });
+        assert!(matches!(
+            buffer_length,
+            LoaderError::BufferLength {
+                buffer: 3,
+                expected: 100,
+                actual: 4
+            }
+        ));
+        assert!(matches!(
+            map_gltf_error(gltf::Error::MissingBlob),
+            LoaderError::MissingBlob
+        ));
+        assert!(matches!(
+            map_gltf_error(gltf::Error::ExternalReferenceInSliceImport),
+            LoaderError::ExternalReferenceInSliceImport
+        ));
+        let io = map_gltf_error(gltf::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "nope",
+        )));
+        assert!(matches!(io, LoaderError::Io(_)));
+        // Unknown errors stay inside `LoaderError::Gltf`.
+        let other = map_gltf_error(gltf::Error::UnsupportedScheme);
+        assert!(matches!(other, LoaderError::Gltf(_)));
     }
 }

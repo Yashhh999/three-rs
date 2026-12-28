@@ -33,6 +33,13 @@
 //! [`crate::render_target::RenderTarget`]; this module only describes the
 //! sample count and produces the [`wgpu::MultisampleState`].
 //!
+//! A format can support multisampling *without* supporting the resolve
+//! operation (the `MULTISAMPLE_RESOLVE` format-feature flag). Query
+//! [`Msaa::resolve_supported`] / [`Msaa::max_resolve_sample_count`] (or the
+//! adapter-level [`Msaa::resolve_supported_for_format`]) before requesting
+//! `samples > 1`; when resolve is unavailable the renderer must fall back to
+//! `1` sample, exactly like Three.js `WebGPUBackend` does.
+//!
 //! ```rust
 //! use three_wgpu::msaa::Msaa;
 //! let msaa = Msaa::new(4);

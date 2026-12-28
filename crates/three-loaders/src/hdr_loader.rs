@@ -263,6 +263,20 @@ impl HdrDocument {
     pub fn generate_mipmaps(&self) -> bool {
         false
     }
+
+    /// Returns the texture minification filter: always
+    /// [`three_materials::TextureFilter::Linear`] (upstream `LinearFilter`).
+    #[must_use]
+    pub fn min_filter(&self) -> three_materials::TextureFilter {
+        three_materials::TextureFilter::Linear
+    }
+
+    /// Returns the texture magnification filter: always
+    /// [`three_materials::TextureFilter::Linear`] (upstream `LinearFilter`).
+    #[must_use]
+    pub fn mag_filter(&self) -> three_materials::TextureFilter {
+        three_materials::TextureFilter::Linear
+    }
 }
 
 /// Decoded RGBE pixel data.
@@ -473,9 +487,11 @@ fn parse_exposure(line: &str) -> Option<f32> {
 }
 
 /// Matches `/^\s*FORMAT=(\S+)\s*$/`.
+///
+/// Note that upstream allows **no** whitespace between `FORMAT=` and the
+/// value (`(\S+)` must start immediately after `=`).
 fn parse_format(line: &str) -> Option<&str> {
     let rest = line.trim_start().strip_prefix("FORMAT=")?;
-    let rest = rest.trim_start();
     let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
     if end == 0 {
         return None;
@@ -621,7 +637,9 @@ fn read_pixels_rle(buffer: &[u8], width: usize, height: usize) -> Result<Vec<u8>
             }
 
             if is_encoded_run {
-                let byte_value = buffer[pos.min(buffer.len().saturating_sub(1))];
+                // Upstream reads `buffer[pos++]`; an out-of-bounds read yields
+                // `undefined`, which `Uint8Array` stores as `0`.
+                let byte_value = buffer.get(pos).copied().unwrap_or(0);
                 pos += 1;
                 for slot in scanline_buffer.iter_mut().take(ptr + count).skip(ptr) {
                     *slot = byte_value;
@@ -1048,5 +1066,121 @@ mod tests {
 
         let empty = HdrData::Float(Vec::new());
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn test_hdr_format_rejects_leading_space() {
+        // Upstream `/^\s*FORMAT=(\S+)\s*$/` has no `\s*` after `=`.
+        assert_eq!(parse_format("FORMAT= 32-bit_rle_rgbe"), None);
+        assert_eq!(parse_format("FORMAT=\t32-bit_rle_rgbe"), None);
+        assert_eq!(
+            parse_format("FORMAT=32-bit_rle_rgbe"),
+            Some("32-bit_rle_rgbe")
+        );
+        assert_eq!(
+            parse_format("  FORMAT=32-bit_rle_rgbe  "),
+            Some("32-bit_rle_rgbe")
+        );
+    }
+
+    #[test]
+    fn test_hdr_rle_truncated_encoded_run_fills_zero() {
+        // Marker + an encoded-run count with no value byte. Upstream reads
+        // `buffer[pos++]` out of bounds -> `undefined` -> 0.
+        let data: [u8; 5] = [2, 2, 0, 8, 136];
+        let buffer = with_data(&header(8, 1), &data);
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
+        let rgba = doc.to_rgba_f32();
+        assert_eq!(rgba.len(), 32);
+        for pixel in 0..8 {
+            assert_approx(rgba[pixel * 4], 0.0);
+            assert_approx(rgba[pixel * 4 + 1], 0.0);
+            assert_approx(rgba[pixel * 4 + 2], 0.0);
+            assert_approx(rgba[pixel * 4 + 3], 1.0);
+        }
+    }
+
+    #[test]
+    fn test_hdr_flat_path_for_wide_scanline() {
+        // `width > 0x7fff` always takes the flat path, even when the first
+        // bytes look like an RLE marker.
+        let data: [u8; 4] = [255, 0, 0, 128];
+        let buffer = with_data(&header(0x8000, 0), &data);
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
+        assert_eq!(doc.width, 0x8000);
+        assert_eq!(doc.height, 0);
+        // Flat path: numElements = data.len() / 4 = 1.
+        assert_eq!(doc.pixel_count(), 1);
+        assert_approx(doc.to_rgba_f32()[0], 1.0);
+        assert_approx(doc.to_rgba_f32()[3], 1.0);
+    }
+
+    #[test]
+    fn test_hdr_texture_metadata() {
+        let buffer = with_data(&header(1, 1), &[255, 0, 0, 128]);
+        let doc = HdrLoader::new().parse(&buffer).unwrap();
+        assert_eq!(
+            doc.min_filter(),
+            three_materials::TextureFilter::Linear
+        );
+        assert_eq!(
+            doc.mag_filter(),
+            three_materials::TextureFilter::Linear
+        );
+        assert_eq!(doc.color_space(), three_math::ColorSpace::LinearSrgb);
+        assert!(doc.flip_y());
+        assert!(!doc.generate_mipmaps());
+    }
+
+    /// Acceptance test: end-to-end RGBE decode of an 8x2 RLE image.
+    ///
+    /// Scanline 0 is `(255, 0, 0, 128)` repeated (red, exponent 128), scanline
+    /// 1 is `(128, 64, 32, 129)` repeated (exponent 129 -> scale `2/255`).
+    #[test]
+    fn rgbe_decode() {
+        let mut data: Vec<u8> = vec![2, 2, 0, 8, 136, 255, 136, 0, 136, 0, 136, 128];
+        data.extend_from_slice(&[2, 2, 0, 8, 136, 128, 136, 64, 136, 32, 136, 129]);
+        let buffer = with_data(&header(8, 2), &data);
+
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
+        assert_eq!(doc.width, 8);
+        assert_eq!(doc.height, 2);
+        assert_eq!(doc.pixel_count(), 16);
+        let rgba = doc.to_rgba_f32();
+        assert_eq!(rgba.len(), 64);
+        // First pixel of scanline 0.
+        assert_approx(rgba[0], 1.0);
+        assert_approx(rgba[1], 0.0);
+        assert_approx(rgba[2], 0.0);
+        assert_approx(rgba[3], 1.0);
+        // Last pixel of scanline 0.
+        assert_approx(rgba[28], 1.0);
+        // First pixel of scanline 1 (exponent 129 -> scale 2/255).
+        assert_approx(rgba[32], 256.0 / 255.0);
+        assert_approx(rgba[33], 128.0 / 255.0);
+        assert_approx(rgba[34], 64.0 / 255.0);
+        assert_approx(rgba[35], 1.0);
+
+        // The half-float path produces the same values (exact bit patterns).
+        let doc = HdrLoader::new().parse(&buffer).unwrap();
+        assert_eq!(doc.data_type, HdrDataType::HalfFloat);
+        let half = doc.data.as_u16().unwrap();
+        assert_eq!(half.len(), 64);
+        assert_eq!(half[0], to_half_float(1.0));
+        assert_eq!(half[3], to_half_float(1.0));
+        assert_eq!(half[32], to_half_float(256.0 / 255.0));
+        assert_eq!(half[33], to_half_float(128.0 / 255.0));
+        assert_eq!(half[34], to_half_float(64.0 / 255.0));
+        assert_eq!(half[35], to_half_float(1.0));
+        assert_approx(doc.to_rgba_f32()[0], 1.0);
     }
 }

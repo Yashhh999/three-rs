@@ -15,7 +15,8 @@
 //!   pixels back instead).
 //! * `examples/jsm/offscreen/scene.js` — `PerspectiveCamera(40, w/h, 1, 1000)`
 //!   at `z = 200`, `Fog(0x444466, 100, 400)`, `Color(0x444466)` background,
-//!   100 flat-shaded icosahedra, and `WebGLRenderer({ antialias: true, canvas })`.
+//!   100 `MeshMatcapMaterial` icosahedra (`IcosahedronGeometry(5, 8)`), and
+//!   `WebGLRenderer({ antialias: true, canvas })`.
 //!   The `antialias: true` → 4× MSAA default is mirrored by
 //!   [`resolve_samples`] and [`TriangleSpec::with_samples`].
 //! * `src/renderers/common/Renderer.js` — `autoClear = true`, clear alpha

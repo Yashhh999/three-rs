@@ -92,6 +92,15 @@ pub enum InterpolateMode {
 }
 
 impl InterpolateMode {
+    /// Upstream `InterpolateDiscrete` (`2300`).
+    pub const INTERPOLATE_DISCRETE: u32 = 2300;
+    /// Upstream `InterpolateLinear` (`2301`).
+    pub const INTERPOLATE_LINEAR: u32 = 2301;
+    /// Upstream `InterpolateSmooth` (`2302`).
+    pub const INTERPOLATE_SMOOTH: u32 = 2302;
+    /// Upstream `InterpolateBezier` (`2303`).
+    pub const INTERPOLATE_BEZIER: u32 = 2303;
+
     /// Returns `true` for the cubic (smooth) interpolation modes.
     ///
     /// Upstream treats `InterpolateSmooth` specially in [`KeyframeTrack::optimize`]:
@@ -116,22 +125,39 @@ impl InterpolateMode {
             Self::Cubic | Self::CubicCentripetal | Self::CubicChordal | Self::CubicCatmullRom => {
                 2302
             }
+            Self::Bezier => 2303,
         }
     }
 
     /// Parses an upstream numeric constant into a mode.
     ///
-    /// Returns `None` for unknown values (including `InterpolateBezier = 2303`,
-    /// which has no Rust counterpart because Bezier tangents are not part of
-    /// the frozen contract).
+    /// Returns `None` for unknown values.
     #[must_use]
     pub const fn from_upstream(value: i32) -> Option<Self> {
         match value {
             2300 => Some(Self::Discrete),
             2301 => Some(Self::Linear),
             2302 => Some(Self::Cubic),
+            2303 => Some(Self::Bezier),
             _ => None,
         }
+    }
+
+    /// Returns the upstream numeric constant as a `u32`.
+    ///
+    /// Equivalent to [`as_upstream`](Self::as_upstream) for the (non-negative)
+    /// upstream constants.
+    #[must_use]
+    pub const fn to_u32(self) -> u32 {
+        self.as_upstream() as u32
+    }
+
+    /// Parses an upstream numeric constant (as a `u32`) into a mode.
+    ///
+    /// Returns `None` for unknown values.
+    #[must_use]
+    pub const fn from_u32(value: u32) -> Option<Self> {
+        Self::from_upstream(value as i32)
     }
 
     /// Returns the mode name used in error messages.
@@ -144,6 +170,45 @@ impl InterpolateMode {
             Self::CubicCentripetal => "CubicCentripetal",
             Self::CubicChordal => "CubicChordal",
             Self::CubicCatmullRom => "CubicCatmullRom",
+            Self::Bezier => "Bezier",
+        }
+    }
+
+    /// Builds the interpolant for this mode.
+    ///
+    /// `parameter_positions` are the ascending keyframe times, `sample_values`
+    /// the flat sample buffer and `value_size` the per-sample stride.
+    ///
+    /// The cubic variants build a [`CubicInterpolant`]; [`InterpolateMode::Bezier`]
+    /// falls back to a [`LinearInterpolant`] because upstream's
+    /// `BezierInterpolant` (which requires explicit tangent data) is not part
+    /// of the frozen contract.
+    #[must_use]
+    pub fn create_interpolant(
+        self,
+        parameter_positions: Vec<f32>,
+        sample_values: Vec<f32>,
+        value_size: usize,
+    ) -> Box<dyn Interpolant> {
+        match self {
+            Self::Discrete => Box::new(DiscreteInterpolant::new(
+                parameter_positions,
+                sample_values,
+                value_size,
+            )),
+            Self::Cubic
+            | Self::CubicCentripetal
+            | Self::CubicChordal
+            | Self::CubicCatmullRom => Box::new(CubicInterpolant::new(
+                parameter_positions,
+                sample_values,
+                value_size,
+            )),
+            Self::Linear | Self::Bezier => Box::new(LinearInterpolant::new(
+                parameter_positions,
+                sample_values,
+                value_size,
+            )),
         }
     }
 }
@@ -758,7 +823,8 @@ macro_rules! define_f32_track {
                 let value_size = self.value_size();
                 let inner = if $quaternion {
                     // Upstream `QuaternionKeyframeTrack` only supports Linear
-                    // and Discrete; Smooth falls back to Linear with a warning.
+                    // and Discrete; Smooth (and Bezier) fall back to Linear
+                    // (spherical interpolation) with a warning.
                     match self.interpolation {
                         InterpolateMode::Discrete => {
                             KeyframeInterpolantInner::Discrete(DiscreteInterpolant::new(times, values, value_size))
@@ -772,10 +838,15 @@ macro_rules! define_f32_track {
                         InterpolateMode::Discrete => {
                             KeyframeInterpolantInner::Discrete(DiscreteInterpolant::new(times, values, value_size))
                         }
-                        InterpolateMode::Linear => {
+                        InterpolateMode::Linear | InterpolateMode::Bezier => {
                             KeyframeInterpolantInner::Linear(LinearInterpolant::new(times, values, value_size))
                         }
-                        _ => KeyframeInterpolantInner::Cubic(CubicInterpolant::new(times, values, value_size)),
+                        InterpolateMode::Cubic
+                        | InterpolateMode::CubicCentripetal
+                        | InterpolateMode::CubicChordal
+                        | InterpolateMode::CubicCatmullRom => {
+                            KeyframeInterpolantInner::Cubic(CubicInterpolant::new(times, values, value_size))
+                        }
                     }
                 };
                 KeyframeInterpolant {
@@ -2320,6 +2391,7 @@ fn parse_track_name_inner(track_name: &str) -> Result<ParsedTrackName, PropertyB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interpolant::InterpolationMode;
 
     const EPS: f32 = 1e-6;
 
@@ -2489,6 +2561,7 @@ mod tests {
             InterpolateMode::CubicCentripetal,
             InterpolateMode::CubicChordal,
             InterpolateMode::CubicCatmullRom,
+            InterpolateMode::Bezier,
         ];
         for mode in modes {
             assert_eq!(mode.to_string(), mode.as_str());
@@ -2497,6 +2570,7 @@ mod tests {
             InterpolateMode::Linear,
             InterpolateMode::Discrete,
             InterpolateMode::Cubic,
+            InterpolateMode::Bezier,
         ] {
             assert_eq!(
                 InterpolateMode::from_upstream(mode.as_upstream()),
@@ -2518,13 +2592,55 @@ mod tests {
         assert_eq!(InterpolateMode::Linear.as_upstream(), 2301);
         assert_eq!(InterpolateMode::Discrete.as_upstream(), 2300);
         assert_eq!(InterpolateMode::Cubic.as_upstream(), 2302);
-        assert_eq!(InterpolateMode::from_upstream(2303), None);
+        assert_eq!(InterpolateMode::Bezier.as_upstream(), 2303);
         assert_eq!(InterpolateMode::from_upstream(0), None);
         assert!(InterpolateMode::Cubic.is_cubic());
         assert!(InterpolateMode::CubicCatmullRom.is_cubic());
         assert!(!InterpolateMode::Linear.is_cubic());
         assert!(!InterpolateMode::Discrete.is_cubic());
+        assert!(!InterpolateMode::Bezier.is_cubic());
         assert_eq!(InterpolateMode::default(), InterpolateMode::Linear);
+    }
+
+    #[test]
+    fn interpolate_mode_unified() {
+        // `InterpolationMode` (interpolant module) is a type alias for
+        // `InterpolateMode` (keyframe_track module): both names denote the
+        // same type, so values are freely interchangeable.
+        fn assert_same_type<T>(value: T) -> T {
+            value
+        }
+        let mode: InterpolateMode = InterpolateMode::Cubic;
+        let alias: InterpolationMode = mode;
+        let back: InterpolateMode = assert_same_type(alias);
+        assert_eq!(back, InterpolateMode::Cubic);
+
+        // Both names expose the same variants and associated constants.
+        assert_eq!(InterpolationMode::Linear, InterpolateMode::Linear);
+        assert_eq!(InterpolationMode::Discrete, InterpolateMode::Discrete);
+        assert_eq!(InterpolationMode::Cubic, InterpolateMode::Cubic);
+        assert_eq!(InterpolationMode::Bezier, InterpolateMode::Bezier);
+        assert_eq!(
+            InterpolationMode::INTERPOLATE_SMOOTH,
+            InterpolateMode::INTERPOLATE_SMOOTH
+        );
+        assert_eq!(
+            InterpolationMode::from_u32(2302),
+            InterpolateMode::from_upstream(2302)
+        );
+
+        // The factory is reachable through both names.
+        let mut a = InterpolateMode::Cubic.create_interpolant(
+            vec![0.0, 1.0],
+            vec![0.0, 10.0],
+            1,
+        );
+        let mut b = InterpolationMode::Cubic.create_interpolant(
+            vec![0.0, 1.0],
+            vec![0.0, 10.0],
+            1,
+        );
+        assert_eq!(a.evaluate(0.5), b.evaluate(0.5));
     }
 
     // ------------------------------------------------------------------
@@ -2697,6 +2813,7 @@ mod tests {
             InterpolateMode::CubicCentripetal,
             InterpolateMode::CubicChordal,
             InterpolateMode::CubicCatmullRom,
+            InterpolateMode::Bezier,
         ];
         for mode in modes {
             let track = NumberKeyframeTrack::new("n", times.clone(), values.clone())
@@ -2707,7 +2824,9 @@ mod tests {
             assert_eq!(result.len(), 1);
             if mode == InterpolateMode::Discrete {
                 assert!(approx(result[0], 0.0));
-            } else if mode == InterpolateMode::Linear {
+            } else if mode == InterpolateMode::Linear || mode == InterpolateMode::Bezier {
+                // Linear interpolation; Bezier falls back to linear because no
+                // bezier interpolant is provided.
                 assert!(approx(result[0], 0.5));
             } else {
                 // All cubic variants use the uniform Catmull-Rom spline.

@@ -868,7 +868,14 @@ impl OrbitControls {
     ///
     /// In a DOM-free build this only stores the element metrics; the caller is
     /// responsible for translating browser events into [`InputEvent`]s.
+    ///
+    /// Like upstream `Controls.connect`, connecting an already-connected
+    /// controls instance disconnects it first, which resets the interaction
+    /// state, the key-event flag, the Control-key flag and the pointer lists.
     pub fn connect(&mut self, dom_element: DomElement) {
+        if self.dom_element.is_some() {
+            self.disconnect();
+        }
         self.dom_element = Some(dom_element);
     }
 
@@ -1030,7 +1037,24 @@ impl OrbitControls {
     ///
     /// Events that change the camera call [`OrbitControls::update`] internally
     /// with no delta time, exactly like the JavaScript handlers do.
+    ///
+    /// Upstream `connect()` also attaches capture-phase `keydown` / `keyup`
+    /// listeners on `ownerDocument` that track whether the Control key is
+    /// physically held (`_controlActive`). They fire regardless of `enabled`
+    /// and of [`OrbitControls::listen_to_key_events`], and are what makes the
+    /// pinch-zoom heuristic in `_customWheelEvent` work: a wheel event with
+    /// `ctrlKey` set is only treated as a pinch (10x `deltaY`) when the
+    /// Control key was *not* seen being pressed. The port models the same
+    /// behaviour here, gated on a connected element like the DOM listeners.
     pub fn handle_event(&mut self, world: &mut World, event: &InputEvent) {
+        if self.dom_element.is_some() && event.key == "Control" {
+            match event.kind {
+                InputKind::KeyDown => self.control_active = true,
+                InputKind::KeyUp => self.control_active = false,
+                _ => {}
+            }
+        }
+
         match event.kind {
             InputKind::PointerDown => self.on_pointer_down(world, event),
             InputKind::PointerMove => self.on_pointer_move(world, event),
@@ -1880,11 +1904,11 @@ impl OrbitControls {
         let object_handle: ObjectHandle = self.camera.into();
 
         // ---- read the camera transform ---------------------------------
-        let (mut position, mut quaternion, up) = {
+        let (mut position, up) = {
             let Some(object) = world.object(object_handle) else {
                 return false;
             };
-            (object.position, object.quaternion, object.up)
+            (object.position, object.up)
         };
         let Some(camera) = world.camera(self.camera) else {
             return false;
@@ -1991,23 +2015,21 @@ impl OrbitControls {
         // rotate offset back to "camera-up-vector-is-up" space
         position = self.target.add(&v);
 
-        // Write the transform back so `look_at_world` can use an up-to-date
-        // `matrix_world` (upstream `object.lookAt` calls `updateWorldMatrix`).
+        // Write the position back. `look_at_world` refreshes `matrix_world`
+        // itself: upstream `object.lookAt` calls `updateWorldMatrix(true,
+        // false)`, which only recomputes `matrix` when `matrixAutoUpdate`
+        // is set, so the port must not force an update here.
         if let Some(object) = world.object_mut(object_handle) {
             object.position = position;
-            object.quaternion = quaternion;
-            object.up = up;
-            object.update_matrix();
         }
         look_at_world(world, object_handle, self.target);
 
-        let (quaternion_after, matrix_world) = {
+        let (quaternion, matrix_world) = {
             let Some(object) = world.object(object_handle) else {
                 return false;
             };
             (object.quaternion, object.matrix_world)
         };
-        quaternion = quaternion_after;
 
         if self.enable_damping {
             self.spherical_delta.theta *= 1.0 - self.damping_factor;
@@ -2146,13 +2168,15 @@ impl Default for OrbitControls {
 ///
 /// The world matrix is refreshed first (upstream `lookAt` calls
 /// `updateWorldMatrix(true, false)`), then the parent's world rotation is
-/// removed so the resulting quaternion is local.
+/// removed so the resulting quaternion is local. The refresh must happen
+/// *before* the parent's world matrix is read: upstream extracts the parent
+/// rotation after `updateWorldMatrix` has brought the ancestors up to date.
 pub(crate) fn look_at_world(world: &mut World, handle: ObjectHandle, target: Vector3) {
+    update_object_world_matrix(&mut world.objects, handle, true, false, false);
     let parent_world = world
         .object(handle)
         .and_then(|object| object.parent)
         .and_then(|parent| world.world_matrix(parent).copied());
-    update_object_world_matrix(&mut world.objects, handle, true, false, false);
     if let Some(object) = world.object_mut(handle) {
         object.look_at(target, parent_world.as_ref());
     }
@@ -3267,6 +3291,100 @@ mod tests {
         let wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
         controls.handle_event(&mut scene.world, &wheel);
         assert!(controls.get_distance(&scene.world).unwrap_or(0.0) < 10.0);
+    }
+
+    #[test]
+    fn orbit_control_key_suppresses_pinch_multiplier() {
+        // Upstream `_customWheelEvent` multiplies deltaY by 10 when `ctrlKey`
+        // is set but the Control key was not seen being pressed
+        // (`_controlActive === false`). The capture-phase keydown listener
+        // attached by `connect()` sets `_controlActive`, suppressing the
+        // pinch heuristic while Control is physically held.
+        let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+
+        // Without a Control keydown, ctrlKey means "pinch" -> 10x.
+        let mut pinch = InputEvent::wheel(Vector2::new(50.0, 50.0), -1.0, 0);
+        pinch.ctrl_key = true;
+        controls.handle_event(&mut scene.world, &pinch);
+        let expected = 10.0 * 0.95f32.powf(1.0 * 0.1);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            expected,
+            EPS_TEST,
+        );
+
+        // With the Control key held, the 10x heuristic is suppressed.
+        let ctrl_down = InputEvent {
+            kind: InputKind::KeyDown,
+            key: "Control".to_string(),
+            ..InputEvent::default()
+        };
+        controls.handle_event(&mut scene.world, &ctrl_down);
+        let mut held = InputEvent::wheel(Vector2::new(50.0, 50.0), -1.0, 0);
+        held.ctrl_key = true;
+        controls.handle_event(&mut scene.world, &held);
+        let expected = expected * 0.95f32.powf(1.0 * 0.01);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            expected,
+            EPS_TEST,
+        );
+
+        // Releasing Control re-enables the heuristic.
+        let ctrl_up = InputEvent {
+            kind: InputKind::KeyUp,
+            key: "Control".to_string(),
+            ..InputEvent::default()
+        };
+        controls.handle_event(&mut scene.world, &ctrl_up);
+        let mut pinch_again = InputEvent::wheel(Vector2::new(50.0, 50.0), -1.0, 0);
+        pinch_again.ctrl_key = true;
+        controls.handle_event(&mut scene.world, &pinch_again);
+        let expected = expected * 0.95f32.powf(1.0 * 0.1);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            expected,
+            EPS_TEST,
+        );
+    }
+
+    #[test]
+    fn orbit_control_key_requires_connection() {
+        // The upstream capture-phase listeners are attached by `connect()`,
+        // so a disconnected controls instance never sets `_controlActive`.
+        let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
+        let mut controls = OrbitControls::new_with_world(camera, None, &mut scene.world);
+
+        let ctrl_down = InputEvent {
+            kind: InputKind::KeyDown,
+            key: "Control".to_string(),
+            ..InputEvent::default()
+        };
+        controls.handle_event(&mut scene.world, &ctrl_down);
+        assert!(!controls.control_active);
+    }
+
+    #[test]
+    fn orbit_connect_disconnects_first() {
+        // Upstream `Controls.connect()` calls `disconnect()` when the controls
+        // are already connected, resetting the interaction state.
+        let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        controls.listen_to_key_events();
+        controls.state = ControlState::Rotate;
+        controls.control_active = true;
+        controls.pointers.push(1);
+        controls.pointer_positions.push((1, Vector2::new(1.0, 1.0)));
+
+        controls.connect(element());
+
+        assert!(controls.is_connected());
+        assert_eq!(controls.state, ControlState::None);
+        assert!(!controls.key_events_enabled);
+        assert!(!controls.control_active);
+        assert!(controls.pointers.is_empty());
+        assert!(controls.pointer_positions.is_empty());
     }
 
     #[test]

@@ -56,13 +56,14 @@ use std::any::Any;
 
 use serde_json::Value;
 
-use three_core::{TangentSpaceNormalMap, TextureHandle};
+use three_core::TextureHandle;
 use three_math::math_utils::clamp;
 use three_math::{Color, Euler, Plane, Vector2};
 
 use crate::material::{
-    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc,
-    StencilOp, Uuid, copy_accessors, impl_material, material_parameters, ref_accessors,
+    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, NormalMapType, Precision,
+    Side, StencilFunc, StencilOp, Uuid, copy_accessors, impl_material, material_parameters,
+    ref_accessors,
 };
 use crate::mesh_standard::{MeshStandardMaterial, MeshStandardMaterialParameters};
 
@@ -203,8 +204,8 @@ material_parameters! {
         bump_scale: f32 = 1.0,
         /// Normal map. Default `null`.
         normal_map: Option<TextureHandle> = None,
-        /// Normal map type. Default [`TangentSpaceNormalMap`].
-        normal_map_type: u32 = TangentSpaceNormalMap,
+        /// Normal map type (upstream `normalMapType`, inherited from `MeshStandardMaterial`). Default [`NormalMapType::TangentSpace`].
+        normal_map_type: NormalMapType = NormalMapType::TangentSpace,
         /// Normal map strength. Default `Vector2(1, 1)`.
         normal_scale: Vector2 = Vector2::new(1.0, 1.0),
         /// Displacement map. Default `null`.
@@ -512,7 +513,7 @@ impl MeshPhysicalMaterial {
         bump_map => set_bump_map: Option<TextureHandle>,
         bump_scale => set_bump_scale: f32,
         normal_map => set_normal_map: Option<TextureHandle>,
-        normal_map_type => set_normal_map_type: u32,
+        normal_map_type => set_normal_map_type: NormalMapType,
         normal_scale => set_normal_scale: Vector2,
         displacement_map => set_displacement_map: Option<TextureHandle>,
         displacement_scale => set_displacement_scale: f32,
@@ -669,7 +670,7 @@ mod tests {
     #![allow(clippy::unnecessary_wraps, clippy::field_reassign_with_default)]
 
     use super::*;
-    use three_core::Handle;
+    use three_core::{Handle, ObjectSpaceNormalMap, TangentSpaceNormalMap};
 
     /// Builds a texture handle with a known dense index.
     fn texture(index: u32) -> Option<TextureHandle> {
@@ -854,6 +855,40 @@ mod tests {
         assert_eq!(back.roughness, 0.4);
         assert_eq!(back.metalness, 0.6);
         assert_eq!(back.color, Color::new_hex(0xabcdef));
+    }
+
+    /// Acceptance (v2 agent 05): the physical material stores `normal_map_type`
+    /// as the [`NormalMapType`] enum, identical to [`MeshStandardMaterial`].
+    #[test]
+    fn physical_normal_map_type_enum() {
+        // Compile-time proof that the parameter field is exactly `NormalMapType`.
+        let parameters = MeshPhysicalMaterialParameters::default();
+        let map_type: NormalMapType = parameters.normal_map_type;
+        assert_eq!(map_type, NormalMapType::TangentSpace);
+        assert_eq!(map_type.as_u32(), TangentSpaceNormalMap);
+
+        // Getter / setter roundtrip through the enum.
+        let mut material = MeshPhysicalMaterial::default();
+        material.set_normal_map_type(NormalMapType::ObjectSpace);
+        let got: NormalMapType = material.normal_map_type();
+        assert_eq!(got, NormalMapType::ObjectSpace);
+        assert_eq!(got.as_u32(), ObjectSpaceNormalMap);
+
+        // The standard <-> physical parameter conversions preserve the enum.
+        let standard = MeshStandardMaterialParameters {
+            normal_map_type: NormalMapType::ObjectSpace,
+            ..Default::default()
+        };
+        let physical = MeshPhysicalMaterialParameters::from(standard);
+        assert_eq!(physical.normal_map_type, NormalMapType::ObjectSpace);
+        let back = MeshStandardMaterialParameters::from(physical);
+        assert_eq!(back.normal_map_type, NormalMapType::ObjectSpace);
+
+        // `from_standard` preserves the enum as well.
+        let mut standard_material = MeshStandardMaterial::default();
+        standard_material.set_normal_map_type(NormalMapType::ObjectSpace);
+        let converted = MeshPhysicalMaterial::from_standard(standard_material);
+        assert_eq!(converted.normal_map_type(), NormalMapType::ObjectSpace);
     }
 
     #[test]

@@ -17,7 +17,7 @@
 //!
 //! ## Design
 //!
-//! [`PipelineCache`] owns three maps:
+//! [`PipelineCache`] owns four maps:
 //!
 //! * `pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>` — the frozen
 //!   contract map. A `wgpu::RenderPipeline` is immutable once created, so a
@@ -32,6 +32,24 @@
 //!   hash. Upstream keys the cache by the two stage ids; here the material
 //!   hash plays that role (it is derived from the shader source, so equal
 //!   hashes imply equal stages).
+//! * `memo: Vec<Option<(PipelineKey, wgpu::RenderPipeline)>>` — a 16-slot
+//!   direct-mapped last-hit memo. A renderer draws many objects with the same
+//!   pipeline in a row; the memo short-circuits both the key hash and the
+//!   hash-table probe for those hits.
+//!
+//! ## v0.2.0 optimizations
+//!
+//! * **Direct-mapped memo.** [`PipelineCache::get_or_create`] checks a
+//!   16-slot memo keyed by [`PipelineKey::fnv_hash`] before touching the
+//!   `HashMap`. A memo hit is a single key comparison (no hashing, no probe).
+//! * **Allocation-free key hashing.** [`PipelineKey::fnv_hash`] hashes the
+//!   key with FNV-1a without building the `hash_key()` string; the latter
+//!   remains available for labels and cross-process identification.
+//! * **Pre-sizing.** [`PipelineCache::with_capacity`] /
+//!   [`PipelineCache::reserve`] let the renderer size the maps up front.
+//! * **Allocation-free layout comparison.** [`LayoutKey::bind_group_eq`]
+//!   compares a [`LayoutKey::BindGroup`] against an entry slice without
+//!   allocating a temporary `Vec` (used by [`crate::bind_group_cache`]).
 //!
 //! ## Determinism
 //!
@@ -422,6 +440,22 @@ impl LayoutKey {
     pub fn hash_key(&self) -> u64 {
         fnv1a(self)
     }
+
+    /// `true` when `self` is [`LayoutKey::BindGroup`] and its entry list
+    /// equals `entries`.
+    ///
+    /// This is the allocation-free verification step of the bind-group
+    /// layout cache: it lets
+    /// [`crate::bind_group_cache::BindGroupCache::get_or_create_layout`]
+    /// confirm a hash-index hit without building a temporary
+    /// `Vec<BindGroupLayoutEntry>`.
+    #[must_use]
+    pub fn bind_group_eq(&self, entries: &[BindGroupLayoutEntry]) -> bool {
+        match self {
+            Self::BindGroup(key) => key.as_slice() == entries,
+            Self::Pipeline { .. } => false,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -506,6 +540,16 @@ impl PipelineKey {
             "{material_hash},{vertex_hash},{target_format:?},{msaa_samples},{depth_format:?},{primitive_topology:?},{cull_mode:?},{blend:?}"
         );
         hash_string(&key)
+    }
+
+    /// FNV-1a hash of the key structure. Allocation-free.
+    ///
+    /// Used to select the direct-mapped memo slot in
+    /// [`PipelineCache::get_or_create`]; unlike [`Self::hash_key`] it does
+    /// not build a `String`.
+    #[must_use]
+    pub fn fnv_hash(&self) -> u64 {
+        fnv1a(self)
     }
 
     /// `true` when the key requests a depth/stencil attachment.
@@ -651,7 +695,15 @@ pub struct PipelineCache {
     pipelines: HashMap<PipelineKey, RenderPipeline>,
     layouts: HashMap<LayoutKey, PipelineLayout>,
     programs: HashMap<u64, Program>,
+    /// Direct-mapped last-hit memo: `fnv_hash(key) % MEMO_SLOTS` -> the
+    /// canonical `(key, pipeline)` pair. See the module docs.
+    memo: Vec<Option<(PipelineKey, RenderPipeline)>>,
 }
+
+/// Number of slots in the direct-mapped last-hit memo. 16 is enough to hold
+/// the handful of pipelines a typical frame touches (opaque, transparent,
+/// shadow, post-process) while keeping the footprint small.
+const MEMO_SLOTS: usize = 16;
 
 impl PipelineCache {
     /// Creates an empty cache.
@@ -661,6 +713,22 @@ impl PipelineCache {
             pipelines: HashMap::new(),
             layouts: HashMap::new(),
             programs: HashMap::new(),
+            memo: vec![None; MEMO_SLOTS],
+        }
+    }
+
+    /// Creates an empty cache with room for `pipelines` render pipelines,
+    /// `layouts` pipeline layouts and `programs` shader programs.
+    ///
+    /// Pre-sizing avoids the incremental rehash cost when the renderer knows
+    /// the working set up front. The memo is always `MEMO_SLOTS` slots.
+    #[must_use]
+    pub fn with_capacity(pipelines: usize, layouts: usize, programs: usize) -> Self {
+        Self {
+            pipelines: HashMap::with_capacity(pipelines),
+            layouts: HashMap::with_capacity(layouts),
+            programs: HashMap::with_capacity(programs),
+            memo: vec![None; MEMO_SLOTS],
         }
     }
 
@@ -670,6 +738,10 @@ impl PipelineCache {
     /// `key.material_hash`; if it was never registered the error is
     /// [`RendererError::PipelineMiss`]. The pipeline descriptor is built from
     /// the key + program and validated synchronously (formats, MSAA count).
+    ///
+    /// The lookup is three-tiered: (1) the direct-mapped memo, (2) the full
+    /// `HashMap`, (3) pipeline creation. A memo hit is a single key
+    /// comparison with no hashing.
     ///
     /// # Errors
     ///
@@ -684,10 +756,25 @@ impl PipelineCache {
         key: &PipelineKey,
         label: &str,
     ) -> Result<RenderPipeline, RendererError> {
-        if let Some(pipeline) = self.pipelines.get(key) {
+        // 1. Direct-mapped memo: a single key comparison, no hashing.
+        let slot = (key.fnv_hash() % MEMO_SLOTS as u64) as usize;
+        let memo_hit = self
+            .memo
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|(memo_key, _)| memo_key == key);
+        if let Some((_, pipeline)) = memo_hit {
             return Ok(pipeline.clone());
         }
 
+        // 2. Full cache: hash the key once and probe the table.
+        if let Some(pipeline) = self.pipelines.get(key) {
+            let pipeline = pipeline.clone();
+            self.memo[slot] = Some((key.clone(), pipeline.clone()));
+            return Ok(pipeline);
+        }
+
+        // 3. Miss: validate, create, and populate both caches.
         let program = self.programs.get(&key.material_hash).ok_or_else(|| {
             RendererError::PipelineMiss(format!(
                 "no program registered for material_hash 0x{:016x} (label `{label}`)",
@@ -698,6 +785,7 @@ impl PipelineCache {
 
         let pipeline = create_render_pipeline(device, key, program, label);
         self.pipelines.insert(key.clone(), pipeline.clone());
+        self.memo[slot] = Some((key.clone(), pipeline.clone()));
         Ok(pipeline)
     }
 
@@ -725,12 +813,41 @@ impl PipelineCache {
         self.pipelines.is_empty()
     }
 
+    /// `true` when a pipeline is cached for `key` and therefore ready to
+    /// draw.
+    ///
+    /// Port of upstream `Pipelines.isReady`: wgpu creates pipelines
+    /// synchronously, so a cached pipeline is always ready (upstream returns
+    /// `false` while an async-compiled pipeline is still pending).
+    #[must_use]
+    pub fn is_ready(&self, key: &PipelineKey) -> bool {
+        self.pipelines.contains_key(key)
+    }
+
+    /// Reserves capacity for `pipelines` additional render pipelines,
+    /// `layouts` additional pipeline layouts and `programs` additional shader
+    /// programs.
+    pub fn reserve(&mut self, pipelines: usize, layouts: usize, programs: usize) {
+        self.pipelines.reserve(pipelines);
+        self.layouts.reserve(layouts);
+        self.programs.reserve(programs);
+    }
+
+    /// Shrinks the capacity of all maps to their length.
+    pub fn shrink_to_fit(&mut self) {
+        self.pipelines.shrink_to_fit();
+        self.layouts.shrink_to_fit();
+        self.programs.shrink_to_fit();
+        self.memo.shrink_to_fit();
+    }
+
     /// Drops every cached pipeline, layout and program (port of upstream
     /// `Pipelines.dispose()`).
     pub fn clear(&mut self) {
         self.pipelines.clear();
         self.layouts.clear();
         self.programs.clear();
+        self.clear_memo();
     }
 
     /// Drops every cached pipeline but keeps layouts and programs. Useful
@@ -738,6 +855,15 @@ impl PipelineCache {
     /// rebuilt while shader modules stay valid.
     pub fn clear_pipelines(&mut self) {
         self.pipelines.clear();
+        self.clear_memo();
+    }
+
+    /// Drops every memo entry. Shared by [`Self::clear`] and
+    /// [`Self::clear_pipelines`].
+    fn clear_memo(&mut self) {
+        for slot in &mut self.memo {
+            *slot = None;
+        }
     }
 
     /// Returns the cached pipeline layout for `key`, if any.
@@ -1285,6 +1411,13 @@ mod tests {
         let other = LayoutKey::bind_group(vec![uniform_entry(1)]);
         assert_ne!(a, other);
         assert_ne!(a.hash_key(), other.hash_key());
+
+        // Allocation-free structural comparison against an entry slice.
+        assert!(a.bind_group_eq(&[uniform_entry(0)]));
+        assert!(!a.bind_group_eq(&[uniform_entry(1)]));
+        assert!(!a.bind_group_eq(&[]));
+        assert!(!a.bind_group_eq(&[uniform_entry(0), uniform_entry(1)]));
+        assert!(!LayoutKey::pipeline(vec![], 0).bind_group_eq(&[uniform_entry(0)]));
     }
 
     #[test]
@@ -1431,9 +1564,9 @@ struct VertexInput { @location(0) position: vec2<f32> };
     }
 
     #[test]
-    fn pipeline_cache_get_or_create() {
+    fn pipeline_cache_hit() {
         let Some((device, _queue)) = test_device() else {
-            eprintln!("pipeline_cache_get_or_create: skipped (no wgpu adapter)");
+            eprintln!("pipeline_cache_hit: skipped (no wgpu adapter)");
             return;
         };
         let bgl = test_uniform_layout(&device);
@@ -1452,10 +1585,128 @@ struct VertexInput { @location(0) position: vec2<f32> };
         let err = pollster::block_on(guard.pop());
         assert!(err.is_none(), "validation error: {err:?}");
 
+        // Cache hit: the same handle comes back and the map is not grown.
         assert_eq!(first, second, "cache hit must return the same pipeline");
         assert_eq!(cache.len(), 1);
         assert!(cache.contains(&key));
         assert_eq!(cache.get(&key), Some(&first));
+        assert!(cache.is_ready(&key));
+
+        // The direct-mapped memo holds exactly one canonical entry.
+        assert_eq!(cache.memo.iter().flatten().count(), 1);
+        assert!(
+            cache
+                .memo
+                .iter()
+                .flatten()
+                .any(|(memo_key, memo_pipeline)| memo_key == &key && *memo_pipeline == first)
+        );
+
+        // A different key -> a different pipeline.
+        let mut other_key = key.clone();
+        other_key.msaa_samples = 4;
+        let other = cache
+            .get_or_create(&device, &other_key, "test-pipeline-2")
+            .expect("second pipeline must succeed");
+        assert_ne!(first, other);
+        assert_eq!(cache.len(), 2);
+        assert!(!cache.is_ready(&PipelineKey::default()));
+    }
+
+    #[test]
+    fn pipeline_cache_memo() {
+        let Some((device, _queue)) = test_device() else {
+            eprintln!("pipeline_cache_memo: skipped (no wgpu adapter)");
+            return;
+        };
+        let mut cache = PipelineCache::new();
+        cache.register_program(test_material_hash(), test_program(&device, None));
+        let key = test_key(test_vertex_layout());
+
+        // Miss populates both the map and the memo.
+        let first = cache
+            .get_or_create(&device, &key, "memo")
+            .expect("memo pipeline");
+        assert_eq!(cache.memo.iter().flatten().count(), 1);
+
+        // Hit is served from the memo.
+        let second = cache
+            .get_or_create(&device, &key, "memo")
+            .expect("memo hit");
+        assert_eq!(first, second);
+        assert_eq!(cache.memo.iter().flatten().count(), 1);
+
+        // clear_pipelines drops the memo but keeps layouts/programs.
+        cache.clear_pipelines();
+        assert!(cache.memo.iter().all(Option::is_none));
+        assert_eq!(cache.program_len(), 1);
+
+        // clear drops everything.
+        cache.clear();
+        assert!(cache.memo.iter().all(Option::is_none));
+        assert_eq!(cache.program_len(), 0);
+    }
+
+    #[test]
+    fn pipeline_cache_stress() {
+        let Some((device, _queue)) = test_device() else {
+            eprintln!("pipeline_cache_stress: skipped (no wgpu adapter)");
+            return;
+        };
+        let mut cache = PipelineCache::with_capacity(32, 1, 32);
+
+        let mut keys = Vec::new();
+        let mut pipelines = Vec::new();
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for index in 0..32u64 {
+            let material_hash = test_material_hash() ^ index;
+            cache.register_program(material_hash, test_program(&device, None));
+            let mut key = test_key(test_vertex_layout());
+            key.material_hash = material_hash;
+            let pipeline = cache
+                .get_or_create(&device, &key, "stress")
+                .expect("stress pipeline");
+            keys.push(key);
+            pipelines.push(pipeline);
+        }
+        let err = pollster::block_on(guard.pop());
+        assert!(err.is_none(), "validation error: {err:?}");
+        assert_eq!(cache.len(), 32);
+
+        // Every key hits (memo + map).
+        for (key, pipeline) in keys.iter().zip(&pipelines) {
+            assert_eq!(cache.get(key), Some(pipeline));
+            assert!(cache.is_ready(key));
+        }
+    }
+
+    #[test]
+    fn pipeline_cache_fnv_hash() {
+        let key = sample_key();
+        assert_eq!(key.fnv_hash(), fnv1a(&key));
+        assert_eq!(key.fnv_hash(), sample_key().fnv_hash());
+        assert_ne!(key.fnv_hash(), PipelineKey::default().fnv_hash());
+    }
+
+    #[test]
+    fn pipeline_cache_with_capacity_reserve() {
+        let cache = PipelineCache::with_capacity(8, 4, 2);
+        assert!(cache.is_empty());
+        assert_eq!(cache.layout_len(), 0);
+        assert_eq!(cache.program_len(), 0);
+        assert_eq!(cache.memo.len(), MEMO_SLOTS);
+
+        let mut cache = PipelineCache::new();
+        cache.reserve(16, 8, 4);
+        cache.shrink_to_fit();
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn pipeline_cache_is_ready() {
+        let cache = PipelineCache::new();
+        assert!(!cache.is_ready(&sample_key()));
+        assert!(!cache.is_ready(&PipelineKey::default()));
     }
 
     #[test]

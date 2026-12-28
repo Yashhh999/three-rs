@@ -24,6 +24,12 @@
 //!   module. Use [`MaterialCreator::get_texture_params`] to inspect them.
 //! * `LineSegments` / `Points` are represented as meshes with
 //!   [`LineBasicMaterial`] / [`PointsMaterial`].
+//! * [`MaterialCreator::create`] does not cache materials (upstream
+//!   `MaterialCreator` memoizes by name); every call returns a fresh
+//!   [`MeshPhongMaterial`] with a fresh UUID.
+//! * [`MaterialCreator::get_index`] searches the parsed definitions directly
+//!   (upstream `getIndex` only works after `getAsArray` populated its internal
+//!   name lookup).
 //!
 //! # Errors
 //!
@@ -53,7 +59,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use thiserror::Error;
 use three_core::{MaterialHandle, Scene, World};
@@ -360,7 +366,10 @@ impl MtlLoader {
     pub fn parse(&self, data: &[u8], path: &str) -> Result<MaterialCreator, ObjError> {
         let text = String::from_utf8(data.to_vec())?;
         let mut materials: Vec<(String, MtlMaterialInfo)> = Vec::new();
-        let mut current: Option<(String, MtlMaterialInfo)> = None;
+        // Upstream `materialsInfo` is a plain object: a repeated `newmtl` name
+        // overwrites the previous definition in place (first position, last
+        // properties). `current` is the index of the active definition.
+        let mut current: Option<usize> = None;
 
         for raw_line in text.split('\n') {
             let line = raw_line.trim();
@@ -373,11 +382,18 @@ impl MtlLoader {
             };
 
             if key == "newmtl" {
-                if let Some(finished) = current.take() {
-                    materials.push(finished);
+                if let Some(index) = materials
+                    .iter()
+                    .position(|(name, _)| name.as_str() == value)
+                {
+                    materials[index].1.clear();
+                    current = Some(index);
+                } else {
+                    materials.push((value.to_string(), Vec::new()));
+                    current = Some(materials.len() - 1);
                 }
-                current = Some((value.to_string(), Vec::new()));
-            } else if let Some((_, properties)) = current.as_mut() {
+            } else if let Some(index) = current {
+                let properties = &mut materials[index].1;
                 if matches!(key.as_str(), "ka" | "kd" | "ks" | "ke") {
                     let mut parts = value.split_whitespace();
                     let r = parse_f32(parts.next().unwrap_or(""));
@@ -388,9 +404,6 @@ impl MtlLoader {
                     properties.push((key, MtlValue::Text(value.to_string())));
                 }
             }
-        }
-        if let Some(finished) = current {
-            materials.push(finished);
         }
 
         let base_url = if self.resource_path.is_empty() {
@@ -413,9 +426,13 @@ impl MtlLoader {
     /// from [`MtlLoader::parse`].
     pub fn load(&self, url: &str) -> Result<MaterialCreator, ObjError> {
         let data = std::fs::read(url)?;
-        let path = Path::new(url)
-            .parent()
-            .map_or_else(String::new, |parent| parent.to_string_lossy().into_owned());
+        // Upstream `MTLLoader.load`: `this.path` when set, otherwise
+        // `LoaderUtils.extractUrlBase(url)`.
+        let path = if self.path.as_os_str().is_empty() {
+            extract_url_base(url)
+        } else {
+            self.path.to_string_lossy().into_owned()
+        };
         self.parse(&data, &path)
     }
 
@@ -1515,6 +1532,15 @@ impl ParserState {
             material_libraries,
             objects,
         }
+    }
+}
+
+/// Mirrors `LoaderUtils.extractUrlBase`: the URL up to and including its last
+/// `/`, or `"./"` when the URL has no directory component.
+fn extract_url_base(url: &str) -> String {
+    match url.rfind('/') {
+        Some(index) => url[..=index].to_string(),
+        None => "./".to_string(),
     }
 }
 

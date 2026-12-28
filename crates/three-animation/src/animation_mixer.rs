@@ -13,13 +13,23 @@
 //!
 //! # Ownership model
 //!
-//! The mixer **owns** its actions, bindings and control interpolants. Actions
-//! and property mixers are stored behind `Rc<RefCell<â€¦>>` so that the
-//! active/inactive region swaps of the upstream memory manager do not
-//! invalidate the cache maps, and so that several `AnimationAction` handles can
-//! share one state. This is deliberately *not* the scene graph: `Object3D` /
-//! `World` remain `&mut`-only. The trade-off is that `AnimationMixer` is not
-//! `Send`/`Sync` (it never crosses a thread boundary in the renderer).
+//! The mixer **owns** its actions, bindings and control interpolants in
+//! generational arenas ([`Arena`]) addressed by [`Handle`]s, matching
+//! `three-core`'s scene-graph conventions. There is no `Rc<RefCell<T>>` and no
+//! `Arc<Mutex<T>>`: mutation is always explicit through `&mut AnimationMixer`.
+//!
+//! The upstream memory manager keeps an *active region* followed by an
+//! *inactive region* (`_actions`, `_bindings`, `_controlInterpolants`) and
+//! swaps elements between them. In Rust the regions are `Vec<Handle>`s that are
+//! permuted in parallel with the arenas, so the handles stored in the
+//! `actions_by_clip` / `bindings_by_root_and_name` lookup maps stay stable
+//! while the regions are reordered. Each action slot also carries its own
+//! bookkeeping ([`ActionBookkeeping`]) so the region position
+//! (`cache_index`) travels with the action instead of being indexed by it.
+//!
+//! Because every field is `Send + Sync`, [`AnimationMixer`] can be moved into
+//! (or shared across) rayon parallel iterators. This is the v0.2.0 replacement
+//! for the previous `Rc<RefCell<MixerInner>>` backing.
 //!
 //! # `clip_action` and clones
 //!
@@ -49,7 +59,7 @@
 //! crate::animation_action::AnimationActionEvent::{Finished, Loop}
 //! crate::animation_action::LoopMode::{Once, Repeat, PingPong}
 //! crate::animation_clip::AnimationClip { pub name, pub duration, pub tracks,
-//!                                        pub uuid: String, pub blend_mode }
+//!                                        pub uuid: Uuid, pub blend_mode }
 //! crate::animation_clip::AnimationBlendMode::{Normal, Additive}
 //! crate::keyframe_track::KeyframeTrack::{name, times, values, values_mut,
 //!                                        value_size, value_type_name, shift,
@@ -62,7 +72,7 @@
 //! crate::keyframe_track::PropertyBinding::parse(&str) -> PropertyBinding
 //!                                       (public `root_node: Option<ObjectHandle>` field)
 //! crate::interpolant::{Ending, InterpolantSettings}
-//! three_core::handle::ObjectHandle
+//! three_core::handle::{Arena, Handle, ObjectHandle}
 //! ```
 
 // JS-style fluent builders (`play`, `stop`, `update`, `warp`, ...) return
@@ -84,12 +94,11 @@
     reason = "PropertyMixer mirrors the JavaScript PropertyMixer field surface"
 )]
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use three_core::handle::ObjectHandle;
+use three_core::handle::{Arena, Handle, ObjectHandle};
 use three_math::Quaternion;
+use uuid::Uuid;
 
 use crate::animation_action::{AnimationAction, AnimationActionEvent};
 use crate::animation_clip::{AnimationBlendMode, AnimationClip};
@@ -683,7 +692,7 @@ fn mix_lerp_additive(
 
 /// A two-keyframe linear interpolant used for weight fades and time-scale warps.
 ///
-/// Port of the `LinearInterpolant(new Float32Array(2), new Float32Array(2), 1, â€¦)`
+/// Port of the `LinearInterpolant(new Float32Array(2), new Float32Array(2), 1, …)`
 /// that `AnimationMixer._lendControlInterpolant` creates.
 pub struct ControlInterpolant {
     /// The two parameter positions.
@@ -816,58 +825,94 @@ impl AnimationEvent {
 }
 
 /// A listener callback registered on an [`AnimationMixer`].
-pub type AnimationEventListener = Box<dyn FnMut(&AnimationEvent)>;
+///
+/// The closure must be `Send + Sync` so that [`AnimationMixer`] itself is
+/// `Send + Sync` (v0.2.0 arena design). Use a channel or an atomic counter to
+/// communicate with the outside world from the callback.
+pub type AnimationEventListener = Box<dyn FnMut(&AnimationEvent) + Send + Sync>;
 
 // ---------------------------------------------------------------------------
-// MixerInner
+// MixerInner: arena-backed memory manager
 // ---------------------------------------------------------------------------
 
 /// Per-action bookkeeping that `AnimationAction` does not carry.
+///
+/// The bookkeeping lives *inside* the action's arena slot so that the region
+/// position (`cache_index`) travels with the action when the active/inactive
+/// regions are swapped.
 #[derive(Default)]
 struct ActionBookkeeping {
-    /// Index into the mixer's action region, or `None` when uncached.
+    /// Position in the mixer's action region, or `None` when uncached.
     cache_index: Option<usize>,
-    /// Index into the clip's known-actions list, or `None` when uncached.
+    /// Position in the clip's known-actions list, or `None` when uncached.
     by_clip_cache_index: Option<usize>,
     /// The clip UUID this action was created for.
-    clip_uuid: String,
+    clip_uuid: Uuid,
     /// Identity of the root object.
     root_key: u64,
-    /// Indices into `MixerInner.bindings`, one per track.
-    binding_indices: Vec<usize>,
+    /// Handles into the mixer's binding arena, one per track.
+    binding_handles: Vec<Handle>,
 }
 
 /// Per-clip bookkeeping for the mixer's action cache.
+#[derive(Default)]
 struct ActionsForClip {
     /// Known actions, used as prototypes for binding reuse.
-    known_actions: Vec<Rc<RefCell<AnimationAction>>>,
+    known_actions: Vec<Handle>,
     /// Lookup by root identity.
-    action_by_root: HashMap<u64, Rc<RefCell<AnimationAction>>>,
+    action_by_root: HashMap<u64, Handle>,
+}
+
+/// A live action slot: the action itself plus its memory-manager bookkeeping.
+struct ActionSlot {
+    /// The authoritative action state.
+    action: AnimationAction,
+    /// Memory-manager bookkeeping (region position, clip/root identity, bindings).
+    bookkeeping: ActionBookkeeping,
 }
 
 /// The mutable state behind [`AnimationMixer`].
+///
+/// Every field is `Send + Sync`, which makes the owning [`AnimationMixer`]
+/// `Send + Sync` as well.
 struct MixerInner {
+    /// The root object the mixer is bound to.
     root: ObjectHandle,
+    /// The global mixer time (in seconds).
     time: f32,
+    /// The global time scale.
     time_scale: f32,
+    /// Frame-interleaved accumulation index (`0` or `1`).
     accu_index: usize,
 
-    /// Active actions followed by inactive ones.
-    actions: Vec<Rc<RefCell<AnimationAction>>>,
-    bookkeeping: Vec<ActionBookkeeping>,
+    /// Action arena. Slots are never permuted; only the region vector is.
+    action_arena: Arena<ActionSlot>,
+    /// Active actions followed by inactive ones (handles into `action_arena`).
+    actions: Vec<Handle>,
+    /// Number of active actions (the active region is `actions[..n_active_actions]`).
     n_active_actions: usize,
-    actions_by_clip: HashMap<String, ActionsForClip>,
+    /// Clip UUID -> per-clip action cache.
+    actions_by_clip: HashMap<Uuid, ActionsForClip>,
 
-    /// Active bindings followed by inactive ones.
-    bindings: Vec<Rc<RefCell<PropertyMixer>>>,
+    /// Binding arena. Slots are never permuted; only the region vector is.
+    binding_arena: Arena<PropertyMixer>,
+    /// Active bindings followed by inactive ones (handles into `binding_arena`).
+    bindings: Vec<Handle>,
+    /// Number of active bindings.
     n_active_bindings: usize,
-    bindings_by_root_and_name: HashMap<u64, HashMap<String, Rc<RefCell<PropertyMixer>>>>,
+    /// Root identity -> track name -> binding handle.
+    bindings_by_root_and_name: HashMap<u64, HashMap<String, Handle>>,
 
+    /// Control-interpolant arena.
+    control_arena: Arena<ControlInterpolant>,
     /// Active control interpolants followed by inactive ones.
-    control_interpolants: Vec<Rc<RefCell<ControlInterpolant>>>,
+    control_interpolants: Vec<Handle>,
+    /// Number of active control interpolants.
     n_active_control_interpolants: usize,
 
+    /// Event listeners keyed by event type.
     listeners: HashMap<AnimationEventType, Vec<(u64, AnimationEventListener)>>,
+    /// Monotonic listener id counter.
     next_listener_id: u64,
 }
 
@@ -879,13 +924,15 @@ impl MixerInner {
             time: 0.0,
             time_scale: 1.0,
             accu_index: 0,
+            action_arena: Arena::new(),
             actions: Vec::new(),
-            bookkeeping: Vec::new(),
             n_active_actions: 0,
             actions_by_clip: HashMap::new(),
+            binding_arena: Arena::new(),
             bindings: Vec::new(),
             n_active_bindings: 0,
             bindings_by_root_and_name: HashMap::new(),
+            control_arena: Arena::new(),
             control_interpolants: Vec::new(),
             n_active_control_interpolants: 0,
             listeners: HashMap::new(),
@@ -900,39 +947,40 @@ impl MixerInner {
 
     // -- action memory manager ------------------------------------------------
 
-    /// Returns `true` when the action at `index` is in the active region.
-    fn is_active_action(&self, index: usize) -> bool {
-        self.bookkeeping[index]
-            .cache_index
-            .is_some_and(|cache_index| cache_index < self.n_active_actions)
+    /// Returns `true` when the action at `handle` is in the active region.
+    fn is_active_action(&self, handle: Handle) -> bool {
+        self.action_arena
+            .get_handle(handle)
+            .is_some_and(|slot| {
+                slot.bookkeeping
+                    .cache_index
+                    .is_some_and(|cache_index| cache_index < self.n_active_actions)
+            })
     }
 
     /// Binds an action's tracks to property mixers, reusing cached bindings.
     ///
-    /// Returns the indices of the bindings in [`MixerInner::bindings`].
-    fn bind_action(
-        &mut self,
-        action: &Rc<RefCell<AnimationAction>>,
-        _prototype: Option<&Rc<RefCell<AnimationAction>>>,
-    ) -> Vec<usize> {
-        let (root, tracks) = {
-            let action = action.borrow();
-            let clip = action.get_clip();
-            let tracks: Vec<(String, usize, &'static str)> = clip
-                .tracks
-                .iter()
-                .map(|track| {
-                    (
-                        track.name().to_string(),
-                        track.value_size(),
-                        track.value_type_name(),
-                    )
-                })
-                .collect();
-            (action.local_root().unwrap_or(self.root), tracks)
+    /// Returns the handles of the bindings in [`MixerInner::binding_arena`].
+    fn bind_action(&mut self, handle: Handle, _prototype: Option<Handle>) -> Vec<Handle> {
+        let Some(slot) = self.action_arena.get_handle(handle) else {
+            return Vec::new();
         };
-        let root_key = handle_key(root);
+        let root = slot.action.local_root().unwrap_or(self.root);
+        let tracks: Vec<(String, usize, &'static str)> = slot
+            .action
+            .clip()
+            .tracks
+            .iter()
+            .map(|track| {
+                (
+                    track.name().to_string(),
+                    track.value_size(),
+                    track.value_type_name(),
+                )
+            })
+            .collect();
 
+        let root_key = handle_key(root);
         let mut bindings = Vec::with_capacity(tracks.len());
 
         for (track_name, value_size, type_name) in tracks {
@@ -940,234 +988,209 @@ impl MixerInner {
                 .bindings_by_root_and_name
                 .get(&root_key)
                 .and_then(|by_name| by_name.get(&track_name))
-                .cloned();
+                .copied();
 
             let binding = if let Some(binding) = existing {
-                binding.borrow_mut().reference_count += 1;
+                if let Some(existing_binding) = self.binding_arena.get_mut_handle(binding) {
+                    existing_binding.reference_count += 1;
+                }
                 binding
             } else {
                 let mut property_binding = PropertyBinding::parse(&track_name);
                 property_binding.root_node = Some(root);
-                let binding = Rc::new(RefCell::new(PropertyMixer::new(
+                let binding = PropertyMixer::new(
                     property_binding,
                     type_name,
                     value_size,
                     root_key,
                     &track_name,
-                )));
-                binding.borrow_mut().reference_count = 1;
-                self.add_inactive_binding(&binding, root_key, &track_name);
-                binding
+                );
+                let binding_handle = self.binding_arena.insert_handle(binding);
+                if let Some(new_binding) = self.binding_arena.get_mut_handle(binding_handle) {
+                    new_binding.reference_count = 1;
+                }
+                self.add_inactive_binding(binding_handle, root_key, &track_name);
+                binding_handle
             };
 
             bindings.push(binding);
         }
 
         bindings
-            .iter()
-            .map(|binding| binding.borrow().cache_index.unwrap_or(0))
-            .collect()
     }
 
     /// Activates an action (mirrors `_activateAction`).
-    fn activate_action(&mut self, action: &Rc<RefCell<AnimationAction>>) {
-        let index = match self
-            .actions
-            .iter()
-            .position(|candidate| Rc::ptr_eq(candidate, action))
-        {
-            Some(index) => index,
-            None => return,
-        };
-
-        if self.is_active_action(index) {
+    fn activate_action(&mut self, handle: Handle) {
+        if self.is_active_action(handle) {
             return;
         }
 
-        if self.bookkeeping[index].cache_index.is_none() {
+        let needs_rebind = self
+            .action_arena
+            .get_handle(handle)
+            .is_some_and(|slot| slot.bookkeeping.cache_index.is_none());
+
+        if needs_rebind {
             // this action has been forgotten by the cache, but the user appears
             // to be still using it -> rebind
-            let (root_key, clip_uuid) = {
-                let meta = &self.bookkeeping[index];
-                (meta.root_key, meta.clip_uuid.clone())
+            let Some((root_key, clip_uuid)) = self.action_arena.get_handle(handle).map(|slot| {
+                (slot.bookkeeping.root_key, slot.bookkeeping.clip_uuid)
+            }) else {
+                return;
             };
             let prototype = self
                 .actions_by_clip
                 .get(&clip_uuid)
-                .and_then(|actions| actions.known_actions.first().cloned());
+                .and_then(|actions| actions.known_actions.first().copied());
 
-            let binding_indices = self.bind_action(action, prototype.as_ref());
-            self.add_inactive_action(action, &clip_uuid, root_key, binding_indices);
+            let binding_handles = self.bind_action(handle, prototype);
+            self.add_inactive_action(handle, clip_uuid, root_key, binding_handles);
         }
 
-        let bindings = self.binding_handles(index);
+        let Some(binding_handles) = self
+            .action_arena
+            .get_handle(handle)
+            .map(|slot| slot.bookkeeping.binding_handles.clone())
+        else {
+            return;
+        };
 
         // increment reference counts / sort out state
-        for binding in &bindings {
-            let was_zero = {
-                let mut binding = binding.borrow_mut();
-                let was_zero = binding.use_count == 0;
-                binding.use_count += 1;
-                if was_zero {
-                    binding.save_original_state();
-                }
-                was_zero
-            };
+        for binding in &binding_handles {
+            let was_zero = self
+                .binding_arena
+                .get_mut_handle(*binding)
+                .is_some_and(|binding| {
+                    let was_zero = binding.use_count == 0;
+                    binding.use_count += 1;
+                    if was_zero {
+                        binding.save_original_state();
+                    }
+                    was_zero
+                });
             if was_zero {
-                self.lend_binding(binding);
+                self.lend_binding(*binding);
             }
         }
 
-        self.lend_action(index);
-        action.borrow_mut().set_active(true);
+        self.lend_action(handle);
+        if let Some(slot) = self.action_arena.get_mut_handle(handle) {
+            slot.action.set_active(true);
+        }
     }
 
     /// Deactivates an action (mirrors `_deactivateAction`).
-    fn deactivate_action(&mut self, action: &Rc<RefCell<AnimationAction>>) {
-        let index = match self
-            .actions
-            .iter()
-            .position(|candidate| Rc::ptr_eq(candidate, action))
-        {
-            Some(index) => index,
-            None => return,
-        };
-
-        if !self.is_active_action(index) {
+    fn deactivate_action(&mut self, handle: Handle) {
+        if !self.is_active_action(handle) {
             return;
         }
 
-        let bindings = self.binding_handles(index);
+        let Some(binding_handles) = self
+            .action_arena
+            .get_handle(handle)
+            .map(|slot| slot.bookkeeping.binding_handles.clone())
+        else {
+            return;
+        };
 
         // decrement reference counts / sort out state
-        for binding in &bindings {
-            let now_zero = {
-                let mut binding = binding.borrow_mut();
-                binding.use_count = binding.use_count.saturating_sub(1);
-                let now_zero = binding.use_count == 0;
-                if now_zero {
-                    binding.restore_original_state();
-                }
-                now_zero
-            };
+        for binding in &binding_handles {
+            let now_zero = self
+                .binding_arena
+                .get_mut_handle(*binding)
+                .is_some_and(|binding| {
+                    binding.use_count = binding.use_count.saturating_sub(1);
+                    let now_zero = binding.use_count == 0;
+                    if now_zero {
+                        binding.restore_original_state();
+                    }
+                    now_zero
+                });
             if now_zero {
-                self.take_back_binding(binding);
+                self.take_back_binding(*binding);
             }
         }
 
-        self.take_back_action(index);
-        action.borrow_mut().set_active(false);
-    }
-
-    /// Returns the binding handles referenced by the action at `index`.
-    fn binding_handles(&self, index: usize) -> Vec<Rc<RefCell<PropertyMixer>>> {
-        self.bookkeeping[index]
-            .binding_indices
-            .iter()
-            .filter_map(|&binding_index| self.bindings.get(binding_index).cloned())
-            .collect()
+        self.take_back_action(handle);
+        if let Some(slot) = self.action_arena.get_mut_handle(handle) {
+            slot.action.set_active(false);
+        }
     }
 
     /// Adds an action to the inactive region (mirrors `_addInactiveAction`).
     fn add_inactive_action(
         &mut self,
-        action: &Rc<RefCell<AnimationAction>>,
-        clip_uuid: &str,
+        handle: Handle,
+        clip_uuid: Uuid,
         root_key: u64,
-        binding_indices: Vec<usize>,
+        binding_handles: Vec<Handle>,
     ) {
-        match self.actions_by_clip.get_mut(clip_uuid) {
+        let by_clip_cache_index = match self.actions_by_clip.get_mut(&clip_uuid) {
             None => {
                 let mut action_by_root = HashMap::new();
-                action_by_root.insert(root_key, Rc::clone(action));
+                action_by_root.insert(root_key, handle);
                 self.actions_by_clip.insert(
-                    clip_uuid.to_string(),
+                    clip_uuid,
                     ActionsForClip {
-                        known_actions: vec![Rc::clone(action)],
+                        known_actions: vec![handle],
                         action_by_root,
                     },
                 );
+                0
             }
             Some(actions_for_clip) => {
-                let by_clip_cache_index = actions_for_clip.known_actions.len();
-                actions_for_clip.known_actions.push(Rc::clone(action));
-                actions_for_clip
-                    .action_by_root
-                    .insert(root_key, Rc::clone(action));
-                self.bookkeeping.push(ActionBookkeeping {
-                    by_clip_cache_index: Some(by_clip_cache_index),
-                    clip_uuid: clip_uuid.to_string(),
-                    root_key,
-                    binding_indices,
-                    ..ActionBookkeeping::default()
-                });
-                let cache_index = self.actions.len();
-                self.actions.push(Rc::clone(action));
-                if let Some(meta) = self.bookkeeping.last_mut() {
-                    meta.cache_index = Some(cache_index);
-                }
-                return;
+                let index = actions_for_clip.known_actions.len();
+                actions_for_clip.known_actions.push(handle);
+                actions_for_clip.action_by_root.insert(root_key, handle);
+                index
             }
-        }
+        };
 
-        self.bookkeeping.push(ActionBookkeeping {
-            clip_uuid: clip_uuid.to_string(),
-            root_key,
-            binding_indices,
-            ..ActionBookkeeping::default()
-        });
         let cache_index = self.actions.len();
-        self.actions.push(Rc::clone(action));
-        if let Some(meta) = self.bookkeeping.last_mut() {
-            meta.cache_index = Some(cache_index);
+        self.actions.push(handle);
+
+        if let Some(slot) = self.action_arena.get_mut_handle(handle) {
+            slot.bookkeeping.by_clip_cache_index = Some(by_clip_cache_index);
+            slot.bookkeeping.cache_index = Some(cache_index);
+            slot.bookkeeping.clip_uuid = clip_uuid;
+            slot.bookkeeping.root_key = root_key;
+            slot.bookkeeping.binding_handles = binding_handles;
         }
     }
 
     /// Removes an action from the inactive region (mirrors `_removeInactiveAction`).
-    fn remove_inactive_action(&mut self, action: &Rc<RefCell<AnimationAction>>) {
-        let index = match self
-            .actions
-            .iter()
-            .position(|candidate| Rc::ptr_eq(candidate, action))
-        {
-            Some(index) => index,
-            None => return,
-        };
-
-        if self.bookkeeping[index].cache_index.is_none() {
+    fn remove_inactive_action(&mut self, handle: Handle) {
+        let Some(slot) = self.action_arena.get_handle(handle) else {
             return;
-        }
-
-        let (clip_uuid, by_clip_cache_index, root_key) = {
-            let meta = &self.bookkeeping[index];
-            (
-                meta.clip_uuid.clone(),
-                meta.by_clip_cache_index,
-                meta.root_key,
-            )
         };
+        let Some(cache_index) = slot.bookkeeping.cache_index else {
+            return;
+        };
+        let clip_uuid = slot.bookkeeping.clip_uuid;
+        let by_clip_cache_index = slot.bookkeeping.by_clip_cache_index;
+        let root_key = slot.bookkeeping.root_key;
 
         // drop the bindings before the swap-remove changes what lives at `index`
-        self.remove_inactive_bindings_for_action(index);
+        self.remove_inactive_bindings_for_action(handle);
 
         let last_index = self.actions.len() - 1;
-        if index != last_index {
-            self.actions.swap(index, last_index);
-            self.bookkeeping.swap(index, last_index);
-            if let Some(meta) = self.bookkeeping.get_mut(index) {
-                meta.cache_index = Some(index);
+        if cache_index != last_index {
+            let Some(last_handle) = self.actions.get(last_index).copied() else {
+                return;
+            };
+            self.actions.swap(cache_index, last_index);
+            if let Some(slot) = self.action_arena.get_mut_handle(last_handle) {
+                slot.bookkeeping.cache_index = Some(cache_index);
             }
         }
         self.actions.pop();
-        self.bookkeeping.pop();
 
         let mut empty = false;
         if let Some(actions_for_clip) = self.actions_by_clip.get_mut(&clip_uuid) {
             if let Some(by_clip_cache_index) = by_clip_cache_index {
                 let last_known_index = actions_for_clip.known_actions.len() - 1;
                 if by_clip_cache_index != last_known_index {
-                    let last_known_action =
-                        Rc::clone(&actions_for_clip.known_actions[last_known_index]);
+                    let last_known_action = actions_for_clip.known_actions[last_known_index];
                     actions_for_clip.known_actions[by_clip_cache_index] = last_known_action;
                 }
                 actions_for_clip.known_actions.pop();
@@ -1180,105 +1203,132 @@ impl MixerInner {
         if empty {
             self.actions_by_clip.remove(&clip_uuid);
         }
+
+        // Deallocate the action slot.
+        drop(self.action_arena.remove_handle(handle));
     }
 
     /// Drops the bindings referenced by a removed action.
-    fn remove_inactive_bindings_for_action(&mut self, index: usize) {
-        let bindings = self.binding_handles(index);
+    fn remove_inactive_bindings_for_action(&mut self, handle: Handle) {
+        let Some(binding_handles) = self
+            .action_arena
+            .get_handle(handle)
+            .map(|slot| slot.bookkeeping.binding_handles.clone())
+        else {
+            return;
+        };
 
-        for binding in &bindings {
-            let (remove, cache_index) = {
-                let mut binding = binding.borrow_mut();
-                binding.reference_count = binding.reference_count.saturating_sub(1);
-                (binding.reference_count == 0, binding.cache_index)
+        for binding in &binding_handles {
+            let Some((remove, cache_index)) = self
+                .binding_arena
+                .get_mut_handle(*binding)
+                .map(|binding| {
+                    binding.reference_count = binding.reference_count.saturating_sub(1);
+                    (binding.reference_count == 0, binding.cache_index)
+                })
+            else {
+                continue;
             };
             if remove {
-                self.remove_inactive_binding(binding, cache_index);
+                self.remove_inactive_binding(*binding, cache_index);
             }
         }
     }
 
     /// Moves an action into the active region (mirrors `_lendAction`).
-    fn lend_action(&mut self, index: usize) {
-        let prev_index = match self.bookkeeping[index].cache_index {
-            Some(cache_index) => cache_index,
-            None => return,
+    fn lend_action(&mut self, handle: Handle) {
+        let Some(prev_index) = self
+            .action_arena
+            .get_handle(handle)
+            .and_then(|slot| slot.bookkeeping.cache_index)
+        else {
+            return;
         };
 
         let last_active_index = self.n_active_actions;
         self.n_active_actions += 1;
 
-        self.actions.swap(prev_index, last_active_index);
-        self.bookkeeping.swap(prev_index, last_active_index);
+        let Some(first_inactive_action) = self.actions.get(last_active_index).copied() else {
+            self.n_active_actions -= 1;
+            return;
+        };
 
-        if let Some(meta) = self.bookkeeping.get_mut(last_active_index) {
-            meta.cache_index = Some(last_active_index);
+        self.actions.swap(prev_index, last_active_index);
+
+        if let Some(slot) = self.action_arena.get_mut_handle(handle) {
+            slot.bookkeeping.cache_index = Some(last_active_index);
         }
-        if let Some(meta) = self.bookkeeping.get_mut(prev_index) {
-            meta.cache_index = Some(prev_index);
+        if let Some(slot) = self.action_arena.get_mut_handle(first_inactive_action) {
+            slot.bookkeeping.cache_index = Some(prev_index);
         }
     }
 
     /// Moves an action into the inactive region (mirrors `_takeBackAction`).
-    fn take_back_action(&mut self, index: usize) {
-        let prev_index = match self.bookkeeping[index].cache_index {
-            Some(cache_index) => cache_index,
-            None => return,
+    fn take_back_action(&mut self, handle: Handle) {
+        let Some(prev_index) = self
+            .action_arena
+            .get_handle(handle)
+            .and_then(|slot| slot.bookkeeping.cache_index)
+        else {
+            return;
         };
 
         let first_inactive_index = self.n_active_actions - 1;
         self.n_active_actions = first_inactive_index;
 
-        self.actions.swap(prev_index, first_inactive_index);
-        self.bookkeeping.swap(prev_index, first_inactive_index);
+        let Some(last_active_action) = self.actions.get(first_inactive_index).copied() else {
+            self.n_active_actions += 1;
+            return;
+        };
 
-        if let Some(meta) = self.bookkeeping.get_mut(first_inactive_index) {
-            meta.cache_index = Some(first_inactive_index);
+        self.actions.swap(prev_index, first_inactive_index);
+
+        if let Some(slot) = self.action_arena.get_mut_handle(handle) {
+            slot.bookkeeping.cache_index = Some(first_inactive_index);
         }
-        if let Some(meta) = self.bookkeeping.get_mut(prev_index) {
-            meta.cache_index = Some(prev_index);
+        if let Some(slot) = self.action_arena.get_mut_handle(last_active_action) {
+            slot.bookkeeping.cache_index = Some(prev_index);
         }
     }
 
     // -- binding memory manager ----------------------------------------------
 
     /// Adds a binding to the inactive region (mirrors `_addInactiveBinding`).
-    fn add_inactive_binding(
-        &mut self,
-        binding: &Rc<RefCell<PropertyMixer>>,
-        root_key: u64,
-        track_name: &str,
-    ) {
+    fn add_inactive_binding(&mut self, binding: Handle, root_key: u64, track_name: &str) {
         let cache_index = self.bindings.len();
-        binding.borrow_mut().cache_index = Some(cache_index);
-        self.bindings.push(Rc::clone(binding));
+        if let Some(slot) = self.binding_arena.get_mut_handle(binding) {
+            slot.cache_index = Some(cache_index);
+        }
+        self.bindings.push(binding);
 
         self.bindings_by_root_and_name
             .entry(root_key)
             .or_default()
-            .insert(track_name.to_string(), Rc::clone(binding));
+            .insert(track_name.to_string(), binding);
     }
 
     /// Removes a binding from the inactive region (mirrors `_removeInactiveBinding`).
-    fn remove_inactive_binding(
-        &mut self,
-        binding: &Rc<RefCell<PropertyMixer>>,
-        cache_index: Option<usize>,
-    ) {
-        let cache_index = match cache_index {
-            Some(cache_index) => cache_index,
-            None => return,
+    fn remove_inactive_binding(&mut self, binding: Handle, cache_index: Option<usize>) {
+        let Some(cache_index) = cache_index else {
+            return;
         };
 
         let last_index = self.bindings.len() - 1;
-        let last_inactive_binding = Rc::clone(&self.bindings[last_index]);
-        last_inactive_binding.borrow_mut().cache_index = Some(cache_index);
+        let Some(last_inactive_binding) = self.bindings.get(last_index).copied() else {
+            return;
+        };
+        if let Some(slot) = self.binding_arena.get_mut_handle(last_inactive_binding) {
+            slot.cache_index = Some(cache_index);
+        }
         self.bindings.swap(cache_index, last_index);
         self.bindings.pop();
 
-        let (root_key, path) = {
-            let binding = binding.borrow();
-            (binding.root_key, binding.path.clone())
+        let Some((root_key, path)) = self
+            .binding_arena
+            .get_handle(binding)
+            .map(|binding| (binding.root_key, binding.path.clone()))
+        else {
+            return;
         };
 
         let mut empty = false;
@@ -1289,43 +1339,66 @@ impl MixerInner {
         if empty {
             self.bindings_by_root_and_name.remove(&root_key);
         }
+
+        // Deallocate the binding slot.
+        drop(self.binding_arena.remove_handle(binding));
     }
 
     /// Moves a binding into the active region (mirrors `_lendBinding`).
-    fn lend_binding(&mut self, binding: &Rc<RefCell<PropertyMixer>>) {
-        let prev_index = match binding.borrow().cache_index {
-            Some(cache_index) => cache_index,
-            None => return,
+    fn lend_binding(&mut self, binding: Handle) {
+        let Some(prev_index) = self
+            .binding_arena
+            .get_handle(binding)
+            .and_then(|binding| binding.cache_index)
+        else {
+            return;
         };
 
         let last_active_index = self.n_active_bindings;
         self.n_active_bindings += 1;
 
-        let first_inactive_binding = Rc::clone(&self.bindings[last_active_index]);
+        let Some(first_inactive_binding) = self.bindings.get(last_active_index).copied() else {
+            self.n_active_bindings -= 1;
+            return;
+        };
 
-        binding.borrow_mut().cache_index = Some(last_active_index);
-        self.bindings[last_active_index] = Rc::clone(binding);
+        if let Some(slot) = self.binding_arena.get_mut_handle(binding) {
+            slot.cache_index = Some(last_active_index);
+        }
+        self.bindings[last_active_index] = binding;
 
-        first_inactive_binding.borrow_mut().cache_index = Some(prev_index);
+        if let Some(slot) = self.binding_arena.get_mut_handle(first_inactive_binding) {
+            slot.cache_index = Some(prev_index);
+        }
         self.bindings[prev_index] = first_inactive_binding;
     }
 
     /// Moves a binding into the inactive region (mirrors `_takeBackBinding`).
-    fn take_back_binding(&mut self, binding: &Rc<RefCell<PropertyMixer>>) {
-        let prev_index = match binding.borrow().cache_index {
-            Some(cache_index) => cache_index,
-            None => return,
+    fn take_back_binding(&mut self, binding: Handle) {
+        let Some(prev_index) = self
+            .binding_arena
+            .get_handle(binding)
+            .and_then(|binding| binding.cache_index)
+        else {
+            return;
         };
 
         let first_inactive_index = self.n_active_bindings - 1;
         self.n_active_bindings = first_inactive_index;
 
-        let last_active_binding = Rc::clone(&self.bindings[first_inactive_index]);
+        let Some(last_active_binding) = self.bindings.get(first_inactive_index).copied() else {
+            self.n_active_bindings += 1;
+            return;
+        };
 
-        binding.borrow_mut().cache_index = Some(first_inactive_index);
-        self.bindings[first_inactive_index] = Rc::clone(binding);
+        if let Some(slot) = self.binding_arena.get_mut_handle(binding) {
+            slot.cache_index = Some(first_inactive_index);
+        }
+        self.bindings[first_inactive_index] = binding;
 
-        last_active_binding.borrow_mut().cache_index = Some(prev_index);
+        if let Some(slot) = self.binding_arena.get_mut_handle(last_active_binding) {
+            slot.cache_index = Some(prev_index);
+        }
         self.bindings[prev_index] = last_active_binding;
     }
 
@@ -1339,17 +1412,20 @@ impl MixerInner {
         dead_code,
         reason = "control interpolants are owned by AnimationAction"
     )]
-    fn lend_control_interpolant(&mut self) -> Rc<RefCell<ControlInterpolant>> {
+    fn lend_control_interpolant(&mut self) -> Handle {
         let last_active_index = self.n_active_control_interpolants;
         self.n_active_control_interpolants += 1;
 
         if self.control_interpolants.len() <= last_active_index {
-            let interpolant = Rc::new(RefCell::new(ControlInterpolant::new()));
-            interpolant.borrow_mut().cache_index = last_active_index;
-            self.control_interpolants.push(Rc::clone(&interpolant));
-            interpolant
+            let interpolant = ControlInterpolant::new();
+            let handle = self.control_arena.insert_handle(interpolant);
+            if let Some(slot) = self.control_arena.get_mut_handle(handle) {
+                slot.cache_index = last_active_index;
+            }
+            self.control_interpolants.push(handle);
+            handle
         } else {
-            Rc::clone(&self.control_interpolants[last_active_index])
+            self.control_interpolants[last_active_index]
         }
     }
 
@@ -1358,18 +1434,35 @@ impl MixerInner {
         dead_code,
         reason = "control interpolants are owned by AnimationAction"
     )]
-    fn take_back_control_interpolant(&mut self, interpolant: &Rc<RefCell<ControlInterpolant>>) {
-        let prev_index = interpolant.borrow().cache_index;
+    fn take_back_control_interpolant(&mut self, interpolant: Handle) {
+        let Some(prev_index) = self
+            .control_arena
+            .get_handle(interpolant)
+            .map(|interpolant| interpolant.cache_index)
+        else {
+            return;
+        };
 
         let first_inactive_index = self.n_active_control_interpolants - 1;
         self.n_active_control_interpolants = first_inactive_index;
 
-        let last_active_interpolant = Rc::clone(&self.control_interpolants[first_inactive_index]);
+        let Some(last_active_interpolant) = self
+            .control_interpolants
+            .get(first_inactive_index)
+            .copied()
+        else {
+            self.n_active_control_interpolants += 1;
+            return;
+        };
 
-        interpolant.borrow_mut().cache_index = first_inactive_index;
-        self.control_interpolants[first_inactive_index] = Rc::clone(interpolant);
+        if let Some(slot) = self.control_arena.get_mut_handle(interpolant) {
+            slot.cache_index = first_inactive_index;
+        }
+        self.control_interpolants[first_inactive_index] = interpolant;
 
-        last_active_interpolant.borrow_mut().cache_index = prev_index;
+        if let Some(slot) = self.control_arena.get_mut_handle(last_active_interpolant) {
+            slot.cache_index = prev_index;
+        }
         self.control_interpolants[prev_index] = last_active_interpolant;
     }
 
@@ -1380,64 +1473,84 @@ impl MixerInner {
         &mut self,
         clip: &AnimationClip,
         root_key: u64,
-        clip_uuid: &str,
+        clip_uuid: Uuid,
         blend_mode: AnimationBlendMode,
     ) -> AnimationAction {
-        let mut prototype: Option<Rc<RefCell<AnimationAction>>> = None;
+        let mut prototype: Option<Handle> = None;
 
-        if let Some(actions_for_clip) = self.actions_by_clip.get(clip_uuid) {
+        if let Some(actions_for_clip) = self.actions_by_clip.get(&clip_uuid) {
             if let Some(existing_action) = actions_for_clip.action_by_root.get(&root_key) {
-                let existing_blend_mode = existing_action.borrow().blend_mode;
-                if existing_blend_mode == blend_mode {
-                    return existing_action.borrow().clone();
+                let existing_blend_mode = self
+                    .action_arena
+                    .get_handle(*existing_action)
+                    .map(|slot| slot.action.blend_mode);
+                if existing_blend_mode == Some(blend_mode) {
+                    return self
+                        .action_arena
+                        .get_handle(*existing_action)
+                        .map_or_else(
+                            || AnimationAction::new(clip.clone(), Some(self.root), blend_mode),
+                            |slot| slot.action.clone(),
+                        );
                 }
             }
 
             // we know the clip, so we don't have to parse all the bindings
             // again but can just copy
-            prototype = actions_for_clip.known_actions.first().cloned();
+            prototype = actions_for_clip.known_actions.first().copied();
         }
 
         let root = self.root;
-        let action = Rc::new(RefCell::new(AnimationAction::new(
-            clip.clone(),
-            Some(root),
-            blend_mode,
-        )));
+        let action = AnimationAction::new(clip.clone(), Some(root), blend_mode);
+        let handle = self.action_arena.insert_handle(ActionSlot {
+            action,
+            bookkeeping: ActionBookkeeping::default(),
+        });
 
         // allocate all resources required to run it
-        let binding_indices = self.bind_action(&action, prototype.as_ref());
+        let binding_handles = self.bind_action(handle, prototype);
 
         // and make the action known to the memory manager
-        self.add_inactive_action(&action, clip_uuid, root_key, binding_indices);
+        self.add_inactive_action(handle, clip_uuid, root_key, binding_handles);
 
         // the contract returns an owned handle; activate eagerly so the common
         // `mixer.clip_action(&clip).play(); mixer.update(dt);` sequence works
-        self.activate_action(&action);
+        self.activate_action(handle);
 
-        action.borrow().clone()
+        self.action_arena
+            .get_handle(handle)
+            .map_or_else(
+                || AnimationAction::new(clip.clone(), Some(root), blend_mode),
+                |slot| slot.action.clone(),
+            )
     }
 
     /// Returns an existing action for `clip`, if any.
-    fn existing_action(&self, clip_uuid: &str, root_key: u64) -> Option<AnimationAction> {
-        let actions_for_clip = self.actions_by_clip.get(clip_uuid)?;
-        let state = actions_for_clip.action_by_root.get(&root_key)?;
-        Some(state.borrow().clone())
+    fn existing_action(&self, clip_uuid: Uuid, root_key: u64) -> Option<AnimationAction> {
+        let actions_for_clip = self.actions_by_clip.get(&clip_uuid)?;
+        let handle = actions_for_clip.action_by_root.get(&root_key).copied()?;
+        self.action_arena
+            .get_handle(handle)
+            .map(|slot| slot.action.clone())
     }
 
     /// Deactivates all previously scheduled actions on this mixer.
     fn stop_all_action(&mut self) {
         let n_actions = self.n_active_actions;
         for i in (0..n_actions).rev() {
-            let action = Rc::clone(&self.actions[i]);
-            self.deactivate_action(&action);
-            self.reset_action(&action);
+            let Some(handle) = self.actions.get(i).copied() else {
+                continue;
+            };
+            self.deactivate_action(handle);
+            self.reset_action(handle);
         }
     }
 
     /// Resets an action's playback state.
-    fn reset_action(&mut self, action: &Rc<RefCell<AnimationAction>>) {
-        action.borrow_mut().reset();
+    fn reset_action(&mut self, handle: Handle) {
+        if let Some(slot) = self.action_arena.get_mut_handle(handle) {
+            slot.action.reset();
+        }
     }
 
     /// Advances the global mixer time and updates the animation.
@@ -1456,18 +1569,26 @@ impl MixerInner {
 
         // run active actions
         for i in 0..n_actions {
-            let action = Rc::clone(&self.actions[i]);
-            let binding_indices = self.bookkeeping[i].binding_indices.clone();
-            let (clip_time, weight) = {
-                let mut action = action.borrow_mut();
-                action.advance(time, delta_time, time_direction)
+            let Some(handle) = self.actions.get(i).copied() else {
+                continue;
             };
+            let binding_handles = self
+                .action_arena
+                .get_handle(handle)
+                .map_or_else(Vec::new, |slot| slot.bookkeeping.binding_handles.clone());
+            let (clip_time, weight) = self.action_arena.get_mut_handle(handle).map_or(
+                (0.0, 0.0),
+                |slot| slot.action.advance(time, delta_time, time_direction),
+            );
 
             if weight > 0.0 {
-                let blend_mode = action.borrow().blend_mode;
+                let blend_mode = self
+                    .action_arena
+                    .get_handle(handle)
+                    .map_or(AnimationBlendMode::Normal, |slot| slot.action.blend_mode);
                 self.accumulate_action(
-                    &action,
-                    &binding_indices,
+                    handle,
+                    &binding_handles,
                     clip_time,
                     weight,
                     accu_index,
@@ -1475,19 +1596,33 @@ impl MixerInner {
                 );
             }
 
-            let action_events = action.borrow_mut().take_events();
-            for action_event in action_events {
-                events.push(AnimationEvent::from_action_event(
-                    action_event,
-                    action.borrow().clone(),
-                ));
+            let action_events = self.action_arena.get_mut_handle(handle).map_or_else(
+                Vec::new,
+                |slot| slot.action.take_events(),
+            );
+            let action = self
+                .action_arena
+                .get_handle(handle)
+                .map(|slot| slot.action.clone());
+            if let Some(action) = action {
+                for action_event in action_events {
+                    events.push(AnimationEvent::from_action_event(
+                        action_event,
+                        action.clone(),
+                    ));
+                }
             }
         }
 
         // update scene graph
         let n_bindings = self.n_active_bindings;
-        for binding in self.bindings.iter().take(n_bindings) {
-            binding.borrow_mut().apply(accu_index);
+        for i in 0..n_bindings {
+            let Some(binding) = self.bindings.get(i).copied() else {
+                continue;
+            };
+            if let Some(slot) = self.binding_arena.get_mut_handle(binding) {
+                slot.apply(accu_index);
+            }
         }
 
         events
@@ -1496,28 +1631,29 @@ impl MixerInner {
     /// Evaluates the action's interpolants and accumulates them into the bindings.
     fn accumulate_action(
         &mut self,
-        action: &Rc<RefCell<AnimationAction>>,
-        binding_indices: &[usize],
+        handle: Handle,
+        binding_handles: &[Handle],
         clip_time: f32,
         weight: f32,
         accu_index: usize,
         blend_mode: AnimationBlendMode,
     ) {
         let additive = blend_mode == AnimationBlendMode::Additive;
-        let mut action = action.borrow_mut();
-        let interpolants: &mut [KeyframeInterpolant] = action.interpolants_mut();
+        let Some(slot) = self.action_arena.get_mut_handle(handle) else {
+            return;
+        };
+        let interpolants: &mut [KeyframeInterpolant] = slot.action.interpolants_mut();
 
         for (j, interpolant) in interpolants.iter_mut().enumerate() {
-            let Some(binding_index) = binding_indices.get(j).copied() else {
+            let Some(binding_handle) = binding_handles.get(j).copied() else {
                 continue;
             };
-            let Some(binding) = self.bindings.get(binding_index).cloned() else {
+            let Some(binding) = self.binding_arena.get_mut_handle(binding_handle) else {
                 continue;
             };
 
             if interpolant.is_numeric() {
                 if let Some(result) = interpolant.evaluate(clip_time) {
-                    let mut binding = binding.borrow_mut();
                     if additive {
                         binding.accumulate_additive_from(weight, result);
                     } else {
@@ -1526,7 +1662,6 @@ impl MixerInner {
                 }
             } else if interpolant.is_boolean() {
                 if let Some(value) = interpolant.evaluate_bool(clip_time) {
-                    let mut binding = binding.borrow_mut();
                     binding.accumulate_discrete_from(
                         accu_index,
                         weight,
@@ -1535,7 +1670,6 @@ impl MixerInner {
                 }
             } else if interpolant.is_string() {
                 if let Some(value) = interpolant.evaluate_string(clip_time) {
-                    let mut binding = binding.borrow_mut();
                     binding.accumulate_discrete_from(
                         accu_index,
                         weight,
@@ -1549,98 +1683,108 @@ impl MixerInner {
     /// Sets the global mixer to a specific time and updates accordingly.
     fn set_time(&mut self, time: f32) -> Vec<AnimationEvent> {
         self.time = 0.0; // zero out time attribute for AnimationMixer object
-        for action in &self.actions {
+        for handle in &self.actions {
             // NOTE: upstream also resets `_loopCount = -1`. `AnimationAction`
             // keeps that field private and exposes no setter, so only the local
             // time is zeroed here. See the module documentation.
-            action.borrow_mut().set_time(0.0);
+            if let Some(slot) = self.action_arena.get_mut_handle(*handle) {
+                slot.action.set_time(0.0);
+            }
         }
         self.update(time)
     }
 
     /// Deallocates all memory resources for a clip.
-    fn uncache_clip(&mut self, clip_uuid: &str) {
-        let actions_to_remove: Vec<Rc<RefCell<AnimationAction>>> =
-            match self.actions_by_clip.get(clip_uuid) {
-                Some(actions_for_clip) => actions_for_clip.known_actions.clone(),
-                None => return,
-            };
+    fn uncache_clip(&mut self, clip_uuid: Uuid) {
+        let actions_to_remove: Vec<Handle> = match self.actions_by_clip.get(&clip_uuid) {
+            Some(actions_for_clip) => actions_for_clip.known_actions.clone(),
+            None => return,
+        };
 
         // note: just calling _removeInactiveAction would mess up the iteration
         // state and also require updating the state we can just throw away
-        for action in &actions_to_remove {
-            self.deactivate_action(action);
+        for handle in &actions_to_remove {
+            self.deactivate_action(*handle);
 
-            let index = match self
-                .actions
-                .iter()
-                .position(|candidate| Rc::ptr_eq(candidate, action))
-            {
-                Some(index) => index,
-                None => continue,
+            let Some(cache_index) = self
+                .action_arena
+                .get_handle(*handle)
+                .and_then(|slot| slot.bookkeeping.cache_index)
+            else {
+                continue;
             };
 
-            self.remove_inactive_bindings_for_action(index);
+            self.remove_inactive_bindings_for_action(*handle);
 
-            self.bookkeeping[index].cache_index = None;
-            self.bookkeeping[index].by_clip_cache_index = None;
+            if let Some(slot) = self.action_arena.get_mut_handle(*handle) {
+                slot.bookkeeping.cache_index = None;
+                slot.bookkeeping.by_clip_cache_index = None;
+            }
 
             let last_index = self.actions.len() - 1;
-            if index != last_index {
-                self.actions.swap(index, last_index);
-                self.bookkeeping.swap(index, last_index);
-                if let Some(meta) = self.bookkeeping.get_mut(index) {
-                    meta.cache_index = Some(index);
+            if cache_index != last_index {
+                let Some(last_handle) = self.actions.get(last_index).copied() else {
+                    continue;
+                };
+                self.actions.swap(cache_index, last_index);
+                if let Some(slot) = self.action_arena.get_mut_handle(last_handle) {
+                    slot.bookkeeping.cache_index = Some(cache_index);
                 }
             }
             self.actions.pop();
-            self.bookkeeping.pop();
+
+            // Deallocate the action slot.
+            drop(self.action_arena.remove_handle(*handle));
         }
 
-        self.actions_by_clip.remove(clip_uuid);
+        self.actions_by_clip.remove(&clip_uuid);
     }
 
     /// Deallocates all memory resources for a root object.
     fn uncache_root(&mut self, root: ObjectHandle) {
         let root_key = handle_key(root);
 
-        let clip_uuids: Vec<String> = self.actions_by_clip.keys().cloned().collect();
+        let clip_uuids: Vec<Uuid> = self.actions_by_clip.keys().copied().collect();
         for clip_uuid in clip_uuids {
             let action = self
                 .actions_by_clip
                 .get(&clip_uuid)
-                .and_then(|actions| actions.action_by_root.get(&root_key).cloned());
+                .and_then(|actions| actions.action_by_root.get(&root_key).copied());
 
             if let Some(action) = action {
-                self.deactivate_action(&action);
-                self.remove_inactive_action(&action);
+                self.deactivate_action(action);
+                self.remove_inactive_action(action);
             }
         }
 
-        let bindings: Vec<Rc<RefCell<PropertyMixer>>> = self
+        let bindings: Vec<Handle> = self
             .bindings_by_root_and_name
             .get(&root_key)
-            .map(|by_name| by_name.values().cloned().collect())
-            .unwrap_or_default();
+            .map_or_else(Vec::new, |by_name| by_name.values().copied().collect());
 
         for binding in bindings {
-            binding.borrow_mut().restore_original_state();
-            let cache_index = binding.borrow().cache_index;
-            self.remove_inactive_binding(&binding, cache_index);
+            if let Some(slot) = self.binding_arena.get_mut_handle(binding) {
+                slot.restore_original_state();
+            }
+            let cache_index = self
+                .binding_arena
+                .get_handle(binding)
+                .and_then(|binding| binding.cache_index);
+            self.remove_inactive_binding(binding, cache_index);
         }
     }
 
     /// Deallocates all memory resources for an action.
-    fn uncache_action(&mut self, clip_uuid: &str) {
+    fn uncache_action(&mut self, clip_uuid: Uuid) {
         let root_key = self.root_key();
         let action = self
             .actions_by_clip
-            .get(clip_uuid)
-            .and_then(|actions| actions.action_by_root.get(&root_key).cloned());
+            .get(&clip_uuid)
+            .and_then(|actions| actions.action_by_root.get(&root_key).copied());
 
         if let Some(action) = action {
-            self.deactivate_action(&action);
-            self.remove_inactive_action(&action);
+            self.deactivate_action(action);
+            self.remove_inactive_action(action);
         }
     }
 
@@ -1692,6 +1836,10 @@ impl MixerInner {
 /// When multiple objects in the scene are animated independently, one
 /// `AnimationMixer` may be used for each object.
 ///
+/// The mixer is backed by generational arenas ([`Arena`]) and is `Send + Sync`,
+/// so it can be used from rayon parallel iterators. See the [module
+/// documentation](self) for the ownership model.
+///
 /// ```
 /// use three_animation::{AnimationClip, AnimationMixer, NumberKeyframeTrack};
 ///
@@ -1705,9 +1853,8 @@ impl MixerInner {
 /// mixer.clip_action(&clip).play();
 /// mixer.update(0.5);
 /// ```
-#[derive(Clone)]
 pub struct AnimationMixer {
-    inner: Rc<RefCell<MixerInner>>,
+    inner: MixerInner,
 }
 
 impl Default for AnimationMixer {
@@ -1718,12 +1865,11 @@ impl Default for AnimationMixer {
 
 impl std::fmt::Debug for AnimationMixer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let inner = self.inner.borrow();
         f.debug_struct("AnimationMixer")
-            .field("time", &inner.time)
-            .field("time_scale", &inner.time_scale)
-            .field("actions", &inner.actions.len())
-            .field("bindings", &inner.bindings.len())
+            .field("time", &self.inner.time)
+            .field("time_scale", &self.inner.time_scale)
+            .field("actions", &self.inner.actions.len())
+            .field("bindings", &self.inner.bindings.len())
             .finish()
     }
 }
@@ -1742,7 +1888,7 @@ impl AnimationMixer {
     #[must_use]
     pub fn with_root(root: ObjectHandle) -> Self {
         Self {
-            inner: Rc::new(RefCell::new(MixerInner::new(root))),
+            inner: MixerInner::new(root),
         }
     }
 
@@ -1756,24 +1902,21 @@ impl AnimationMixer {
     /// module documentation); the action is activated eagerly.
     #[must_use]
     pub fn clip_action(&mut self, clip: &AnimationClip) -> AnimationAction {
-        let (root_key, clip_uuid, blend_mode) = {
-            let inner = self.inner.borrow();
-            (inner.root_key(), clip.uuid.clone(), clip.blend_mode)
-        };
-        let mut inner = self.inner.borrow_mut();
-        inner.clip_action(clip, root_key, &clip_uuid, blend_mode)
+        let root_key = self.inner.root_key();
+        self.inner
+            .clip_action(clip, root_key, clip.uuid, clip.blend_mode)
     }
 
     /// Returns an existing animation action for the passed clip.
     #[must_use]
     pub fn existing_action(&self, clip: &AnimationClip) -> Option<AnimationAction> {
-        let inner = self.inner.borrow();
-        inner.existing_action(&clip.uuid, inner.root_key())
+        self.inner
+            .existing_action(clip.uuid, self.inner.root_key())
     }
 
     /// Deactivates all previously scheduled actions on this mixer.
     pub fn stop_all_action(&mut self) -> &mut Self {
-        self.inner.borrow_mut().stop_all_action();
+        self.inner.stop_all_action();
         self
     }
 
@@ -1782,7 +1925,7 @@ impl AnimationMixer {
     /// This is usually done in the render loop by passing the delta time from a
     /// timer.
     pub fn update(&mut self, delta_time: f32) -> &mut Self {
-        let events = self.inner.borrow_mut().update(delta_time);
+        let events = self.inner.update(delta_time);
         self.dispatch_events(events);
         self
     }
@@ -1791,7 +1934,7 @@ impl AnimationMixer {
     ///
     /// The input parameter is scaled by [`time_scale`](AnimationMixer::time_scale).
     pub fn set_time(&mut self, time: f32) -> &mut Self {
-        let events = self.inner.borrow_mut().set_time(time);
+        let events = self.inner.set_time(time);
         self.dispatch_events(events);
         self
     }
@@ -1799,24 +1942,24 @@ impl AnimationMixer {
     /// Returns this mixer's root object.
     #[must_use]
     pub fn get_root(&self) -> ObjectHandle {
-        self.inner.borrow().root
+        self.inner.root
     }
 
     /// Returns the global mixer time (in seconds).
     #[must_use]
     pub fn time(&self) -> f32 {
-        self.inner.borrow().time
+        self.inner.time
     }
 
     /// Returns the global time scale.
     #[must_use]
     pub fn time_scale(&self) -> f32 {
-        self.inner.borrow().time_scale
+        self.inner.time_scale
     }
 
     /// Sets the global time scale.
     pub fn set_time_scale(&mut self, time_scale: f32) -> &mut Self {
-        self.inner.borrow_mut().time_scale = time_scale;
+        self.inner.time_scale = time_scale;
         self
     }
 
@@ -1825,7 +1968,7 @@ impl AnimationMixer {
     /// Before using this method make sure to call
     /// [`stop`](AnimationAction::stop) for all related actions.
     pub fn uncache_clip(&mut self, clip: &AnimationClip) -> &mut Self {
-        self.inner.borrow_mut().uncache_clip(&clip.uuid);
+        self.inner.uncache_clip(clip.uuid);
         self
     }
 
@@ -1835,7 +1978,7 @@ impl AnimationMixer {
     /// [`stop`](AnimationAction::stop) for all related actions or alternatively
     /// [`stop_all_action`](AnimationMixer::stop_all_action).
     pub fn uncache_root(&mut self, root: ObjectHandle) -> &mut Self {
-        self.inner.borrow_mut().uncache_root(root);
+        self.inner.uncache_root(root);
         self
     }
 
@@ -1844,71 +1987,78 @@ impl AnimationMixer {
     /// Before using this method make sure to call
     /// [`stop`](AnimationAction::stop) to deactivate the action.
     pub fn uncache_action(&mut self, clip: &AnimationClip) -> &mut Self {
-        self.inner.borrow_mut().uncache_action(&clip.uuid);
+        self.inner.uncache_action(clip.uuid);
         self
     }
 
     /// Total number of actions ever created (active + inactive).
     #[must_use]
     pub fn stats_actions_total(&self) -> usize {
-        self.inner.borrow().actions.len()
+        self.inner.actions.len()
     }
 
     /// Number of active actions.
     #[must_use]
     pub fn stats_actions_in_use(&self) -> usize {
-        self.inner.borrow().n_active_actions
+        self.inner.n_active_actions
     }
 
     /// Total number of property bindings ever created.
     #[must_use]
     pub fn stats_bindings_total(&self) -> usize {
-        self.inner.borrow().bindings.len()
+        self.inner.bindings.len()
     }
 
     /// Number of active property bindings.
     #[must_use]
     pub fn stats_bindings_in_use(&self) -> usize {
-        self.inner.borrow().n_active_bindings
+        self.inner.n_active_bindings
     }
 
     /// Total number of control interpolants ever lent.
     #[must_use]
     pub fn stats_control_interpolants_total(&self) -> usize {
-        self.inner.borrow().control_interpolants.len()
+        self.inner.control_interpolants.len()
     }
 
     /// Number of active control interpolants.
     #[must_use]
     pub fn stats_control_interpolants_in_use(&self) -> usize {
-        self.inner.borrow().n_active_control_interpolants
+        self.inner.n_active_control_interpolants
     }
 
     /// Number of actions ever created.
     #[must_use]
     pub fn action_count(&self) -> usize {
-        self.inner.borrow().actions.len()
+        self.inner.actions.len()
     }
 
-    /// Returns a clone of the action at `index`, if it exists.
+    /// Returns a clone of the action at region `index`, if it exists.
     #[must_use]
     pub fn action(&self, index: usize) -> Option<AnimationAction> {
         self.inner
-            .borrow()
             .actions
             .get(index)
-            .map(|action| action.borrow().clone())
+            .copied()
+            .and_then(|handle| {
+                self.inner
+                    .action_arena
+                    .get_handle(handle)
+                    .map(|slot| slot.action.clone())
+            })
     }
 
-    /// Calls `f` with the action at `index`, if it exists.
+    /// Calls `f` with the action at region `index`, if it exists.
     ///
     /// Returns `true` when the action existed.
     pub fn with_action(&mut self, index: usize, f: impl FnOnce(&mut AnimationAction)) -> bool {
-        let inner = self.inner.borrow_mut();
-        let Some(action) = inner.actions.get(index) else {
+        let Some(handle) = self.inner.actions.get(index).copied() else {
             return false;
         };
-        f(&mut action.borrow_mut());
+        let Some(slot) = self.inner.action_arena.get_mut_handle(handle) else {
+            return false;
+        };
+        f(&mut slot.action);
         true
     }
 
@@ -1921,41 +2071,37 @@ impl AnimationMixer {
         event_type: AnimationEventType,
         listener: AnimationEventListener,
     ) -> u64 {
-        self.inner
-            .borrow_mut()
-            .add_event_listener(event_type, listener)
+        self.inner.add_event_listener(event_type, listener)
     }
 
     /// Removes a previously registered event listener.
     ///
     /// Returns `true` when a listener was removed.
     pub fn remove_event_listener(&mut self, event_type: AnimationEventType, id: u64) -> bool {
-        self.inner
-            .borrow_mut()
-            .remove_event_listener(event_type, id)
+        self.inner.remove_event_listener(event_type, id)
     }
 
     /// Returns `true` when a listener with `id` is registered.
     #[must_use]
     pub fn has_event_listener(&self, event_type: AnimationEventType, id: u64) -> bool {
-        self.inner.borrow().has_event_listener(event_type, id)
+        self.inner.has_event_listener(event_type, id)
     }
 
     /// Removes all event listeners.
     pub fn clear_event_listeners(&mut self) {
-        self.inner.borrow_mut().listeners.clear();
+        self.inner.listeners.clear();
     }
 
     /// Dispatches events to the registered listeners.
     ///
-    /// The listener map is taken out of the `RefCell` first so that callbacks may
-    /// re-enter the mixer (mirroring JavaScript's synchronous dispatch).
+    /// The listener map is taken out first so that callbacks may re-enter the
+    /// mixer (mirroring JavaScript's synchronous dispatch).
     fn dispatch_events(&mut self, events: Vec<AnimationEvent>) {
         if events.is_empty() {
             return;
         }
 
-        let mut listeners = std::mem::take(&mut self.inner.borrow_mut().listeners);
+        let mut listeners = std::mem::take(&mut self.inner.listeners);
 
         for event in &events {
             if let Some(listeners) = listeners.get_mut(&event.event_type) {
@@ -1965,7 +2111,7 @@ impl AnimationMixer {
             }
         }
 
-        self.inner.borrow_mut().listeners = listeners;
+        self.inner.listeners = listeners;
     }
 }
 
@@ -2641,6 +2787,36 @@ mod tests {
     }
 
     #[test]
+    fn mixer_send_sync() {
+        // v0.2.0 acceptance test: the arena-backed mixer must be shareable
+        // across threads (rayon parallel iterators).
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<AnimationMixer>();
+    }
+
+    #[test]
+    fn mixer_rayon_parallel() {
+        use rayon::prelude::*;
+
+        let clips: Vec<AnimationClip> = (0..8)
+            .map(|i| number_clip(&format!("clip{i}"), &[0.0, 1.0], &[0.0, 1.0]))
+            .collect();
+
+        let times: Vec<f32> = clips
+            .par_iter()
+            .map(|clip| {
+                let mut mixer = AnimationMixer::new();
+                let _ = mixer.clip_action(clip);
+                mixer.update(0.5);
+                mixer.time()
+            })
+            .collect();
+
+        assert_eq!(times.len(), 8);
+        assert!(times.iter().all(|t| (*t - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
     fn mixer_clip_action_caches_by_clip_uuid() {
         let mut mixer = AnimationMixer::new();
         let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
@@ -2978,18 +3154,17 @@ mod tests {
             action.set_loop(LoopMode::Once, 1.0);
         });
 
-        let finished = Rc::new(RefCell::new(Vec::new()));
-        let sink = Rc::clone(&finished);
+        let (tx, rx) = std::sync::mpsc::channel();
         let id = mixer.add_event_listener(
             AnimationEventType::Finished,
             Box::new(move |event| {
-                sink.borrow_mut().push(event.direction);
+                let _ = tx.send(event.direction);
             }),
         );
         assert!(mixer.has_event_listener(AnimationEventType::Finished, id));
 
         mixer.update(2.0);
-        assert_eq!(*finished.borrow(), vec![1.0]);
+        assert_eq!(rx.recv(), Ok(1.0));
 
         assert!(mixer.remove_event_listener(AnimationEventType::Finished, id));
         assert!(!mixer.has_event_listener(AnimationEventType::Finished, id));
@@ -3001,17 +3176,16 @@ mod tests {
         let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
         let _action = mixer.clip_action(&clip);
 
-        let loops = Rc::new(RefCell::new(Vec::new()));
-        let sink = Rc::clone(&loops);
+        let (tx, rx) = std::sync::mpsc::channel();
         let _listener_id = mixer.add_event_listener(
             AnimationEventType::Loop,
             Box::new(move |event| {
-                sink.borrow_mut().push(event.loop_delta);
+                let _ = tx.send(event.loop_delta);
             }),
         );
 
         mixer.update(2.5);
-        let observed = loops.borrow().clone();
+        let observed: Vec<f32> = rx.try_iter().collect();
         assert!(!observed.is_empty());
         assert!(observed.iter().all(|d| *d > 0.0));
     }
@@ -3299,7 +3473,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Discrete accumulation / cloning
+    // Discrete accumulation / arena lifecycle
     // -----------------------------------------------------------------------
 
     #[test]
@@ -3315,13 +3489,27 @@ mod tests {
     }
 
     #[test]
-    fn mixer_clone_shares_state() {
+    fn mixer_arena_slots_are_recycled() {
+        // Creating and uncaching clips reuses arena slots without leaking.
         let mut mixer = AnimationMixer::new();
-        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
-        let _action = mixer.clip_action(&clip);
+        for i in 0..4 {
+            let clip = number_clip(&format!("clip{i}"), &[0.0, 1.0], &[0.0, 1.0]);
+            let _action = mixer.clip_action(&clip);
+            mixer.stop_all_action();
+            mixer.uncache_clip(&clip);
+            assert_eq!(mixer.stats_actions_total(), 0);
+            assert_eq!(mixer.stats_bindings_total(), 0);
+        }
+    }
 
-        let mut clone = mixer.clone();
-        clone.update(0.5);
-        assert!((mixer.time() - 0.5).abs() < 1e-6);
+    #[test]
+    fn mixer_uncache_root_removes_bindings() {
+        let mut mixer = AnimationMixer::with_root(obj(11));
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+        assert_eq!(mixer.stats_bindings_total(), 1);
+        mixer.uncache_root(obj(11));
+        assert_eq!(mixer.stats_bindings_total(), 0);
+        assert_eq!(mixer.stats_actions_total(), 0);
     }
 }

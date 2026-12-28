@@ -19,6 +19,39 @@
 //!   that uses the frozen bind-group layout of CONTRACTS.md §9.4 and is
 //!   validated with naga in the unit tests below.
 //!
+//! # v0.2.0 — full r188 accessor parity
+//!
+//! The v0.1.0 emitters covered the common path only. This module now ports the
+//! remaining r188 branches:
+//!
+//! * **`computeSkinning`** (r188 `Skinning.js` lines 322-395) —
+//!   [`SkinningNode::compute_skinned_position`] / [`SkinningNode::emit_compute_wgsl`].
+//!   The compute-pass variant reads `position` / `skinIndex` / `skinWeight`
+//!   from storage buffers instead of vertex attributes and *returns* the
+//!   skinned position instead of assigning `positionLocal`.
+//! * **Previous-frame data** (r188 `Skinning.js` lines 155-236, `Morph.js`
+//!   lines 50-98) — [`SkinningNode::previous_skinned_position`],
+//!   [`MorphNode::previous_morphed_position`]. Motion vectors need the
+//!   previous-frame bone matrices / morph influences; an empty previous-frame
+//!   list lazily seeds itself from the current frame, exactly like the
+//!   upstream `setupPreviousBoneData` / `getPreviousMorphInfluences` WeakMaps.
+//! * **`morphColor`** (r188 `Morph.js` lines 149-159) —
+//!   [`MorphNode::morphed_color`] and the `morph_color` WGSL emitter,
+//!   including the `hasColorAlpha` (`itemSize === 4`) branch.
+//! * **Instanced morph** (r188 `Morph.js` lines 339-405) —
+//!   [`MorphNode::is_instanced`] switches the influence source from the
+//!   `morphTargetInfluences` uniform array to the per-instance `morphTexture`
+//!   row layout (`row 0` = base influence, `row i + 1` = target `i`).
+//!
+//! # Numerical parity
+//!
+//! Upstream `OperatorNode` emits `matrix * scalar` as `scalar * matrix`
+//! (WGSL has no matrix-scalar operator), so `boneMatX.mul(skinWeight.x)`
+//! becomes `(skinWeight.x * boneMatX)`. The emitters below preserve that
+//! evaluation order — `(weight * bone) * vertex` — rather than the
+//! algebraically-equivalent `bone * (weight * vertex)`, because f32 rounding
+//! differs.
+//!
 //! # Integration surface
 //!
 //! This module intentionally has no dependency on `node.rs` / `context.rs` /
@@ -58,6 +91,24 @@ pub const BONE_MATRICES_BINDING: u32 = 3;
 
 /// `@binding(4) @group(2)`: morph-target data (`array<vec4<f32>>`).
 pub const MORPH_TARGETS_BINDING: u32 = 4;
+
+/// `@binding(5) @group(2)`: compute-pass vertex data (`computeSkinning`).
+///
+/// **Extension** of CONTRACTS.md §9.4 (the frozen layout defines bindings
+/// `0..=4`): the upstream `computeSkinning` TSL function (r188 `Skinning.js`
+/// lines 322-395) reads `position` / `skinIndex` / `skinWeight` from storage
+/// buffers instead of vertex attributes, so the standalone compute emitter
+/// needs one more read-only storage binding. The array element is a
+/// `ComputeVertex` struct (`vec4<f32>` position, `vec4<u32>` skin index,
+/// `vec4<f32>` skin weight).
+pub const COMPUTE_VERTEX_DATA_BINDING: u32 = 5;
+
+/// `@binding(6) @group(2)`: compute-pass skinned-position output.
+///
+/// **Extension** of CONTRACTS.md §9.4: `array<vec4<f32>>` written by the
+/// `computeSkinning` entry point (one `vec4<f32>` per vertex, `xyzw` =
+/// skinned position + `1.0`).
+pub const COMPUTE_OUTPUT_BINDING: u32 = 6;
 
 // ---------------------------------------------------------------------------
 // Private CPU-side math helpers.
@@ -231,10 +282,52 @@ fn wgsl_mat4_const(name: &str, m: &Matrix4) -> String {
     format!("const {name}: mat4x4<f32> = {};\n", wgsl_mat4_expr(m))
 }
 
+/// Formats a `const` declaration holding an `array<mat4x4<f32>, N>`.
+///
+/// Used for the previous-frame bone matrices (upstream
+/// `skeleton.previousBoneMatrices` / `previousBoneTexture`) and the per-instance
+/// morph influences (upstream `mesh.morphTexture`), which are immutable for the
+/// duration of one emitted module.
+#[inline]
+fn wgsl_mat4_array_const(name: &str, matrices: &[Matrix4]) -> String {
+    let count = matrices.len();
+    let expressions = matrices
+        .iter()
+        .map(wgsl_mat4_expr)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "const {name}: array<mat4x4<f32>, {count}> = array<mat4x4<f32>, {count}>({expressions});\n"
+    )
+}
+
+/// Formats a `const` declaration holding an `array<f32, N>`.
+#[inline]
+fn wgsl_f32_array_const(name: &str, values: &[f32]) -> String {
+    let count = values.len();
+    let expressions = values
+        .iter()
+        .map(|value| wgsl_float(*value))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("const {name}: array<f32, {count}> = array<f32, {count}>({expressions});\n")
+}
+
 /// The shared vertex-output struct + entry-point prologue emitted by every node.
 const VERTEX_OUT_WGSL: &str = r"struct VertexOut {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) local_position: vec3<f32>,
+};
+";
+
+/// Vertex-output struct used when `needs_previous_data` is set.
+///
+/// `@location(3)` carries the previous-frame local position (upstream
+/// `positionPrevious`), which the velocity / motion-vector node reads.
+const VERTEX_OUT_PREVIOUS_WGSL: &str = r"struct VertexOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) local_position: vec3<f32>,
+    @location(3) previous_position: vec3<f32>,
 };
 ";
 
@@ -277,6 +370,20 @@ pub struct SkinningNode {
     pub bind_matrix_inverse: Matrix4,
     /// Bone matrices uploaded to `@binding(3) @group(2)`.
     pub bone_matrices: Vec<Matrix4>,
+    /// Previous-frame bone matrices (upstream `skeleton.previousBoneMatrices`).
+    ///
+    /// An empty list means "no previous frame yet": the upstream
+    /// `setupPreviousBoneData` lazily seeds `previousBoneMatrices` from
+    /// `boneMatrices` on first use, so [`SkinningNode::previous_skinned_position`]
+    /// falls back to [`SkinningNode::bone_matrices`].
+    pub previous_bone_matrices: Vec<Matrix4>,
+    /// Previous-frame inverse bind matrix (upstream
+    /// `getPreviousBindMatrixInverseNode`).
+    ///
+    /// `None` means "same as [`SkinningNode::bind_matrix_inverse`]" — the
+    /// first-frame behaviour of the upstream `_bindMatrices` WeakMap, which
+    /// seeds `previousBindMatrixInverse` from `object.bindMatrixInverse`.
+    pub previous_bind_matrix_inverse: Option<Matrix4>,
     /// Whether the geometry provides a `normal` attribute (upstream
     /// `builder.hasGeometryAttribute('normal')`).
     pub has_normal: bool,
@@ -298,6 +405,8 @@ impl Default for SkinningNode {
             bind_matrix: Matrix4::IDENTITY,
             bind_matrix_inverse: Matrix4::IDENTITY,
             bone_matrices: Vec::new(),
+            previous_bone_matrices: Vec::new(),
+            previous_bind_matrix_inverse: None,
             has_normal: true,
             has_tangent: false,
             needs_previous_data: false,
@@ -320,11 +429,87 @@ impl SkinningNode {
     /// out-of-range reads undefined, so the CPU reference must not panic.
     #[must_use]
     pub fn bone_matrix(&self, index: u32) -> Matrix4 {
-        if self.bone_matrices.is_empty() {
+        Self::matrix_at(&self.bone_matrices, index)
+    }
+
+    /// Returns `matrices[index]`, clamped into `matrices`.
+    ///
+    /// An empty slice yields the identity. Out-of-range indices clamp to the
+    /// last matrix — WGSL leaves out-of-range reads undefined, so the CPU
+    /// reference must not panic.
+    #[inline]
+    fn matrix_at(matrices: &[Matrix4], index: u32) -> Matrix4 {
+        if matrices.is_empty() {
             return Matrix4::IDENTITY;
         }
-        let i = (index as usize).min(self.bone_matrices.len() - 1);
-        self.bone_matrices[i]
+        let i = (index as usize).min(matrices.len() - 1);
+        matrices[i]
+    }
+
+    /// Resolves the previous-frame bone matrix list.
+    ///
+    /// Upstream `setupPreviousBoneData` lazily seeds
+    /// `skeleton.previousBoneMatrices` from `skeleton.boneMatrices`, so an
+    /// empty [`SkinningNode::previous_bone_matrices`] falls back to
+    /// [`SkinningNode::bone_matrices`].
+    #[inline]
+    fn previous_bone_matrices_slice(&self) -> &[Matrix4] {
+        if self.previous_bone_matrices.is_empty() {
+            &self.bone_matrices
+        } else {
+            &self.previous_bone_matrices
+        }
+    }
+
+    /// Resolves the previous-frame inverse bind matrix.
+    ///
+    /// `None` falls back to [`SkinningNode::bind_matrix_inverse`] (the
+    /// first-frame behaviour of the upstream `_bindMatrices` WeakMap).
+    #[inline]
+    fn previous_bind_matrix_inverse_value(&self) -> Matrix4 {
+        self.previous_bind_matrix_inverse
+            .unwrap_or(self.bind_matrix_inverse)
+    }
+
+    /// Shared implementation of [`SkinningNode::skinned_position`],
+    /// [`SkinningNode::previous_skinned_position`] and
+    /// [`SkinningNode::compute_skinned_position`].
+    #[inline]
+    fn skinned_position_with(
+        bone_matrices: &[Matrix4],
+        bind_matrix: &Matrix4,
+        bind_matrix_inverse: &Matrix4,
+        position: [f32; 3],
+        skin_index: [u32; 4],
+        skin_weight: [f32; 4],
+    ) -> [f32; 3] {
+        let bone_mat_x = Self::matrix_at(bone_matrices, skin_index[0]);
+        let bone_mat_y = Self::matrix_at(bone_matrices, skin_index[1]);
+        let bone_mat_z = Self::matrix_at(bone_matrices, skin_index[2]);
+        let bone_mat_w = Self::matrix_at(bone_matrices, skin_index[3]);
+
+        let skin_vertex = mat4_mul_vec4(
+            bind_matrix,
+            [position[0], position[1], position[2], 1.0],
+        );
+
+        // (boneMat * weight) * skinVertex — the upstream evaluation order.
+        let mut skinned = [0.0f32; 4];
+        for (bone, weight) in [
+            (&bone_mat_x, skin_weight[0]),
+            (&bone_mat_y, skin_weight[1]),
+            (&bone_mat_z, skin_weight[2]),
+            (&bone_mat_w, skin_weight[3]),
+        ] {
+            let scaled = mat4_scale_scalar(bone, weight);
+            let term = mat4_mul_vec4(&scaled, skin_vertex);
+            for (accumulator, value) in skinned.iter_mut().zip(term) {
+                *accumulator += value;
+            }
+        }
+
+        let out = mat4_mul_vec4(bind_matrix_inverse, skinned);
+        [out[0], out[1], out[2]]
     }
 
     /// CPU reference for `getSkinnedPosition` (r188 `Skinning.js` lines 89-109).
@@ -345,33 +530,60 @@ impl SkinningNode {
         skin_index: [u32; 4],
         skin_weight: [f32; 4],
     ) -> [f32; 3] {
-        let bone_mat_x = self.bone_matrix(skin_index[0]);
-        let bone_mat_y = self.bone_matrix(skin_index[1]);
-        let bone_mat_z = self.bone_matrix(skin_index[2]);
-        let bone_mat_w = self.bone_matrix(skin_index[3]);
-
-        let skin_vertex = mat4_mul_vec4(
+        Self::skinned_position_with(
+            &self.bone_matrices,
             &self.bind_matrix,
-            [position[0], position[1], position[2], 1.0],
-        );
+            &self.bind_matrix_inverse,
+            position,
+            skin_index,
+            skin_weight,
+        )
+    }
 
-        // (boneMat * weight) * skinVertex — the upstream evaluation order.
-        let mut skinned = [0.0f32; 4];
-        for (bone, weight) in [
-            (&bone_mat_x, skin_weight[0]),
-            (&bone_mat_y, skin_weight[1]),
-            (&bone_mat_z, skin_weight[2]),
-            (&bone_mat_w, skin_weight[3]),
-        ] {
-            let scaled = mat4_scale_scalar(bone, weight);
-            let term = mat4_mul_vec4(&scaled, skin_vertex);
-            for (accumulator, value) in skinned.iter_mut().zip(term) {
-                *accumulator += value;
-            }
-        }
+    /// CPU reference for the previous-frame branch of `skinning` (r188
+    /// `Skinning.js` lines 283-292):
+    ///
+    /// ```text
+    /// getSkinnedPosition(
+    ///     previousBoneMatricesNode, positionPrevious,
+    ///     bindMatrixNode, previousBindMatrixInverseNode,
+    ///     skinIndexNode, skinWeightNode,
+    /// )
+    /// ```
+    ///
+    /// The bind matrix is the *current* one; only the bone matrices and the
+    /// inverse bind matrix come from the previous frame.
+    #[must_use]
+    pub fn previous_skinned_position(
+        &self,
+        position: [f32; 3],
+        skin_index: [u32; 4],
+        skin_weight: [f32; 4],
+    ) -> [f32; 3] {
+        Self::skinned_position_with(
+            self.previous_bone_matrices_slice(),
+            &self.bind_matrix,
+            &self.previous_bind_matrix_inverse_value(),
+            position,
+            skin_index,
+            skin_weight,
+        )
+    }
 
-        let out = mat4_mul_vec4(&self.bind_matrix_inverse, skinned);
-        [out[0], out[1], out[2]]
+    /// CPU reference for `computeSkinning` (r188 `Skinning.js` lines 322-395).
+    ///
+    /// The compute-pass variant reads `position` / `skinIndex` / `skinWeight`
+    /// from storage buffers instead of vertex attributes and *returns* the
+    /// skinned position instead of assigning `positionLocal`; the math is
+    /// identical to [`SkinningNode::skinned_position`].
+    #[must_use]
+    pub fn compute_skinned_position(
+        &self,
+        position: [f32; 3],
+        skin_index: [u32; 4],
+        skin_weight: [f32; 4],
+    ) -> [f32; 3] {
+        self.skinned_position(position, skin_index, skin_weight)
     }
 
     /// CPU reference for `getSkinnedNormalAndTangent` (r188 `Skinning.js`
@@ -436,16 +648,13 @@ impl SkinningNode {
             .0
     }
 
-    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    /// Emits the shared bind-group declarations, bind-matrix constants and
+    /// skinning helper functions (no entry point).
     ///
-    /// The module declares the frozen `@binding(3) @group(2)` bone-matrix
-    /// storage buffer, embeds the bind matrices as `const` values, and defines
-    /// `skin_position`, `skin_normal` (when [`SkinningNode::has_normal`]) and
-    /// `skin_tangent` (when [`SkinningNode::has_tangent`]) plus a `@vertex`
-    /// smoke-test entry point.
-    #[must_use]
-    pub fn emit_wgsl(&self) -> String {
-        let mut wgsl = String::new();
+    /// Shared by [`SkinningNode::emit_wgsl`] and
+    /// [`SkinningNode::emit_compute_wgsl`] so both modules expose the same
+    /// `skin_position` / `skin_normal` / `skin_tangent` integration surface.
+    fn emit_helpers(&self, wgsl: &mut String) {
         wgsl.push_str(
             "// three-tsl SkinningNode — 1:1 port of Three.js r188 `src/nodes/accessors/Skinning.js`\n",
         );
@@ -458,6 +667,26 @@ impl SkinningNode {
             &self.bind_matrix_inverse,
         ));
         wgsl.push('\n');
+        if self.needs_previous_data {
+            // Upstream `setupPreviousBoneData` seeds `previousBoneMatrices`
+            // from `boneMatrices` on first use; an empty list therefore
+            // reuses the current-frame storage buffer.
+            if self.previous_bone_matrices.is_empty() {
+                Self::emit_previous_position(wgsl, "bone_matrices");
+            } else {
+                wgsl.push_str(&wgsl_mat4_array_const(
+                    "PREVIOUS_BONE_MATRICES",
+                    &self.previous_bone_matrices,
+                ));
+                wgsl.push('\n');
+                Self::emit_previous_position(wgsl, "PREVIOUS_BONE_MATRICES");
+            }
+            wgsl.push_str(&wgsl_mat4_const(
+                "PREVIOUS_BIND_MATRIX_INVERSE",
+                &self.previous_bind_matrix_inverse_value(),
+            ));
+            wgsl.push('\n');
+        }
         wgsl.push_str(SKIN_POSITION_WGSL);
         if self.has_normal {
             wgsl.push('\n');
@@ -467,10 +696,73 @@ impl SkinningNode {
             wgsl.push('\n');
             wgsl.push_str(SKIN_TANGENT_WGSL);
         }
+    }
+
+    /// Emits `skin_previous_position`, indexing `bone_matrices` (either the
+    /// `PREVIOUS_BONE_MATRICES` const array or the frozen storage buffer).
+    ///
+    /// 1:1 port of the previous-frame branch of r188 `Skinning.js`
+    /// (lines 283-292): `getSkinnedPosition(previousBoneMatricesNode,
+    /// positionPrevious, bindMatrixNode, previousBindMatrixInverseNode,
+    /// skinIndexNode, skinWeightNode)`.
+    fn emit_previous_position(wgsl: &mut String, bone_matrices: &str) {
+        wgsl.write_fmt(format_args!(
+            r"fn skin_previous_position(position: vec3<f32>, skin_index: vec4<u32>, skin_weight: vec4<f32>) -> vec3<f32> {{
+    let bone_mat_x = {bone_matrices}[skin_index.x];
+    let bone_mat_y = {bone_matrices}[skin_index.y];
+    let bone_mat_z = {bone_matrices}[skin_index.z];
+    let bone_mat_w = {bone_matrices}[skin_index.w];
+    let skin_vertex = BIND_MATRIX * vec4<f32>(position, 1.0);
+    let skinned = (skin_weight.x * bone_mat_x) * skin_vertex
+        + (skin_weight.y * bone_mat_y) * skin_vertex
+        + (skin_weight.z * bone_mat_z) * skin_vertex
+        + (skin_weight.w * bone_mat_w) * skin_vertex;
+    return (PREVIOUS_BIND_MATRIX_INVERSE * skinned).xyz;
+}}
+"
+        ))
+        .expect("writing to a String is infallible");
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the node.
+    ///
+    /// The module declares the frozen `@binding(3) @group(2)` bone-matrix
+    /// storage buffer, embeds the bind matrices as `const` values, and defines
+    /// `skin_position`, `skin_normal` (when [`SkinningNode::has_normal`]) and
+    /// `skin_tangent` (when [`SkinningNode::has_tangent`]) plus a `@vertex`
+    /// smoke-test entry point.
+    ///
+    /// When [`SkinningNode::needs_previous_data`] is set, the module also
+    /// defines `skin_previous_position` and the entry point writes it to
+    /// `@location(3)` (upstream `positionPrevious`).
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        self.emit_helpers(&mut wgsl);
         wgsl.push('\n');
-        wgsl.push_str(VERTEX_OUT_WGSL);
-        wgsl.push_str(
-            r"
+        if self.needs_previous_data {
+            wgsl.push_str(VERTEX_OUT_PREVIOUS_WGSL);
+            wgsl.push_str(
+                r"
+@vertex
+fn main(
+    @location(0) position: vec3<f32>,
+    @location(1) skin_index: vec4<u32>,
+    @location(2) skin_weight: vec4<f32>,
+) -> VertexOut {
+    var out: VertexOut;
+    let p = skin_position(position, skin_index, skin_weight);
+    out.clip_position = vec4<f32>(p, 1.0);
+    out.local_position = p;
+    out.previous_position = skin_previous_position(position, skin_index, skin_weight);
+    return out;
+}
+",
+            );
+        } else {
+            wgsl.push_str(VERTEX_OUT_WGSL);
+            wgsl.push_str(
+                r"
 @vertex
 fn main(
     @location(0) position: vec3<f32>,
@@ -484,7 +776,57 @@ fn main(
     return out;
 }
 ",
+            );
+        }
+        wgsl
+    }
+
+    /// Emits a standalone, naga-validatable WGSL **compute** module
+    /// implementing the upstream `computeSkinning` variant (r188 `Skinning.js`
+    /// lines 322-395).
+    ///
+    /// The module declares the frozen `@binding(3) @group(2)` bone-matrix
+    /// storage buffer plus a documented **extension** of CONTRACTS.md §9.4:
+    /// `@binding(5) @group(2)` read-only `ComputeVertex` data and
+    /// `@binding(6) @group(2)` read-write skinned-position output. The
+    /// `@compute @workgroup_size(64)` entry point skinning one vertex per
+    /// invocation and returns nothing (the result is written to
+    /// `output_positions`), matching the upstream `toPosition` assignment.
+    #[must_use]
+    pub fn emit_compute_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl SkinningNode — computeSkinning (r188 `src/nodes/accessors/Skinning.js` lines 322-395)\n",
         );
+        self.emit_helpers(&mut wgsl);
+        wgsl.write_fmt(format_args!(
+            r"
+struct ComputeVertex {{
+    position: vec4<f32>,
+    skin_index: vec4<u32>,
+    skin_weight: vec4<f32>,
+}};
+
+@binding({COMPUTE_VERTEX_DATA_BINDING}) @group({STORAGE_GROUP}) var<storage, read> vertex_data: array<ComputeVertex>;
+@binding({COMPUTE_OUTPUT_BINDING}) @group({STORAGE_GROUP}) var<storage, read_write> output_positions: array<vec4<f32>>;
+
+fn compute_skin_position(position: vec3<f32>, skin_index: vec4<u32>, skin_weight: vec4<f32>) -> vec3<f32> {{
+    return skin_position(position, skin_index, skin_weight);
+}}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {{
+    let index = global_id.x;
+    if (index >= arrayLength(&output_positions)) {{
+        return;
+    }}
+    let vertex = vertex_data[index];
+    let p = compute_skin_position(vertex.position.xyz, vertex.skin_index, vertex.skin_weight);
+    output_positions[index] = vec4<f32>(p, 1.0);
+}}
+"
+        ))
+        .expect("writing to a String is infallible");
         wgsl
     }
 
@@ -495,6 +837,15 @@ fn main(
     /// Returns [`NagaError`] when the emitted module fails to parse or validate.
     pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
         validate_wgsl(&self.emit_wgsl())
+    }
+
+    /// Emits the compute-pass WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate_compute(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_compute_wgsl())
     }
 }
 
@@ -537,6 +888,27 @@ impl SkinningBuilder {
         self
     }
 
+    /// Sets the previous-frame bone matrices (upstream
+    /// `skeleton.previousBoneMatrices`).
+    ///
+    /// An empty list (the default) lazily seeds itself from
+    /// [`SkinningBuilder::bone_matrices`], matching the upstream
+    /// `setupPreviousBoneData` WeakMap.
+    pub fn previous_bone_matrices(mut self, bones: Vec<Matrix4>) -> Self {
+        self.node.previous_bone_matrices = bones;
+        self
+    }
+
+    /// Sets the previous-frame inverse bind matrix (upstream
+    /// `getPreviousBindMatrixInverseNode`).
+    ///
+    /// `None` (the default) falls back to
+    /// [`SkinningBuilder::bind_matrix_inverse`].
+    pub fn previous_bind_matrix_inverse(mut self, matrix: Option<Matrix4>) -> Self {
+        self.node.previous_bind_matrix_inverse = matrix;
+        self
+    }
+
     /// Sets whether the geometry provides a `normal` attribute (default `true`).
     pub fn has_normal(mut self, value: bool) -> Self {
         self.node.has_normal = value;
@@ -575,10 +947,10 @@ const SKIN_POSITION_WGSL: &str = r"fn skin_position(position: vec3<f32>, skin_in
     let bone_mat_z = bone_matrices[skin_index.z];
     let bone_mat_w = bone_matrices[skin_index.w];
     let skin_vertex = BIND_MATRIX * vec4<f32>(position, 1.0);
-    let skinned = bone_mat_x * (skin_weight.x * skin_vertex)
-        + bone_mat_y * (skin_weight.y * skin_vertex)
-        + bone_mat_z * (skin_weight.z * skin_vertex)
-        + bone_mat_w * (skin_weight.w * skin_vertex);
+    let skinned = (skin_weight.x * bone_mat_x) * skin_vertex
+        + (skin_weight.y * bone_mat_y) * skin_vertex
+        + (skin_weight.z * bone_mat_z) * skin_vertex
+        + (skin_weight.w * bone_mat_w) * skin_vertex;
     return (BIND_MATRIX_INVERSE * skinned).xyz;
 }
 ";

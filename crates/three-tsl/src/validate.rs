@@ -64,6 +64,39 @@ impl NagaError {
     pub fn is_validation(&self) -> bool {
         matches!(self, Self::Validation(_))
     }
+
+    /// Returns the source spans naga attached to this error, as
+    /// `(span, description)` pairs.
+    ///
+    /// Validation errors carry one or more spans pointing at the offending
+    /// construct; parse errors usually carry none. Useful for diagnostics:
+    ///
+    /// ```rust
+    /// use three_tsl::validate::validate_wgsl;
+    ///
+    /// let err = validate_wgsl("this is not wgsl").expect_err("must fail");
+    /// // Parse errors have no span context in naga 31.
+    /// let _ = err.span_context();
+    /// ```
+    #[must_use]
+    pub fn span_context(&self) -> Vec<(naga::Span, String)> {
+        match self {
+            Self::Parse(_) => Vec::new(),
+            Self::Validation(validation) => validation
+                .spans()
+                .map(|(span, description)| (*span, description.clone()))
+                .collect(),
+        }
+    }
+
+    /// Returns the inner validation error, if this is a [`NagaError::Validation`].
+    #[must_use]
+    pub fn as_validation(&self) -> Option<&naga::valid::ValidationError> {
+        match self {
+            Self::Validation(validation) => Some(validation.as_inner()),
+            Self::Parse(_) => None,
+        }
+    }
 }
 
 /// A WGSL shader that has been successfully parsed and validated by naga.
@@ -153,6 +186,76 @@ impl ValidatedShader {
     pub fn function_count(&self) -> usize {
         self.module.functions.len() + self.module.entry_points.len()
     }
+
+    /// Returns the number of global variables in the module.
+    ///
+    /// Globals include uniforms, textures, samplers, storage buffers and
+    /// module-scope `var<private>` declarations.
+    #[must_use]
+    pub fn global_variable_count(&self) -> usize {
+        self.module.global_variables.len()
+    }
+
+    /// Returns the number of distinct types in the module's type arena.
+    #[must_use]
+    pub fn type_count(&self) -> usize {
+        self.module.types.len()
+    }
+
+    /// Returns the `(group, binding)` pairs of every global resource binding,
+    /// sorted ascending and deduplicated.
+    ///
+    /// This is the machine-readable form of the CONTRACTS.md §9.4 bind-group
+    /// layout: group 0 holds the uniform bindings, group 1 the textures and
+    /// samplers, and group 2 the storage buffers. Empty when the module has no
+    /// resource bindings (for example a pure compute-free literal shader).
+    #[must_use]
+    pub fn binding_keys(&self) -> Vec<(u32, u32)> {
+        let mut keys: Vec<(u32, u32)> = self
+            .module
+            .global_variables
+            .iter()
+            .filter_map(|(_, variable)| {
+                variable
+                    .binding
+                    .map(|binding| (binding.group, binding.binding))
+            })
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// Returns `true` when every `(group, binding)` pair in the module is
+    /// unique.
+    ///
+    /// naga's validator already rejects duplicate bindings, so a successfully
+    /// validated module always returns `true`; this accessor exists so tests
+    /// can assert the invariant directly against the parsed IR without
+    /// re-walking the module.
+    #[must_use]
+    pub fn has_no_duplicate_bindings(&self) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.module
+            .global_variables
+            .iter()
+            .filter_map(|(_, variable)| {
+                variable
+                    .binding
+                    .map(|binding| (binding.group, binding.binding))
+            })
+            .all(|key| seen.insert(key))
+    }
+
+    /// Returns the stage of the entry point named `name`, if present.
+    #[must_use]
+    pub fn entry_point_stage(&self, name: &str) -> Option<naga::ShaderStage> {
+        self.module
+            .entry_points
+            .iter()
+            .find(|entry_point| entry_point.name == name)
+            .map(|entry_point| entry_point.stage)
+    }
 }
 
 /// Parses and validates a WGSL source string.
@@ -190,6 +293,24 @@ pub fn validate_wgsl_module(module: &naga::Module) -> Result<(), NagaError> {
 #[must_use]
 pub fn is_valid_wgsl(source: &str) -> bool {
     validate_wgsl(source).is_ok()
+}
+
+/// Validates every WGSL string of a [`crate::wgsl::CompiledShader`].
+///
+/// A compiled shader carries three independent strings — the standalone
+/// vertex module, the standalone fragment module, and the combined module —
+/// and CONTRACTS.md §0.4 requires *all three* to validate. This helper runs
+/// [`validate_wgsl`] over each of them, returning the first failure.
+///
+/// # Errors
+///
+/// Returns the first [`NagaError`] produced by the vertex, fragment or combined
+/// module, in that order.
+pub fn validate_compiled_shader(shader: &crate::wgsl::CompiledShader) -> Result<(), NagaError> {
+    validate_wgsl(&shader.vertex)?;
+    validate_wgsl(&shader.fragment)?;
+    validate_wgsl(&shader.module)?;
+    Ok(())
 }
 
 /// Parses nothing; runs the naga validator over `module` and returns its

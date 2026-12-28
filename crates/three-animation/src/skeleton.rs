@@ -56,7 +56,8 @@
 #![allow(unused_results)]
 
 use three_core::{Arena, ObjectHandle, ObjectKind, SkeletonHandle, World};
-use three_math::{Matrix4, generate_uuid};
+use three_math::Matrix4;
+use uuid::Uuid;
 
 /// A skeleton: an ordered list of bones plus their inverse bind matrices and
 /// per-frame bone offset matrices.
@@ -64,8 +65,8 @@ use three_math::{Matrix4, generate_uuid};
 /// See the [module documentation](self) for the arena-based design.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skeleton {
-    /// Unique identifier (upstream `uuid`, a v4 UUID string).
-    pub uuid: String,
+    /// Unique identifier (upstream `uuid`, a v4 [`uuid::Uuid`]).
+    pub uuid: Uuid,
     /// The bones of the skeleton, in hierarchical order. Each handle addresses
     /// an `Object3D` with [`ObjectKind::Bone`] in `World::objects`.
     pub bones: Vec<ObjectHandle>,
@@ -95,7 +96,7 @@ impl Skeleton {
     #[must_use]
     pub fn new(bones: Vec<ObjectHandle>) -> Self {
         Self {
-            uuid: generate_uuid(),
+            uuid: Uuid::new_v4(),
             bones,
             bone_inverses: Vec::new(),
             bone_matrices: Vec::new(),
@@ -110,7 +111,7 @@ impl Skeleton {
     #[must_use]
     pub fn with_bone_inverses(bones: Vec<ObjectHandle>, bone_inverses: Vec<Matrix4>) -> Self {
         Self {
-            uuid: generate_uuid(),
+            uuid: Uuid::new_v4(),
             bones,
             bone_inverses,
             bone_matrices: Vec::new(),
@@ -745,7 +746,24 @@ mod tests {
         assert!(skeleton.bones.is_empty());
         assert!(skeleton.bone_inverses.is_empty());
         assert!(skeleton.bone_matrices.is_empty());
-        assert!(!skeleton.uuid.is_empty());
+        assert!(!skeleton.uuid.is_nil());
+    }
+
+    #[test]
+    fn skeleton_uuid_is_uuid() {
+        // Acceptance: `Skeleton::uuid` is a real `uuid::Uuid` (v4).
+        let skeleton = Skeleton::new(Vec::new());
+        let uuid: Uuid = skeleton.uuid;
+        assert_eq!(uuid.get_version(), Some(uuid::Version::Random));
+        assert!(!uuid.is_nil());
+        // Canonical text form round-trips through the `uuid` parser.
+        let s = uuid.to_string();
+        assert_eq!(s.len(), 36);
+        assert_eq!(Uuid::parse_str(&s).expect("canonical uuid"), uuid);
+        // Unique per instance; `clone` (derived) preserves the uuid.
+        let other = Skeleton::new(Vec::new());
+        assert_ne!(uuid, other.uuid);
+        assert_eq!(skeleton.clone().uuid, uuid);
     }
 
     #[test]

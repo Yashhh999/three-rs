@@ -30,6 +30,21 @@
 //! * Deep / animation-stack features not exercised by the upstream tests are
 //!   parsed but may be incomplete.
 //!
+//! # Differences from upstream (environment adaptations)
+//!
+//! * Upstream unwraps the scene when `sceneGraph.children.length === 1` and
+//!   the only child is a group (`parseScene`). [`FbxDocument::scene`] is
+//!   always the scene root; models are attached below it.
+//! * Upstream stores `model.ID` / `model.userData.originalName` on every
+//!   object. The core `Object3D` has no id field, so the id → handle mapping
+//!   lives in the parser's `model_map` instead.
+//! * Upstream reads `window.innerWidth` / `window.innerHeight` for the default
+//!   camera aspect. This port uses 1920×1080.
+//! * `Properties70` values (`.value` in JS) are read through the unified
+//!   [`FbxNode::value`] accessor, which falls back to the flattened
+//!   [`FbxNode::properties`] after named properties and single-property
+//!   children.
+//!
 //! ```
 //! use three_loaders::fbx_loader::FbxLoader;
 //! let loader = FbxLoader::new();
@@ -710,7 +725,12 @@ impl FbxNode {
         self.prop(name).map(|prop| &prop.value)
     }
 
-    /// Returns a named ASCII property or a single-property child.
+    /// Returns a named ASCII property, a single-property child, or a
+    /// flattened `Properties70` entry value.
+    ///
+    /// The lookup order mirrors the upstream object shape: direct properties
+    /// (ASCII `name: value` lines / binary single-property children) first,
+    /// then `Properties70` entries (upstream `node.name.value`).
     #[must_use]
     pub fn value(&self, name: &str) -> Option<&FbxValue> {
         if let Some((_, value)) = self.named.iter().find(|(n, _)| n == name) {
@@ -721,7 +741,7 @@ impl FbxNode {
                 return child.property_list.first();
             }
         }
-        None
+        self.prop(name).map(|prop| &prop.value)
     }
 
     /// Returns a string property (named, single-property child, or `attrName`).
@@ -733,26 +753,26 @@ impl FbxNode {
     /// Returns a numeric property as `f64`.
     ///
     /// ASCII properties are stored as strings, so string values are parsed
-    /// (upstream `parseFloat`).
+    /// with JavaScript `parseFloat` semantics (upstream `parseFloat`).
     #[must_use]
     pub fn number(&self, name: &str) -> Option<f64> {
         self.value(name).and_then(|value| {
             value
                 .as_f64()
-                .or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+                .or_else(|| value.as_str().map(js_parse_float))
         })
     }
 
     /// Returns a numeric property as `i64`.
     ///
     /// ASCII properties are stored as strings, so string values are parsed
-    /// (upstream `parseInt`).
+    /// with JavaScript `parseInt` semantics (upstream `parseInt`).
     #[must_use]
     pub fn integer(&self, name: &str) -> Option<i64> {
         self.value(name).and_then(|value| {
             value
                 .as_i64()
-                .or_else(|| value.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                .or_else(|| value.as_str().and_then(js_parse_int))
         })
     }
 
@@ -1394,12 +1414,99 @@ fn parse_property_line(rest: &str) -> Option<(String, String)> {
     Some((name.to_string(), strip_quotes(value).to_string()))
 }
 
-/// Parses `parseFloat`-style numbers from a comma-separated list.
+/// Parses a `f64` with JavaScript `parseFloat` semantics.
+///
+/// The longest valid numeric prefix is consumed and trailing garbage is
+/// ignored (`parseFloat("1.5abc") === 1.5`, `parseFloat("0x10") === 0`).
+/// Returns `NaN` when no numeric prefix exists.
+fn js_parse_float(input: &str) -> f64 {
+    let s = input.trim_start();
+    if s.is_empty() {
+        return f64::NAN;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let negative = bytes[0] == b'-';
+    if bytes[0] == b'+' || bytes[0] == b'-' {
+        i += 1;
+        if i >= bytes.len() {
+            return f64::NAN;
+        }
+    }
+    if s[i..].starts_with("Infinity") {
+        return if negative {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    let mut int_digits = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+        int_digits += 1;
+    }
+    let mut frac_digits = 0usize;
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+            frac_digits += 1;
+        }
+    }
+    if int_digits == 0 && frac_digits == 0 {
+        return f64::NAN;
+    }
+    // An exponent is only consumed when at least one exponent digit follows.
+    let mut end = i;
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        let mut j = i + 1;
+        if j < bytes.len() && (bytes[j] == b'+' || bytes[j] == b'-') {
+            j += 1;
+        }
+        let exp_start = j;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > exp_start {
+            end = j;
+        }
+    }
+    s[..end].parse::<f64>().unwrap_or(f64::NAN)
+}
+
+/// Parses an `i64` with JavaScript `parseInt` semantics (radix 10).
+///
+/// The longest valid decimal prefix is consumed after an optional sign;
+/// returns `None` when no digits follow (upstream `NaN`).
+fn js_parse_int(input: &str) -> Option<i64> {
+    let s = input.trim_start();
+    if s.is_empty() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    if bytes[0] == b'+' || bytes[0] == b'-' {
+        i += 1;
+        if i >= bytes.len() {
+            return None;
+        }
+    }
+    let start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    // JS `parseInt` returns a double, so parse through `f64` to keep the
+    // precision behaviour for very large ids.
+    s[..i].parse::<f64>().ok().map(|value| value as i64)
+}
+
+/// Parses comma-separated numbers with JavaScript `parseFloat` semantics
+/// (upstream `parseNumberArray`).
 fn parse_number_array(value: &str) -> Vec<f64> {
-    value
-        .split(',')
-        .map(|item| item.trim().parse::<f64>().unwrap_or(f64::NAN))
-        .collect()
+    value.split(',').map(js_parse_float).collect()
 }
 
 /// The ASCII FBX parser (upstream `TextParser`).

@@ -726,6 +726,23 @@ Freed **48.37 GB** (16.4 GB → 64.77 GB free on C:):
 5. 15 runnable reference examples + visual parity suite
 6. Optional CUDA compute backend (`three-cuda`)
 
+### v0.2.0 agent completions (so far)
+| Agent | Mission | Result |
+| --- | --- | --- |
+| 01 | AnimationMixer Send+Sync | ✅ 262 tests, arena/handle-driven, no Rc<RefCell> |
+| 02 | AnimationClip/Skeleton Uuid | ✅ 262 tests, uuid::Uuid v4 |
+| 06 | InterpolateMode unification | ✅ 262 tests, canonical + alias |
+
+### v0.2.0 known issues (accumulating)
+1. `three-animation/tests/parity.rs:626` — `skeleton.uuid.len()` assumes String;
+   needs `.to_string().len()`. (agent 2 flagged)
+2. Two Uuid types coexist: `three_core::Uuid` (custom) vs `uuid::Uuid`
+   (external, animation). No `From` bridge. Lead must decide.
+3. `AnimationObjectGroup.uuid` still String (last one in three-animation).
+4. `texture.rs` (agent 4, in progress): systematic `usize::from(u32)` /
+   `f32::from(u32)` — these traits don't exist; need `as usize` / `as f32`.
+   Also `HdrMipmap` vs `PmremMipmap` type mismatch.
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace

@@ -47,6 +47,11 @@
 //!   material-expression [`NodeId`]s that the AST backend materialises.
 //! * **Node math** — [`node_math`] mirrors the pure math on `NodeId`s using
 //!   only the frozen `math_nodes` surface of CONTRACTS.md §9.2.
+//! * **WGSL emission** — [`BrdfGgxNode`], [`BrdfLambertNode`],
+//!   [`brdf_library_wgsl`] and the `*_WGSL` constants: standalone,
+//!   naga-validated Cook-Torrance GGX modules (`D_GGX`,
+//!   `V_GGX_SmithCorrelated`, `F_Schlick`, `brdf_ggx`, `brdf_lambert`) that
+//!   replace the first-pass `tsl_pbr` polyfill of the AST emitter.
 //!
 //! [`NodeId`]: crate::node::NodeId
 
@@ -739,6 +744,34 @@ pub mod ibl {
         let dxy = dfdx.abs().max(dfdy.abs());
         dxy.x.max(dxy.y).max(dxy.z)
     }
+
+    // ------------------------------------------------------------------------
+    // Packed DFG LUT (for the self-contained WGSL emitter).
+    // ------------------------------------------------------------------------
+
+    /// Number of 32-bit words in the packed DFG LUT (256 RG16F texels).
+    pub const DFG_LUT_WORDS_LEN: usize = 256;
+
+    /// Packs [`DFG_LUT_DATA`] into [`DFG_LUT_WORDS_LEN`] `u32` words.
+    ///
+    /// Each word holds one RG16F texel: the low 16 bits are R and the high 16
+    /// bits are G, so the WGSL builtin `unpack2x16float(word)` returns
+    /// `(R, G)`. This is the `const array<u32, 256>` embedded in the split-sum
+    /// IBL WGSL module (see [`dfg_lut_const_wgsl`]).
+    pub const DFG_LUT_WORDS: [u32; DFG_LUT_WORDS_LEN] = pack_dfg_lut_words();
+
+    /// Packs [`DFG_LUT_DATA`] into [`DFG_LUT_WORDS`].
+    const fn pack_dfg_lut_words() -> [u32; DFG_LUT_WORDS_LEN] {
+        let mut words = [0u32; DFG_LUT_WORDS_LEN];
+        let mut i = 0;
+        while i < DFG_LUT_WORDS_LEN {
+            let r = u32::from(DFG_LUT_DATA[2 * i]);
+            let g = u32::from(DFG_LUT_DATA[2 * i + 1]);
+            words[i] = (g << 16) | r;
+            i += 1;
+        }
+        words
+    }
 }
 
 // ============================================================================
@@ -927,6 +960,42 @@ pub mod pmrem {
         }
 
         prefiltered_color / total_weight
+    }
+
+    /// Returns the roughness a PMREM mip level has been prefiltered for.
+    ///
+    /// ```text
+    /// maxLod > 0 ? 1 - sqrt(1 - lod / maxLod) : 0
+    /// ```
+    ///
+    /// This is the inverse of [`roughness_to_mip`]. Upstream:
+    /// `PMREMGenerator.lodToRoughness`.
+    #[inline]
+    pub fn lod_to_roughness(lod: f32, max_lod: f32) -> f32 {
+        if max_lod > 0.0 {
+            1.0 - (1.0 - lod / max_lod).sqrt()
+        } else {
+            0.0
+        }
+    }
+
+    /// The LOD bias for filtered importance sampling (FIS).
+    ///
+    /// ```text
+    /// roughness > 0 ? log2(size) + 0.5 * log2(6 / (GGX_SAMPLES * roughness⁴)) + 0.5 : 0
+    /// ```
+    ///
+    /// Matches the source texel solid angle to `1 / (GGX_SAMPLES * pdf)` with a
+    /// half-mip bias to reduce sampling noise. Upstream:
+    /// `PMREMGenerator._applyPMREM`.
+    #[inline]
+    pub fn lod_bias(size: f32, roughness: f32, ggx_samples: u32) -> f32 {
+        if roughness > 0.0 {
+            let samples = ggx_samples as f32;
+            size.log2() + 0.5 * (6.0 / (samples * roughness.powi(4))).log2() + 0.5
+        } else {
+            0.0
+        }
     }
 }
 
@@ -3232,6 +3301,1028 @@ pub mod node_math {
 }
 
 // ============================================================================
+// WGSL emission — standalone naga-validated Cook-Torrance GGX BRDF modules
+// ============================================================================
+//
+// The `*_WGSL` constants below are 1:1 transcriptions of the upstream r188
+// `src/nodes/functions/BSDF/*` functions. They are the integration surface for
+// the AST emitter (`wgsl.rs`): the complete Cook-Torrance GGX specular BRDF
+// (`D_GGX`, `V_GGX_SmithCorrelated`, `F_Schlick`, `brdf_ggx`, `brdf_lambert`)
+// replaces the first-pass `tsl_pbr` / `tsl_lighting` polyfills.
+//
+// [`BrdfGgxNode`] and [`BrdfLambertNode`] wrap the same math in self-contained
+// node structs (CPU reference + `emit_wgsl` + `validate`), mirroring the
+// `skinning_nodes` pattern. Every emitted WGSL string is parsed and validated
+// by naga in the unit tests below.
+
+use crate::validate::{NagaError, ValidatedShader, validate_wgsl};
+
+/// Shared constant prelude for the BRDF WGSL modules.
+///
+/// `RECIPROCAL_PI` is `1 / Math.PI` rounded to f32 (`0.31830987`); `EPSILON`
+/// is the upstream `MathNode.EPSILON` (`1e-6`) guard used by
+/// `V_GGX_SmithCorrelated`.
+pub const BRDF_CONSTS_WGSL: &str = r"const RECIPROCAL_PI: f32 = 0.31830987;
+const EPSILON: f32 = 1e-6;
+";
+
+/// `BRDF_Lambert(diffuseColor) = diffuseColor / π` (punctual light).
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/BRDF_Lambert.js`.
+pub const BRDF_LAMBERT_WGSL: &str = r"fn brdf_lambert(diffuse_color: vec3<f32>) -> vec3<f32> {
+    return diffuse_color * RECIPROCAL_PI;
+}
+";
+
+/// GGX normal-distribution function `D_GGX(alpha, dotNH)`.
+///
+/// ```text
+/// a2    = alpha²
+/// denom = 1 - dotNH² * (1 - a2)
+/// D     = a2 / denom² * 1/π
+/// ```
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/D_GGX.js`
+/// (Walter et al. 2007, equation 33).
+pub const D_GGX_WGSL: &str = r"fn d_ggx(alpha: f32, dot_nh: f32) -> f32 {
+    let a2 = alpha * alpha;
+    let denom = 1.0 - dot_nh * dot_nh * (1.0 - a2);
+    return a2 / (denom * denom) * RECIPROCAL_PI;
+}
+";
+
+/// Correlated GGX visibility `V_GGX_SmithCorrelated(alpha, dotNL, dotNV)`.
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/BSDF/V_GGX_SmithCorrelated.js`
+/// (Frostbite 3.0, p.12, listing 2).
+pub const V_GGX_SMITH_CORRELATED_WGSL: &str = r"fn v_ggx_smith_correlated(alpha: f32, dot_nl: f32, dot_nv: f32) -> f32 {
+    let a2 = alpha * alpha;
+    let gv = dot_nl * sqrt(a2 + (1.0 - a2) * dot_nv * dot_nv);
+    let gl = dot_nv * sqrt(a2 + (1.0 - a2) * dot_nl * dot_nl);
+    return 0.5 / max(gv + gl, EPSILON);
+}
+";
+
+/// Schlick Fresnel approximation `F_Schlick(f0, f90, dotVH)`.
+///
+/// ```text
+/// fresnel = exp2( (-5.55473 * dotVH - 6.98316) * dotVH )
+/// F       = f0 * (1 - fresnel) + f90 * fresnel
+/// ```
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/F_Schlick.js`
+/// (Epic SIGGRAPH'13 optimised variant).
+pub const F_SCHLICK_WGSL: &str = r"fn f_schlick(f0: vec3<f32>, f90: f32, dot_vh: f32) -> vec3<f32> {
+    let fresnel = exp2((dot_vh * -5.55473 - 6.98316) * dot_vh);
+    return f0 * (1.0 - fresnel) + vec3<f32>(f90 * fresnel);
+}
+";
+
+/// Inverse Schlick approximation `Schlick_to_F0(f, f90, dotVH)`.
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/Schlick_to_F0.js`.
+pub const SCHLICK_TO_F0_WGSL: &str = r"fn schlick_to_f0(f: vec3<f32>, f90: f32, dot_vh: f32) -> vec3<f32> {
+    let x = clamp(1.0 - dot_vh, 0.0, 1.0);
+    let x2 = x * x;
+    let x5 = clamp(x * x2 * x2, 0.0, 0.9999);
+    return (f - vec3<f32>(f90) * x5) / (1.0 - x5);
+}
+";
+
+/// Anisotropic GGX visibility `V_GGX_SmithCorrelated_Anisotropic`.
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/BSDF/V_GGX_SmithCorrelated_Anisotropic.js`
+/// (Filament anisotropic model).
+pub const V_GGX_SMITH_CORRELATED_ANISOTROPIC_WGSL: &str = r"fn v_ggx_smith_correlated_anisotropic(alpha_t: f32, alpha_b: f32, dot_tv: f32, dot_bv: f32, dot_tl: f32, dot_bl: f32, dot_nv: f32, dot_nl: f32) -> f32 {
+    let gv = dot_nl * length(vec3<f32>(alpha_t * dot_tv, alpha_b * dot_bv, dot_nv));
+    let gl = dot_nv * length(vec3<f32>(alpha_t * dot_tl, alpha_b * dot_bl, dot_nl));
+    return 0.5 / max(gv + gl, EPSILON);
+}
+";
+
+/// Anisotropic GGX normal-distribution `D_GGX_Anisotropic`.
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/BSDF/D_GGX_Anisotropic.js`
+/// (Filament anisotropic model).
+pub const D_GGX_ANISOTROPIC_WGSL: &str = r"fn d_ggx_anisotropic(alpha_t: f32, alpha_b: f32, dot_nh: f32, dot_th: f32, dot_bh: f32) -> f32 {
+    let a2 = alpha_t * alpha_b;
+    let v = vec3<f32>(alpha_b * dot_th, alpha_t * dot_bh, a2 * dot_nh);
+    let v2 = dot(v, v);
+    let w2 = a2 / v2;
+    return RECIPROCAL_PI * (a2 * w2 * w2);
+}
+";
+
+/// Full Cook-Torrance GGX specular BRDF: `F_Schlick * V * D`.
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/BRDF_GGX.js`,
+/// including the `0.045` minimum-roughness clamp, the iridescence Fresnel mix
+/// and the anisotropic lobe. `use_iridescence` / `use_anisotropy` are the
+/// runtime counterparts of the upstream `USE_IRIDESCENCE` / `USE_ANISOTROPY`
+/// compile-time defines.
+pub const BRDF_GGX_WGSL: &str = r"fn brdf_ggx(light_direction: vec3<f32>, f0: vec3<f32>, f90: f32, roughness: f32, normal_view: vec3<f32>, view_direction: vec3<f32>, use_iridescence: bool, iridescence: f32, iridescence_fresnel: vec3<f32>, use_anisotropy: bool, alpha_t: f32, anisotropy_t: vec3<f32>, anisotropy_b: vec3<f32>) -> vec3<f32> {
+    let roughness_clamped = max(roughness, 0.045);
+    let alpha = roughness_clamped * roughness_clamped;
+    let half_dir = normalize(light_direction + view_direction);
+    let dot_nl = clamp(dot(normal_view, light_direction), 0.0, 1.0);
+    let dot_nv = clamp(dot(normal_view, view_direction), 0.0, 1.0);
+    let dot_nh = clamp(dot(normal_view, half_dir), 0.0, 1.0);
+    let dot_vh = clamp(dot(view_direction, half_dir), 0.0, 1.0);
+    var f = f_schlick(f0, f90, dot_vh);
+    if (use_iridescence) {
+        f = mix(f, iridescence_fresnel, iridescence);
+    }
+    var v: f32;
+    var d: f32;
+    if (use_anisotropy) {
+        let dot_tl = dot(anisotropy_t, light_direction);
+        let dot_tv = dot(anisotropy_t, view_direction);
+        let dot_th = dot(anisotropy_t, half_dir);
+        let dot_bl = dot(anisotropy_b, light_direction);
+        let dot_bv = dot(anisotropy_b, view_direction);
+        let dot_bh = dot(anisotropy_b, half_dir);
+        let clamped_alpha_t = max(alpha_t, alpha);
+        v = v_ggx_smith_correlated_anisotropic(clamped_alpha_t, alpha, dot_tv, dot_bv, dot_tl, dot_bl, dot_nv, dot_nl);
+        d = d_ggx_anisotropic(clamped_alpha_t, alpha, dot_nh, dot_th, dot_bh);
+    } else {
+        v = v_ggx_smith_correlated(alpha, dot_nl, dot_nv);
+        d = d_ggx(alpha, dot_nh);
+    }
+    return f * v * d;
+}
+";
+
+/// Emits the complete standalone BRDF function library (no entry point).
+///
+/// Concatenates [`BRDF_CONSTS_WGSL`] with every function transcription in
+/// dependency order. The AST emitter inlines this ahead of any shader that
+/// uses the Cook-Torrance BRDF, replacing the first-pass `tsl_pbr` polyfill.
+#[must_use]
+pub fn brdf_library_wgsl() -> String {
+    let mut wgsl = String::new();
+    wgsl.push_str(BRDF_CONSTS_WGSL);
+    wgsl.push('\n');
+    for snippet in [
+        BRDF_LAMBERT_WGSL,
+        D_GGX_WGSL,
+        V_GGX_SMITH_CORRELATED_WGSL,
+        F_SCHLICK_WGSL,
+        SCHLICK_TO_F0_WGSL,
+        V_GGX_SMITH_CORRELATED_ANISOTROPIC_WGSL,
+        D_GGX_ANISOTROPIC_WGSL,
+        BRDF_GGX_WGSL,
+    ] {
+        wgsl.push_str(snippet);
+        wgsl.push('\n');
+    }
+    wgsl
+}
+
+/// Formats an `f32` as a WGSL float literal.
+///
+/// `Debug` formatting of finite `f32` values always produces a valid WGSL
+/// literal (`1.0`, `0.1`, `1e-10`, `-0.0`). WGSL has no `inf` / `NaN`
+/// literals, so those clamp to `±f32::MAX` / `0.0` to keep the emitted module
+/// valid.
+#[inline]
+fn wgsl_float_literal(value: f32) -> String {
+    if value.is_nan() {
+        return "0.0".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 {
+            "3.4028235e38".to_owned()
+        } else {
+            "-3.4028235e38".to_owned()
+        };
+    }
+    format!("{value:?}")
+}
+
+/// Formats a `vec3<f32>` constructor expression.
+#[inline]
+fn wgsl_vec3_expr(v: Vec3) -> String {
+    format!(
+        "vec3<f32>({}, {}, {})",
+        wgsl_float_literal(v.x),
+        wgsl_float_literal(v.y),
+        wgsl_float_literal(v.z)
+    )
+}
+
+/// Formats a `const` declaration holding a `vec3<f32>`.
+#[inline]
+fn wgsl_vec3_const(name: &str, v: Vec3) -> String {
+    format!("const {name}: vec3<f32> = {};\n", wgsl_vec3_expr(v))
+}
+
+/// Formats a `const` declaration holding an `f32`.
+#[inline]
+fn wgsl_f32_const(name: &str, value: f32) -> String {
+    format!("const {name}: f32 = {};\n", wgsl_float_literal(value))
+}
+
+/// Formats a `const` declaration holding a `bool`.
+#[inline]
+fn wgsl_bool_const(name: &str, value: bool) -> String {
+    format!("const {name}: bool = {value};\n")
+}
+
+/// A standalone Lambert diffuse BRDF node.
+///
+/// 1:1 port of r188 `src/nodes/functions/BSDF/BRDF_Lambert.js`:
+/// `brdf_lambert(diffuseColor) = diffuseColor / π`.
+/// [`BrdfLambertNode::evaluate`] is the CPU reference;
+/// [`BrdfLambertNode::emit_wgsl`] emits a standalone naga-validatable WGSL
+/// module.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct BrdfLambertNode {
+    /// Diffuse colour (`diffuseColor`, linear RGB).
+    pub diffuse_color: Vec3,
+}
+
+impl Default for BrdfLambertNode {
+    fn default() -> Self {
+        Self {
+            diffuse_color: Vec3::ONE,
+        }
+    }
+}
+
+impl BrdfLambertNode {
+    /// Creates a white-albedo Lambert node.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation (`brdf_lambert(diffuse_color)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        brdf::brdf_lambert(self.diffuse_color)
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds [`BrdfLambertNode::diffuse_color`] as the
+    /// `DIFFUSE_COLOR` constant, defines `brdf_lambert` and returns the
+    /// result from a `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl BrdfLambertNode — 1:1 port of Three.js r188 `src/nodes/functions/BSDF/BRDF_Lambert.js`\n",
+        );
+        wgsl.push_str(BRDF_CONSTS_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(&wgsl_vec3_const("DIFFUSE_COLOR", self.diffuse_color));
+        wgsl.push('\n');
+        wgsl.push_str(BRDF_LAMBERT_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let c = brdf_lambert(DIFFUSE_COLOR);
+    return vec4<f32>(c, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// A standalone Cook-Torrance GGX specular BRDF node.
+///
+/// 1:1 port of r188 `src/nodes/functions/BSDF/BRDF_GGX.js`.
+/// [`BrdfGgxNode::evaluate`] delegates to the pure math
+/// ([`brdf::brdf_ggx`]); [`BrdfGgxNode::emit_wgsl`] emits a standalone
+/// naga-validatable WGSL module with the complete `D_GGX` /
+/// `V_GGX_SmithCorrelated` / `F_Schlick` pipeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct BrdfGgxNode {
+    /// Light direction (view space, normalised).
+    pub light_direction: Vec3,
+    /// Base Fresnel `f0` (specular colour).
+    pub f0: Vec3,
+    /// Grazing Fresnel `f90`.
+    pub f90: f32,
+    /// Perceptual roughness (a minimum of `0.045` is applied internally).
+    pub roughness: f32,
+    /// View-space geometric normal.
+    pub normal_view: Vec3,
+    /// View direction (surface → camera).
+    pub view_direction: Vec3,
+    /// Enable the iridescence Fresnel mix (`USE_IRIDESCENCE`).
+    pub use_iridescence: bool,
+    /// Iridescence weight in `[0, 1]`.
+    pub iridescence: f32,
+    /// Iridescence Fresnel term mixed into `F`.
+    pub iridescence_fresnel: Vec3,
+    /// Enable the anisotropic lobe (`USE_ANISOTROPY`).
+    pub use_anisotropy: bool,
+    /// Tangent roughness `alphaT` (clamped to `>= alpha` internally).
+    pub alpha_t: f32,
+    /// Anisotropy tangent (view space).
+    pub anisotropy_t: Vec3,
+    /// Anisotropy bitangent (view space).
+    pub anisotropy_b: Vec3,
+}
+
+impl Default for BrdfGgxNode {
+    fn default() -> Self {
+        Self {
+            light_direction: Vec3::Z,
+            f0: Vec3::splat(0.04),
+            f90: 1.0,
+            roughness: 1.0,
+            normal_view: Vec3::Z,
+            view_direction: Vec3::Z,
+            use_iridescence: false,
+            iridescence: 0.0,
+            iridescence_fresnel: Vec3::ZERO,
+            use_anisotropy: false,
+            alpha_t: 1.0,
+            anisotropy_t: Vec3::X,
+            anisotropy_b: Vec3::Y,
+        }
+    }
+}
+
+impl BrdfGgxNode {
+    /// Creates the default dielectric node (normal-aligned geometry,
+    /// `f0 = 0.04`, `f90 = 1`, `roughness = 1`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Converts to the pure-math [`brdf::GgxParams`].
+    #[must_use]
+    pub fn params(&self) -> brdf::GgxParams {
+        brdf::GgxParams {
+            light_direction: self.light_direction,
+            f0: self.f0,
+            f90: self.f90,
+            roughness: self.roughness,
+            normal_view: self.normal_view,
+            view_direction: self.view_direction,
+            use_iridescence: self.use_iridescence,
+            iridescence: self.iridescence,
+            iridescence_fresnel: self.iridescence_fresnel,
+            use_anisotropy: self.use_anisotropy,
+            alpha_t: self.alpha_t,
+            anisotropy_t: self.anisotropy_t,
+            anisotropy_b: self.anisotropy_b,
+        }
+    }
+
+    /// CPU reference evaluation (`brdf_ggx(params)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        brdf::brdf_ggx(&self.params())
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, defines the complete
+    /// Cook-Torrance function library ([`brdf_library_wgsl`]) and returns
+    /// `brdf_ggx(...)` from a `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl BrdfGgxNode — 1:1 port of Three.js r188 `src/nodes/functions/BSDF/BRDF_GGX.js`\n",
+        );
+        wgsl.push_str("// Cook-Torrance GGX: F_Schlick * V_GGX_SmithCorrelated * D_GGX\n");
+        // Embedded per-object parameters (upstream `reference(...)` inputs).
+        wgsl.push_str(&wgsl_vec3_const("LIGHT_DIRECTION", self.light_direction));
+        wgsl.push_str(&wgsl_vec3_const("F0", self.f0));
+        wgsl.push_str(&wgsl_f32_const("F90", self.f90));
+        wgsl.push_str(&wgsl_f32_const("ROUGHNESS", self.roughness));
+        wgsl.push_str(&wgsl_vec3_const("NORMAL_VIEW", self.normal_view));
+        wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
+        wgsl.push_str(&wgsl_bool_const("USE_IRIDESCENCE", self.use_iridescence));
+        wgsl.push_str(&wgsl_f32_const("IRIDESCENCE", self.iridescence));
+        wgsl.push_str(&wgsl_vec3_const("IRIDESCENCE_FRESNEL", self.iridescence_fresnel));
+        wgsl.push_str(&wgsl_bool_const("USE_ANISOTROPY", self.use_anisotropy));
+        wgsl.push_str(&wgsl_f32_const("ALPHA_T", self.alpha_t));
+        wgsl.push_str(&wgsl_vec3_const("ANISOTROPY_T", self.anisotropy_t));
+        wgsl.push_str(&wgsl_vec3_const("ANISOTROPY_B", self.anisotropy_b));
+        wgsl.push('\n');
+        wgsl.push_str(&brdf_library_wgsl());
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let brdf = brdf_ggx(
+        LIGHT_DIRECTION,
+        F0,
+        F90,
+        ROUGHNESS,
+        NORMAL_VIEW,
+        VIEW_DIRECTION,
+        USE_IRIDESCENCE,
+        IRIDESCENCE,
+        IRIDESCENCE_FRESNEL,
+        USE_ANISOTROPY,
+        ALPHA_T,
+        ANISOTROPY_T,
+        ANISOTROPY_B,
+    );
+    return vec4<f32>(brdf, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+impl From<BrdfGgxNode> for brdf::GgxParams {
+    fn from(node: BrdfGgxNode) -> Self {
+        node.params()
+    }
+}
+
+impl From<brdf::GgxParams> for BrdfGgxNode {
+    fn from(params: brdf::GgxParams) -> Self {
+        Self {
+            light_direction: params.light_direction,
+            f0: params.f0,
+            f90: params.f90,
+            roughness: params.roughness,
+            normal_view: params.normal_view,
+            view_direction: params.view_direction,
+            use_iridescence: params.use_iridescence,
+            iridescence: params.iridescence,
+            iridescence_fresnel: params.iridescence_fresnel,
+            use_anisotropy: params.use_anisotropy,
+            alpha_t: params.alpha_t,
+            anisotropy_t: params.anisotropy_t,
+            anisotropy_b: params.anisotropy_b,
+        }
+    }
+}
+
+// ============================================================================
+// WGSL emission — standalone naga-validated sheen / iridescence / anisotropy lobes
+// ============================================================================
+//
+// The `*_WGSL` constants below are 1:1 transcriptions of the upstream r188
+// physical-material lobes:
+//
+// | Upstream (r188) | Rust |
+// | --- | --- |
+// | `functions/BSDF/BRDF_Sheen.js` (`D_Charlie`, `V_Neubelt`, `BRDF_Sheen`) | [`BrdfSheenNode`] |
+// | `functions/PhysicalLightingModel.js` (`IBLSheenBRDF`) | [`sheen_library_wgsl`] |
+// | `functions/PhysicalLightingModel.js` (`Fresnel0ToIor`, `IorToFresnel0`, `evalSensitivity`, `evalIridescence`) | [`IridescenceNode`] |
+// | `accessors/AccessorsUtils.js` (`bentNormalView`) | [`BentNormalViewNode`] |
+//
+// Every emitted WGSL string is parsed and validated by naga in the unit tests
+// below (`sheen_validates`, `iridescence_validates`, `anisotropy_validates`).
+
+/// Shared constant prelude for the lobe WGSL modules.
+///
+/// `PI` is `Math.PI` rounded to f32 (`3.14159265359`). It is kept separate
+/// from [`BRDF_CONSTS_WGSL`] so the two preludes can be concatenated without
+/// duplicate `const` declarations.
+pub const LOBE_CONSTS_WGSL: &str = r"const PI: f32 = 3.14159265359;
+";
+
+/// Charlie sheen distribution `D_Charlie(roughness, dotNH)`.
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/BRDF_Sheen.js`
+/// (Estevez & Kulla 2017, "Production Friendly Microfacet Sheen BRDF").
+pub const D_CHARLIE_WGSL: &str = r"fn d_charlie(roughness: f32, dot_nh: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let inv_alpha = 1.0 / alpha;
+    let cos2h = dot_nh * dot_nh;
+    let sin2h = max(1.0 - cos2h, 0.0078125); // 2^(-14/2), so sin2h^2 > 0 in fp16
+    return (2.0 + inv_alpha) * pow(sin2h, inv_alpha * 0.5) / (2.0 * PI);
+}
+";
+
+/// Neubelt-Pettineo sheen visibility `V_Neubelt(dotNV, dotNL)`.
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/BRDF_Sheen.js`
+/// (Neubelt & Pettineo 2013, "Crafting a Next-gen Material Pipeline for
+/// The Order: 1886").
+pub const V_NEUBELT_WGSL: &str = r"fn v_neubelt(dot_nv: f32, dot_nl: f32) -> f32 {
+    return clamp(1.0 / (4.0 * (dot_nl + dot_nv - dot_nl * dot_nv)), 0.0, 1.0);
+}
+";
+
+/// Sheen BRDF: `sheen * D_Charlie * V_Neubelt`.
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/BRDF_Sheen.js`.
+pub const BRDF_SHEEN_WGSL: &str = r"fn brdf_sheen(light_direction: vec3<f32>, sheen: vec3<f32>, sheen_roughness: f32, normal_view: vec3<f32>, view_direction: vec3<f32>) -> vec3<f32> {
+    let half_dir = normalize(light_direction + view_direction);
+    let dot_nl = clamp(dot(normal_view, light_direction), 0.0, 1.0);
+    let dot_nv = clamp(dot(normal_view, view_direction), 0.0, 1.0);
+    let dot_nh = clamp(dot(normal_view, half_dir), 0.0, 1.0);
+    let d = d_charlie(sheen_roughness, dot_nh);
+    let v = v_neubelt(dot_nv, dot_nl);
+    return sheen * d * v;
+}
+";
+
+/// Charlie-sheen IBL albedo curve-fit (Estevez & Kulla 2017).
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`IBLSheenBRDF`).
+pub const IBL_SHEEN_BRDF_WGSL: &str = r"fn ibl_sheen_brdf(normal: vec3<f32>, view_dir: vec3<f32>, roughness: f32) -> f32 {
+    let dot_nv = clamp(dot(normal, view_dir), 0.0, 1.0);
+    let r2 = roughness * roughness;
+    let r_inv = 1.0 / (roughness + 0.1);
+    let a = -1.9362 + roughness * 1.0678 + r2 * 0.4573 - r_inv * 0.8469;
+    let b = -0.6014 + roughness * 0.5538 - r2 * 0.4670 - r_inv * 0.1255;
+    let dg = exp(a * dot_nv + b);
+    return clamp(dg, 0.0, 1.0);
+}
+";
+
+/// `Fresnel0ToIor(fresnel0) = (1 + sqrt(f0)) / (1 - sqrt(f0))`.
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`Fresnel0ToIor`). WGSL has
+/// no generics, so the scalar and `vec3` overloads are emitted side by side.
+pub const FRESNEL0_TO_IOR_WGSL: &str = r"fn fresnel0_to_ior(fresnel0: f32) -> f32 {
+    let sqrt_f0 = sqrt(fresnel0);
+    return (1.0 + sqrt_f0) / (1.0 - sqrt_f0);
+}
+fn fresnel0_to_ior_vec3(fresnel0: vec3<f32>) -> vec3<f32> {
+    let sqrt_f0 = sqrt(fresnel0);
+    return (vec3<f32>(1.0) + sqrt_f0) / (vec3<f32>(1.0) - sqrt_f0);
+}
+";
+
+/// `IorToFresnel0(transmittedIor, incidentIor) = ((t - i) / (t + i))²`.
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`IorToFresnel0`), scalar
+/// and vector variants.
+pub const IOR_TO_FRESNEL0_WGSL: &str = r"fn ior_to_fresnel0(transmitted_ior: f32, incident_ior: f32) -> f32 {
+    let r = (transmitted_ior - incident_ior) / (transmitted_ior + incident_ior);
+    return r * r;
+}
+fn ior_to_fresnel0_vec3(transmitted_ior: vec3<f32>, incident_ior: vec3<f32>) -> vec3<f32> {
+    let r = (transmitted_ior - incident_ior) / (transmitted_ior + incident_ior);
+    return r * r;
+}
+";
+
+/// XYZ → linear-sRGB matrix (column-major), as a helper function.
+///
+/// 1:1 transcription of the `XYZ_TO_REC709` matrix in r188
+/// `src/nodes/functions/PhysicalLightingModel.js`. A function call (rather
+/// than an inline constructor) keeps naga 31's constant evaluator from
+/// mis-folding the matrix product.
+pub const XYZ_TO_REC709_WGSL: &str = r"fn xyz_to_rec709() -> mat3x3<f32> {
+    return mat3x3<f32>(
+        vec3<f32>(3.2404542, -0.9692660, 0.0556434),
+        vec3<f32>(-1.5371385, 1.8760108, -0.2040259),
+        vec3<f32>(-0.4985314, 0.0415560, 1.0572252)
+    );
+}
+";
+
+/// XYZ sensitivity curves evaluated in Fourier space.
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`evalSensitivity`).
+pub const EVAL_SENSITIVITY_WGSL: &str = r"fn eval_sensitivity(opd: f32, shift: vec3<f32>) -> vec3<f32> {
+    let phase = opd * (2.0 * PI * 1.0e-9);
+    let val = vec3<f32>(5.4856e-13, 4.4201e-13, 5.2481e-13);
+    let pos = vec3<f32>(1.6810e6, 1.7953e6, 2.2084e6);
+    let variance = vec3<f32>(4.3278e9, 9.3046e9, 6.6121e9);
+    let x = 9.7470e-14 * sqrt(2.0 * PI * 4.5282e9) * cos(phase * 2.2399e6 + shift.x) * exp(phase * phase * -4.5282e9);
+    var xyz = val * sqrt(variance * (2.0 * PI)) * cos(pos * phase + shift) * exp(-(phase * phase) * variance);
+    xyz = vec3<f32>(xyz.x + x, xyz.y, xyz.z) / 1.0685e-7;
+    return xyz_to_rec709() * xyz;
+}
+";
+
+/// Thin-film iridescence Fresnel reflectance (Belcour 2017).
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`evalIridescence`),
+/// including the total-internal-reflection early return and the `m = 1..=2`
+/// Fourier loop.
+pub const EVAL_IRIDESCENCE_WGSL: &str = r"fn eval_iridescence(outside_ior: f32, eta2: f32, cos_theta1: f32, thin_film_thickness: f32, base_f0: vec3<f32>) -> vec3<f32> {
+    let iridescence_ior = mix(outside_ior, eta2, smoothstep(0.0, 0.03, thin_film_thickness));
+    let ratio = outside_ior / iridescence_ior;
+    let sin_theta2_sq = ratio * ratio * (1.0 - cos_theta1 * cos_theta1);
+    let cos_theta2_sq = 1.0 - sin_theta2_sq;
+    if (cos_theta2_sq < 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let cos_theta2 = sqrt(cos_theta2_sq);
+    let r0 = ior_to_fresnel0(iridescence_ior, outside_ior);
+    let r12 = f_schlick(vec3<f32>(r0), 1.0, cos_theta1);
+    let t121 = 1.0 - r12;
+    let phi12 = select(0.0, PI, iridescence_ior < outside_ior);
+    let phi21 = PI - phi12;
+    let base_ior = fresnel0_to_ior_vec3(clamp(base_f0, vec3<f32>(0.0), vec3<f32>(0.9999)));
+    let r1 = ior_to_fresnel0_vec3(base_ior, vec3<f32>(iridescence_ior));
+    let r23 = f_schlick(r1, 1.0, cos_theta2);
+    let phi23 = vec3<f32>(
+        select(0.0, PI, base_ior.x < iridescence_ior),
+        select(0.0, PI, base_ior.y < iridescence_ior),
+        select(0.0, PI, base_ior.z < iridescence_ior)
+    );
+    let opd = iridescence_ior * thin_film_thickness * cos_theta2 * 2.0;
+    let phi = vec3<f32>(phi21) + phi23;
+    let r123 = clamp(r12 * r23, vec3<f32>(1e-5), vec3<f32>(0.9999));
+    let r123_sqrt = sqrt(r123);
+    let rs = (t121 * t121) * r23 / (vec3<f32>(1.0) - r123);
+    let c0 = vec3<f32>(r12) + rs;
+    var intensity = c0;
+    var cm = rs - vec3<f32>(t121);
+    for (var m = 1; m <= 2; m++) {
+        cm = cm * r123_sqrt;
+        let sm = eval_sensitivity(f32(m) * opd, f32(m) * phi) * 2.0;
+        intensity = intensity + cm * sm;
+    }
+    return max(intensity, vec3<f32>(0.0));
+}
+";
+
+/// Anisotropy IBL bent normal (Filament anisotropy model).
+///
+/// 1:1 transcription of r188 `src/nodes/accessors/AccessorsUtils.js`
+/// (`bentNormalView`).
+pub const BENT_NORMAL_VIEW_WGSL: &str = r"fn bent_normal_view(anisotropy_b: vec3<f32>, view_direction: vec3<f32>, normal_view: vec3<f32>, anisotropy: f32, roughness: f32) -> vec3<f32> {
+    var bent = cross(anisotropy_b, view_direction);
+    bent = normalize(cross(bent, anisotropy_b));
+    let t = 1.0 - anisotropy * (1.0 - roughness);
+    let t2 = t * t;
+    let t4 = t2 * t2;
+    return normalize(mix(bent, normal_view, t4));
+}
+";
+
+/// Emits the complete standalone sheen function library (no entry point).
+///
+/// Concatenates [`LOBE_CONSTS_WGSL`] with `D_Charlie`, `V_Neubelt`,
+/// `BRDF_Sheen` and `IBLSheenBRDF` in dependency order.
+#[must_use]
+pub fn sheen_library_wgsl() -> String {
+    let mut wgsl = String::new();
+    wgsl.push_str(LOBE_CONSTS_WGSL);
+    wgsl.push('\n');
+    for snippet in [
+        D_CHARLIE_WGSL,
+        V_NEUBELT_WGSL,
+        BRDF_SHEEN_WGSL,
+        IBL_SHEEN_BRDF_WGSL,
+    ] {
+        wgsl.push_str(snippet);
+        wgsl.push('\n');
+    }
+    wgsl
+}
+
+/// Emits the complete standalone iridescence function library (no entry point).
+///
+/// Concatenates [`LOBE_CONSTS_WGSL`] with `F_Schlick`, `Fresnel0ToIor`,
+/// `IorToFresnel0`, `XYZ_TO_REC709`, `evalSensitivity` and `evalIridescence`
+/// in dependency order.
+#[must_use]
+pub fn iridescence_library_wgsl() -> String {
+    let mut wgsl = String::new();
+    wgsl.push_str(LOBE_CONSTS_WGSL);
+    wgsl.push('\n');
+    for snippet in [
+        F_SCHLICK_WGSL,
+        FRESNEL0_TO_IOR_WGSL,
+        IOR_TO_FRESNEL0_WGSL,
+        XYZ_TO_REC709_WGSL,
+        EVAL_SENSITIVITY_WGSL,
+        EVAL_IRIDESCENCE_WGSL,
+    ] {
+        wgsl.push_str(snippet);
+        wgsl.push('\n');
+    }
+    wgsl
+}
+
+/// A standalone sheen BRDF node.
+///
+/// 1:1 port of r188 `src/nodes/functions/BSDF/BRDF_Sheen.js`.
+/// [`BrdfSheenNode::evaluate`] is the CPU reference;
+/// [`BrdfSheenNode::emit_wgsl`] emits a standalone naga-validatable WGSL
+/// module.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct BrdfSheenNode {
+    /// Light direction (view space, normalised).
+    pub light_direction: Vec3,
+    /// Sheen colour (`sheen`).
+    pub sheen: Vec3,
+    /// Sheen roughness (`sheenRoughness`).
+    pub sheen_roughness: f32,
+    /// View-space geometric normal.
+    pub normal_view: Vec3,
+    /// View direction (surface → camera).
+    pub view_direction: Vec3,
+}
+
+impl Default for BrdfSheenNode {
+    fn default() -> Self {
+        Self {
+            light_direction: Vec3::Z,
+            sheen: Vec3::ONE,
+            sheen_roughness: 0.5,
+            normal_view: Vec3::Z,
+            view_direction: Vec3::Z,
+        }
+    }
+}
+
+impl BrdfSheenNode {
+    /// Creates the default white-sheen node (normal-aligned geometry,
+    /// `sheenRoughness = 0.5`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation (`brdf_sheen(...)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        brdf::brdf_sheen(
+            self.light_direction,
+            self.sheen,
+            self.sheen_roughness,
+            self.normal_view,
+            self.view_direction,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, defines the complete sheen
+    /// function library ([`sheen_library_wgsl`]) and returns `brdf_sheen(...)`
+    /// from a `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl BrdfSheenNode — 1:1 port of Three.js r188 `src/nodes/functions/BSDF/BRDF_Sheen.js`\n",
+        );
+        wgsl.push_str("// Sheen: sheen * D_Charlie * V_Neubelt\n");
+        // Embedded per-object parameters (upstream `reference(...)` inputs).
+        wgsl.push_str(&wgsl_vec3_const("LIGHT_DIRECTION", self.light_direction));
+        wgsl.push_str(&wgsl_vec3_const("SHEEN", self.sheen));
+        wgsl.push_str(&wgsl_f32_const("SHEEN_ROUGHNESS", self.sheen_roughness));
+        wgsl.push_str(&wgsl_vec3_const("NORMAL_VIEW", self.normal_view));
+        wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
+        wgsl.push('\n');
+        wgsl.push_str(&sheen_library_wgsl());
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let brdf = brdf_sheen(LIGHT_DIRECTION, SHEEN, SHEEN_ROUGHNESS, NORMAL_VIEW, VIEW_DIRECTION);
+    return vec4<f32>(brdf, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// A standalone thin-film iridescence node.
+///
+/// 1:1 port of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`evalIridescence`).
+/// [`IridescenceNode::evaluate`] is the CPU reference;
+/// [`IridescenceNode::emit_wgsl`] emits a standalone naga-validatable WGSL
+/// module.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct IridescenceNode {
+    /// Outside index of refraction (air = `1.0`).
+    pub outside_ior: f32,
+    /// Iridescence IOR (`eta2`).
+    pub eta2: f32,
+    /// Cosine of the incident angle (`cosTheta1`).
+    pub cos_theta1: f32,
+    /// Thin-film thickness in nanometres.
+    pub thin_film_thickness: f32,
+    /// Base-layer Fresnel `F0`.
+    pub base_f0: Vec3,
+}
+
+impl Default for IridescenceNode {
+    fn default() -> Self {
+        Self {
+            outside_ior: 1.0,
+            eta2: 1.3,
+            cos_theta1: 0.8,
+            thin_film_thickness: 100.0,
+            base_f0: Vec3::splat(0.04),
+        }
+    }
+}
+
+impl IridescenceNode {
+    /// Creates the default 100 nm iridescence node (`eta2 = 1.3`,
+    /// `cosTheta1 = 0.8`, `baseF0 = 0.04`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation (`eval_iridescence(...)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        lobes::eval_iridescence(
+            self.outside_ior,
+            self.eta2,
+            self.cos_theta1,
+            self.thin_film_thickness,
+            self.base_f0,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, defines the complete
+    /// iridescence function library ([`iridescence_library_wgsl`]) and
+    /// returns `eval_iridescence(...)` from a `@fragment` smoke-test entry
+    /// point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl IridescenceNode — 1:1 port of Three.js r188 `src/nodes/functions/PhysicalLightingModel.js` (evalIridescence)\n",
+        );
+        wgsl.push_str("// Thin-film iridescence: Belcour 2017, Fourier-space sensitivity curves\n");
+        // Embedded per-object parameters (upstream `reference(...)` inputs).
+        wgsl.push_str(&wgsl_f32_const("OUTSIDE_IOR", self.outside_ior));
+        wgsl.push_str(&wgsl_f32_const("ETA2", self.eta2));
+        wgsl.push_str(&wgsl_f32_const("COS_THETA1", self.cos_theta1));
+        wgsl.push_str(&wgsl_f32_const("THIN_FILM_THICKNESS", self.thin_film_thickness));
+        wgsl.push_str(&wgsl_vec3_const("BASE_F0", self.base_f0));
+        wgsl.push('\n');
+        wgsl.push_str(&iridescence_library_wgsl());
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let reflectance = eval_iridescence(OUTSIDE_IOR, ETA2, COS_THETA1, THIN_FILM_THICKNESS, BASE_F0);
+    return vec4<f32>(reflectance, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// A standalone anisotropy bent-normal node.
+///
+/// 1:1 port of r188 `src/nodes/accessors/AccessorsUtils.js`
+/// (`bentNormalView`). [`BentNormalViewNode::evaluate`] is the CPU
+/// reference; [`BentNormalViewNode::emit_wgsl`] emits a standalone
+/// naga-validatable WGSL module.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct BentNormalViewNode {
+    /// Anisotropy bitangent (view space).
+    pub anisotropy_b: Vec3,
+    /// View direction (surface → camera).
+    pub view_direction: Vec3,
+    /// View-space geometric normal.
+    pub normal_view: Vec3,
+    /// Anisotropy strength in `[0, 1]`.
+    pub anisotropy: f32,
+    /// Perceptual roughness.
+    pub roughness: f32,
+}
+
+impl Default for BentNormalViewNode {
+    fn default() -> Self {
+        Self {
+            anisotropy_b: Vec3::Y,
+            view_direction: Vec3::Z,
+            normal_view: Vec3::Z,
+            anisotropy: 0.5,
+            roughness: 0.5,
+        }
+    }
+}
+
+impl BentNormalViewNode {
+    /// Creates the default bent-normal node (`anisotropy = 0.5`,
+    /// `roughness = 0.5`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation (`bent_normal_view(...)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        environment::bent_normal_view(
+            self.anisotropy_b,
+            self.view_direction,
+            self.normal_view,
+            self.anisotropy,
+            self.roughness,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, defines
+    /// `bent_normal_view` and returns the result from a `@fragment`
+    /// smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl BentNormalViewNode — 1:1 port of Three.js r188 `src/nodes/accessors/AccessorsUtils.js` (bentNormalView)\n",
+        );
+        wgsl.push_str("// Anisotropy IBL: Filament bent normal\n");
+        // Embedded per-object parameters (upstream `reference(...)` inputs).
+        wgsl.push_str(&wgsl_vec3_const("ANISOTROPY_B", self.anisotropy_b));
+        wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
+        wgsl.push_str(&wgsl_vec3_const("NORMAL_VIEW", self.normal_view));
+        wgsl.push_str(&wgsl_f32_const("ANISOTROPY", self.anisotropy));
+        wgsl.push_str(&wgsl_f32_const("ROUGHNESS", self.roughness));
+        wgsl.push('\n');
+        wgsl.push_str(LOBE_CONSTS_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(BENT_NORMAL_VIEW_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let bent = bent_normal_view(ANISOTROPY_B, VIEW_DIRECTION, NORMAL_VIEW, ANISOTROPY, ROUGHNESS);
+    return vec4<f32>(bent, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+// ============================================================================
 // Tests
 // ============================================================================
 
@@ -5124,5 +6215,570 @@ mod tests {
         };
         let id = node_math::brdf_ggx_node(&mut arena, &p);
         assert!(arena.get(id).is_some(), "anisotropy node");
+    }
+
+    // ========================================================================
+    // WGSL emission — Cook-Torrance GGX BRDF (v0.2.0 acceptance tests)
+    // ========================================================================
+
+    #[test]
+    fn brdf_lambert_validates() {
+        let node = BrdfLambertNode::default();
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn brdf_lambert("), "{source}");
+        assert!(
+            source.contains("const DIFFUSE_COLOR: vec3<f32>"),
+            "{source}"
+        );
+        let shader = node.validate().expect("brdf_lambert WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity: white albedo -> 1/π.
+        assert_v3(
+            node.evaluate(),
+            brdf::brdf_lambert(Vec3::ONE),
+            0.0,
+            "lambert default evaluate",
+        );
+        assert_f32(node.evaluate().x, RECIPROCAL_PI, 1e-7, "lambert white");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // A custom albedo round-trips through the emitted constant.
+        let node = BrdfLambertNode {
+            diffuse_color: Vec3::new(0.2, 0.4, 0.6),
+        };
+        let source = node.emit_wgsl();
+        assert!(source.contains("vec3<f32>(0.2, 0.4, 0.6)"), "{source}");
+        node.validate()
+            .expect("brdf_lambert custom WGSL must validate");
+        assert_v3(
+            node.evaluate(),
+            Vec3::new(0.2, 0.4, 0.6) * RECIPROCAL_PI,
+            1e-7,
+            "lambert custom evaluate",
+        );
+    }
+
+    #[test]
+    fn brdf_ggx_validates() {
+        let node = BrdfGgxNode::default();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn brdf_lambert(",
+            "fn d_ggx(",
+            "fn v_ggx_smith_correlated(",
+            "fn f_schlick(",
+            "fn schlick_to_f0(",
+            "fn v_ggx_smith_correlated_anisotropic(",
+            "fn d_ggx_anisotropic(",
+            "fn brdf_ggx(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        let shader = node.validate().expect("brdf_ggx WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // The function names survive naga parsing (integration surface).
+        let names: Vec<&str> = shader
+            .module
+            .functions
+            .iter()
+            .filter_map(|(_, function)| function.name.as_deref())
+            .collect();
+        for function in [
+            "brdf_lambert",
+            "d_ggx",
+            "v_ggx_smith_correlated",
+            "f_schlick",
+            "schlick_to_f0",
+            "v_ggx_smith_correlated_anisotropic",
+            "d_ggx_anisotropic",
+            "brdf_ggx",
+        ] {
+            assert!(
+                names.contains(&function),
+                "naga module missing {function}: {names:?}"
+            );
+        }
+
+        // CPU reference parity: default node = mirror-aligned dielectric.
+        let expected = 0.0401611 * 0.25 * RECIPROCAL_PI;
+        assert_v3(
+            node.evaluate(),
+            Vec3::splat(expected),
+            1e-5,
+            "ggx default evaluate",
+        );
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+    }
+
+    #[test]
+    fn brdf_ggx_wgsl_variants() {
+        let variants = [
+            ("isotropic", BrdfGgxNode::default()),
+            (
+                "anisotropic",
+                BrdfGgxNode {
+                    use_anisotropy: true,
+                    alpha_t: 0.3,
+                    ..BrdfGgxNode::default()
+                },
+            ),
+            (
+                "iridescence",
+                BrdfGgxNode {
+                    use_iridescence: true,
+                    iridescence: 0.5,
+                    iridescence_fresnel: Vec3::splat(0.2),
+                    ..BrdfGgxNode::default()
+                },
+            ),
+            (
+                "iridescence + anisotropy",
+                BrdfGgxNode {
+                    use_iridescence: true,
+                    iridescence: 0.5,
+                    iridescence_fresnel: Vec3::splat(0.2),
+                    use_anisotropy: true,
+                    alpha_t: 0.3,
+                    ..BrdfGgxNode::default()
+                },
+            ),
+            (
+                "smooth",
+                BrdfGgxNode {
+                    roughness: 0.0,
+                    ..BrdfGgxNode::default()
+                },
+            ),
+            (
+                "grazing",
+                BrdfGgxNode {
+                    light_direction: Vec3::new(1.0, 0.0, 0.0),
+                    view_direction: Vec3::new(0.0, 1.0, 0.0),
+                    ..BrdfGgxNode::default()
+                },
+            ),
+        ];
+        for (name, node) in variants {
+            let source = node.emit_wgsl();
+            assert!(source.contains("fn brdf_ggx("), "{name}: {source}");
+            node.validate()
+                .unwrap_or_else(|err| panic!("{name} WGSL must validate: {err}"));
+            assert!(
+                node.evaluate().is_finite(),
+                "{name}: CPU reference must be finite"
+            );
+        }
+    }
+
+    #[test]
+    fn brdf_ggx_wgsl_special_floats() {
+        // WGSL has no inf/NaN literals; the emitter clamps them so the module
+        // stays valid.
+        let node = BrdfGgxNode {
+            f90: f32::INFINITY,
+            iridescence: f32::NAN,
+            ..BrdfGgxNode::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const F90: f32 = 3.4028235e38;"),
+            "{source}"
+        );
+        assert!(source.contains("const IRIDESCENCE: f32 = 0.0;"), "{source}");
+        node.validate()
+            .expect("special-float WGSL must validate");
+    }
+
+    #[test]
+    fn brdf_wgsl_snippets_validate() {
+        // Every leaf function transcription must parse and validate with naga
+        // in isolation (prelude + snippet + smoke-test entry point).
+        for snippet in [
+            BRDF_LAMBERT_WGSL,
+            D_GGX_WGSL,
+            V_GGX_SMITH_CORRELATED_WGSL,
+            F_SCHLICK_WGSL,
+            SCHLICK_TO_F0_WGSL,
+            V_GGX_SMITH_CORRELATED_ANISOTROPIC_WGSL,
+            D_GGX_ANISOTROPIC_WGSL,
+        ] {
+            let source = format!(
+                "{BRDF_CONSTS_WGSL}\n{snippet}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    return vec4<f32>(0.0);\n}}\n"
+            );
+            validate_wgsl(&source).expect("leaf BRDF snippet must validate");
+        }
+
+        // The complete library (brdf_ggx depends on every other function).
+        let entry_point = r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let brdf = brdf_ggx(
+        vec3<f32>(0.0, 0.0, 1.0),
+        vec3<f32>(0.04),
+        1.0,
+        0.5,
+        vec3<f32>(0.0, 0.0, 1.0),
+        vec3<f32>(0.0, 0.0, 1.0),
+        false,
+        0.0,
+        vec3<f32>(0.0),
+        false,
+        1.0,
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 1.0, 0.0),
+    );
+    return vec4<f32>(brdf, 1.0);
+}
+";
+        let source = format!("{}\n{entry_point}", brdf_library_wgsl());
+        validate_wgsl(&source).expect("full BRDF library must validate");
+    }
+
+    #[test]
+    fn brdf_wgsl_float_formatting() {
+        assert_eq!(wgsl_float_literal(1.0), "1.0");
+        assert_eq!(wgsl_float_literal(-0.0), "-0.0");
+        assert_eq!(wgsl_float_literal(0.1), "0.1");
+        assert_eq!(wgsl_float_literal(1e-10), "1e-10");
+        assert_eq!(wgsl_float_literal(f32::INFINITY), "3.4028235e38");
+        assert_eq!(wgsl_float_literal(f32::NEG_INFINITY), "-3.4028235e38");
+        assert_eq!(wgsl_float_literal(f32::NAN), "0.0");
+        // Every emitted literal must round-trip through WGSL parsing.
+        let source = format!(
+            "{BRDF_CONSTS_WGSL}\nconst A: f32 = {};\nconst B: f32 = {};\nconst C: f32 = {};\n@fragment\nfn main() -> @location(0) vec4<f32> {{ return vec4<f32>(A + B + C, 0.0, 0.0, 1.0); }}\n",
+            wgsl_float_literal(1.5),
+            wgsl_float_literal(-2.25),
+            wgsl_float_literal(1e20),
+        );
+        validate_wgsl(&source).expect("formatted literals must validate");
+    }
+
+    #[test]
+    fn brdf_nodes_are_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<BrdfLambertNode>();
+        assert_send_sync::<BrdfGgxNode>();
+    }
+
+    #[test]
+    fn brdf_ggx_node_from_params() {
+        let params = brdf::GgxParams {
+            light_direction: Vec3::new(0.6, 0.0, 0.8),
+            f0: Vec3::new(0.04, 0.1, 0.2),
+            f90: 0.9,
+            roughness: 0.3,
+            normal_view: Vec3::Z,
+            view_direction: Vec3::Z,
+            use_iridescence: true,
+            iridescence: 0.25,
+            iridescence_fresnel: Vec3::splat(0.5),
+            use_anisotropy: true,
+            alpha_t: 0.2,
+            anisotropy_t: Vec3::X,
+            anisotropy_b: Vec3::Y,
+        };
+        let node = BrdfGgxNode::from(params);
+        assert_eq!(node.params(), params);
+        assert_v3(
+            node.evaluate(),
+            brdf::brdf_ggx(&params),
+            0.0,
+            "ggx from params",
+        );
+        node.validate()
+            .expect("ggx from params WGSL must validate");
+    }
+
+    #[test]
+    fn brdf_ggx_node_evaluate_parity() {
+        // A non-aligned configuration exercises every dot product.
+        let node = BrdfGgxNode {
+            light_direction: Vec3::new(0.6, 0.0, 0.8),
+            roughness: 0.5,
+            ..BrdfGgxNode::default()
+        };
+        let expected = {
+            let half = (node.light_direction + node.view_direction).normalize();
+            let alpha = node.roughness.max(0.045).powi(2);
+            let dot_nl = node.normal_view.dot(node.light_direction).clamp(0.0, 1.0);
+            let dot_nv = node.normal_view.dot(node.view_direction).clamp(0.0, 1.0);
+            let dot_nh = node.normal_view.dot(half).clamp(0.0, 1.0);
+            let dot_vh = node.view_direction.dot(half).clamp(0.0, 1.0);
+            brdf::f_schlick(node.f0, node.f90, dot_vh)
+                * brdf::v_ggx_smith_correlated(alpha, dot_nl, dot_nv)
+                * brdf::d_ggx(alpha, dot_nh)
+        };
+        assert_v3(node.evaluate(), expected, 1e-6, "ggx node parity");
+        node.validate()
+            .expect("ggx node parity WGSL must validate");
+    }
+
+    // ========================================================================
+    // WGSL emission — sheen / iridescence / anisotropy lobes
+    // (v0.2.0 acceptance tests: sheen_validates, iridescence_validates)
+    // ========================================================================
+
+    #[test]
+    fn sheen_validates() {
+        let node = BrdfSheenNode::default();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn d_charlie(",
+            "fn v_neubelt(",
+            "fn brdf_sheen(",
+            "fn ibl_sheen_brdf(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        let shader = node.validate().expect("brdf_sheen WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity: aligned geometry, white sheen, roughness 0.5.
+        let d = brdf::d_charlie(0.5, 1.0);
+        let expected = Vec3::ONE * d * 0.25;
+        assert_v3(node.evaluate(), expected, 1e-6, "sheen default evaluate");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // The complete library (including the IBL sheen albedo) validates.
+        let library = sheen_library_wgsl();
+        let entry = format!(
+            "{library}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    return vec4<f32>(0.0);\n}}\n"
+        );
+        validate_wgsl(&entry).expect("sheen library must validate");
+
+        // A grazing-angle variant stays finite and non-negative.
+        let grazing = BrdfSheenNode {
+            light_direction: Vec3::X,
+            view_direction: Vec3::Y,
+            ..BrdfSheenNode::default()
+        };
+        grazing
+            .validate()
+            .expect("grazing sheen WGSL must validate");
+        let out = grazing.evaluate();
+        assert_v3_finite(out, "grazing sheen evaluate");
+        assert!(
+            out.x >= 0.0 && out.y >= 0.0 && out.z >= 0.0,
+            "grazing sheen non-negative"
+        );
+
+        // The node is Send + Sync (no interior mutability).
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<BrdfSheenNode>();
+    }
+
+    #[test]
+    fn iridescence_validates() {
+        let node = IridescenceNode::default();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn f_schlick(",
+            "fn fresnel0_to_ior(",
+            "fn ior_to_fresnel0(",
+            "fn eval_sensitivity(",
+            "fn eval_iridescence(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        let shader = node
+            .validate()
+            .expect("iridescence WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity.
+        let expected =
+            lobes::eval_iridescence(1.0, 1.3, 0.8, 100.0, Vec3::splat(0.04));
+        assert_v3(node.evaluate(), expected, 0.0, "iridescence default evaluate");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // TIR variant (outsideIOR > eta2 at a grazing angle) returns white.
+        let tir = IridescenceNode {
+            outside_ior: 1.5,
+            eta2: 1.0,
+            cos_theta1: 0.1,
+            ..IridescenceNode::default()
+        };
+        tir.validate().expect("TIR iridescence WGSL must validate");
+        assert_v3(tir.evaluate(), Vec3::ONE, 1e-6, "TIR evaluate");
+
+        // Zero thickness is the no-film limit: finite and non-negative.
+        let zero = IridescenceNode {
+            thin_film_thickness: 0.0,
+            ..IridescenceNode::default()
+        };
+        zero.validate()
+            .expect("zero-thickness iridescence WGSL must validate");
+        let out = zero.evaluate();
+        assert_v3_finite(out, "zero-thickness evaluate");
+        assert!(
+            out.x >= 0.0 && out.y >= 0.0 && out.z >= 0.0,
+            "zero-thickness non-negative"
+        );
+
+        // A non-zero film thickness changes the reflectance (thin-film
+        // interference).
+        let thin = IridescenceNode {
+            thin_film_thickness: 100.0,
+            ..IridescenceNode::default()
+        };
+        let thick = IridescenceNode {
+            thin_film_thickness: 400.0,
+            ..IridescenceNode::default()
+        };
+        assert!(
+            (thin.evaluate() - thick.evaluate()).length() > 1e-4,
+            "iridescence depends on thickness"
+        );
+
+        // The complete library validates.
+        let library = iridescence_library_wgsl();
+        let entry = format!(
+            "{library}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    return vec4<f32>(0.0);\n}}\n"
+        );
+        validate_wgsl(&entry).expect("iridescence library must validate");
+
+        // The node is Send + Sync (no interior mutability).
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<IridescenceNode>();
+    }
+
+    #[test]
+    fn anisotropy_validates() {
+        // The anisotropic GGX components are part of the BRDF library.
+        let library = brdf_library_wgsl();
+        assert!(
+            library.contains("fn d_ggx_anisotropic("),
+            "d_ggx_anisotropic missing:\n{library}"
+        );
+        assert!(
+            library.contains("fn v_ggx_smith_correlated_anisotropic("),
+            "v_ggx_smith_correlated_anisotropic missing:\n{library}"
+        );
+
+        // The bent normal (anisotropy IBL lobe) is a standalone naga-valid
+        // module.
+        let node = BentNormalViewNode::default();
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("fn bent_normal_view("),
+            "bent_normal_view missing:\n{source}"
+        );
+        let shader = node
+            .validate()
+            .expect("bent normal WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity.
+        let expected = environment::bent_normal_view(
+            node.anisotropy_b,
+            node.view_direction,
+            node.normal_view,
+            node.anisotropy,
+            node.roughness,
+        );
+        assert_v3(node.evaluate(), expected, 0.0, "bent normal evaluate");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // anisotropy -> 0 converges to the geometric normal.
+        let iso = BentNormalViewNode {
+            anisotropy: 0.0,
+            ..BentNormalViewNode::default()
+        };
+        iso.validate()
+            .expect("isotropic bent normal WGSL must validate");
+        assert_v3(
+            iso.evaluate(),
+            iso.normal_view,
+            1e-6,
+            "isotropic bent normal",
+        );
+
+        // A non-degenerate bent normal is finite and unit length.
+        let bent = BentNormalViewNode {
+            anisotropy_b: Vec3::X,
+            view_direction: Vec3::Z,
+            normal_view: Vec3::Z,
+            anisotropy: 0.5,
+            roughness: 0.5,
+        };
+        bent.validate()
+            .expect("non-degenerate bent normal WGSL must validate");
+        let out = bent.evaluate();
+        assert_v3_finite(out, "bent normal finite");
+        assert_f32(out.length(), 1.0, 1e-5, "bent normal unit");
+
+        // The node is Send + Sync (no interior mutability).
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<BentNormalViewNode>();
+    }
+
+    #[test]
+    fn lobe_wgsl_snippets_validate() {
+        // Every leaf function transcription must parse and validate with naga
+        // in isolation (prelude + snippet + smoke-test entry point).
+        let entry = "\n@fragment\nfn main() -> @location(0) vec4<f32> {\n    return vec4<f32>(0.0);\n}\n";
+        for snippet in [
+            D_CHARLIE_WGSL,
+            V_NEUBELT_WGSL,
+            IBL_SHEEN_BRDF_WGSL,
+            FRESNEL0_TO_IOR_WGSL,
+            IOR_TO_FRESNEL0_WGSL,
+            XYZ_TO_REC709_WGSL,
+            BENT_NORMAL_VIEW_WGSL,
+        ] {
+            let source = format!("{LOBE_CONSTS_WGSL}\n{snippet}{entry}");
+            validate_wgsl(&source).expect("leaf lobe snippet must validate");
+        }
+
+        // Composite snippets with their dependency chain.
+        let sheen_chain = format!(
+            "{LOBE_CONSTS_WGSL}\n{D_CHARLIE_WGSL}\n{V_NEUBELT_WGSL}\n{BRDF_SHEEN_WGSL}{entry}"
+        );
+        validate_wgsl(&sheen_chain).expect("brdf_sheen chain must validate");
+        let sensitivity_chain = format!(
+            "{LOBE_CONSTS_WGSL}\n{XYZ_TO_REC709_WGSL}\n{EVAL_SENSITIVITY_WGSL}{entry}"
+        );
+        validate_wgsl(&sensitivity_chain).expect("eval_sensitivity chain must validate");
+    }
+
+    #[test]
+    fn lobe_wgsl_float_formatting() {
+        // The lobe nodes embed f32 constants through the shared literal
+        // formatter; special values must stay WGSL-valid.
+        let node = BrdfSheenNode {
+            sheen_roughness: f32::INFINITY,
+            ..BrdfSheenNode::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const SHEEN_ROUGHNESS: f32 = 3.4028235e38;"),
+            "{source}"
+        );
+        node.validate()
+            .expect("special-float sheen WGSL must validate");
+
+        let node = IridescenceNode {
+            thin_film_thickness: f32::NAN,
+            ..IridescenceNode::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const THIN_FILM_THICKNESS: f32 = 0.0;"),
+            "{source}"
+        );
+        node.validate()
+            .expect("special-float iridescence WGSL must validate");
     }
 }
