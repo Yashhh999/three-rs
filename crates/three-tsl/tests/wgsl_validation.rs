@@ -969,12 +969,14 @@ fn all_unary_arithmetic_validate() {
 /// The ternary `smoothstep` node emits valid WGSL.
 #[test]
 fn smoothstep_node_validate() {
-    // Scalar form.
+    // Scalar form. At least one argument must be concretely typed: naga cannot
+    // unify three abstract float literals into a concrete `genType`.
     let mut arena = NodeArena::new();
     let edge0 = float(&mut arena, 0.0);
     let edge1 = float(&mut arena, 1.0);
-    let x = float(&mut arena, 0.5);
-    let root = three_tsl::math_nodes::smoothstep(&mut arena, edge0, edge1, x);
+    let zero = int(&mut arena, 0);
+    let concrete = to_float(&mut arena, zero);
+    let root = three_tsl::math_nodes::smoothstep(&mut arena, edge0, edge1, concrete);
     fragment_shader("smoothstep", root, arena);
 
     // Vector form.
@@ -1828,19 +1830,26 @@ fn noise_functions_validate() {
 /// CSE hoisting to handle large noise DAGs).
 #[test]
 fn snoise_dag_structure_validate() {
-    let build_snoise = |arena: &mut NodeArena| {
-        let v3 = vec3(arena, 0.5, 0.25, 0.75);
-        snoise(arena, v3)
-    };
-    let build_snoise_vec3 = |arena: &mut NodeArena| {
-        let v3 = vec3(arena, 0.5, 0.25, 0.75);
-        snoise_vec3(arena, v3)
-    };
+    let cases: [(&str, fn(&mut NodeArena) -> NodeId, NodeType); 2] = [
+        (
+            "snoise",
+            |arena| {
+                let v3 = vec3(arena, 0.5, 0.25, 0.75);
+                snoise(arena, v3)
+            },
+            NodeType::Float,
+        ),
+        (
+            "snoise_vec3",
+            |arena| {
+                let v3 = vec3(arena, 0.5, 0.25, 0.75);
+                snoise_vec3(arena, v3)
+            },
+            NodeType::Vec3,
+        ),
+    ];
 
-    for (name, build, expected) in [
-        ("snoise", build_snoise as fn(&mut NodeArena) -> NodeId, NodeType::Float),
-        ("snoise_vec3", build_snoise_vec3, NodeType::Vec3),
-    ] {
+    for (name, build, expected) in cases {
         // The DAG is acyclic and fully type-inferable.
         let mut arena = NodeArena::new();
         let root = build(&mut arena);
@@ -2651,10 +2660,11 @@ fn context_options_validate() {
 /// contract gap; see the contract-issue report.
 #[test]
 fn struct_uniform_validate() {
+    // The stage root *is* the struct-uniform node, so the emitter marks the
+    // struct and the uniform as used and emits their declarations.
     let mut arena = NodeArena::new();
-    let root = vec3(&mut arena, 1.0, 1.0, 1.0);
     let node = arena.insert(Node::Vec4([1.0, 1.0, 1.0, 1.0]));
-    let shader = Shader::new("struct_uniform".to_owned(), root, root, arena);
+    let shader = Shader::new("struct_uniform".to_owned(), node, node, arena);
     let mut builder = NodeBuilder::new(&shader.arena);
     builder
         .context
