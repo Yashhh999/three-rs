@@ -80,13 +80,14 @@
     clippy::wildcard_imports,
     reason = "a prelude is by definition a glob re-export of every module"
 )]
-// `Uuid` is defined both as a 128-bit struct in `material.rs` and as a
-// `String` alias in `texture_source.rs`; the crate root (`lib.rs`) has the
-// same ambiguity. The prelude mirrors `lib.rs` faithfully, so the duplicate
-// is allowed here and flagged for the orchestrator to resolve at the root.
+// Defensive: the prelude mirrors the crate root's glob structure. If two
+// modules ever re-export the same name (e.g. `Uuid` was briefly defined in
+// both `material.rs` and `texture_source.rs` before the orchestrator
+// centralized it in `three-core`), the prelude must not add a warning on top
+// of the crate root's.
 #![allow(
     ambiguous_glob_reexports,
-    reason = "Uuid is defined in both material.rs and texture_source.rs; lib.rs has the same ambiguity"
+    reason = "the prelude mirrors lib.rs's glob structure; keep it warning-free if a duplicate name ever reappears"
 )]
 
 pub use crate::canvas_texture::*;

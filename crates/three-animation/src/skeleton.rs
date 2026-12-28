@@ -49,6 +49,12 @@
 //! assert!(store.get(handle).is_some());
 //! ```
 
+// JavaScript-parity mutators (`Matrix4::invert`, `Sphere::make_empty`, ...) and
+// this crate's chaining setters return `&mut Self`; discarding the result is
+// the intended statement-style usage. The workspace `unused_results` lint is
+// meant for accidentally-ignored `Result`s, which this module does not produce.
+#![allow(unused_results)]
+
 use three_core::{Arena, ObjectHandle, ObjectKind, SkeletonHandle, World};
 use three_math::{Matrix4, generate_uuid};
 
@@ -185,9 +191,7 @@ impl Skeleton {
         }
 
         // Pass 2: compute the local matrices, positions, rotations and scales.
-        for i in 0..self.bones.len() {
-            let bone = self.bones[i];
-
+        for &bone in &self.bones {
             // Upstream: if (bone.parent && bone.parent.isBone) { ... }
             // Read the parent's world matrix *before* the mutable borrow below.
             let parent_world = world
@@ -280,15 +284,11 @@ impl Skeleton {
     /// Returns `None` when no bone matches or the bone is not live in `world`.
     #[must_use]
     pub fn get_bone_by_name(&self, world: &World, name: &str) -> Option<ObjectHandle> {
-        for &bone in &self.bones {
-            if world
-                .object(bone)
+        self.bones.iter().copied().find(|bone| {
+            world
+                .object(*bone)
                 .is_some_and(|object| object.name == name)
-            {
-                return Some(bone);
-            }
-        }
-        None
+        })
     }
 
     /// Returns the bone offset matrices (`boneWorld * boneInverse`).
@@ -462,6 +462,10 @@ fn zero_matrix() -> Matrix4 {
 
 #[cfg(test)]
 mod tests {
+    // `assert!(x.is_empty())` is the idiomatic test assertion; clippy's
+    // preferred `assert_eq!(x, [])` is less readable here.
+    #![allow(clippy::assert_is_empty)]
+
     use super::*;
     use three_core::Object3D;
     use three_math::{Matrix4, Vector3};

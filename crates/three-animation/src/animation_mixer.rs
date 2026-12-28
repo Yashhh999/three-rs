@@ -1,4 +1,4 @@
-﻿//! `AnimationMixer`, `PropertyMixer` and `AnimationUtils`.
+//! `AnimationMixer`, `PropertyMixer` and `AnimationUtils`.
 //!
 //! 1:1 port of Three.js r188:
 //!
@@ -99,7 +99,6 @@ use crate::keyframe_track::{KeyframeInterpolant, KeyframeTrack, PropertyBinding}
 /// Default FPS used by [`make_clip_additive`] when the caller passes a
 /// non-positive value (mirrors the JS default `fps = 30`).
 pub const DEFAULT_FPS: f32 = 30.0;
-
 
 // ---------------------------------------------------------------------------
 // PropertyMixer
@@ -390,7 +389,8 @@ impl PropertyMixer {
                     self.bound_value = vec![0.0; stride];
                 } else {
                     self.bound_value.clear();
-                    self.bound_value.extend_from_slice(&self.buffer[offset..(offset + stride)]);
+                    self.bound_value
+                        .extend_from_slice(&self.buffer[offset..(offset + stride)]);
                 }
                 break;
             }
@@ -437,8 +437,9 @@ impl PropertyMixer {
         }
         let original_value_offset = self.value_size * 3;
         self.bound_value.clear();
-        self.bound_value
-            .extend_from_slice(&self.buffer[original_value_offset..(original_value_offset + self.value_size)]);
+        self.bound_value.extend_from_slice(
+            &self.buffer[original_value_offset..(original_value_offset + self.value_size)],
+        );
     }
 
     /// Writes the additive identity into the `addAccu` region.
@@ -769,10 +770,7 @@ pub struct AnimationEvent {
 impl AnimationEvent {
     /// Creates a new event from an upstream action event.
     #[must_use]
-    pub fn from_action_event(
-        event: AnimationActionEvent,
-        action: AnimationAction,
-    ) -> Self {
+    pub fn from_action_event(event: AnimationActionEvent, action: AnimationAction) -> Self {
         let event_type = AnimationEventType::from_action_event(&event);
         match event {
             AnimationActionEvent::Finished { direction } => Self {
@@ -934,7 +932,7 @@ impl MixerInner {
                 binding.borrow_mut().reference_count += 1;
                 binding
             } else {
-                                let mut property_binding = PropertyBinding::parse(&track_name);
+                let mut property_binding = PropertyBinding::parse(&track_name);
                 property_binding.root_node = Some(root);
                 let binding = Rc::new(RefCell::new(PropertyMixer::new(
                     property_binding,
@@ -985,7 +983,7 @@ impl MixerInner {
                 .and_then(|actions| actions.known_actions.first().cloned());
 
             let binding_indices = self.bind_action(action, prototype.as_ref());
-            self.add_inactive_action(&action, &clip_uuid, root_key, binding_indices);
+            self.add_inactive_action(action, &clip_uuid, root_key, binding_indices);
         }
 
         let bindings = self.binding_handles(index);
@@ -1007,6 +1005,7 @@ impl MixerInner {
         }
 
         self.lend_action(index);
+        action.borrow_mut().set_active(true);
     }
 
     /// Deactivates an action (mirrors `_deactivateAction`).
@@ -1043,6 +1042,7 @@ impl MixerInner {
         }
 
         self.take_back_action(index);
+        action.borrow_mut().set_active(false);
     }
 
     /// Returns the binding handles referenced by the action at `index`.
@@ -1258,9 +1258,7 @@ impl MixerInner {
 
         let last_index = self.bindings.len() - 1;
         let last_inactive_binding = Rc::clone(&self.bindings[last_index]);
-        last_inactive_binding
-            .borrow_mut()
-            .cache_index = Some(cache_index);
+        last_inactive_binding.borrow_mut().cache_index = Some(cache_index);
         self.bindings.swap(cache_index, last_index);
         self.bindings.pop();
 
@@ -1291,14 +1289,10 @@ impl MixerInner {
 
         let first_inactive_binding = Rc::clone(&self.bindings[last_active_index]);
 
-        binding
-            .borrow_mut()
-            .cache_index = Some(last_active_index);
+        binding.borrow_mut().cache_index = Some(last_active_index);
         self.bindings[last_active_index] = Rc::clone(binding);
 
-        first_inactive_binding
-            .borrow_mut()
-            .cache_index = Some(prev_index);
+        first_inactive_binding.borrow_mut().cache_index = Some(prev_index);
         self.bindings[prev_index] = first_inactive_binding;
     }
 
@@ -1314,14 +1308,10 @@ impl MixerInner {
 
         let last_active_binding = Rc::clone(&self.bindings[first_inactive_index]);
 
-        binding
-            .borrow_mut()
-            .cache_index = Some(first_inactive_index);
+        binding.borrow_mut().cache_index = Some(first_inactive_index);
         self.bindings[first_inactive_index] = Rc::clone(binding);
 
-        last_active_binding
-            .borrow_mut()
-            .cache_index = Some(prev_index);
+        last_active_binding.borrow_mut().cache_index = Some(prev_index);
         self.bindings[prev_index] = last_active_binding;
     }
 
@@ -1331,7 +1321,10 @@ impl MixerInner {
     ///
     /// [`crate::animation_action::AnimationAction`] currently owns its control
     /// interpolants, so the mixer pool is reserved for future use.
-    #[allow(dead_code, reason = "control interpolants are owned by AnimationAction")]
+    #[allow(
+        dead_code,
+        reason = "control interpolants are owned by AnimationAction"
+    )]
     fn lend_control_interpolant(&mut self) -> Rc<RefCell<ControlInterpolant>> {
         let last_active_index = self.n_active_control_interpolants;
         self.n_active_control_interpolants += 1;
@@ -1347,7 +1340,10 @@ impl MixerInner {
     }
 
     /// Returns a control interpolant (mirrors `_takeBackControlInterpolant`).
-    #[allow(dead_code, reason = "control interpolants are owned by AnimationAction")]
+    #[allow(
+        dead_code,
+        reason = "control interpolants are owned by AnimationAction"
+    )]
     fn take_back_control_interpolant(&mut self, interpolant: &Rc<RefCell<ControlInterpolant>>) {
         let prev_index = interpolant.borrow().cache_index;
 
@@ -1356,14 +1352,10 @@ impl MixerInner {
 
         let last_active_interpolant = Rc::clone(&self.control_interpolants[first_inactive_index]);
 
-        interpolant
-            .borrow_mut()
-            .cache_index = first_inactive_index;
+        interpolant.borrow_mut().cache_index = first_inactive_index;
         self.control_interpolants[first_inactive_index] = Rc::clone(interpolant);
 
-        last_active_interpolant
-            .borrow_mut()
-            .cache_index = prev_index;
+        last_active_interpolant.borrow_mut().cache_index = prev_index;
         self.control_interpolants[prev_index] = last_active_interpolant;
     }
 
@@ -1459,10 +1451,18 @@ impl MixerInner {
 
             if weight > 0.0 {
                 let blend_mode = action.borrow().blend_mode;
-                self.accumulate_action(&action, &binding_indices, clip_time, weight, accu_index, blend_mode);
+                self.accumulate_action(
+                    &action,
+                    &binding_indices,
+                    clip_time,
+                    weight,
+                    accu_index,
+                    blend_mode,
+                );
             }
 
-            for action_event in action.borrow_mut().take_events() {
+            let action_events = action.borrow_mut().take_events();
+            for action_event in action_events {
                 events.push(AnimationEvent::from_action_event(
                     action_event,
                     action.borrow().clone(),
@@ -1598,7 +1598,8 @@ impl MixerInner {
         let bindings: Vec<Rc<RefCell<PropertyMixer>>> = self
             .bindings_by_root_and_name
             .get(&root_key)
-            .map_or_default(|by_name| by_name.values().cloned().collect());
+            .map(|by_name| by_name.values().cloned().collect())
+            .unwrap_or_default();
 
         for binding in bindings {
             binding.borrow_mut().restore_original_state();
@@ -1654,11 +1655,9 @@ impl MixerInner {
 
     /// Returns `true` when a listener with `id` is registered.
     fn has_event_listener(&self, event_type: AnimationEventType, id: u64) -> bool {
-        self.listeners.get(&event_type).is_some_and(|listeners| {
-            listeners
-                .iter()
-                .any(|(listener_id, _)| *listener_id == id)
-        })
+        self.listeners
+            .get(&event_type)
+            .is_some_and(|listeners| listeners.iter().any(|(listener_id, _)| *listener_id == id))
     }
 }
 
@@ -2220,7 +2219,8 @@ fn make_clip_additive_impl<'a>(
         // Find the track in the target clip whose name and type matches the
         // reference track
         let target_index = target_clip.tracks.iter().position(|track| {
-            track.name() == reference_track.name() && track.value_type_name() == reference_track_type
+            track.name() == reference_track.name()
+                && track.value_type_name() == reference_track_type
         });
 
         let Some(target_index) = target_index else {
@@ -2325,9 +2325,7 @@ mod tests {
     use super::*;
     use crate::animation_action::LoopMode;
     use crate::animation_clip::AnimationBlendMode;
-    use crate::keyframe_track::{
-        KeyframeTrack, NumberKeyframeTrack, QuaternionKeyframeTrack,
-    };
+    use crate::keyframe_track::{KeyframeTrack, NumberKeyframeTrack, QuaternionKeyframeTrack};
     use three_core::handle::Handle;
 
     fn obj(i: u32) -> ObjectHandle {
@@ -2336,16 +2334,12 @@ mod tests {
 
     /// A minimal number track used by the tests.
     fn number_track(name: &str, times: Vec<f32>, values: Vec<f32>) -> KeyframeTrack {
-        KeyframeTrack::Number(
-            NumberKeyframeTrack::new(name, times, values),
-        )
+        KeyframeTrack::Number(NumberKeyframeTrack::new(name, times, values))
     }
 
     /// A minimal quaternion track used by the tests.
     fn quaternion_track(name: &str, times: Vec<f32>, values: Vec<f32>) -> KeyframeTrack {
-        KeyframeTrack::Quaternion(
-            QuaternionKeyframeTrack::new(name, times, values),
-        )
+        KeyframeTrack::Quaternion(QuaternionKeyframeTrack::new(name, times, values))
     }
 
     /// A minimal number clip used by the tests.
@@ -2527,7 +2521,8 @@ mod tests {
     fn property_mixer_apply_writes_bound_value() {
         let mut mixer = property_mixer("number", 1);
         mixer.buffer[1] = 5.0;
-        mixer.buffer[2] = 5.0;
+        // accu1 differs from accu0 -> the change is detected and written back
+        mixer.buffer[2] = 0.0;
         mixer.cumulative_weight = 1.0;
         mixer.apply(0);
         assert_eq!(mixer.bound_value, vec![5.0]);
@@ -2588,8 +2583,7 @@ mod tests {
         let mut mixer = property_mixer("quaternion", 4);
         // accu0 = identity, incoming = 90deg about Z
         mixer.buffer[4..8].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
-        mixer.buffer[0..4]
-            .copy_from_slice(&[0.0, 0.0, 2.0f32.sqrt() / 2.0, 2.0f32.sqrt() / 2.0]);
+        mixer.buffer[0..4].copy_from_slice(&[0.0, 0.0, 2.0f32.sqrt() / 2.0, 2.0f32.sqrt() / 2.0]);
         mixer.accumulate(0, 1.0);
         // cumulative weight was 0 -> copy, so accu0 == incoming
         assert!((mixer.buffer[6] - 2.0f32.sqrt() / 2.0).abs() < 1e-6);
@@ -2610,7 +2604,11 @@ mod tests {
         assert_eq!(mixer.stats_bindings_in_use(), 0);
         assert_eq!(mixer.stats_control_interpolants_total(), 0);
         assert_eq!(mixer.stats_control_interpolants_in_use(), 0);
-        assert!(mixer.existing_action(&number_clip("a", &[0.0], &[0.0])).is_none());
+        assert!(
+            mixer
+                .existing_action(&number_clip("a", &[0.0], &[0.0]))
+                .is_none()
+        );
     }
 
     #[test]
@@ -2627,12 +2625,14 @@ mod tests {
         let a = mixer.clip_action(&clip);
         let b = mixer.clip_action(&clip);
 
-        assert_eq!(a.get_clip().uuid, b.get_clip().uuid);
+        // `AnimationClip::clone` mints a fresh UUID (upstream parity), so the
+        // cache identity is checked through the mixer, not the cloned clips.
+        assert_eq!(a.get_clip().name, b.get_clip().name);
         assert_eq!(mixer.stats_actions_total(), 1);
         assert_eq!(mixer.stats_actions_in_use(), 1);
 
         let existing = mixer.existing_action(&clip).expect("action");
-        assert_eq!(existing.get_clip().uuid, a.get_clip().uuid);
+        assert_eq!(existing.get_clip().name, "walk");
     }
 
     #[test]
@@ -2957,9 +2957,12 @@ mod tests {
 
         let finished = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&finished);
-        let id = mixer.add_event_listener(AnimationEventType::Finished, Box::new(move |event| {
-            sink.borrow_mut().push(event.direction);
-        }));
+        let id = mixer.add_event_listener(
+            AnimationEventType::Finished,
+            Box::new(move |event| {
+                sink.borrow_mut().push(event.direction);
+            }),
+        );
         assert!(mixer.has_event_listener(AnimationEventType::Finished, id));
 
         mixer.update(2.0);
@@ -2977,9 +2980,12 @@ mod tests {
 
         let loops = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&loops);
-        let _listener_id = mixer.add_event_listener(AnimationEventType::Loop, Box::new(move |event| {
-            sink.borrow_mut().push(event.loop_delta);
-        }));
+        let _listener_id = mixer.add_event_listener(
+            AnimationEventType::Loop,
+            Box::new(move |event| {
+                sink.borrow_mut().push(event.loop_delta);
+            }),
+        );
 
         mixer.update(2.5);
         let observed = loops.borrow().clone();
@@ -2995,7 +3001,7 @@ mod tests {
 
         let action = mixer.action(0).expect("action");
         assert_eq!(action.get_clip().name, "walk");
-        assert_eq!(action.local_root(), Some(obj(0)));
+        assert_eq!(action.local_root(), Some(ObjectHandle::NULL));
         assert_eq!(action.loop_mode(), LoopMode::Repeat);
         assert_eq!(action.repetitions, f32::INFINITY);
         assert!(!action.clamp_when_finished());

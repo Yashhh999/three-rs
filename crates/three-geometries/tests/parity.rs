@@ -9,7 +9,7 @@ use three_geometries::{
     Attribute, BufferGeometry, CatmullRomCurve3, CatmullRomCurveType, CubicBezierCurve3, Curve,
     EdgesGeometry, EdgesGeometryParameters, Earcut, ExtrudeGeometry, ExtrudeGeometryOptions,
     ExtrudeGeometryParameters, LineCurve, Path, Shape, ShapeGeometry, ShapeGeometryParameters,
-    ShapeUtils, Vector2 as _, WireframeGeometry, WireframeGeometryParameters,
+    ShapeUtils, WireframeGeometry, WireframeGeometryParameters,
 };
 use three_math::{Vector2, Vector3};
 
@@ -33,7 +33,7 @@ fn assert_vec3(actual: Vector3, expected: Vector3, message: &str) {
     assert_close(actual.z, expected.z, &format!("{message}.z"));
 }
 
-fn positions(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
+fn position_list(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
     match geometry.get_attribute("position") {
         Some(Attribute::F32(attribute)) => attribute
             .array
@@ -254,7 +254,7 @@ fn parity_shape_geometry_triangulate() {
     assert_eq!(geometry.index_count(), 6);
 
     // The two triangles must cover the square exactly.
-    let positions = positions(&geometry);
+    let positions = position_list(&geometry);
     let index = indices(&geometry);
     let mut area = 0.0;
     for triangle in index.chunks_exact(3) {
@@ -290,7 +290,7 @@ fn parity_extrude_geometry_depth_bevel() {
         ..ExtrudeGeometryOptions::new()
     };
     let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
-    let positions = positions(&geometry);
+    let positions = position_list(&geometry);
     let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
     let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
     assert_close(z_min, 0.0, "z min");
@@ -310,7 +310,7 @@ fn parity_extrude_geometry_depth_bevel() {
         ..ExtrudeGeometryOptions::new()
     };
     let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
-    let positions = positions(&geometry);
+    let positions = position_list(&geometry);
     let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
     let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
     let x_min = positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
@@ -342,12 +342,12 @@ fn parity_edges_geometry_threshold_angle() {
     let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());
     let edges = EdgesGeometry::from_geometry(box_geometry.into_buffer_geometry(), 1.0);
     // A box has 12 feature edges (all face angles are 90 degrees).
-    assert_eq!(positions(&edges).len(), 24);
+    assert_eq!(position_list(&edges).len(), 24);
 
     // A threshold above 90 degrees drops every box edge.
     let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());
     let edges = EdgesGeometry::from_geometry(box_geometry.into_buffer_geometry(), 100.0);
-    assert!(positions(&edges).is_empty());
+    assert!(position_list(&edges).is_empty());
 }
 
 #[test]
@@ -366,8 +366,9 @@ fn parity_wireframe_geometry() {
 
     let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());
     let wireframe = WireframeGeometry::from_geometry(box_geometry.into_buffer_geometry());
-    // A box has 12 unique edges.
-    assert_eq!(positions(&wireframe).len(), 24);
+    // A box has 12 box edges + 6 coplanar face diagonals = 18 unique edges
+    // (WireframeGeometry does not threshold by angle).
+    assert_eq!(position_list(&wireframe).len(), 36);
 
     let parameters = WireframeGeometryParameters::new();
     assert_eq!(parameters.geometry.vertex_count(), 0);
@@ -453,5 +454,5 @@ fn parity_prelude_reexports() {
     let _: CubicBezierCurve3 = CubicBezierCurve3::default();
     let _: Earcut = Earcut;
     let _: ShapeUtils = ShapeUtils;
-    let _: Attribute = Attribute::F32(three_geometries::BufferAttribute::new(vec![], 3));
+    let _: Attribute = Attribute::f32(vec![], 3);
 }

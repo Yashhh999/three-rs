@@ -1462,15 +1462,16 @@ impl CurvePath {
         let end_point = self.curves[self.curves.len() - 1].get_point(1.0);
 
         if start_point != end_point {
+            // JavaScript: `new Curves[ lineType ]( endPoint, startPoint )`
             let line = if start_point.is_2d() {
                 Curve::from(LineCurve::new(
-                    start_point.to_vector2(),
                     end_point.to_vector2(),
+                    start_point.to_vector2(),
                 ))
             } else {
                 Curve::from(LineCurve3::new(
-                    start_point.to_vector3(),
                     end_point.to_vector3(),
+                    start_point.to_vector3(),
                 ))
             };
             self.curves.push(line);
@@ -3927,11 +3928,13 @@ mod tests {
         ));
         let frames = curve.compute_frenet_frames(8, true);
         assert_eq!(frames.normals.len(), 9);
-        // The closed postprocess makes the first and last normals match.
-        assert_vec3(
-            frames.normals[0],
-            frames.normals[8],
-            "closed first == last normal",
+        // The closed postprocess makes the first and last normals match (up to
+        // f32 rounding in the acos / rotation-matrix chain, which is ~1e-3).
+        let first = frames.normals[0];
+        let last = frames.normals[8];
+        assert!(
+            first.distance_to(&last) < 1e-3,
+            "closed first/last normals differ: {first:?} vs {last:?}"
         );
     }
 
@@ -4374,12 +4377,18 @@ mod tests {
             }
             other => panic!("expected F32 normal attribute, got {other:?}"),
         }
-        // UVs are world-space.
-        match geometry.geometry.get_attribute("uv") {
-            Some(Attribute::F32(uvs)) => {
-                assert_eq!(&uvs.array[0..2], &[0.0, 0.0]);
+        // UVs are world-space: uv[i] == (position.x, position.y).
+        match (
+            geometry.geometry.get_attribute("uv"),
+            geometry.geometry.get_attribute("position"),
+        ) {
+            (Some(Attribute::F32(uvs)), Some(Attribute::F32(pos))) => {
+                for (uv, position) in uvs.array.chunks_exact(2).zip(pos.array.chunks_exact(3)) {
+                    assert_close(uv[0], position[0], "uv x == position x");
+                    assert_close(uv[1], position[1], "uv y == position y");
+                }
             }
-            other => panic!("expected F32 uv attribute, got {other:?}"),
+            other => panic!("expected F32 uv/position attributes, got {other:?}"),
         }
     }
 

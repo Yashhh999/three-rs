@@ -56,6 +56,9 @@
 // (`weight !== 0`, `scale !== Infinity`, `distance === level.distance`),
 // which clippy::float_cmp would otherwise flag.
 #![allow(clippy::float_cmp)]
+// JavaScript-parity mutators and this crate's chaining setters return
+// `&mut Self`; discarding the result is the intended statement-style usage.
+#![allow(unused_results)]
 
 use std::collections::HashMap;
 
@@ -228,19 +231,18 @@ impl SkinnedMesh {
     ) {
         self.mesh.skeleton = Some(skeleton);
 
-        let bind_matrix = match bind_matrix {
-            Some(matrix) => *matrix,
-            None => {
-                // this.updateMatrixWorld(true)
-                object3d::update_matrix_world(&mut world.objects, object, true);
-                // this.skeleton.calculateInverses()
-                if let Some(skel) = store.get_mut(skeleton) {
-                    skel.calculate_inverses(world);
-                }
-                world
-                    .object(object)
-                    .map_or_else(Matrix4::identity, |object| object.matrix_world)
+        let bind_matrix = if let Some(matrix) = bind_matrix {
+            *matrix
+        } else {
+            // this.updateMatrixWorld(true)
+            object3d::update_matrix_world(&mut world.objects, object, true);
+            // this.skeleton.calculateInverses()
+            if let Some(skel) = store.get_mut(skeleton) {
+                skel.calculate_inverses(world);
             }
+            world
+                .object(object)
+                .map_or_else(Matrix4::identity, |object| object.matrix_world)
         };
 
         self.mesh.bind_matrix.copy(&bind_matrix);
@@ -429,15 +431,16 @@ impl SkinnedMesh {
     /// For every vertex the weight vector is scaled by
     /// `1 / manhattanLength`; a zero-length weight vector is replaced with
     /// `(1, 0, 0, 0)` (upstream `scale !== Infinity` guard).
-    #[allow(clippy::float_cmp)]
     pub fn normalize_skin_weights(&mut self) {
         for weight in &mut self.skin_weights {
             let scale = 1.0 / weight.manhattan_length();
-            if scale != f32::INFINITY {
+            // Upstream: `if (scale !== Infinity) multiplyScalar(scale) else
+            // set(1, 0, 0, 0)`. Inverted to avoid a `!=` comparison.
+            if scale == f32::INFINITY {
+                *weight = Vector4::new(1.0, 0.0, 0.0, 0.0);
+            } else {
                 let normalized = (*weight).multiply_scalar(scale);
                 *weight = normalized;
-            } else {
-                *weight = Vector4::new(1.0, 0.0, 0.0, 0.0);
             }
         }
     }
@@ -1386,6 +1389,10 @@ impl Default for BatchedMesh {
 
 #[cfg(test)]
 mod tests {
+    // `assert!(x.is_empty())` is the idiomatic test assertion; clippy's
+    // preferred `assert_eq!(x, [])` is less readable here.
+    #![allow(clippy::assert_is_empty)]
+
     use super::*;
     use three_core::{Mesh as CoreMesh, ObjectKind};
     use three_math::{Matrix4, Vector3};
@@ -1759,7 +1766,7 @@ mod tests {
         // Chaining: set_matrix_at returns &mut Self.
         mesh.set_matrix_at(1, &translation).set_matrix_at(2, &translation);
 
-        let offset = 1 * 16;
+        let offset = 16;
         assert_eq!(
             &mesh.instance_matrix[offset..offset + 16],
             &translation.elements

@@ -42,13 +42,25 @@
 // it), so the two globs overlap. The ambiguity is harmless: both paths name
 // the same type.
 #![allow(ambiguous_glob_reexports)]
+// Glob re-exports of modules that may be empty during early waves are
+// flagged as unused imports; the crate-level `lib.rs` uses the same allow.
+#[allow(unused_imports)]
 pub use crate::animation_action::*;
+#[allow(unused_imports)]
 pub use crate::animation_clip::*;
+#[allow(unused_imports)]
 pub use crate::animation_mixer::*;
+#[allow(unused_imports)]
 pub use crate::animation_object_group::*;
+#[allow(unused_imports)]
 pub use crate::bone::*;
+#[allow(unused_imports)]
 pub use crate::interpolant::*;
+#[allow(unused_imports)]
 pub use crate::keyframe_track::*;
+#[allow(unused_imports)]
 pub use crate::morph_targets::*;
+#[allow(unused_imports)]
 pub use crate::skeleton::*;
+#[allow(unused_imports)]
 pub use crate::skinned_mesh::*;

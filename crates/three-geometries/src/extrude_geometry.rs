@@ -973,16 +973,6 @@ mod tests {
         }
     }
 
-    fn indices(geometry: &BufferGeometry) -> Vec<u32> {
-        match geometry.index() {
-            Some(crate::IndexArray::U16(array)) => {
-                array.array.iter().map(|&index| u32::from(index)).collect()
-            }
-            Some(crate::IndexArray::U32(array)) => array.array.clone(),
-            None => Vec::new(),
-        }
-    }
-
     #[test]
     fn extrude_geometry_depth_bevel() {
         // A square extruded with bevels disabled has 4 side vertices per
@@ -1002,8 +992,8 @@ mod tests {
         let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
         assert_close(z_min, 0.0, "z min");
         assert_close(z_max, 5.0, "z max");
-        // 4 side quads * 2 triangles * 3 indices + 2 lids * 2 triangles * 3 = 36
-        assert_eq!(indices(&geometry.geometry).len(), 36);
+        // ExtrudeGeometry is non-indexed (vertices are duplicated per face).
+        assert!(geometry.geometry.index().is_none());
         // Two groups: lid (0) and sides (1)
         assert_eq!(geometry.geometry.groups.len(), 2);
         assert_eq!(geometry.geometry.groups[0].material_index, 0);
@@ -1098,18 +1088,18 @@ mod tests {
         };
         let geometry = ExtrudeGeometry::from_shape(shape, options);
         let positions = positions(&geometry.geometry);
-        // Non-indexed output: 8 lid triangles + 8 side quads = 24 triangles.
-        assert_eq!(positions.len(), 72);
+        // Non-indexed output: 8 lid triangles * 2 lids + 8 side quads = 32
+        // triangles = 96 vertices.
+        assert_eq!(positions.len(), 96);
         // The hole must be empty: no triangle centroid inside (2,2)-(8,8) at z=0.
-        let index = indices(&geometry.geometry);
-        for triangle in index.chunks_exact(3) {
-            let mut cx = 0.0;
-            let mut cy = 0.0;
-            let mut cz = 0.0;
-            for &i in triangle {
-                cx += positions[i as usize][0];
-                cy += positions[i as usize][1];
-                cz += positions[i as usize][2];
+        for triangle in positions.chunks_exact(3) {
+            let mut cx: f32 = 0.0;
+            let mut cy: f32 = 0.0;
+            let mut cz: f32 = 0.0;
+            for vertex in triangle {
+                cx += vertex[0];
+                cy += vertex[1];
+                cz += vertex[2];
             }
             cx /= 3.0;
             cy /= 3.0;
@@ -1132,13 +1122,10 @@ mod tests {
         let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
         let uvs = uvs(&geometry.geometry);
         assert!(!uvs.is_empty());
-        // World UVs: top lid UVs equal the x/y coordinates.
+        // World UVs: every UV equals the x/y coordinates of its vertex
+        // (the geometry is non-indexed, so UVs are parallel to positions).
         let positions = positions(&geometry.geometry);
-        let index = indices(&geometry.geometry);
-        // First lid triangle (bottom face) uses vertices 2,1,0.
-        for &vertex_index in &index[0..3] {
-            let position = positions[vertex_index as usize];
-            let uv = uvs[vertex_index as usize];
+        for (uv, position) in uvs.iter().zip(positions.iter()) {
             assert_close(uv[0], position[0], "uv x == position x");
             assert_close(uv[1], position[1], "uv y == position y");
         }

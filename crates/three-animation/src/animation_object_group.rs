@@ -1,4 +1,4 @@
-﻿//! `AnimationObjectGroup` â€” a group of objects that receives a shared animation state.
+//! `AnimationObjectGroup` â€” a group of objects that receives a shared animation state.
 //!
 //! 1:1 port of Three.js r188 [`src/animation/AnimationObjectGroup.js`](https://github.com/mrdoob/three.js/blob/dev/src/animation/AnimationObjectGroup.js).
 //!
@@ -153,7 +153,7 @@ impl AnimationObjectGroup {
                     // accounting is done, now do the same for all bindings
                     for j in 0..n_bindings {
                         let path = self.paths[j].clone();
-                                                let mut binding = PropertyBinding::parse(&path);
+                        let mut binding = PropertyBinding::parse(&path);
                         binding.root_node = Some(object);
                         let binding = binding;
                         self.bindings[j].borrow_mut().push(binding);
@@ -311,7 +311,7 @@ impl AnimationObjectGroup {
         let bindings_for_path: Vec<PropertyBinding> = self
             .objects
             .iter()
-                        .map(|&object| {
+            .map(|&object| {
                 let mut binding = PropertyBinding::parse(path);
                 binding.root_node = Some(object);
                 binding

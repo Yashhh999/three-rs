@@ -46,6 +46,8 @@
 // 1:1 JavaScript parity requires the exact `influence === 0` short-circuit,
 // which clippy::float_cmp would otherwise flag.
 #![allow(clippy::float_cmp)]
+// `HashMap::insert` returns the previous value; discarding it is intended.
+#![allow(unused_results)]
 
 use std::collections::HashMap;
 
@@ -117,10 +119,10 @@ impl MorphTarget {
     /// both are 3 `f32`s per vertex. A trailing partial triplet is ignored.
     #[must_use]
     pub fn vertex_count(&self) -> usize {
-        if !self.positions.is_empty() {
-            self.positions.len() / 3
-        } else {
+        if self.positions.is_empty() {
             self.normals.len() / 3
+        } else {
+            self.positions.len() / 3
         }
     }
 
@@ -350,6 +352,10 @@ pub fn morph_target_names(attributes: &[(String, MorphTargets)]) -> Vec<String> 
 
 #[cfg(test)]
 mod tests {
+    // `assert!(x.is_empty())` is the idiomatic test assertion; clippy's
+    // preferred `assert_eq!(x, [])` is less readable here.
+    #![allow(clippy::assert_is_empty)]
+
     use super::*;
     use three_math::Vector3;
 
@@ -456,7 +462,7 @@ mod tests {
     #[test]
     fn morph_target_influences_empty_name_fallback() {
         // Upstream: `morphAttribute[m].name || String(m)`.
-        let names = vec!["".to_string(), "named".to_string()];
+        let names = vec![String::new(), "named".to_string()];
         let (_, dictionary) = update_morph_targets(&names);
         assert_eq!(dictionary.get("0"), Some(&0));
         assert_eq!(dictionary.get("named"), Some(&1));
@@ -474,7 +480,7 @@ mod tests {
         // Relative morph: result = base + sum(morph * influence).
         let morph = MorphTarget::with_positions("delta", vec![1.0, 0.0, 0.0]);
         let mut vertex = Vector3::new(2.0, 0.0, 0.0);
-        apply_morph_positions(&mut vertex, 0, &[morph.clone()], &[0.5], true);
+        apply_morph_positions(&mut vertex, 0, std::slice::from_ref(&morph), &[0.5], true);
         assert!(approx_eq(vertex, Vector3::new(2.5, 0.0, 0.0)));
 
         // Full influence adds the whole delta.
@@ -488,7 +494,7 @@ mod tests {
         // Absolute morph: result = base + sum((morph - base) * influence).
         let morph = MorphTarget::with_positions("abs", vec![10.0, 0.0, 0.0]);
         let mut vertex = Vector3::new(2.0, 0.0, 0.0);
-        apply_morph_positions(&mut vertex, 0, &[morph.clone()], &[1.0], false);
+        apply_morph_positions(&mut vertex, 0, std::slice::from_ref(&morph), &[1.0], false);
         assert!(approx_eq(vertex, Vector3::new(10.0, 0.0, 0.0)));
 
         // Half influence lerps halfway between base and morph.
