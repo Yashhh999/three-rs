@@ -5,7 +5,10 @@
 //!
 //! * `headless_device_creation` — adapter enumeration works headless.
 //! * `headless_render_triangle` — a triangle renders into an RGBA8 target.
-//! * `headless_frame_non_blank` — the framebuffer left the clear color.
+//! * `headless_non_blank` — task acceptance test (CONTRACTS.md §14.4):
+//!   `assert!(!frame.is_blank())`.
+//! * `headless_frame_non_blank` — the framebuffer left the clear color
+//!   (comprehensive pixel-level assertions).
 //! * `headless_frame_png` — PNG export round-trips through the `png` crate.
 //! * `headless_deterministic` — two renders of the same scene produce
 //!   identical bytes (and identical PNGs).
@@ -159,6 +162,26 @@ fn headless_frame_non_blank() {
 
     // CONTRACTS.md §14.4: "asserts !frame.is_blank()".
     assert!(!frame.is_blank(0));
+    assert!(frame.unique_colors() >= 2);
+    assert!(frame.luma_stddev() > 0.0);
+}
+
+/// Acceptance test for task `v2_agent_28` (CONTRACTS.md §14.4): the offscreen
+/// framebuffer must leave the clear color — `assert!(!frame.is_blank())`.
+///
+/// This is the exact-name acceptance entry (`headless_non_blank`); the
+/// comprehensive pixel-level assertions live in `headless_frame_non_blank`.
+#[test]
+fn headless_non_blank() {
+    let headless = device();
+    let spec = TriangleSpec::new(64, 64)
+        .with_clear(Color::BLACK)
+        .with_color(Color::RED);
+    let frame = headless.render_triangle(&spec).unwrap();
+    assert!(
+        !frame.is_blank(0),
+        "offscreen frame must not be blank (CONTRACTS.md §14.4)"
+    );
     assert!(frame.unique_colors() >= 2);
     assert!(frame.luma_stddev() > 0.0);
 }
