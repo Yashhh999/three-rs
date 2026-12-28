@@ -32,6 +32,9 @@
 //! `raycaster_picking.rs`).
 
 #![allow(clippy::print_stderr, reason = "interactive demo diagnostics")]
+#![allow(clippy::chunks_exact_to_as_chunks, reason = "`as_chunks` needs Rust 1.88; MSRV is 1.85")]
+#![allow(clippy::collapsible_match, reason = "the event-state guard wraps the key match")]
+#![allow(clippy::excessive_precision, reason = "canonical sin-hash constants")]
 
 use std::error::Error;
 

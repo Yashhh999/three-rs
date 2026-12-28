@@ -487,10 +487,7 @@ impl SkinningNode {
         let bone_mat_z = Self::matrix_at(bone_matrices, skin_index[2]);
         let bone_mat_w = Self::matrix_at(bone_matrices, skin_index[3]);
 
-        let skin_vertex = mat4_mul_vec4(
-            bind_matrix,
-            [position[0], position[1], position[2], 1.0],
-        );
+        let skin_vertex = mat4_mul_vec4(bind_matrix, [position[0], position[1], position[2], 1.0]);
 
         // (boneMat * weight) * skinVertex — the upstream evaluation order.
         let mut skinned = [0.0f32; 4];
@@ -1432,10 +1429,7 @@ impl MorphNode {
                 ))
                 .expect("writing to a String is infallible");
             } else {
-                wgsl.push_str(&wgsl_f32_array_const(
-                    "MORPH_INFLUENCES",
-                    &self.influences,
-                ));
+                wgsl.push_str(&wgsl_f32_array_const("MORPH_INFLUENCES", &self.influences));
             }
             wgsl.write_fmt(format_args!("const MORPH_WIDTH: u32 = {width}u;\n"))
                 .expect("writing to a String is infallible");
@@ -1459,10 +1453,7 @@ impl MorphNode {
                     } else {
                         &self.previous_influences
                     };
-                    wgsl.push_str(&wgsl_f32_array_const(
-                        "PREVIOUS_MORPH_INFLUENCES",
-                        previous,
-                    ));
+                    wgsl.push_str(&wgsl_f32_array_const("PREVIOUS_MORPH_INFLUENCES", previous));
                 }
                 wgsl.push('\n');
             }
@@ -2614,11 +2605,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            node.previous_skinned_position(
-                [1.0, 0.0, 0.0],
-                [0, 0, 0, 0],
-                [1.0, 0.0, 0.0, 0.0]
-            ),
+            node.previous_skinned_position([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
             [11.0, 0.0, 0.0]
         );
 
@@ -2635,11 +2622,7 @@ mod tests {
         // skinned  = T(20) * skinVertex = (26,0,0,1)
         // out      = T(-7) * skinned = (19,0,0)
         assert_eq!(
-            node.previous_skinned_position(
-                [1.0, 0.0, 0.0],
-                [0, 0, 0, 0],
-                [1.0, 0.0, 0.0, 0.0]
-            ),
+            node.previous_skinned_position([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
             [19.0, 0.0, 0.0]
         );
         // The current frame still uses the current bone matrices.
@@ -2650,11 +2633,7 @@ mod tests {
 
         // computeSkinning returns the same math as skinning.
         assert_eq!(
-            node.compute_skinned_position(
-                [1.0, 0.0, 0.0],
-                [0, 0, 0, 0],
-                [1.0, 0.0, 0.0, 0.0]
-            ),
+            node.compute_skinned_position([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
             node.skinned_position([1.0, 0.0, 0.0], [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
         );
     }
@@ -2688,10 +2667,7 @@ mod tests {
         // Explicit previous bone matrices -> const array.
         let node = SkinningNode {
             bone_matrices: vec![translation(1.0, 0.0, 0.0)],
-            previous_bone_matrices: vec![
-                translation(2.0, 0.0, 0.0),
-                translation(3.0, 0.0, 0.0),
-            ],
+            previous_bone_matrices: vec![translation(2.0, 0.0, 0.0), translation(3.0, 0.0, 0.0)],
             previous_bind_matrix_inverse: Some(translation(-1.0, 0.0, 0.0)),
             needs_previous_data: true,
             ..Default::default()
@@ -2722,7 +2698,10 @@ mod tests {
         };
         let source = node.emit_compute_wgsl();
         assert!(source.contains("@compute @workgroup_size(64)"), "{source}");
-        assert!(source.contains("@builtin(global_invocation_id)"), "{source}");
+        assert!(
+            source.contains("@builtin(global_invocation_id)"),
+            "{source}"
+        );
         assert!(
             source.contains(
                 "@binding(5) @group(2) var<storage, read> vertex_data: array<ComputeVertex>;"
@@ -2736,7 +2715,10 @@ mod tests {
             "{source}"
         );
         assert!(source.contains("fn compute_skin_position("), "{source}");
-        assert!(source.contains("arrayLength(&output_positions)"), "{source}");
+        assert!(
+            source.contains("arrayLength(&output_positions)"),
+            "{source}"
+        );
         let shader = node
             .validate_compute()
             .expect("compute skinning WGSL must validate");
@@ -2750,10 +2732,7 @@ mod tests {
                 source.contains(token),
                 "{token} missing from compute module"
             );
-            assert!(
-                vertex.contains(token),
-                "{token} missing from vertex module"
-            );
+            assert!(vertex.contains(token), "{token} missing from vertex module");
         }
     }
 
@@ -2937,9 +2916,8 @@ mod tests {
         };
         let source = node.emit_wgsl();
         assert!(
-            source.contains(
-                "fn morph_base_influence(instance_index: u32) -> f32 {\n    return 1.0;"
-            ),
+            source
+                .contains("fn morph_base_influence(instance_index: u32) -> f32 {\n    return 1.0;"),
             "{source}"
         );
         node.validate().expect("relative morph WGSL must validate");
@@ -3015,7 +2993,7 @@ mod tests {
             influences: vec![0.0, 0.0],
             instance_influences: vec![
                 0.5, 0.25, 0.25, // instance 0: base 0.5, targets 0.25/0.25
-                1.0, 1.0, 0.0,   // instance 1: base 1.0, targets 1.0/0.0
+                1.0, 1.0, 0.0, // instance 1: base 1.0, targets 1.0/0.0
             ],
             has_color: true,
             morph_colors: vec![[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
@@ -3042,9 +3020,7 @@ mod tests {
         let source = node.emit_wgsl();
         assert!(source.contains("fn morph_color("), "{source}");
         assert!(
-            source.contains(
-                "sum = sum + morph_texel(i, vertex_index, 2u) * influence;"
-            ),
+            source.contains("sum = sum + morph_texel(i, vertex_index, 2u) * influence;"),
             "{source}"
         );
         node.validate().expect("color morph WGSL must validate");
@@ -3144,8 +3120,7 @@ mod tests {
             source.contains("@location(3) previous_position: vec3<f32>"),
             "{source}"
         );
-        node.validate()
-            .expect("previous morph WGSL must validate");
+        node.validate().expect("previous morph WGSL must validate");
 
         // Relative previous influences -> constant base.
         let node = MorphNode {
@@ -3174,9 +3149,7 @@ mod tests {
         };
         let source = node.emit_wgsl();
         assert!(
-            source.contains(
-                "const PREVIOUS_MORPH_INFLUENCES: array<f32, 1> = array<f32, 1>(1.0);"
-            ),
+            source.contains("const PREVIOUS_MORPH_INFLUENCES: array<f32, 1> = array<f32, 1>(1.0);"),
             "{source}"
         );
         node.validate()
@@ -3197,7 +3170,7 @@ mod tests {
             influences: vec![0.0, 0.0],
             instance_influences: vec![
                 0.5, 0.25, 0.25, // instance 0
-                1.0, 1.0, 0.0,   // instance 1
+                1.0, 1.0, 0.0, // instance 1
             ],
             morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             morph_normals: vec![[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
@@ -3241,9 +3214,7 @@ mod tests {
             "{source}"
         );
         assert!(
-            source.contains(
-                "MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE]"
-            ),
+            source.contains("MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE]"),
             "{source}"
         );
         assert!(
@@ -3252,8 +3223,7 @@ mod tests {
             ),
             "{source}"
         );
-        node.validate()
-            .expect("instanced morph WGSL must validate");
+        node.validate().expect("instanced morph WGSL must validate");
 
         // Instanced + previous + color: the full r188 morphReference surface.
         let node = MorphNode {
@@ -3271,9 +3241,7 @@ mod tests {
         };
         let source = node.emit_wgsl();
         assert!(
-            source.contains(
-                "const PREVIOUS_MORPH_INSTANCE_INFLUENCES: array<f32, 3>"
-            ),
+            source.contains("const PREVIOUS_MORPH_INSTANCE_INFLUENCES: array<f32, 3>"),
             "{source}"
         );
         assert!(
@@ -3601,14 +3569,8 @@ mod tests {
         };
         for _ in 0..3 {
             assert_eq!(skinning.emit_wgsl(), skinning.emit_wgsl());
-            assert_eq!(
-                skinning_previous.emit_wgsl(),
-                skinning_previous.emit_wgsl()
-            );
-            assert_eq!(
-                skinning.emit_compute_wgsl(),
-                skinning.emit_compute_wgsl()
-            );
+            assert_eq!(skinning_previous.emit_wgsl(), skinning_previous.emit_wgsl());
+            assert_eq!(skinning.emit_compute_wgsl(), skinning.emit_compute_wgsl());
             assert_eq!(morph.emit_wgsl(), morph.emit_wgsl());
             assert_eq!(morph_full.emit_wgsl(), morph_full.emit_wgsl());
             assert_eq!(instanced.emit_wgsl(), instanced.emit_wgsl());

@@ -3672,7 +3672,7 @@ mod tests {
         assert_eq!(key.location, 0);
         assert_eq!(key.text.as_deref(), Some("x"));
         assert!(key.is_synthetic);
-        assert!(key.is_modifier_key() == false);
+        assert!(!key.is_modifier_key());
     }
 
     #[test]

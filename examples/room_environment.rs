@@ -254,7 +254,7 @@ impl RoomWorld {
         self.time = time;
         let angle = time * 0.4;
         self.scene
-            .object_mut(self.torus)
+            .object_mut(self.torus.into())
             .set_rotation_from_euler(&Euler::new(angle * 0.5, angle, 0.0, EulerOrder::XYZ));
     }
 
@@ -480,7 +480,9 @@ pub fn build_prop_boxes(
             scene.add_child(room, mesh);
             scene.set_position(mesh, position[0], position[1], position[2]);
             scene.set_scale(mesh, scale[0], scale[1], scale[2]);
-            scene.object_mut(mesh).set_rotation_from_euler(&Euler::new(
+            scene
+                .object_mut(mesh.into())
+                .set_rotation_from_euler(&Euler::new(
                 0.0,
                 *rotation_y,
                 0.0,

@@ -1271,7 +1271,7 @@ impl SSAOPass {
             dest.sample_count,
             None,
         );
-        drop(begin_color_pass(
+        let mut render_pass = begin_color_pass(
             encoder,
             dest,
             "three-rs ssao",

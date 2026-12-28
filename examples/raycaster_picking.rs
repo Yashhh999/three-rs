@@ -39,6 +39,8 @@
 //!   order-independent and therefore deterministic.
 
 #![allow(clippy::print_stderr, reason = "interactive demo diagnostics")]
+#![allow(clippy::collapsible_match, reason = "the event-state guard wraps the key match")]
+#![allow(clippy::excessive_precision, reason = "canonical sin-hash constants")]
 
 use std::error::Error;
 

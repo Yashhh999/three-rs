@@ -942,12 +942,23 @@ mod tests {
     /// window (headless CI without a display server). The body runs inside
     /// `can_create_surfaces`, after the window / surface / device have been
     /// created, and the event loop exits immediately afterwards.
+    ///
+    /// On Windows the event loop is created with
+    /// [`EventLoopBuilderExtWindows::with_any_thread`] so that it can run on
+    /// a libtest worker thread (the Rust test harness does not run tests on
+    /// the process main thread).
     fn with_renderer<T, F>(config: WindowedRendererConfig, body: F) -> Option<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut WindowedRenderer, &dyn ActiveEventLoop) -> T + Send + 'static,
     {
-        let event_loop = EventLoop::new().ok()?;
+        let mut builder = EventLoop::builder();
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            let _ = builder.with_any_thread(true);
+        }
+        let event_loop = builder.build().ok()?;
         event_loop.set_control_flow(ControlFlow::Poll);
         let renderer = WindowedRenderer::new(config);
         let outcome: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
