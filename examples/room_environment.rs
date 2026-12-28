@@ -524,7 +524,9 @@ pub fn build_light_panels(
 /// Builds the torus-knot hero (the EXR example's `TorusKnotGeometry(18, 8,
 /// 150, 20)` + `MeshStandardMaterial({ metalness, roughness, envMapIntensity })`).
 pub fn build_torus_knot(scene: &mut Scene) -> three_core::MeshHandle {
-    let geometry = TorusKnotGeometry::new(TorusKnotParameters {
+    // TorusKnotGeometry does not compute its bounds in the constructor (unlike
+    // Box / Plane / Sphere), and the renderer's frustum culling reads them.
+    let mut geometry = TorusKnotGeometry::new(TorusKnotParameters {
         radius: 2.0,
         tube: 0.6,
         tubular_segments: 128,
@@ -533,6 +535,7 @@ pub fn build_torus_knot(scene: &mut Scene) -> three_core::MeshHandle {
         q: 3.0,
     })
     .into_buffer_geometry();
+    geometry.compute_bounding_sphere();
     let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
         color: Color::new_hex(TORUS_COLOR),
         metalness: 0.9,

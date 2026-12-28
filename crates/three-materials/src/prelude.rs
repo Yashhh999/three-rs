@@ -101,8 +101,7 @@
 )]
 
 use image::DynamicImage;
-use image::imageops::FilterType;
-use image::imageops::resize;
+use image::imageops::{FilterType, resize};
 
 pub use crate::canvas_texture::*;
 pub use crate::cube_texture::*;
