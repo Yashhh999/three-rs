@@ -589,8 +589,8 @@ fn f32_to_rgba8(src: &[f32], width: u32, height: u32) -> Vec<u8> {
     let count = (width as usize) * (height as usize);
     let mut out = Vec::with_capacity(count * 4);
     for pixel in src.chunks_exact(4).take(count) {
-        for channel in 0..4 {
-            let value = (pixel[channel].clamp(0.0, 1.0) * 255.0).round();
+        for &channel in pixel.iter() {
+            let value = (channel.clamp(0.0, 1.0) * 255.0).round();
             out.push(value as u8);
         }
     }

@@ -322,10 +322,11 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         // Upstream ping-pong: influence[1] += step * sign, flip at the ends.
         let step = MORPH_SPEED / (frames.max(1)) as f32;
         influences[1] += step * sign;
-        if influences[1] <= 0.0 || influences[1] >= 1.0 {
-            influences[1] = influences[1].clamp(0.0, 1.0);
+        let clamped = influences[1].clamp(0.0, 1.0);
+        if clamped != influences[1] {
             sign *= -1.0;
         }
+        influences[1] = clamped;
         influences[0] = 0.5 + 0.5 * ((frame) as f32 / (frames.max(1)) as f32).sin();
 
         // Re-bake the morph into a fresh geometry handle.
