@@ -285,7 +285,7 @@ impl SkinningOptions {
 ///
 /// Three.js parity: `Vector4.applyMatrix4` (a plain linear map).
 #[inline]
-fn transform_vec4(m: &Mat4, v: [f32; 4]) -> [f32; 4] {
+fn transform_vec4(m: &[f32], v: [f32; 4]) -> [f32; 4] {
     [
         m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],
         m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13] * v[3],
@@ -493,7 +493,7 @@ pub fn skinning_batched(
     let influence_count = vertex_count
         .checked_mul(SKIN_INFLUENCES)
         .ok_or_else(|| ComputeError::Kernel("vertex count overflow".into()))?;
-    if let Some(normals) = normals {
+    if let Some(normals) = &normals {
         if normals.len() != positions.len() {
             return Err(ComputeError::Kernel(
                 "normals must have the same length as positions".into(),
@@ -723,7 +723,7 @@ pub fn normalize_skin_weights(weights: &mut [f32]) -> ComputeResult<()> {
     use rayon::prelude::*;
     weights.par_chunks_mut(SKIN_INFLUENCES).for_each(|w| {
         let normalized = SkinWeights::from_array([w[0], w[1], w[2], w[3]]).normalized();
-        *w = normalized.as_array();
+        w.copy_from_slice(&normalized.as_array());
     });
     Ok(())
 }
@@ -2499,7 +2499,7 @@ mod tests {
         let mut bone_indices = vec![0u32; vertex_count * 4];
         let mut weights = vec![0.0f32; vertex_count * 4];
         for i in 0..vertex_count {
-            vertices[i * 3] = 1.0;
+            vertices[i * 3] = 0.0;
             bone_indices[i * 4] = (i % bone_count) as u32;
             bone_indices[i * 4 + 1] = ((i + 1) % bone_count) as u32;
             weights[i * 4] = 0.5;
@@ -2774,9 +2774,9 @@ mod tests {
         let mut bone_indices = vec![0u32; vertex_count * 4];
         let mut weights = vec![0.0f32; vertex_count * 4];
         for i in 0..vertex_count {
-            bone_indices[i * 4] = (i * 7) % bone_count as u32;
-            bone_indices[i * 4 + 1] = (i * 3 + 1) % bone_count as u32;
-            bone_indices[i * 4 + 2] = (i * 5 + 2) % bone_count as u32;
+            bone_indices[i * 4] = ((i * 7) % bone_count) as u32;
+            bone_indices[i * 4 + 1] = ((i * 3 + 1) % bone_count) as u32;
+            bone_indices[i * 4 + 2] = ((i * 5 + 2) % bone_count) as u32;
             bone_indices[i * 4 + 3] = 0;
             weights[i * 4] = 0.4;
             weights[i * 4 + 1] = 0.35;
@@ -2810,7 +2810,7 @@ mod tests {
         let bind_inverse = rotation_z(-0.7);
         let options = SkinningOptions::default().with_bind_matrices(bind, bind_inverse);
         for i in 0..vertex_count {
-            let normal = [i as f32 * 0.01, 1.0, -i as f32 * 0.02];
+            let normal = [i as f32 * 0.01, 1.0, -(i as f32) * 0.02];
             let idx = [
                 (i * 2) % bone_count as u32,
                 (i * 3 + 1) % bone_count as u32,
@@ -2818,10 +2818,9 @@ mod tests {
                 0,
             ];
             let w = [0.5, 0.25, 0.25, 0.0];
-            let mut n = normal;
-            skinning_normal(&bone_matrices, &idx, &w, normal, options).unwrap();
+            let n = skinning_normal(&bone_matrices, &idx, &w, normal, options).unwrap();
             let expected = reference_normal_matrix_form(&bone_matrices, &idx, &w, normal, options);
-            assert_approx([n[0], n[1], n[2]], expected, 1e-4);
+            assert_approx(n, expected, 1e-4);
         }
     }
 

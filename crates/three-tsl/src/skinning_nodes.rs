@@ -2777,7 +2777,9 @@ mod tests {
         };
         let source = node.emit_wgsl();
         assert!(
-            source.contains("fn morph_base_influence() -> f32 {\n    return 1.0;"),
+            source.contains(
+                "fn morph_base_influence(instance_index: u32) -> f32 {\n    return 1.0;"
+            ),
             "{source}"
         );
         node.validate().expect("relative morph WGSL must validate");
@@ -2798,6 +2800,346 @@ mod tests {
         assert!(!source.contains("fn morph_normal("), "{source}");
         node.validate()
             .expect("position-only morph WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // morph_color — CPU reference for morphColor.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn morph_color() {
+        // hasColorAlpha = true: color * base + sum (all four components).
+        let node = MorphNode {
+            influences: vec![0.5],
+            has_color: true,
+            morph_colors: vec![[1.0, 2.0, 3.0, 4.0]],
+            has_color_alpha: true,
+            ..Default::default()
+        };
+        // base = 1 - 0.5 = 0.5; sum = 0.5 * (1,2,3,4) = (0.5,1,1.5,2).
+        assert_eq!(
+            node.morphed_color([2.0, 4.0, 6.0, 8.0]),
+            [1.5, 3.0, 4.5, 6.0]
+        );
+
+        // hasColorAlpha = false: alpha is preserved, only rgb is blended.
+        let node = MorphNode {
+            influences: vec![0.5],
+            has_color: true,
+            morph_colors: vec![[1.0, 2.0, 3.0, 4.0]],
+            has_color_alpha: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            node.morphed_color([2.0, 4.0, 6.0, 8.0]),
+            [1.5, 3.0, 4.5, 8.0]
+        );
+
+        // Zero influence is skipped; missing color targets are treated as zero.
+        let node = MorphNode {
+            influences: vec![0.0, 1.0],
+            has_color: true,
+            morph_colors: vec![[5.0, 5.0, 5.0, 5.0]],
+            has_color_alpha: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            node.morphed_color([1.0, 1.0, 1.0, 1.0]),
+            [1.0, 1.0, 1.0, 1.0]
+        );
+
+        // Instanced: base influence and per-target influences come from the
+        // instance column (row 0 = base, row i + 1 = target i).
+        let node = MorphNode {
+            is_instanced: true,
+            instance_index: 1,
+            influences: vec![0.0, 0.0],
+            instance_influences: vec![
+                0.5, 0.25, 0.25, // instance 0: base 0.5, targets 0.25/0.25
+                1.0, 1.0, 0.0,   // instance 1: base 1.0, targets 1.0/0.0
+            ],
+            has_color: true,
+            morph_colors: vec![[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
+            has_color_alpha: true,
+            ..Default::default()
+        };
+        assert_eq!(node.resolved_base_influence(), 1.0);
+        assert_eq!(node.resolved_influences(), vec![1.0, 0.0]);
+        assert_eq!(
+            node.morphed_color([0.0, 0.0, 0.0, 1.0]),
+            [1.0, 0.0, 0.0, 1.0]
+        );
+    }
+
+    #[test]
+    fn morph_color_wgsl_validates() {
+        let node = MorphNode {
+            influences: vec![0.5, 0.5],
+            has_color: true,
+            morph_colors: vec![[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
+            has_color_alpha: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn morph_color("), "{source}");
+        assert!(
+            source.contains(
+                "sum = sum + morph_texel(i, vertex_index, 2u) * influence;"
+            ),
+            "{source}"
+        );
+        node.validate().expect("color morph WGSL must validate");
+
+        // hasColorAlpha = false -> rgb-only blend.
+        let node = MorphNode {
+            influences: vec![0.5],
+            has_color: true,
+            morph_colors: vec![[1.0, 0.0, 0.0, 0.0]],
+            has_color_alpha: false,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains(
+                "return vec4<f32>(color.rgb * morph_base_influence(instance_index) + sum.rgb, color.a);"
+            ),
+            "{source}"
+        );
+        node.validate().expect("rgb-only morph WGSL must validate");
+
+        // has_color = false -> no morph_color function.
+        let node = MorphNode {
+            influences: vec![0.5],
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(!source.contains("fn morph_color("), "{source}");
+        node.validate()
+            .expect("position-only morph WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // previous-frame morph — CPU reference for positionPrevious.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn morph_previous() {
+        // Empty previous influences lazily seed from the current frame.
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            influences: vec![0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        assert_eq!(node.resolved_previous_influences(), vec![0.5]);
+        assert_eq!(node.resolved_previous_base_influence(), 0.5);
+        assert_eq!(node.previous_morphed_position(), [1.0, 0.0, 0.0]);
+
+        // Explicit previous influences.
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            influences: vec![0.5],
+            previous_influences: vec![0.25],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        // base = 0.75; 1 * 0.75 + 1 * 0.25 = 1.0.
+        assert_eq!(node.previous_morphed_position(), [1.0, 1.5, 2.25]);
+
+        // Instanced previous data.
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            is_instanced: true,
+            instance_index: 0,
+            influences: vec![0.0, 0.0],
+            instance_influences: vec![0.5, 0.25, 0.25],
+            previous_instance_influences: vec![0.0, 1.0, 0.0],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            ..Default::default()
+        };
+        assert_eq!(node.resolved_previous_influences(), vec![1.0, 0.0]);
+        assert_eq!(node.resolved_previous_base_influence(), 0.0);
+        assert_eq!(node.previous_morphed_position(), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn morph_previous_wgsl_validates() {
+        let node = MorphNode {
+            influences: vec![0.5, 0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            needs_previous_data: true,
+            previous_influences: vec![0.25, 0.25],
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const PREVIOUS_MORPH_INFLUENCES: array<f32, 2>"),
+            "{source}"
+        );
+        assert!(
+            source.contains("fn morph_previous_base_influence("),
+            "{source}"
+        );
+        assert!(source.contains("fn morph_previous_position("), "{source}");
+        assert!(
+            source.contains("@location(3) previous_position: vec3<f32>"),
+            "{source}"
+        );
+        node.validate()
+            .expect("previous morph WGSL must validate");
+
+        // Relative previous influences -> constant base.
+        let node = MorphNode {
+            morph_targets_relative: true,
+            influences: vec![1.0],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            needs_previous_data: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains(
+                "fn morph_previous_base_influence(instance_index: u32) -> f32 {\n    return 1.0;"
+            ),
+            "{source}"
+        );
+        node.validate()
+            .expect("relative previous morph WGSL must validate");
+
+        // Empty previous influences -> seeds from the current frame.
+        let node = MorphNode {
+            influences: vec![1.0],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            needs_previous_data: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains(
+                "const PREVIOUS_MORPH_INFLUENCES: array<f32, 1> = array<f32, 1>(1.0);"
+            ),
+            "{source}"
+        );
+        node.validate()
+            .expect("seeded previous morph WGSL must validate");
+    }
+
+    // -----------------------------------------------------------------
+    // instanced morph — CPU reference for mesh.isInstancedMesh.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn morph_instanced() {
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            normal: [0.0, 1.0, 0.0],
+            is_instanced: true,
+            instance_index: 1,
+            influences: vec![0.0, 0.0],
+            instance_influences: vec![
+                0.5, 0.25, 0.25, // instance 0
+                1.0, 1.0, 0.0,   // instance 1
+            ],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            morph_normals: vec![[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+            ..Default::default()
+        };
+        assert_eq!(node.resolved_base_influence(), 1.0);
+        assert_eq!(node.resolved_influences(), vec![1.0, 0.0]);
+        assert_eq!(node.morphed_position(), [2.0, 2.0, 3.0]);
+        assert_eq!(node.morphed_normal(), [0.0, 1.0, 1.0]);
+
+        // Missing instance data falls back to the regular influences.
+        let node = MorphNode {
+            position: [1.0, 2.0, 3.0],
+            is_instanced: true,
+            instance_index: 0,
+            influences: vec![0.5],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        assert_eq!(node.resolved_influences(), vec![0.5]);
+        assert_eq!(node.morphed_position(), [1.0, 1.0, 1.5]);
+    }
+
+    #[test]
+    fn morph_instanced_wgsl_validates() {
+        let node = MorphNode {
+            influences: vec![0.25, 0.25],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            is_instanced: true,
+            instance_index: 1,
+            instance_influences: vec![0.5, 0.25, 0.25, 1.0, 1.0, 0.0],
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const MORPH_INSTANCE_INFLUENCES: array<f32, 6>"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const MORPH_INSTANCE_STRIDE: u32 = 3u;"),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE]"
+            ),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE + i + 1u]"
+            ),
+            "{source}"
+        );
+        node.validate()
+            .expect("instanced morph WGSL must validate");
+
+        // Instanced + previous + color: the full r188 morphReference surface.
+        let node = MorphNode {
+            influences: vec![0.25, 0.25],
+            morph_positions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            is_instanced: true,
+            instance_index: 0,
+            instance_influences: vec![0.5, 0.25, 0.25],
+            previous_instance_influences: vec![0.0, 1.0, 0.0],
+            needs_previous_data: true,
+            has_color: true,
+            morph_colors: vec![[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
+            has_color_alpha: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains(
+                "const PREVIOUS_MORPH_INSTANCE_INFLUENCES: array<f32, 3>"
+            ),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "PREVIOUS_MORPH_INSTANCE_INFLUENCES[instance_index * MORPH_INSTANCE_STRIDE + i + 1u]"
+            ),
+            "{source}"
+        );
+        node.validate()
+            .expect("full instanced morph WGSL must validate");
+
+        // Instanced flag with no instance data -> regular influence path.
+        let node = MorphNode {
+            influences: vec![1.0],
+            morph_positions: vec![[1.0, 0.0, 0.0]],
+            is_instanced: true,
+            ..Default::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const MORPH_INFLUENCES: array<f32, 1>"),
+            "{source}"
+        );
+        assert!(!source.contains("MORPH_INSTANCE_INFLUENCES"), "{source}");
+        node.validate().expect("fallback morph WGSL must validate");
     }
 
     // -----------------------------------------------------------------

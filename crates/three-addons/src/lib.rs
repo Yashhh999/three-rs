@@ -11,6 +11,9 @@
 //! * **Helpers** — `GridHelper`, `AxesHelper`, `BoxHelper`, `SkeletonHelper`,
 //!   `ArrowHelper`, `PlaneHelper`, `VertexNormalsHelper`, `FaceNormalsHelper`.
 //! * **Environments** — `RoomEnvironment`.
+//! * **Winit adapters** — translate native window / device events into the
+//!   `InputEvent`s the controls consume (`WinitEventAdapter`,
+//!   `WinitEventApplication`).
 //! * **Headless harness** — renders reference scenes offscreen via `wgpu`,
 //!   verifies non-blank deterministic framebuffers and records frame-time
 //!   metrics.
@@ -49,6 +52,7 @@ pub mod ssao_pass;
 pub mod trackball_controls;
 pub mod transform_controls;
 pub mod vertex_normals_helper;
+pub mod winit_events;
 
 #[allow(unused_imports)]
 pub use arrow_helper::*;
@@ -98,3 +102,5 @@ pub use trackball_controls::*;
 pub use transform_controls::*;
 #[allow(unused_imports)]
 pub use vertex_normals_helper::*;
+#[allow(unused_imports)]
+pub use winit_events::*;

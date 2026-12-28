@@ -110,14 +110,14 @@ use std::fmt;
 use three_core::{Camera, MaterialHandle, Scene, Timer};
 use three_math::{Color, Vector2};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
+    BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
-    BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Face, FragmentState, LoadOp,
-    MultisampleState, Operations, PipelineCompilationOptions, PipelineLayout,
-    PipelineLayoutDescriptor, PolygonMode, PrimitiveState, PrimitiveTopology, RenderPipeline,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderModule,
-    ShaderStages, StoreOp, TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
-    VertexAttribute, VertexFormat, VertexStepMode,
+    BufferUsages, ColorTargetState, ColorWrites, FragmentState, LoadOp, MultisampleState,
+    Operations, PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor, PolygonMode,
+    PrimitiveState, PrimitiveTopology, RenderPipeline, RenderPipelineDescriptor, Sampler,
+    SamplerBindingType, SamplerDescriptor, ShaderModule, ShaderStages, StoreOp, TextureFormat,
+    TextureSampleType, TextureView, TextureViewDimension, VertexAttribute, VertexFormat,
+    VertexStepMode,
 };
 
 use crate::buffer::UNIFORM_BUFFER_ALIGNMENT;
@@ -1486,7 +1486,6 @@ impl fmt::Debug for ClearMaskPass {
 /// to the screen when [`EffectComposer::render_to_screen`] is `true`.
 pub struct EffectComposer<'a> {
     device: wgpu::Device,
-    queue: wgpu::Queue,
     /// The first ping-pong render target (upstream `renderTarget1`).
     pub render_target1: RenderTarget,
     /// The second ping-pong render target (upstream `renderTarget2`).
@@ -1576,7 +1575,6 @@ impl<'a> EffectComposer<'a> {
             .with_name("EffectComposer.copyPass");
         Self {
             device: device.clone(),
-            queue: queue.clone(),
             render_target1,
             render_target2,
             render_to_screen: true,
@@ -1660,13 +1658,13 @@ impl<'a> EffectComposer<'a> {
 
     /// Returns the pass at `index`, or `None`.
     #[must_use]
-    pub fn pass(&self, index: usize) -> Option<&dyn Pass + 'a> {
+    pub fn pass(&self, index: usize) -> Option<&(dyn Pass + 'a)> {
         self.passes.get(index).map(Box::as_ref)
     }
 
     /// Returns an exclusive reference to the pass at `index`, or `None`.
     #[must_use]
-    pub fn pass_mut(&mut self, index: usize) -> Option<&mut dyn Pass + 'a> {
+    pub fn pass_mut(&mut self, index: usize) -> Option<&mut (dyn Pass + 'a)> {
         self.passes.get_mut(index).map(Box::as_mut)
     }
 

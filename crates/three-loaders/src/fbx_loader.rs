@@ -63,8 +63,8 @@ use three_animation::{
     SkeletonStore, VectorKeyframeTrack,
 };
 use three_core::{
-    CameraHandle, CameraKind, GeometryHandle, LightHandle, LightKind, MaterialHandle, MeshHandle,
-    ObjectHandle, ObjectKind, Scene, TextureHandle,
+    CameraKind, GeometryHandle, LightKind, MaterialHandle, MeshHandle, ObjectHandle, ObjectKind,
+    Scene, TextureHandle,
 };
 use three_geometries::{Attribute, BufferAttribute, BufferGeometry};
 use three_materials::{
@@ -1988,10 +1988,17 @@ struct TransformData {
 }
 
 impl Default for TransformData {
+    /// Returns the upstream defaults.
+    ///
+    /// The Euler order defaults to [`EulerOrder::ZYX`] (`getEulerOrder(0)`):
+    /// upstream `getTransformData` sets `transformData.eulerOrder =
+    /// getEulerOrder(0)` when the model has no `RotationOrder` property, and
+    /// upstream `generateTransform` falls back to `getEulerOrder(0)` when the
+    /// geometry parser leaves it undefined.
     fn default() -> Self {
         Self {
             inherit_type: None,
-            euler_order: EulerOrder::XYZ,
+            euler_order: EulerOrder::ZYX,
             translation: None,
             pre_rotation: None,
             rotation: None,
@@ -3375,6 +3382,10 @@ impl<'a> FbxTreeParser<'a> {
             if let Some(order) = value.as_f64() {
                 data.euler_order = get_euler_order(order as i32);
             }
+        } else {
+            // Upstream `getTransformData`: `else transformData.eulerOrder =
+            // getEulerOrder(0)`.
+            data.euler_order = get_euler_order(0);
         }
         data.translation = model_node.array("Lcl_Translation");
         data.pre_rotation = model_node.array("PreRotation");
@@ -7174,6 +7185,46 @@ mod tests {
         assert_approx(transform.elements[1], 1.0);
         assert_approx(transform.elements[4], -1.0);
         assert_approx(transform.elements[5], 0.0);
+    }
+
+    #[test]
+    fn test_fbx_generate_transform_default_euler_order() {
+        // Upstream `getTransformData` defaults to `getEulerOrder(0)` (ZYX)
+        // when the model has no `RotationOrder` property.
+        assert_eq!(TransformData::default().euler_order, EulerOrder::ZYX);
+        assert_eq!(get_euler_order(0), EulerOrder::ZYX);
+
+        // A rotation where XYZ and ZYX differ must match the explicit ZYX
+        // order (upstream parity), not XYZ.
+        let rotation = Some(vec![90.0, 0.0, 90.0]);
+        let default_data = TransformData {
+            rotation: rotation.clone(),
+            ..Default::default()
+        };
+        let default_transform = generate_transform(&default_data);
+        let zyx_data = TransformData {
+            rotation,
+            euler_order: EulerOrder::ZYX,
+            ..Default::default()
+        };
+        let zyx_transform = generate_transform(&zyx_data);
+        let xyz_data = TransformData {
+            rotation: Some(vec![90.0, 0.0, 90.0]),
+            euler_order: EulerOrder::XYZ,
+            ..Default::default()
+        };
+        let xyz_transform = generate_transform(&xyz_data);
+
+        for (slot, value) in default_transform.elements.iter().enumerate() {
+            assert_approx(*value, zyx_transform.elements[slot]);
+        }
+        // Sanity check: the orders really do differ for this rotation.
+        let differs = default_transform
+            .elements
+            .iter()
+            .zip(xyz_transform.elements.iter())
+            .any(|(a, b)| (a - b).abs() > 1e-5);
+        assert!(differs, "XYZ and ZYX should differ for [90, 0, 90]");
     }
 
     #[test]

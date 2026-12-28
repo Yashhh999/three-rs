@@ -25,6 +25,15 @@
 //! query the device / adapter so the renderer can fall back to `1` when MSAA
 //! is unavailable.
 //!
+//! # Upstream parity note
+//!
+//! Three.js r188's `WebGPUUtils#getSampleCount` is deliberately conservative:
+//! `sampleCount >= 4 ? 4 : 1` (only `1` or `4`). This port accepts the full
+//! WebGPU set because `wgpu` exposes all five counts; the headless path
+//! (`headless::clamp_samples`) still applies the upstream 1-or-4 rule for
+//! bit-determinism. Call [`Msaa::clamp_to`] with `4` when exact
+//! `WebGPUUtils#getSampleCount` parity is required.
+//!
 //! # Resolve
 //!
 //! [`Msaa::resolve`] is `true` whenever `samples > 1`: a multisampled colour

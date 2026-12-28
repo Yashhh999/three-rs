@@ -13,7 +13,10 @@
 //! * **`KHR_lights_punctual`** Ã¢â‚¬â€ directional / point / spot lights.
 //! * **`KHR_materials_*`** Ã¢â‚¬â€ clearcoat, sheen, transmission, volume, ior,
 //!   specular, emissive-strength, iridescence, anisotropy, dispersion,
-//!   diffuse-roughness, retroreflection and `EXT_materials_bump`.
+//!   diffuse-roughness, retroreflection and `EXT_materials_bump`. The legacy
+//!   `KHR_materials_pbrSpecularGlossiness` (dropped from three.js after r125)
+//!   is mapped onto `MeshPhysicalMaterial` — see
+//!   [`EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS`].
 //! * **`KHR_texture_transform`** Ã¢â‚¬â€ UV offset / rotation / scale.
 //! * **`EXT_mesh_gpu_instancing`** Ã¢â‚¬â€ instanced meshes.
 //! * **`KHR_mesh_quantization`** Ã¢â‚¬â€ normalized integer accessors.
@@ -714,12 +717,13 @@ fn validate_buffer_types(json: &Value) -> Result<()> {
         return Ok(());
     };
     for buffer in buffers {
-        if let Some(type_) = buffer.get("type").and_then(Value::as_str) {
-            if type_ != "arraybuffer" {
-                return Err(LoaderError::InvalidData(format!(
-                    "THREE.GLTFLoader: {type_} buffer type is not supported."
-                )));
-            }
+        let Some(type_) = buffer.get("type").and_then(Value::as_str) else {
+            continue;
+        };
+        if type_ != "arraybuffer" {
+            return Err(LoaderError::InvalidData(format!(
+                "THREE.GLTFLoader: {type_} buffer type is not supported."
+            )));
         }
     }
     Ok(())
@@ -2823,6 +2827,19 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             }
         }
 
+        self.fill_common_parameters(parameters, json)?;
+        Ok(())
+    }
+
+    /// Fills the material-definition fields shared by every material type
+    /// (upstream `loadMaterial`, after the type-specific branch): `doubleSided`,
+    /// `alphaMode` / `alphaCutoff`, `normalTexture`, `occlusionTexture`,
+    /// `emissiveFactor` and `emissiveTexture`.
+    fn fill_common_parameters(
+        &mut self,
+        parameters: &mut MeshPhysicalMaterialParameters,
+        json: &Value,
+    ) -> Result<()> {
         if json
             .get("doubleSided")
             .and_then(Value::as_bool)
@@ -2876,6 +2893,122 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         Ok(())
     }
 
+    /// Creates a material for the legacy `KHR_materials_pbrSpecularGlossiness`
+    /// extension (upstream r125 `GLTFMaterialsPbrSpecularGlossinessExtension`).
+    ///
+    /// three.js r126+ and r188 dropped the extension, and three-rs has no
+    /// specular-glossiness material type, so the payload is mapped onto
+    /// [`MeshPhysicalMaterial`]:
+    ///
+    /// | glTF SG | three-rs |
+    /// | --- | --- |
+    /// | `diffuseFactor` | `color` / `opacity` |
+    /// | `diffuseTexture` | `map` |
+    /// | `specularFactor` | `specular_color` (`specular_intensity` stays `1.0`) |
+    /// | `glossinessFactor` | `roughness = 1.0 - glossiness` |
+    /// | `specularGlossinessTexture` | preserved in `user_data` (RGB specular, A glossiness — no 1:1 physical-map layout) |
+    ///
+    /// The raw extension JSON is preserved under the
+    /// `KHR_materials_pbrSpecularGlossiness` key of `user_data` so exporters can
+    /// round-trip the payload.
+    fn create_specular_glossiness_material(
+        &mut self,
+        json: &Value,
+        flags: MaterialFlags,
+    ) -> Result<MaterialHandle> {
+        let extension = json
+            .get("extensions")
+            .and_then(|ext| ext.get(EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS))
+            .ok_or_else(|| {
+                LoaderError::InvalidData(
+                    "KHR_materials_pbrSpecularGlossiness extension is missing".to_string(),
+                )
+            })?;
+
+        // Upstream `extendParams`: white colour, opacity 1, black emissive,
+        // glossiness default 1.0, specular default white.
+        let mut parameters = MeshPhysicalMaterialParameters::default();
+        parameters.color = Color::WHITE;
+        parameters.opacity = 1.0;
+        parameters.emissive = Color::BLACK;
+        parameters.specular_color = Color::WHITE;
+        parameters.specular_intensity = 1.0;
+        parameters.roughness = 0.0;
+
+        if let Some(factor) = extension
+            .get("diffuseFactor")
+            .and_then(Value::as_array)
+        {
+            if factor.len() >= 4 {
+                parameters.color = Color::new_rgb(
+                    as_f32(&factor[0]),
+                    as_f32(&factor[1]),
+                    as_f32(&factor[2]),
+                );
+                parameters.opacity = as_f32(&factor[3]);
+            }
+        }
+        if let Some(texture) = extension.get("diffuseTexture") {
+            self.assign_texture(&mut parameters, "map", texture, Some(ColorSpace::Srgb))?;
+        }
+        if let Some(factor) = extension
+            .get("specularFactor")
+            .and_then(Value::as_array)
+        {
+            if factor.len() >= 3 {
+                parameters.specular_color = Color::new_rgb(
+                    as_f32(&factor[0]),
+                    as_f32(&factor[1]),
+                    as_f32(&factor[2]),
+                );
+            }
+        }
+        // glossiness = 1 - roughness, the standard specular-glossiness ->
+        // metallic-roughness approximation (upstream used a custom shader).
+        let glossiness = extension
+            .get("glossinessFactor")
+            .and_then(Value::as_f64)
+            .map_or(1.0, |v| v as f32);
+        parameters.roughness = 1.0 - glossiness;
+
+        // The specular-glossiness texture packs specular RGB + glossiness A.
+        // No `MeshPhysicalMaterial` map has that layout, so the handle is
+        // preserved in `user_data` together with the raw extension JSON.
+        let mut user_data = serde_json::Map::new();
+        user_data.insert(
+            EXTENSION_KHR_MATERIALS_PBR_SPECULAR_GLOSSINESS.to_string(),
+            extension.clone(),
+        );
+        if let Some(texture) = extension.get("specularGlossinessTexture") {
+            let handle = self.load_texture_handle(texture, None)?;
+            let mut handle_json = serde_json::Map::new();
+            handle_json.insert(
+                "index".to_string(),
+                Value::from(handle.get().index),
+            );
+            handle_json.insert(
+                "generation".to_string(),
+                Value::from(handle.get().generation),
+            );
+            user_data.insert(
+                "specularGlossinessTexture".to_string(),
+                Value::Object(handle_json),
+            );
+        }
+        parameters.user_data = Value::Object(user_data);
+
+        self.fill_common_parameters(&mut parameters, json)?;
+        apply_material_flags_physical(&mut parameters, flags);
+
+        let mut material = MeshPhysicalMaterial::new(parameters);
+        material.name = json
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        Ok(self.world.insert_material(material))
+    }
+
     fn fill_physical_parameters(
         &mut self,
         parameters: &mut MeshPhysicalMaterialParameters,
@@ -2911,20 +3044,22 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(sheen) = extensions.get(EXTENSION_KHR_MATERIALS_SHEEN) {
+            // Upstream sets these unconditionally when the extension is present
+            // (the material defaults are sheen 0 / sheenRoughness 1).
+            parameters.sheen_color = Color::BLACK;
+            parameters.sheen_roughness = 0.0;
+            parameters.sheen = 1.0;
             if let Some(factor) = sheen.get("sheenColorFactor").and_then(Value::as_array) {
                 if factor.len() >= 3 {
                     parameters.sheen_color =
                         Color::new_rgb(as_f32(&factor[0]), as_f32(&factor[1]), as_f32(&factor[2]));
                 }
             }
-            if let Some(factor) = sheen.get("sheenColorFactor").and_then(Value::as_f64) {
-                parameters.sheen = factor as f32;
+            if let Some(factor) = sheen.get("sheenRoughnessFactor").and_then(Value::as_f64) {
+                parameters.sheen_roughness = factor as f32;
             }
             if let Some(texture) = sheen.get("sheenColorTexture") {
                 self.assign_texture(parameters, "sheenColorMap", texture, Some(ColorSpace::Srgb))?;
-            }
-            if let Some(factor) = sheen.get("sheenRoughnessFactor").and_then(Value::as_f64) {
-                parameters.sheen_roughness = factor as f32;
             }
             if let Some(texture) = sheen.get("sheenRoughnessTexture") {
                 self.assign_texture(parameters, "sheenRoughnessMap", texture, None)?;
@@ -2951,7 +3086,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 self.assign_texture(parameters, "thicknessMap", texture, None)?;
             }
             if let Some(distance) = volume.get("attenuationDistance").and_then(Value::as_f64) {
-                parameters.attenuation_distance = distance as f32;
+                // Upstream: `materialParams.attenuationDistance = extension.attenuationDistance || Infinity`
+                // — a falsy (0) distance becomes Infinity.
+                parameters.attenuation_distance = if distance == 0.0 {
+                    f32::INFINITY
+                } else {
+                    distance as f32
+                };
             }
             if let Some(color) = volume.get("attenuationColor").and_then(Value::as_array) {
                 if color.len() >= 3 {
@@ -2962,8 +3103,14 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(ior) = extensions.get(EXTENSION_KHR_MATERIALS_IOR) {
-            if let Some(value) = ior.get("ior").and_then(Value::as_f64) {
-                parameters.ior = value as f32;
+            // Upstream: `materialParams.ior = extension.ior !== undefined ? extension.ior : 1.5;
+            // if (materialParams.ior === 0) materialParams.ior = 1000;` (three.js #26167).
+            parameters.ior = ior
+                .get("ior")
+                .and_then(Value::as_f64)
+                .map_or(1.5, |v| v as f32);
+            if parameters.ior == 0.0 {
+                parameters.ior = 1000.0;
             }
         }
 
@@ -3027,7 +3174,11 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(anisotropy) = extensions.get(EXTENSION_KHR_MATERIALS_ANISOTROPY) {
-            if let Some(factor) = anisotropy.get("anisotropyFactor").and_then(Value::as_f64) {
+            // The glTF field is `anisotropyStrength` (not `anisotropyFactor`).
+            if let Some(factor) = anisotropy
+                .get("anisotropyStrength")
+                .and_then(Value::as_f64)
+            {
                 parameters.anisotropy = factor as f32;
             }
             if let Some(texture) = anisotropy.get("anisotropyTexture") {
@@ -3066,11 +3217,14 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(bump) = extensions.get(EXTENSION_EXT_MATERIALS_BUMP) {
+            // Upstream: `materialParams.bumpScale = extension.bumpFactor !== undefined ? extension.bumpFactor : 1.0;`
+            // — the glTF field is `bumpFactor` (not `bumpScale`).
+            parameters.bump_scale = bump
+                .get("bumpFactor")
+                .and_then(Value::as_f64)
+                .map_or(1.0, |v| v as f32);
             if let Some(texture) = bump.get("bumpTexture") {
                 self.assign_texture(parameters, "bumpMap", texture, None)?;
-            }
-            if let Some(scale) = bump.get("bumpScale").and_then(Value::as_f64) {
-                parameters.bump_scale = scale as f32;
             }
         }
 
@@ -3121,47 +3275,61 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             .get("extensions")
             .and_then(|ext| ext.get(EXTENSION_KHR_TEXTURE_TRANSFORM))
         {
-            let mut clone = self
+            // Upstream `GLTFTextureTransformExtension.extendTexture` returns the
+            // original texture (no clone) when the transform is a no-op
+            // (three.js #21819).
+            let tex_coord = transform.get("texCoord").and_then(Value::as_u64);
+            let channel = self
                 .world
                 .texture::<Texture>(texture)
-                .ok_or_else(|| {
-                    LoaderError::InvalidData("texture handle is not a Texture".to_string())
-                })?
-                .clone();
-            if let Some(tex_coord) = transform.get("texCoord").and_then(Value::as_u64) {
-                clone.channel = tex_coord as u32;
-            }
-            if let Some(offset) = transform.get("offset").and_then(Value::as_array) {
-                if offset.len() >= 2 {
-                    clone.offset = Vector2::new(as_f32(&offset[0]), as_f32(&offset[1]));
+                .map_or(0, |t| t.channel);
+            let no_op = tex_coord.map_or(true, |v| v as u32 == channel)
+                && transform.get("offset").is_none()
+                && transform.get("rotation").is_none()
+                && transform.get("scale").is_none();
+            if !no_op {
+                let mut clone = self
+                    .world
+                    .texture::<Texture>(texture)
+                    .ok_or_else(|| {
+                        LoaderError::InvalidData("texture handle is not a Texture".to_string())
+                    })?
+                    .clone();
+                if let Some(tex_coord) = tex_coord {
+                    clone.channel = tex_coord as u32;
                 }
-            }
-            if let Some(rotation) = transform.get("rotation").and_then(Value::as_f64) {
-                clone.rotation = rotation as f32;
-            }
-            if let Some(scale) = transform.get("scale").and_then(Value::as_array) {
-                if scale.len() >= 2 {
-                    clone.repeat = Vector2::new(as_f32(&scale[0]), as_f32(&scale[1]));
+                if let Some(offset) = transform.get("offset").and_then(Value::as_array) {
+                    if offset.len() >= 2 {
+                        clone.offset = Vector2::new(as_f32(&offset[0]), as_f32(&offset[1]));
+                    }
                 }
+                if let Some(rotation) = transform.get("rotation").and_then(Value::as_f64) {
+                    clone.rotation = rotation as f32;
+                }
+                if let Some(scale) = transform.get("scale").and_then(Value::as_array) {
+                    if scale.len() >= 2 {
+                        clone.repeat = Vector2::new(as_f32(&scale[0]), as_f32(&scale[1]));
+                    }
+                }
+                if transform.get("rotation").is_some() {
+                    let c = clone.rotation.cos();
+                    let s = clone.rotation.sin();
+                    clone.matrix.set(
+                        clone.repeat.x * c,
+                        clone.repeat.y * s,
+                        clone.offset.x,
+                        -clone.repeat.x * s,
+                        clone.repeat.y * c,
+                        clone.offset.y,
+                        0.0,
+                        0.0,
+                        1.0,
+                    );
+                    clone.matrix_auto_update = false;
+                }
+                clone.mark_needs_update();
+                texture = self.world.insert_texture(clone);
             }
-            if transform.get("rotation").is_some() {
-                let c = clone.rotation.cos();
-                let s = clone.rotation.sin();
-                clone.matrix.set(
-                    clone.repeat.x * c,
-                    clone.repeat.y * s,
-                    clone.offset.x,
-                    -clone.repeat.x * s,
-                    clone.repeat.y * c,
-                    clone.offset.y,
-                    0.0,
-                    0.0,
-                    1.0,
-                );
-                clone.matrix_auto_update = false;
-            }
-            clone.mark_needs_update();
-            texture = self.world.insert_texture(clone);
         }
 
         if let Some(color_space) = color_space {

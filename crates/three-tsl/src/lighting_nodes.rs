@@ -1867,7 +1867,7 @@ fn ltc_edge_vector_form_factor( v1 : vec3<f32>, v2 : vec3<f32> ) -> vec3<f32> {
 	let a = ( y * 0.0145206 + 0.4965155 ) * y + 0.8543985;
 	let b = ( y + 4.1616724 ) * y + 3.4175940;
 	let v = a / b;
-	let theta_sintheta = select( inversesqrt( max( 1.0 - x * x, 1e-7 ) ) * 0.5 - v, v, x > 0.0 );
+	let theta_sintheta = select( inverseSqrt( max( 1.0 - x * x, 1e-7 ) ) * 0.5 - v, v, x > 0.0 );
 	return cross( v1, v2 ) * theta_sintheta;
 }
 
@@ -4667,7 +4667,7 @@ mod tests {
     use super::*;
     use std::f32::consts::PI;
     use std::mem::size_of;
-    use three_math::{Matrix4, SphericalHarmonics3, Vector3};
+    use three_math::{Matrix4, SphericalHarmonics3, Vector2, Vector3, Vector4};
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
@@ -6435,5 +6435,775 @@ mod tests {
             Color::new_rgb(1.0 / PI, 1.0 / PI, 1.0 / PI),
             1e-6,
         );
+    }
+
+    // ── acceptance: shadow_sampling ──────────────────────────────────────────
+
+    #[test]
+    fn shadow_sampling_validates() {
+        // PCF (the default filter).
+        let node = ShadowSamplingNode::new();
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn pcf_shadow_filter("), "{source}");
+        assert!(source.contains("fn setup_shadow_coord("), "{source}");
+        assert!(source.contains("fn shadow_frustum_test("), "{source}");
+        assert!(source.contains("fn interleaved_gradient_noise("), "{source}");
+        assert!(source.contains("fn vogel_disk_sample("), "{source}");
+        assert!(
+            source.contains("@binding(10) @group(1) var shadow_map: texture_depth_2d_array;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("@binding(11) @group(1) var shadow_sampler: sampler_comparison;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("textureSampleCompare(shadow_map, shadow_sampler"),
+            "{source}"
+        );
+        let shader = node.validate().expect("PCF shadow WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // Basic filter.
+        let node = ShadowSamplingNode::new().with_sampler(
+            ShadowSampler::default().with_shadow_map_type(ShadowMapType::Basic),
+        );
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn basic_shadow_filter("), "{source}");
+        assert!(!source.contains("fn pcf_shadow_filter("), "{source}");
+        node.validate().expect("basic shadow WGSL must validate");
+
+        // VSM filter (RG distribution texture).
+        let node = ShadowSamplingNode::new().with_sampler(
+            ShadowSampler::default().with_shadow_map_type(ShadowMapType::Vsm),
+        );
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn vsm_shadow_filter("), "{source}");
+        assert!(source.contains("var vsm_map: texture_2d<f32>;"), "{source}");
+        assert!(source.contains("textureSampleLevel(vsm_map"), "{source}");
+        node.validate().expect("VSM shadow WGSL must validate");
+
+        // Point filter (cube depth texture).
+        let node = ShadowSamplingNode::new()
+            .with_sampler(ShadowSampler::default().with_is_point(true));
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn point_shadow_filter("), "{source}");
+        assert!(source.contains("fn point_shadow_depth("), "{source}");
+        assert!(
+            source.contains("var shadow_map: texture_depth_cube;"),
+            "{source}"
+        );
+        node.validate().expect("point shadow WGSL must validate");
+    }
+
+    #[test]
+    fn shadow_sampling_wgsl_deterministic() {
+        let node = ShadowSamplingNode::new();
+        for _ in 0..3 {
+            assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+        }
+        let node = ShadowSamplingNode::new()
+            .with_sampler(ShadowSampler::default().with_is_point(true));
+        for _ in 0..3 {
+            assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+        }
+    }
+
+    #[test]
+    fn shadow_map_type_parity() {
+        // Upstream constants: BasicShadowMap = 0, PCFShadowMap = 1, VSMShadowMap = 3.
+        assert_eq!(ShadowMapType::Basic.as_u32(), 0);
+        assert_eq!(ShadowMapType::Pcf.as_u32(), 1);
+        assert_eq!(ShadowMapType::Vsm.as_u32(), 3);
+        assert_eq!(ShadowMapType::from_u32(0), Some(ShadowMapType::Basic));
+        assert_eq!(ShadowMapType::from_u32(1), Some(ShadowMapType::Pcf));
+        assert_eq!(ShadowMapType::from_u32(3), Some(ShadowMapType::Vsm));
+        // 2 = the removed PCFSoftShadowMap -> None (the _shadowFilterLib null slot).
+        assert_eq!(ShadowMapType::from_u32(2), None);
+        assert_eq!(ShadowMapType::from_u32(4), None);
+        assert_eq!(ShadowMapType::default(), ShadowMapType::Pcf);
+    }
+
+    #[test]
+    fn shadow_sampler_defaults() {
+        let sampler = ShadowSampler::default();
+        assert_eq!(sampler.map_size, Vector2::new(512.0, 512.0));
+        assert_eq!(sampler.bias, 0.0);
+        assert_eq!(sampler.normal_bias, 0.0);
+        assert_eq!(sampler.radius, 1.0);
+        assert_eq!(sampler.blur_samples, 8);
+        assert_eq!(sampler.intensity, 1.0);
+        assert_eq!(sampler.camera_near, 0.5);
+        assert_eq!(sampler.camera_far, 500.0);
+        assert_eq!(sampler.depth_layer, 0);
+        assert_eq!(sampler.shadow_map_type, ShadowMapType::Pcf);
+        assert!(!sampler.is_point);
+        assert!(sampler.is_orthographic);
+        assert!(!sampler.reversed_depth_buffer);
+        assert!(!sampler.logarithmic_depth_buffer);
+        assert!(!sampler.high_precision);
+        assert!(!sampler.transmitted);
+        assert_eq!(ShadowSampler::new(), ShadowSampler::default());
+    }
+
+    // ── ViewportDepthNode.js parity ──────────────────────────────────────────
+
+    #[test]
+    fn view_z_orthographic_depth_parity() {
+        // near plane -> 0, far plane -> 1, midpoint -> 0.5 (near = 0.5, far = 500).
+        assert!((view_z_to_orthographic_depth(-0.5, 0.5, 500.0) - 0.0).abs() < 1e-6);
+        assert!((view_z_to_orthographic_depth(-500.0, 0.5, 500.0) - 1.0).abs() < 1e-6);
+        assert!((view_z_to_orthographic_depth(-250.25, 0.5, 500.0) - 0.5).abs() < 1e-6);
+        // reversed: (viewZ + far) / (far - near).
+        assert!((view_z_to_reversed_orthographic_depth(-0.5, 0.5, 500.0) - 1.0).abs() < 1e-6);
+        assert!((view_z_to_reversed_orthographic_depth(-500.0, 0.5, 500.0) - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn view_z_depth_round_trips() {
+        let (near, far) = (0.5f32, 500.0f32);
+        for view_z in [-0.5f32, -1.0, -10.0, -250.25, -499.0] {
+            let depth = view_z_to_orthographic_depth(view_z, near, far);
+            let back = orthographic_depth_to_view_z(depth, near, far, false);
+            assert!((back - view_z).abs() < 1e-3, "ortho {view_z} -> {depth} -> {back}");
+            let back_rev = orthographic_depth_to_view_z(depth, near, far, true);
+            assert!((back_rev - view_z).abs() < 1e-3, "ortho rev {view_z} -> {back_rev}");
+        }
+        for view_z in [-1.0f32, -10.0, -100.0] {
+            let depth = view_z_to_perspective_depth(view_z, near, far);
+            let back = perspective_depth_to_view_z(depth, near, far, false);
+            assert!((back - view_z).abs() < 1e-3, "persp {view_z} -> {depth} -> {back}");
+            let back_rev = perspective_depth_to_view_z(depth, near, far, true);
+            assert!((back_rev - view_z).abs() < 1e-3, "persp rev {view_z} -> {back_rev}");
+        }
+        for view_z in [-0.5f32, -1.0, -10.0, -100.0] {
+            let depth = view_z_to_logarithmic_depth(view_z, near, far);
+            let back = logarithmic_depth_to_view_z(depth, near, far);
+            assert!((back - view_z).abs() < 1e-3, "log {view_z} -> {depth} -> {back}");
+        }
+    }
+
+    #[test]
+    fn view_z_logarithmic_depth_parity() {
+        // log2(1 / 0.1) / log2(1000 / 0.1) = log2(10) / log2(10^4) = 1/4.
+        let depth = view_z_to_logarithmic_depth(-1.0, 0.1, 1000.0);
+        assert!((depth - 0.25).abs() < 1e-6, "{depth}");
+        // near is clamped to EPSILON (1e-6): a zero near plane must not divide by zero.
+        let depth = view_z_to_logarithmic_depth(-1.0, 0.0, 1000.0);
+        assert!(depth.is_finite(), "{depth}");
+    }
+
+    #[test]
+    fn depth_to_view_z_dispatch() {
+        let (near, far) = (0.5f32, 500.0f32);
+        let depth = 0.5;
+        assert_eq!(
+            depth_to_view_z(depth, near, far, true, false, false),
+            orthographic_depth_to_view_z(depth, near, far, false)
+        );
+        assert_eq!(
+            depth_to_view_z(depth, near, far, false, false, false),
+            perspective_depth_to_view_z(depth, near, far, false)
+        );
+        assert_eq!(
+            depth_to_view_z(depth, near, far, false, true, false),
+            logarithmic_depth_to_view_z(depth, near, far)
+        );
+    }
+
+    // ── PostProcessingUtils.js parity ────────────────────────────────────────
+
+    #[test]
+    fn interleaved_gradient_noise_parity() {
+        // IGN(0, 0) = fract(52.9829189 * fract(0)) = 0.
+        assert_eq!(interleaved_gradient_noise(Vector2::ZERO), 0.0);
+        // Every value is in [0, 1).
+        for x in 0..8 {
+            for y in 0..8 {
+                let n = interleaved_gradient_noise(Vector2::new(f32::from(x), f32::from(y)));
+                assert!(n >= 0.0 && n < 1.0, "IGN({x},{y}) = {n}");
+            }
+        }
+        // Different pixels give different noise (the per-pixel rotation seed).
+        let a = interleaved_gradient_noise(Vector2::new(1.0, 0.0));
+        let b = interleaved_gradient_noise(Vector2::new(2.0, 0.0));
+        assert!((a - b).abs() > 1e-3, "{a} vs {b}");
+    }
+
+    #[test]
+    fn vogel_disk_sample_parity() {
+        // i = 0, count = 5, phi = 0: r = sqrt(0.5/5), theta = 0 -> (r, 0).
+        let sample = vogel_disk_sample(0, 5, 0.0);
+        assert!((sample.x - (0.1f32).sqrt()).abs() < 1e-6, "{sample:?}");
+        assert!((sample.y - 0.0).abs() < 1e-6, "{sample:?}");
+        // Every sample lies on the Vogel disk: |p| = sqrt((i + 0.5) / count).
+        for i in 0..5 {
+            let sample = vogel_disk_sample(i, 5, 0.0);
+            let expected_r = ((f32::from(i) + 0.5) / 5.0).sqrt();
+            assert!((sample.length() - expected_r).abs() < 1e-6, "{i}: {sample:?}");
+        }
+        // phi rotates the pattern (i = 0, phi = PI/2 -> (0, r)).
+        let sample = vogel_disk_sample(0, 5, PI / 2.0);
+        assert!((sample.x - 0.0).abs() < 1e-6, "{sample:?}");
+        assert!((sample.y - (0.1f32).sqrt()).abs() < 1e-6, "{sample:?}");
+    }
+
+    // ── ShadowNode.js parity ─────────────────────────────────────────────────
+
+    #[test]
+    fn setup_shadow_coord_parity() {
+        let sampler = ShadowSampler::default();
+        // Orthographic: xyz / w, y flipped, bias added.
+        let coord = setup_shadow_coord(
+            Vector4::new(0.5, 0.5, 0.5, 1.0),
+            &sampler,
+            true,
+        );
+        assert!((coord.x - 0.5).abs() < 1e-6);
+        assert!((coord.y - 0.5).abs() < 1e-6); // 1 - 0.5
+        assert!((coord.z - 0.5).abs() < 1e-6);
+        // bias is added (normal depth).
+        let sampler = sampler.with_bias(0.1);
+        let coord = setup_shadow_coord(Vector4::new(0.5, 0.5, 0.5, 1.0), &sampler, true);
+        assert!((coord.z - 0.6).abs() < 1e-6);
+        // bias is subtracted (reversed depth).
+        let sampler = sampler.with_reversed_depth_buffer(true);
+        let coord = setup_shadow_coord(Vector4::new(0.5, 0.5, 0.5, 1.0), &sampler, true);
+        assert!((coord.z - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn setup_shadow_coord_logarithmic_branch() {
+        let sampler = ShadowSampler::default()
+            .with_logarithmic_depth_buffer(true)
+            .with_camera_range(0.1, 1000.0);
+        // Perspective + logarithmic: only xy divided by w; z from viewZToLogarithmicDepth(-w).
+        let coord = setup_shadow_coord(
+            Vector4::new(0.5, 0.5, 0.5, 2.0),
+            &sampler,
+            false,
+        );
+        assert!((coord.x - 0.25).abs() < 1e-6);
+        assert!((coord.y - 0.75).abs() < 1e-6); // 1 - 0.25
+        // coord_z = log2(2/0.1)/log2(1000/0.1) = log2(20)/log2(10000).
+        let expected_z = (20.0f32).log2() / (10000.0f32).log2();
+        assert!((coord.z - expected_z).abs() < 1e-6, "{} vs {expected_z}", coord.z);
+        // The orthographic flag short-circuits the logarithmic branch.
+        let coord = setup_shadow_coord(Vector4::new(0.5, 0.5, 0.5, 2.0), &sampler, true);
+        assert!((coord.z - 0.25).abs() < 1e-6); // 0.5 / 2
+    }
+
+    #[test]
+    fn shadow_frustum_test_edges() {
+        assert!(shadow_frustum_test(Vector3::new(0.5, 0.5, 0.5)));
+        assert!(shadow_frustum_test(Vector3::ZERO));
+        assert!(shadow_frustum_test(Vector3::new(1.0, 1.0, 1.0)));
+        assert!(!shadow_frustum_test(Vector3::new(-0.1, 0.5, 0.5)));
+        assert!(!shadow_frustum_test(Vector3::new(1.1, 0.5, 0.5)));
+        assert!(!shadow_frustum_test(Vector3::new(0.5, -0.1, 0.5)));
+        assert!(!shadow_frustum_test(Vector3::new(0.5, 1.1, 0.5)));
+        assert!(!shadow_frustum_test(Vector3::new(0.5, 0.5, 1.1)));
+    }
+
+    #[test]
+    fn shadow_depth_compare_parity() {
+        // LessEqualCompare (normal): reference <= stored.
+        assert_eq!(shadow_depth_compare(0.5, 0.4, false), 1.0);
+        assert_eq!(shadow_depth_compare(0.5, 0.5, false), 1.0);
+        assert_eq!(shadow_depth_compare(0.5, 0.6, false), 0.0);
+        // GreaterEqualCompare (reversed): reference >= stored.
+        assert_eq!(shadow_depth_compare(0.5, 0.6, true), 1.0);
+        assert_eq!(shadow_depth_compare(0.5, 0.5, true), 1.0);
+        assert_eq!(shadow_depth_compare(0.5, 0.4, true), 0.0);
+    }
+
+    // ── ShadowFilterNode.js parity ───────────────────────────────────────────
+
+    #[test]
+    fn basic_shadow_filter_parity() {
+        let coord = Vector3::new(0.5, 0.5, 0.4);
+        let depth_at = |_uv: Vector2| 0.5;
+        assert_eq!(basic_shadow_filter(depth_at, coord, false), 1.0);
+        let depth_at = |_uv: Vector2| 0.3;
+        assert_eq!(basic_shadow_filter(depth_at, coord, false), 0.0);
+    }
+
+    #[test]
+    fn pcf_shadow_filter_zero_radius_is_basic() {
+        // radius = 0 -> every Vogel offset is zero -> all 5 taps hit the same
+        // texel -> the average equals the single basic comparison.
+        let coord = Vector3::new(0.5, 0.5, 0.4);
+        let map_size = Vector2::new(512.0, 512.0);
+        let screen = Vector2::new(3.0, 7.0);
+        let depth_at = |_uv: Vector2| 0.5;
+        let pcf = pcf_shadow_filter(depth_at, coord, map_size, 0.0, screen, false);
+        let basic = basic_shadow_filter(depth_at, coord, false);
+        assert!((pcf - basic).abs() < 1e-6, "{pcf} vs {basic}");
+        // A radius large enough to straddle the depth edge averages the taps.
+        let depth_at = |uv: Vector2| if uv.x > 0.5 { 0.5 } else { 0.3 };
+        let pcf = pcf_shadow_filter(depth_at, coord, map_size, 1.0, screen, false);
+        assert!(pcf >= 0.0 && pcf <= 1.0, "{pcf}");
+    }
+
+    #[test]
+    fn vsm_shadow_filter_parity() {
+        // Hard shadow = 1 (mean >= z) -> fully lit, no Chebyshev term.
+        let distribution_at = |_uv: Vector2| Vector2::new(0.5, 0.1);
+        let coord = Vector3::new(0.5, 0.5, 0.4);
+        assert_eq!(vsm_shadow_filter(distribution_at, coord, false), 1.0);
+        // Hard shadow = 0 -> Chebyshev p_max remapped from [0.3, 1] to [0, 1].
+        // mean = 0.4, z = 0.5, variance = 0.1^2 = 0.01, d = 0.1:
+        //   p_max = 0.01 / (0.01 + 0.01) = 0.5 -> (0.5 - 0.3)/0.65 = 0.307692...
+        let distribution_at = |_uv: Vector2| Vector2::new(0.4, 0.1);
+        let coord = Vector3::new(0.5, 0.5, 0.5);
+        let output = vsm_shadow_filter(distribution_at, coord, false);
+        assert!((output - 0.3076923).abs() < 1e-5, "{output}");
+        // Reversed depth flips the hard-shadow step.
+        let distribution_at = |_uv: Vector2| Vector2::new(0.5, 0.1);
+        let coord = Vector3::new(0.5, 0.5, 0.4);
+        assert_eq!(vsm_shadow_filter(distribution_at, coord, true), 1.0);
+        // Variance is clamped to 1e-7 (no division by zero).
+        let distribution_at = |_uv: Vector2| Vector2::new(0.0, 0.0);
+        let coord = Vector3::new(0.5, 0.5, 0.5);
+        let output = vsm_shadow_filter(distribution_at, coord, false);
+        assert!(output.is_finite(), "{output}");
+    }
+
+    // ── PointShadowNode.js parity ────────────────────────────────────────────
+
+    #[test]
+    fn point_shadow_depth_parity() {
+        // Normal depth: depthA = far/(far-near) + bias, depthB = -near*far/((far-near)*distance).
+        // near = 1, far = 100, distance = 10, max_abs = 1, bias = 0:
+        //   depth_range = 99, near_far = 100/990, depthA = 100/99, depthB = -100/990.
+        let depth = point_shadow_depth(10.0, 1.0, 100.0, 0.0, 1.0, false, false);
+        let expected = 100.0 / 99.0 - (100.0 / 990.0);
+        assert!((depth - expected).abs() < 1e-6, "{depth} vs {expected}");
+        // Reversed depth: depthA = -(near/(far-near) + bias), depthB = near_far.
+        let depth = point_shadow_depth(10.0, 1.0, 100.0, 0.0, 1.0, true, false);
+        let expected = -(1.0 / 99.0) + (100.0 / 990.0);
+        assert!((depth - expected).abs() < 1e-6, "{depth} vs {expected}");
+        // Logarithmic depth: viewZToLogarithmicDepth(-max_abs*distance) + bias.
+        let depth = point_shadow_depth(10.0, 1.0, 100.0, 0.0, 1.0, false, true);
+        assert!((depth - 0.5).abs() < 1e-6, "{depth}"); // log2(10)/log2(100)
+        // bias is added on every path.
+        let depth = point_shadow_depth(10.0, 1.0, 100.0, 0.05, 1.0, false, true);
+        assert!((depth - 0.55).abs() < 1e-6, "{depth}");
+    }
+
+    #[test]
+    fn point_shadow_filter_parity() {
+        let sampler = ShadowSampler::default().with_is_point(true);
+        // Outside the [near, far] range -> fully lit (1.0).
+        let far_position = Vector3::new(1000.0, 0.0, 0.0);
+        let compare = |_dir: Vector3, _dp: f32| 0.0;
+        assert_eq!(
+            point_shadow_filter(compare, far_position, &sampler, Vector2::ZERO),
+            1.0
+        );
+        // Inside the range: 5 samples, all compare 1 -> 1; all compare 0 -> 0.
+        let position = Vector3::new(0.0, 0.0, 10.0);
+        let compare = |_dir: Vector3, _dp: f32| 1.0;
+        assert_eq!(
+            point_shadow_filter(compare, position, &sampler, Vector2::ZERO),
+            1.0
+        );
+        let compare = |_dir: Vector3, _dp: f32| 0.0;
+        assert_eq!(
+            point_shadow_filter(compare, position, &sampler, Vector2::ZERO),
+            0.0
+        );
+        // The compare callback receives the perspective depth for the sample.
+        let mut seen_dp = None;
+        let compare = |_dir: Vector3, dp: f32| {
+            seen_dp = Some(dp);
+            1.0
+        };
+        point_shadow_filter(compare, position, &sampler, Vector2::ZERO);
+        assert!(seen_dp.is_some());
+    }
+
+    // ── ShadowSamplingNode ───────────────────────────────────────────────────
+
+    #[test]
+    fn shadow_sampling_node_defaults() {
+        let node = ShadowSamplingNode::new();
+        assert_eq!(node.sampler, ShadowSampler::default());
+        assert_eq!(node.shadow_matrix, Matrix4::IDENTITY);
+        assert_eq!(ShadowSamplingNode::default(), node);
+    }
+
+    #[test]
+    fn shadow_sampling_node_shadow_position() {
+        // Identity matrix: shadowPosition = vec4(positionWorld + normalWorld*normalBias, 1).
+        let node = ShadowSamplingNode::new().with_sampler(
+            ShadowSampler::default().with_normal_bias(0.5),
+        );
+        let position = node.shadow_position(
+            Vector3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        assert!((position.x - 1.0).abs() < 1e-6);
+        assert!((position.y - 2.5).abs() < 1e-6); // 2 + 1*0.5
+        assert!((position.z - 3.0).abs() < 1e-6);
+        assert!((position.w - 1.0).abs() < 1e-6);
+        // A translation shadow matrix shifts the position.
+        let node = node.with_shadow_matrix(Matrix4::make_translation(10.0, 20.0, 30.0));
+        let position = node.shadow_position(Vector3::ZERO, Vector3::ZERO);
+        assert!((position.x - 10.0).abs() < 1e-6);
+        assert!((position.y - 20.0).abs() < 1e-6);
+        assert!((position.z - 30.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shadow_sampling_node_sample_intensity() {
+        // Identity matrix, orthographic: coord = (0, 1, 0) for the origin.
+        let node = ShadowSamplingNode::new();
+        let coord = node.setup_shadow_coord(node.shadow_position(Vector3::ZERO, Vector3::ZERO));
+        assert!((coord.x - 0.0).abs() < 1e-6);
+        assert!((coord.y - 1.0).abs() < 1e-6);
+        assert!((coord.z - 0.0).abs() < 1e-6);
+        // depth_at returns the reference depth -> always lit -> 1.0.
+        let depth_at = |_uv: Vector2| 1.0;
+        assert_eq!(node.sample(coord, Vector2::ZERO, depth_at), 1.0);
+        // intensity scales the shadow term: mix(1, value, intensity).
+        let node = ShadowSamplingNode::new().with_sampler(
+            ShadowSampler::default().with_intensity(0.5),
+        );
+        let coord = node.setup_shadow_coord(node.shadow_position(Vector3::ZERO, Vector3::ZERO));
+        let depth_at = |_uv: Vector2| 1.0;
+        assert_eq!(node.sample(coord, Vector2::ZERO, depth_at), 1.0);
+        // Outside the frustum -> 1.0 regardless of the depth lookup.
+        let coord = Vector3::new(2.0, 0.5, 0.5);
+        let depth_at = |_uv: Vector2| 0.0;
+        assert_eq!(node.sample(coord, Vector2::ZERO, depth_at), 1.0);
+    }
+
+    #[test]
+    fn shadow_sampling_node_sample_point() {
+        let node = ShadowSamplingNode::new()
+            .with_sampler(ShadowSampler::default().with_is_point(true));
+        // Inside the range, all compares 1 -> 1.0.
+        let compare = |_dir: Vector3, _dp: f32| 1.0;
+        assert_eq!(
+            node.sample_point(Vector3::new(0.0, 0.0, 10.0), Vector2::ZERO, compare),
+            1.0
+        );
+        // Outside the range -> 1.0.
+        assert_eq!(
+            node.sample_point(Vector3::new(1000.0, 0.0, 0.0), Vector2::ZERO, compare),
+            1.0
+        );
+    }
+
+    // ── CSMShadowNode.js parity ──────────────────────────────────────────────
+
+    #[test]
+    fn csm_split_modes_parity() {
+        let mut uniform = Vec::new();
+        uniform_split(4, 0.0, 100.0, &mut uniform);
+        assert_eq!(uniform, vec![0.25, 0.5, 0.75, 1.0]);
+
+        let mut logarithmic = Vec::new();
+        logarithmic_split(4, 1.0, 100.0, &mut logarithmic);
+        let expected_log = vec![
+            (100.0f32).powf(0.25) / 100.0,
+            10.0 / 100.0,
+            (100.0f32).powf(0.75) / 100.0,
+            1.0,
+        ];
+        for (actual, expected) in logarithmic.iter().zip(expected_log.iter()) {
+            assert!((actual - expected).abs() < 1e-6, "{logarithmic:?}");
+        }
+
+        // practical = lerp(uniform, logarithmic, 0.5) component-wise.
+        let mut practical = Vec::new();
+        practical_split(4, 1.0, 100.0, &mut practical);
+        let mut uniform_near = Vec::new();
+        uniform_split(4, 1.0, 100.0, &mut uniform_near);
+        for i in 0..3 {
+            let expected = uniform_near[i] + (expected_log[i] - uniform_near[i]) * 0.5;
+            assert!((practical[i] - expected).abs() < 1e-6, "{practical:?}");
+        }
+        assert_eq!(practical[3], 1.0);
+
+        // Zero cascades -> just the trailing 1.0 (no split loop).
+        let mut empty = Vec::new();
+        uniform_split(0, 0.0, 100.0, &mut empty);
+        assert_eq!(empty, vec![1.0]);
+        let mut empty = Vec::new();
+        practical_split(0, 0.0, 100.0, &mut empty);
+        assert_eq!(empty, vec![1.0]);
+    }
+
+    #[test]
+    fn csm_defaults() {
+        let node = CsmShadowNode::default();
+        assert_eq!(node.cascades, 3);
+        assert_eq!(node.max_far, 100000.0);
+        assert_eq!(node.mode, CsmSplitMode::Practical);
+        assert_eq!(node.light_margin, 200.0);
+        assert!(!node.fade);
+        assert_eq!(node.intensity, 1.0);
+        assert!(node.breaks.is_empty());
+        assert!(node.cascade_bounds.is_empty());
+        assert_eq!(node.camera_near, 0.1);
+        assert_eq!(node.camera_far, 2000.0);
+        assert!(node.custom_splits.is_none());
+        assert_eq!(CsmShadowNode::new(), node);
+    }
+
+    #[test]
+    fn csm_get_breaks_set_light_breaks() {
+        let mut node = CsmShadowNode::new()
+            .with_cascades(4)
+            .with_camera_range(0.0, 100.0)
+            .with_mode(CsmSplitMode::Uniform);
+        node.update_frustums();
+        assert_eq!(node.breaks, vec![0.25, 0.5, 0.75, 1.0]);
+        assert_eq!(node.cascade_bounds.len(), 4);
+        assert_eq!(node.cascade_bounds[0], Vector2::new(0.0, 0.25));
+        assert_eq!(node.cascade_bounds[1], Vector2::new(0.25, 0.5));
+        assert_eq!(node.cascade_bounds[2], Vector2::new(0.5, 0.75));
+        assert_eq!(node.cascade_bounds[3], Vector2::new(0.75, 1.0));
+        // maxFar clamps the far value.
+        let mut node = CsmShadowNode::new()
+            .with_cascades(2)
+            .with_camera_range(0.0, 100.0)
+            .with_max_far(50.0)
+            .with_mode(CsmSplitMode::Uniform);
+        node.update_frustums();
+        assert_eq!(node.breaks, vec![0.5, 1.0]);
+    }
+
+    #[test]
+    fn csm_custom_splits() {
+        fn custom(cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
+            breaks.clear();
+            for i in 1..cascades {
+                breaks.push(f32::from(i) / f32::from(cascades));
+            }
+            breaks.push(1.0);
+        }
+        let mut node = CsmShadowNode::new().with_cascades(2).with_custom_splits(custom);
+        assert_eq!(node.mode, CsmSplitMode::Custom);
+        node.get_breaks();
+        assert_eq!(node.breaks, vec![0.5, 1.0]);
+        // Custom without a callback falls back to the practical scheme.
+        let mut node = CsmShadowNode::new()
+            .with_cascades(2)
+            .with_mode(CsmSplitMode::Custom);
+        node.get_breaks();
+        assert_eq!(node.breaks.len(), 2);
+        assert_eq!(node.breaks[1], 1.0);
+    }
+
+    #[test]
+    fn csm_linear_depth_cascade_index() {
+        let mut node = CsmShadowNode::new()
+            .with_cascades(4)
+            .with_camera_range(0.0, 100.0)
+            .with_mode(CsmSplitMode::Uniform);
+        node.update_frustums();
+        // linearDepth = (viewZ + near) / (near - shadowFar).
+        assert!((node.linear_depth(-25.0, 100.0) - 0.25).abs() < 1e-6);
+        assert!((node.linear_depth(-50.0, 100.0) - 0.5).abs() < 1e-6);
+        assert_eq!(node.cascade_index(0.1), Some(0));
+        assert_eq!(node.cascade_index(0.6), Some(2));
+        assert_eq!(node.cascade_index(0.9), Some(3));
+        assert_eq!(node.cascade_index(1.5), None);
+        // Empty cascade set -> None.
+        let node = CsmShadowNode::new();
+        assert_eq!(node.cascade_index(0.5), None);
+    }
+
+    #[test]
+    fn csm_sample_standard() {
+        let mut node = CsmShadowNode::new()
+            .with_cascades(2)
+            .with_camera_range(0.0, 100.0)
+            .with_mode(CsmSplitMode::Uniform);
+        node.update_frustums();
+        // bounds [(0, 0.5), (0.5, 1.0)].
+        assert_eq!(node.sample_standard(&[0.2, 0.8], 0.25), 0.2);
+        assert_eq!(node.sample_standard(&[0.2, 0.8], 0.75), 0.8);
+        assert_eq!(node.sample_standard(&[0.2, 0.8], 1.5), 1.0);
+        // intensity scales the selected cascade: mix(1, value, intensity).
+        let node = node.with_intensity(0.5);
+        assert!((node.sample_standard(&[0.2, 0.8], 0.25) - 0.6).abs() < 1e-6);
+        // Missing shadow values default to 1.0 (unshadowed).
+        assert_eq!(node.sample_standard(&[], 0.25), 1.0);
+    }
+
+    #[test]
+    fn csm_sample_fade() {
+        let mut node = CsmShadowNode::new()
+            .with_cascades(2)
+            .with_camera_range(0.0, 100.0)
+            .with_mode(CsmSplitMode::Uniform)
+            .with_fade(true);
+        node.update_frustums();
+        // Both cascades fully shadowed: deep inside either -> 0.
+        assert!((node.sample_fade(&[0.0, 0.0], 0.25) - 0.0).abs() < 1e-6);
+        assert!((node.sample_fade(&[0.0, 0.0], 0.75) - 0.0).abs() < 1e-6);
+        // At the shared boundary the blend is 0.5 (ratio 0.5 in cascade 0,
+        // ratio 0 in cascade 1).
+        assert!((node.sample_fade(&[0.0, 0.0], 0.5) - 0.5).abs() < 1e-6);
+        // Both cascades fully lit -> 1.0 everywhere.
+        assert!((node.sample_fade(&[1.0, 1.0], 0.25) - 1.0).abs() < 1e-6);
+        assert!((node.sample_fade(&[1.0, 1.0], 0.75) - 1.0).abs() < 1e-6);
+        // intensity scales each cascade's contribution.
+        let node = node.with_intensity(0.5);
+        assert!((node.sample_fade(&[0.0, 0.0], 0.25) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn csm_partial_eq_ignores_fn_address_semantics() {
+        fn scheme_a(cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
+            breaks.clear();
+            for i in 1..cascades {
+                breaks.push(f32::from(i) / f32::from(cascades));
+            }
+            breaks.push(1.0);
+        }
+        fn scheme_b(cascades: u32, _near: f32, _far: f32, breaks: &mut Vec<f32>) {
+            breaks.clear();
+            breaks.push(0.5);
+            breaks.push(1.0);
+        }
+        let a = CsmShadowNode::new().with_cascades(2).with_custom_splits(scheme_a);
+        let b = CsmShadowNode::new().with_cascades(2).with_custom_splits(scheme_a);
+        let c = CsmShadowNode::new().with_cascades(2).with_custom_splits(scheme_b);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, CsmShadowNode::new());
+    }
+
+    // ── acceptance: cascaded_shadow ──────────────────────────────────────────
+
+    #[test]
+    fn cascaded_shadow_validates() {
+        let mut node = CsmShadowNode::new().with_cascades(3);
+        node.update_frustums();
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn csm_sample("), "{source}");
+        assert!(source.contains("fn csm_linear_depth("), "{source}");
+        assert!(source.contains("cascades: array<vec4<f32>, 3>"), "{source}");
+        assert!(source.contains("fn pcf_shadow_filter("), "{source}");
+        assert!(source.contains("shadow.fade"), "{source}");
+        assert!(
+            source.contains("@binding(10) @group(1) var shadow_map: texture_depth_2d_array;"),
+            "{source}"
+        );
+        let shader = node.validate().expect("CSM WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // The fade path is exercised at runtime via the uniform flag; both
+        // branches must be present in the emitted module.
+        assert!(source.contains("shadow.fade == 0u"), "{source}");
+        assert!(source.contains("cascade_center"), "{source}");
+        assert!(source.contains("closest_edge"), "{source}");
+
+        // 0, 1 and 5 cascades all emit valid modules (array size clamps to >= 1).
+        for cascades in [0u32, 1, 5] {
+            let mut node = CsmShadowNode::new().with_cascades(cascades);
+            node.update_frustums();
+            node.validate()
+                .expect("CSM WGSL must validate for any cascade count");
+        }
+    }
+
+    #[test]
+    fn cascaded_shadow_wgsl_deterministic() {
+        let mut node = CsmShadowNode::new().with_cascades(4).with_fade(true);
+        node.update_frustums();
+        for _ in 0..3 {
+            assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+        }
+    }
+
+    // ── AnalyticLightNode integration ────────────────────────────────────────
+
+    #[test]
+    fn analytic_light_node_shadow_sampling() {
+        // No sampling configured -> evaluate_shadow returns 1.0, shadow_coord None.
+        let mut node = DirectionalLightNode::new(directional(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::new(0.0, 10.0, 0.0),
+        ));
+        let context = LightingContext::new();
+        assert_eq!(
+            node.analytic.evaluate_shadow(&context, Vector2::ZERO, |_uv| 1.0),
+            1.0
+        );
+        assert!(node.analytic.shadow_coord(&context).is_none());
+        assert!(node.analytic.shadow_sampling.is_none());
+
+        // Attach a sampling node: identity matrix -> coord (0, 1, 0) at the origin.
+        let sampling = ShadowSamplingNode::new();
+        node.analytic = node.analytic.with_shadow_sampling(sampling);
+        assert!(node.analytic.shadow_sampling.is_some());
+        let coord = node.analytic.shadow_coord(&context).expect("shadow coord");
+        assert!((coord.x - 0.0).abs() < 1e-6);
+        assert!((coord.y - 1.0).abs() < 1e-6);
+        assert!((coord.z - 0.0).abs() < 1e-6);
+        // The factor is written back into shadow_factor.
+        let factor = node.analytic.evaluate_shadow(&context, Vector2::ZERO, |_uv| 1.0);
+        assert_eq!(factor, 1.0);
+        assert_eq!(node.analytic.shadow_factor, 1.0);
+        // dispose_shadow resets the factor but retains the configuration.
+        node.analytic.dispose_shadow();
+        assert_eq!(node.analytic.shadow_factor, 1.0);
+        assert!(node.analytic.shadow_sampling.is_some());
+    }
+
+    #[test]
+    fn analytic_light_node_setup_shadow_is_a_noop_hook() {
+        // The GPU evaluation hook stays a no-op (the renderer owns the depth pass).
+        let mut node = DirectionalLightNode::new(directional(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::new(0.0, 10.0, 0.0),
+        ));
+        let mut context = LightingContext::new();
+        node.analytic.setup_shadow(&mut context);
+        assert_eq!(node.analytic.shadow_factor, 1.0);
+    }
+
+    // ── cross-cutting ────────────────────────────────────────────────────────
+
+    #[test]
+    fn shadow_nodes_are_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ShadowMapType>();
+        assert_send_sync::<ShadowSampler>();
+        assert_send_sync::<ShadowSamplingNode>();
+        assert_send_sync::<CsmSplitMode>();
+        assert_send_sync::<CsmShadowNode>();
+    }
+
+    #[test]
+    fn shadow_bind_group_constants_match_contract() {
+        assert_eq!(SHADOW_UNIFORM_BINDING, 5);
+        assert_eq!(SHADOW_MAP_BINDING, 10);
+        assert_eq!(SHADOW_SAMPLER_BINDING, 11);
+        assert_eq!(EPSILON, 1e-6);
+    }
+
+    #[test]
+    fn shadow_sampling_wgsl_library_is_embedded() {
+        // The shared helpers are emitted verbatim (1:1 with the CPU reference).
+        let source = ShadowSamplingNode::new().emit_wgsl();
+        assert!(source.contains("fn view_z_to_orthographic_depth("), "{source}");
+        assert!(source.contains("fn view_z_to_logarithmic_depth("), "{source}");
+        assert!(
+            source.contains("fract(52.9829189 * fract(dot(position, vec2<f32>(0.06711056, 0.00583715))))"),
+            "{source}"
+        );
+        assert!(source.contains("let golden_angle = 2.399963229728653;"), "{source}");
+        assert!(source.contains("1.0 - y"), "{source}"); // the WebGPU y flip
     }
 }

@@ -9444,8 +9444,8 @@ fn main(@location(0) direction: vec3<f32>) -> @location(0) vec4<f32> {
     #[test]
     fn dfg_lut_words_pack() {
         // The packed words round-trip to the original half-float data.
-        for i in 0..ibl::DFG_LUT_WORDS_LEN {
-            let word = ibl::DFG_LUT_WORDS[i];
+        for (i, word) in ibl::DFG_LUT_WORDS.iter().enumerate() {
+            let word = *word;
             let r = (word & 0xffff) as u16;
             let g = (word >> 16) as u16;
             assert_eq!(r, ibl::DFG_LUT_DATA[2 * i], "R word {i}");

@@ -16,7 +16,7 @@
 //! | --- | --- |
 //! | acceptance | [`all_shaders_validate`], [`no_duplicate_bindings`] |
 //! | literals | `all_literals_validate`, `literal_edge_cases_validate` |
-//! | accessors | `all_accessors_validate`, `accessor_vertex_stage_validate`, `uv_channel_accessor_validate` |
+//! | accessors | `all_accessors_validate`, `accessor_matrix_validate`, `accessor_vertex_stage_validate`, `uv_channel_accessor_validate` |
 //! | swizzle | `all_swizzle_masks_validate`, `swizzle_parse_roundtrip` |
 //! | constructors | `all_constructors_validate` |
 //! | arithmetic | `all_binary_arithmetic_validate`, `all_unary_arithmetic_validate`, `smoothstep_node_validate`, `integer_arithmetic_validate`, `type_promotion_validate` |
@@ -53,7 +53,8 @@
 
 use std::collections::HashSet;
 
-use three_math::{Color, ColorSpace, Matrix4, Vector3};
+use smallvec::SmallVec;
+use three_math::{Color, ColorSpace, Matrix4, SphericalHarmonics3, Vector3};
 use three_tsl::prelude::*;
 
 // ---------------------------------------------------------------------------
@@ -146,6 +147,26 @@ fn fragment_shader(name: &str, root: NodeId, mut arena: NodeArena) -> String {
 fn vertex_shader(name: &str, root: NodeId, mut arena: NodeArena) -> String {
     let fragment = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
     compile_valid(name, root, fragment, arena)
+}
+
+/// Folds `nodes` into a single expression with a balanced tree.
+///
+/// A balanced tree keeps the emitter's recursion depth at `O(log n)`; a
+/// left-deep chain of `add` calls overflows the stack on very large graphs.
+fn fold(arena: &mut NodeArena, nodes: &[NodeId]) -> NodeId {
+    let mut level: Vec<NodeId> = nodes.to_vec();
+    while level.len() > 1 {
+        let mut next = Vec::with_capacity((level.len() + 1) / 2);
+        for pair in level.chunks(2) {
+            next.push(if pair.len() == 2 {
+                add(arena, pair[0], pair[1])
+            } else {
+                pair[0]
+            });
+        }
+        level = next;
+    }
+    level[0]
 }
 
 /// A full PBR shader (vertex + fragment).
@@ -569,8 +590,8 @@ fn main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 /// Every literal variant of [`Node`] emits valid WGSL.
 #[test]
 fn all_literals_validate() {
-    let mut arena = NodeArena::new();
-    let nodes = [
+    // Scalar / vector / color literals are valid fragment roots directly.
+    let scalars = [
         Node::Float(1.5),
         Node::Int(-2),
         Node::UInt(3),
@@ -579,28 +600,25 @@ fn all_literals_validate() {
         Node::Vec3([0.1, 0.2, 0.3]),
         Node::Vec4([0.1, 0.2, 0.3, 1.0]),
         Node::Color(Color::new_rgb(1.0, 0.5, 0.25)),
-        Node::Mat3(IDENTITY_3X3),
-        Node::Mat4(IDENTITY_4X4),
     ];
-    for (index, node) in nodes.into_iter().enumerate() {
+    for (index, node) in scalars.into_iter().enumerate() {
         let mut arena = NodeArena::new();
         let root = arena.insert(node);
-        let _ = &arena;
-        let _ = index;
-        // Matrices cannot be a fragment colour directly; reduce them.
-        let root = if index >= 8 {
-            let mut arena = arena;
-            let v = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
-            match index {
-                8 => mat3_mul_vec3_node(&mut arena, root, vec3(&mut arena, 1.0, 1.0, 1.0)),
-                _ => mat4_mul_vec4(&mut arena, root, v),
-            }
-        } else {
-            root
-        };
-        let _ = &mut arena;
         fragment_shader(&format!("literal_{index}"), root, arena);
     }
+
+    // Matrix literals must be reduced to a vector first.
+    let mut arena = NodeArena::new();
+    let m3 = arena.insert(Node::Mat3(IDENTITY_3X3));
+    let v3 = vec3(&mut arena, 1.0, 1.0, 1.0);
+    let root = mat3_mul_vec3_node(&mut arena, m3, v3);
+    fragment_shader("literal_mat3", root, arena);
+
+    let mut arena = NodeArena::new();
+    let m4 = arena.insert(Node::Mat4(IDENTITY_4X4));
+    let v4 = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
+    let root = mat4_mul_vec4(&mut arena, m4, v4);
+    fragment_shader("literal_mat4", root, arena);
 }
 
 /// Edge-case float literals (NaN, ±∞, -0.0, subnormals, large, tiny) emit
@@ -636,35 +654,14 @@ fn literal_edge_cases_validate() {
 /// Every accessor (CONTRACTS.md §9.2) emits valid WGSL as a fragment root.
 #[test]
 fn all_accessors_validate() {
-    let mut arena = NodeArena::new();
-    let accessors: Vec<(&str, NodeId)> = vec![
-        ("uv", uv(&mut arena)),
-        ("uv2", uv2(&mut arena)),
-        ("uv3", uv3(&mut arena)),
-        ("uv_channel", uv_channel(&mut arena, 3)),
-        ("position", position(&mut arena)),
-        ("position_world", position_world(&mut arena)),
-        ("position_local", position_local(&mut arena)),
-        ("view_position", view_position(&mut arena)),
-        ("normal", normal(&mut arena)),
-        ("normal_world", normal_world(&mut arena)),
-        ("normal_local", normal_local(&mut arena)),
-        ("normal_view", normal_view(&mut arena)),
-        ("view_direction", view_direction(&mut arena)),
-        ("camera_position", camera_position(&mut arena)),
-        ("color", color(&mut arena)),
-        ("color_from", color_from(&mut arena, float(&mut arena, 0.5))),
-        ("alpha", alpha(&mut arena)),
-        ("vertex_color", vertex_color(&mut arena)),
-        ("time", time(&mut arena)),
-        ("timer", timer(&mut arena)),
-        ("frame_id", frame_id(&mut arena)),
-        ("instance_index", instance_index(&mut arena)),
-        ("draw_id", draw_id(&mut arena)),
-        ("front_facing", front_facing(&mut arena)),
+    let names = [
+        "uv", "uv2", "uv3", "uv_channel", "position", "position_world",
+        "position_local", "view_position", "normal", "normal_world",
+        "normal_local", "normal_view", "view_direction", "camera_position",
+        "color", "color_from", "alpha", "vertex_color", "time", "timer",
+        "frame_id", "instance_index", "draw_id", "front_facing",
     ];
-    for (name, root) in accessors {
-        // Re-create in a fresh arena so the root id is valid.
+    for name in names {
         let mut arena = NodeArena::new();
         let root = match name {
             "uv" => uv(&mut arena),
@@ -717,10 +714,9 @@ fn accessor_matrix_validate() {
     let nrm = vec3(&mut arena, 1.0, 1.0, 1.0);
     let nmv = mat3_mul_vec3_node(&mut arena, normal_matrix, nrm);
 
-    let root = add(
+    let root = fold(
         &mut arena,
-        add(&mut arena, det_mv, det_proj),
-        add(&mut arena, add(&mut arena, det_model, det_view), nmv),
+        &[det_mv, det_proj, det_model, det_view, nmv],
     );
     fragment_shader("accessor_matrices", root, arena);
 }
@@ -728,14 +724,8 @@ fn accessor_matrix_validate() {
 /// Accessors used as vertex-stage roots (attributes, not varyings).
 #[test]
 fn accessor_vertex_stage_validate() {
-    let mut arena = NodeArena::new();
-    let roots: Vec<(&str, NodeId)> = vec![
-        ("position", position(&mut arena)),
-        ("normal", normal(&mut arena)),
-        ("uv", uv(&mut arena)),
-        ("vertex_color", vertex_color(&mut arena)),
-    ];
-    for (name, root) in roots {
+    let names = ["position", "normal", "uv", "vertex_color"];
+    for name in names {
         let mut arena = NodeArena::new();
         let root = match name {
             "position" => position(&mut arena),
@@ -807,7 +797,7 @@ fn all_swizzle_masks_validate() {
         SwizzleMask::GBA,
         SwizzleMask::RGBA,
         // Custom packing: (len << 8) | c0 | (c1 << 2) | (c2 << 4) | (c3 << 6).
-        SwizzleMask::Custom(804), // xyz
+        SwizzleMask::Custom(804),    // xyz
         SwizzleMask::Custom(1 << 8 | 3), // w
     ];
     for (index, mask) in masks.into_iter().enumerate() {
@@ -850,34 +840,7 @@ fn swizzle_parse_roundtrip() {
 /// Every vector/matrix constructor emits valid WGSL.
 #[test]
 fn all_constructors_validate() {
-    let mut arena = NodeArena::new();
-    let f0 = float(&mut arena, 0.1);
-    let f1 = float(&mut arena, 0.2);
-    let f2 = float(&mut arena, 0.3);
-    let f3 = float(&mut arena, 1.0);
-
-    let v2 = construct_vec2(&mut arena, f0, f1);
-    let v3 = construct_vec3(&mut arena, f0, f1, f2);
-    let v4 = construct_vec4(&mut arena, f0, f1, f2, f3);
-
-    let c0 = vec3(&mut arena, 1.0, 0.0, 0.0);
-    let c1 = vec3(&mut arena, 0.0, 1.0, 0.0);
-    let c2 = vec3(&mut arena, 0.0, 0.0, 1.0);
-    let m3 = mat3_cols(&mut arena, c0, c1, c2);
-
-    let c3 = vec4(&mut arena, 1.0, 0.0, 0.0, 0.0);
-    let c4 = vec4(&mut arena, 0.0, 1.0, 0.0, 0.0);
-    let c5 = vec4(&mut arena, 0.0, 0.0, 1.0, 0.0);
-    let c6 = vec4(&mut arena, 0.0, 0.0, 0.0, 1.0);
-    let m4 = mat4_cols(&mut arena, c3, c4, c5, c6);
-
-    let root = add(
-        &mut arena,
-        add(&mut arena, v2, v3),
-        add(&mut arena, v4, add(&mut arena, m3, m4)),
-    );
-    // The mat3/mat4 results cannot be folded into a vec4 tree; reduce them.
-    let _ = root;
+    // Vector constructors.
     let mut arena = NodeArena::new();
     let f0 = float(&mut arena, 0.1);
     let f1 = float(&mut arena, 0.2);
@@ -886,9 +849,10 @@ fn all_constructors_validate() {
     let v2 = construct_vec2(&mut arena, f0, f1);
     let v3 = construct_vec3(&mut arena, f0, f1, f2);
     let v4 = construct_vec4(&mut arena, f0, f1, f2, f3);
-    let root = add(&mut arena, add(&mut arena, v2, v3), v4);
+    let root = fold(&mut arena, &[v2, v3, v4]);
     fragment_shader("constructors", root, arena);
 
+    // mat3 from columns.
     let mut arena = NodeArena::new();
     let c0 = vec3(&mut arena, 1.0, 0.0, 0.0);
     let c1 = vec3(&mut arena, 0.0, 1.0, 0.0);
@@ -898,6 +862,7 @@ fn all_constructors_validate() {
     let root = mat3_mul_vec3_node(&mut arena, m3, v);
     fragment_shader("construct_mat3", root, arena);
 
+    // mat4 from columns.
     let mut arena = NodeArena::new();
     let c3 = vec4(&mut arena, 1.0, 0.0, 0.0, 0.0);
     let c4 = vec4(&mut arena, 0.0, 1.0, 0.0, 0.0);
@@ -916,28 +881,11 @@ fn all_constructors_validate() {
 /// Every binary arithmetic node emits valid WGSL.
 #[test]
 fn all_binary_arithmetic_validate() {
-    let mut arena = NodeArena::new();
-    let a = float(&mut arena, 1.5);
-    let b = float(&mut arena, 2.5);
-    let v3a = vec3(&mut arena, 1.0, 2.0, 3.0);
-    let v3b = vec3(&mut arena, 4.0, 5.0, 6.0);
-
-    let nodes: Vec<(&str, NodeId)> = vec![
-        ("add", add(&mut arena, a, b)),
-        ("sub", sub(&mut arena, a, b)),
-        ("mul", mul(&mut arena, a, b)),
-        ("div", div(&mut arena, a, b)),
-        ("pow", pow(&mut arena, a, b)),
-        ("min", min(&mut arena, a, b)),
-        ("max", max(&mut arena, a, b)),
-        ("step", step(&mut arena, a, b)),
-        ("atan2", atan2(&mut arena, a, b)),
-        ("dot", dot(&mut arena, v3a, v3b)),
-        ("cross", cross(&mut arena, v3a, v3b)),
-        ("distance", distance(&mut arena, v3a, v3b)),
-        ("reflect", reflect(&mut arena, v3a, v3b)),
+    let names = [
+        "add", "sub", "mul", "div", "pow", "min", "max", "step", "atan2",
+        "dot", "cross", "distance", "reflect",
     ];
-    for (name, root) in nodes {
+    for name in names {
         let mut arena = NodeArena::new();
         let a = float(&mut arena, 1.5);
         let b = float(&mut arena, 2.5);
@@ -1010,6 +958,7 @@ fn all_unary_arithmetic_validate() {
 /// The ternary `smoothstep` node emits valid WGSL.
 #[test]
 fn smoothstep_node_validate() {
+    // Scalar form.
     let mut arena = NodeArena::new();
     let edge0 = float(&mut arena, 0.0);
     let edge1 = float(&mut arena, 1.0);
@@ -1042,14 +991,16 @@ fn integer_arithmetic_validate() {
     let int_div = div(&mut arena, i0, i1);
     let uint_div = div(&mut arena, u0, u1);
 
-    let root = add(
+    let int_mod_f = to_float(&mut arena, int_mod);
+    let uint_mod_f = to_float(&mut arena, uint_mod);
+    let int_add_f = to_float(&mut arena, int_add);
+    let uint_add_f = to_float(&mut arena, uint_add);
+    let int_div_f = to_float(&mut arena, int_div);
+    let uint_div_f = to_float(&mut arena, uint_div);
+
+    let root = fold(
         &mut arena,
-        add(&mut arena, to_float(&mut arena, int_mod), to_float(&mut arena, uint_mod)),
-        add(
-            &mut arena,
-            add(&mut arena, to_float(&mut arena, int_add), to_float(&mut arena, uint_add)),
-            add(&mut arena, to_float(&mut arena, int_div), to_float(&mut arena, uint_div)),
-        ),
+        &[int_mod_f, uint_mod_f, int_add_f, uint_add_f, int_div_f, uint_div_f],
     );
     fragment_shader("integer_arithmetic", root, arena);
 }
@@ -1119,18 +1070,9 @@ fn all_matrix_nodes_validate() {
     let det5 = determinant_mat4(&mut arena, m4m3);
     let det6 = determinant_mat4(&mut arena, m3m3);
     let det7 = determinant_mat4(&mut arena, m4to3);
-    let root = add(
+    let root = fold(
         &mut arena,
-        add(&mut arena, m3v3, m4v4),
-        add(
-            &mut arena,
-            add(&mut arena, det, det2),
-            add(
-                &mut arena,
-                add(&mut arena, det3, det4),
-                add(&mut arena, add(&mut arena, det5, det6), det7),
-            ),
-        ),
+        &[m3v3, m4v4, det, det2, det3, det4, det5, det6, det7],
     );
     fragment_shader("matrix_nodes", root, arena);
 }
@@ -1156,18 +1098,12 @@ fn all_conversions_validate() {
     let to_v4 = to_vec4(&mut arena, f);
     let to_c = to_color(&mut arena, f);
 
-    let root = add(
+    let to_i_v4 = to_vec4(&mut arena, to_i);
+    let to_u_v4 = to_vec4(&mut arena, to_u);
+    let to_b_v4 = to_vec4(&mut arena, to_b);
+    let root = fold(
         &mut arena,
-        add(&mut arena, to_f, to_vec4(&mut arena, to_i)),
-        add(
-            &mut arena,
-            add(&mut arena, to_vec4(&mut arena, to_u), to_vec4(&mut arena, to_b)),
-            add(
-                &mut arena,
-                add(&mut arena, to_v2, to_v3),
-                add(&mut arena, to_v4, to_c),
-            ),
-        ),
+        &[to_f, to_i_v4, to_u_v4, to_b_v4, to_v2, to_v3, to_v4, to_c],
     );
     let _ = u;
     fragment_shader("conversions", root, arena);
@@ -1177,7 +1113,7 @@ fn all_conversions_validate() {
 // Category: control flow
 // ---------------------------------------------------------------------------
 
-/// `select` emits valid WGSL for scalar, vector, integer and bool arms.
+/// `select` emits valid WGSL for scalar, vector and integer arms.
 #[test]
 fn select_node_validate() {
     // scalar
@@ -1250,7 +1186,10 @@ fn if_node_validate() {
 
 /// Compiles a fragment shader that samples `texture` (registered as a
 /// `Texture2D` uniform) with the operation built by `make`.
-fn texture2d_shader(name: &str, make: impl FnOnce(&mut NodeArena, NodeId, NodeId) -> NodeId) -> String {
+fn texture2d_shader(
+    name: &str,
+    make: impl FnOnce(&mut NodeArena, NodeId, NodeId) -> NodeId,
+) -> String {
     let mut arena = NodeArena::new();
     let uv = uv(&mut arena);
     let texture = arena.insert(Node::Vec4([0.0; 4]));
@@ -1398,12 +1337,11 @@ fn lighting_node_models_validate() {
             let specular = vec3(&mut arena, 0.04, 0.04, 0.04);
             let normal = vec3(&mut arena, 0.0, 1.0, 0.0);
             let view = vec3(&mut arena, 0.0, 0.0, 1.0);
-            let lights: SmallVec<NodeId, 4> = (0..light_count)
-                .map(|_| {
-                    let l = vec3(&mut arena, 1.0, 1.0, 1.0);
-                    l
-                })
-                .collect();
+            let mut lights: SmallVec<NodeId, 4> = SmallVec::new();
+            for _ in 0..light_count {
+                let light = vec3(&mut arena, 1.0, 1.0, 1.0);
+                lights.push(light);
+            }
             let root = arena.insert(Node::Lighting {
                 model,
                 diffuse,
@@ -1412,11 +1350,8 @@ fn lighting_node_models_validate() {
                 view_direction: view,
                 lights,
             });
-            let wgsl = fragment_shader(
-                &format!("lighting_{model}_{light_count}"),
-                root,
-                arena,
-            );
+            let wgsl =
+                fragment_shader(&format!("lighting_{model}_{light_count}"), root, arena);
             assert!(wgsl.contains("tsl_lighting( "), "{wgsl}");
         }
     }
@@ -1427,13 +1362,19 @@ fn lighting_node_models_validate() {
 fn pbr_node_variants_validate() {
     // Minimal: diffuse + metalness + roughness + normal + view direction.
     let mut arena = NodeArena::new();
+    let diffuse = vec3(&mut arena, 1.0, 1.0, 1.0);
+    let metalness = float(&mut arena, 0.0);
+    let roughness = float(&mut arena, 0.5);
+    let normal = vec3(&mut arena, 0.0, 1.0, 0.0);
+    let view = vec3(&mut arena, 0.0, 0.0, 1.0);
+    let emissive = vec3(&mut arena, 0.0, 0.0, 0.0);
     let root = arena.insert(Node::Pbr {
-        diffuse: vec3(&mut arena, 1.0, 1.0, 1.0),
-        metalness: float(&mut arena, 0.0),
-        roughness: float(&mut arena, 0.5),
-        normal: vec3(&mut arena, 0.0, 1.0, 0.0),
-        view_direction: vec3(&mut arena, 0.0, 0.0, 1.0),
-        emissive: vec3(&mut arena, 0.0, 0.0, 0.0),
+        diffuse,
+        metalness,
+        roughness,
+        normal,
+        view_direction: view,
+        emissive,
         environment: None,
         occlusion: None,
     });
@@ -1442,15 +1383,23 @@ fn pbr_node_variants_validate() {
 
     // Full: with environment and occlusion.
     let mut arena = NodeArena::new();
+    let diffuse = vec3(&mut arena, 1.0, 1.0, 1.0);
+    let metalness = float(&mut arena, 0.0);
+    let roughness = float(&mut arena, 0.5);
+    let normal = vec3(&mut arena, 0.0, 1.0, 0.0);
+    let view = vec3(&mut arena, 0.0, 0.0, 1.0);
+    let emissive = vec3(&mut arena, 0.0, 0.0, 0.0);
+    let environment = vec3(&mut arena, 0.1, 0.1, 0.1);
+    let occlusion = float(&mut arena, 1.0);
     let root = arena.insert(Node::Pbr {
-        diffuse: vec3(&mut arena, 1.0, 1.0, 1.0),
-        metalness: float(&mut arena, 0.0),
-        roughness: float(&mut arena, 0.5),
-        normal: vec3(&mut arena, 0.0, 1.0, 0.0),
-        view_direction: vec3(&mut arena, 0.0, 0.0, 1.0),
-        emissive: vec3(&mut arena, 0.0, 0.0, 0.0),
-        environment: Some(vec3(&mut arena, 0.1, 0.1, 0.1)),
-        occlusion: Some(float(&mut arena, 1.0)),
+        diffuse,
+        metalness,
+        roughness,
+        normal,
+        view_direction: view,
+        emissive,
+        environment: Some(environment),
+        occlusion: Some(occlusion),
     });
     let wgsl = fragment_shader("pbr_full", root, arena);
     assert!(wgsl.contains("tsl_pbr( "), "{wgsl}");
@@ -1461,11 +1410,15 @@ fn pbr_node_variants_validate() {
 fn fog_node_variants_validate() {
     for exp2 in [false, true] {
         let mut arena = NodeArena::new();
+        let color = vec3(&mut arena, 0.5, 0.5, 0.5);
+        let density = float(&mut arena, 0.05);
+        let far = float(&mut arena, 100.0);
+        let depth = float(&mut arena, 10.0);
         let root = arena.insert(Node::Fog {
-            color: vec3(&mut arena, 0.5, 0.5, 0.5),
-            density: float(&mut arena, 0.05),
-            far: Some(float(&mut arena, 100.0)),
-            depth: float(&mut arena, 10.0),
+            color,
+            density,
+            far: Some(far),
+            depth,
             exp2,
         });
         let wgsl = fragment_shader(&format!("fog_node_{exp2}"), root, arena);
@@ -1487,10 +1440,12 @@ fn tone_mapping_node_modes_validate() {
     ];
     for mode in modes {
         let mut arena = NodeArena::new();
+        let color = vec3(&mut arena, 0.5, 0.5, 0.5);
+        let exposure = float(&mut arena, 1.0);
         let root = arena.insert(Node::ToneMapping {
             mode: mode.to_three_js(),
-            color: vec3(&mut arena, 0.5, 0.5, 0.5),
-            exposure: float(&mut arena, 1.0),
+            color,
+            exposure,
         });
         let wgsl = fragment_shader(&format!("tone_mapping_{:?}", mode), root, arena);
         assert!(wgsl.contains("tsl_tone_mapping( "), "{wgsl}");
@@ -1502,13 +1457,19 @@ fn tone_mapping_node_modes_validate() {
 fn skinning_node_variant_validate() {
     for is_normal in [false, true] {
         let mut arena = NodeArena::new();
+        let bind_matrix = mat4(&mut arena, IDENTITY_4X4);
+        let bind_matrix_inverse = mat4(&mut arena, IDENTITY_4X4);
+        let bone_matrices = mat4(&mut arena, IDENTITY_4X4);
+        let skin_weight = vec4(&mut arena, 1.0, 0.0, 0.0, 0.0);
+        let skin_index = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
+        let input = vec3(&mut arena, 1.0, 2.0, 3.0);
         let root = arena.insert(Node::Skinning {
-            bind_matrix: mat4(&mut arena, IDENTITY_4X4),
-            bind_matrix_inverse: mat4(&mut arena, IDENTITY_4X4),
-            bone_matrices: mat4(&mut arena, IDENTITY_4X4),
-            skin_weight: vec4(&mut arena, 1.0, 0.0, 0.0, 0.0),
-            skin_index: vec4(&mut arena, 0.0, 0.0, 0.0, 0.0),
-            input: vec3(&mut arena, 1.0, 2.0, 3.0),
+            bind_matrix,
+            bind_matrix_inverse,
+            bone_matrices,
+            skin_weight,
+            skin_index,
+            input,
             is_normal,
         });
         let wgsl = fragment_shader(&format!("skinning_node_{is_normal}"), root, arena);
@@ -1521,13 +1482,17 @@ fn skinning_node_variant_validate() {
 fn morph_node_variant_validate() {
     for target_count in 0..5usize {
         let mut arena = NodeArena::new();
-        let targets: SmallVec<NodeId, 4> = (0..target_count)
-            .map(|_| vec3(&mut arena, 1.0, 0.0, 0.0))
-            .collect();
+        let mut targets: SmallVec<NodeId, 4> = SmallVec::new();
+        for _ in 0..target_count {
+            let target = vec3(&mut arena, 1.0, 0.0, 0.0);
+            targets.push(target);
+        }
+        let input = vec3(&mut arena, 0.0, 0.0, 0.0);
+        let influences = vec4(&mut arena, 1.0, 0.0, 0.0, 0.0);
         let root = arena.insert(Node::Morph {
-            input: vec3(&mut arena, 0.0, 0.0, 0.0),
+            input,
             targets,
-            influences: vec4(&mut arena, 1.0, 0.0, 0.0, 0.0),
+            influences,
         });
         let wgsl = fragment_shader(&format!("morph_node_{target_count}"), root, arena);
         assert!(wgsl.contains("tsl_morph( "), "{wgsl}");
@@ -1562,7 +1527,11 @@ fn function_call_validate() {
         .expect("define function");
     let compiled = builder.build(&shader).expect("build");
     assert_valid(&compiled.module);
-    assert!(compiled.module.contains("fn double_it( "), "{}", compiled.module);
+    assert!(
+        compiled.module.contains("fn double_it( "),
+        "{}",
+        compiled.module
+    );
 
     // Node body.
     let mut arena = NodeArena::new();
@@ -1585,9 +1554,13 @@ fn function_call_validate() {
         .expect("define function");
     let compiled = builder.build(&shader).expect("build");
     assert_valid(&compiled.module);
-    assert!(compiled.module.contains("return 2.0;"), "{}", compiled.module);
+    assert!(
+        compiled.module.contains("return 2.0;"),
+        "{}",
+        compiled.module
+    );
 
-    // Multi-argument function with a vec3 return type.
+    // Multi-argument function.
     let mut arena = NodeArena::new();
     let a = float(&mut arena, 1.0);
     let b = float(&mut arena, 2.0);
@@ -1639,7 +1612,11 @@ fn var_validate() {
         .expect("declare var");
     let compiled = builder.build(&shader).expect("build");
     assert_valid(&compiled.module);
-    assert!(compiled.module.contains("var v : f32 = 1.0;"), "{}", compiled.module);
+    assert!(
+        compiled.module.contains("var v : f32 = 1.0;"),
+        "{}",
+        compiled.module
+    );
 
     // Module-scope variable.
     let mut arena = NodeArena::new();
@@ -1747,20 +1724,12 @@ fn transform_functions_validate() {
     let td = transform_direction(&mut arena, v3, m4);
     let td3 = transform_direction3(&mut arena, v3, m3);
     let tn = transform_normal(&mut arena, v3, m4);
-    let tnv = transform_normal_by_view_matrix(&mut arena, v3);
-    let tni = transform_normal_by_inverse_view_matrix(&mut arena, v3);
+    let tnv = transform_normal_by_view_matrix(&mut arena, v3, m4);
+    let tni = transform_normal_by_inverse_view_matrix(&mut arena, v3, m4);
     let ob = orthonormal_basis(&mut arena, v3);
     let bt = bitangent(&mut arena, v3, v4);
 
-    let root = add(
-        &mut arena,
-        add(&mut arena, td, td3),
-        add(
-            &mut arena,
-            add(&mut arena, tn, tnv),
-            add(&mut arena, add(&mut arena, tni, ob), bt),
-        ),
-    );
+    let root = fold(&mut arena, &[td, td3, tn, tnv, tni, ob, bt]);
     fragment_shader("transform_functions", root, arena);
 }
 
@@ -1777,7 +1746,7 @@ fn curve_functions_validate() {
     let g = gain(&mut arena, x, k);
     let pc = pcurve(&mut arena, x, a, b);
     let s = sinc(&mut arena, x, k);
-    let root = add(&mut arena, add(&mut arena, p, g), add(&mut arena, pc, s));
+    let root = fold(&mut arena, &[p, g, pc, s]);
     fragment_shader("curve_functions", root, arena);
 }
 
@@ -1797,16 +1766,9 @@ fn noise_functions_validate() {
     let tn = tri_noise_3d(&mut arena, v3, speed, time);
     let h = hash(&mut arena, seed);
     let r = rand(&mut arena, v2);
+    let h_f = to_float(&mut arena, h);
 
-    let root = add(
-        &mut arena,
-        add(&mut arena, sn, to_float(&mut arena, h)),
-        add(
-            &mut arena,
-            add(&mut arena, snv, pn),
-            add(&mut arena, tn, r),
-        ),
-    );
+    let root = fold(&mut arena, &[sn, snv, pn, tn, h_f, r]);
     fragment_shader("noise_functions", root, arena);
 }
 
@@ -1880,35 +1842,15 @@ fn pbr_node_math_helpers_validate() {
     let dggx = node_math::d_ggx_node(&mut arena, a, b);
     let vggx = node_math::v_ggx_smith_correlated_node(&mut arena, a, b, c);
     let fschlick = node_math::f_schlick_node(&mut arena, v3, a, b);
+    let rec709_v = mat3_mul_vec3_node(&mut arena, rec709, v3);
+    let splat2_v4 = to_vec4(&mut arena, splat2);
 
-    let root = add(
+    let root = fold(
         &mut arena,
-        add(&mut arena, splat3, to_vec4(&mut arena, splat2)),
-        add(
-            &mut arena,
-            add(&mut arena, max3, add(&mut arena, sx, sy)),
-            add(
-                &mut arena,
-                add(&mut arena, sz, add(&mut arena, gt, ge)),
-                add(
-                    &mut arena,
-                    add(&mut arena, lt, le),
-                    add(
-                        &mut arena,
-                        add(&mut arena, lambert, dggx),
-                        add(
-                            &mut arena,
-                            vggx,
-                            add(
-                                &mut arena,
-                                fschlick,
-                                mat3_mul_vec3_node(&mut arena, rec709, v3),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+        &[
+            splat3, splat2_v4, max3, sx, sy, sz, gt, ge, lt, le, lambert, dggx,
+            vggx, fschlick, rec709_v,
+        ],
     );
     fragment_shader("pbr_node_math", root, arena);
 }
@@ -1930,11 +1872,7 @@ fn blend_nodes_validate() {
     let overlay = blend_overlay_node(&mut arena, base, blend);
     let color = blend_color_node(&mut arena, base, blend);
 
-    let root = add(
-        &mut arena,
-        add(&mut arena, burn, dodge),
-        add(&mut arena, add(&mut arena, screen, overlay), color),
-    );
+    let root = fold(&mut arena, &[burn, dodge, screen, overlay, color]);
     fragment_shader("blend_nodes", root, arena);
 }
 
@@ -1944,13 +1882,15 @@ fn color_space_nodes_validate() {
     // working -> sRGB
     let mut arena = NodeArena::new();
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
-    let root = working_to_color_space(input, ColorSpace::SRGB).build(&mut arena, ColorSpace::SRGB);
+    let root = working_to_color_space(input, ColorSpace::SRGB)
+        .build(&mut arena, ColorSpace::SRGB);
     fragment_shader("color_space_working_to_srgb", root, arena);
 
     // sRGB -> working
     let mut arena = NodeArena::new();
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
-    let root = color_space_to_working(input, ColorSpace::SRGB).build(&mut arena, ColorSpace::LINEAR_SRGB);
+    let root = color_space_to_working(input, ColorSpace::SRGB)
+        .build(&mut arena, ColorSpace::LINEAR_SRGB);
     fragment_shader("color_space_srgb_to_working", root, arena);
 
     // explicit source -> target
@@ -2023,10 +1963,11 @@ fn lighting_builder_validate() {
     }
 }
 
-/// The `fog()` builder: linear, exp2, height fog, `build_rgb`, and `factor`.
+/// The `fog()` builder: linear and exp2 models, plus the node-level
+/// `factor` / `build_rgb` / `emit_wgsl` surface and the height-fog factor.
 #[test]
 fn fog_builder_validate() {
-    // Linear fog.
+    // Linear fog via the builder.
     let mut arena = NodeArena::new();
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let root = fog()
@@ -2037,7 +1978,7 @@ fn fog_builder_validate() {
         .expect("linear fog");
     fragment_shader("fog_builder_linear", root, arena);
 
-    // Exp2 fog.
+    // Exp2 fog via the builder.
     let mut arena = NodeArena::new();
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let root = fog()
@@ -2047,45 +1988,81 @@ fn fog_builder_validate() {
         .expect("exp2 fog");
     fragment_shader("fog_builder_exp2", root, arena);
 
-    // Height fog.
+    // `FogNode` surface: factor, build_rgb, emit_wgsl, validate.
+    let mut arena = NodeArena::new();
+    let color = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let near = float(&mut arena, 1.0);
+    let far = float(&mut arena, 100.0);
+    let node = FogNode::new(color, near, far);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
+    let factor = node.factor(&mut arena);
+    let root = node.build_rgb(&mut arena, input);
+    fragment_shader("fog_node_build_rgb", root, arena);
+    let root = fold(&mut arena, &[factor, root]);
+    fragment_shader("fog_node_factor", root, arena);
+    let wgsl = node.emit_wgsl(&arena);
+    assert_valid(&wgsl);
+    node.validate(&arena).expect("fog node validate");
+
+    // `FogExp2Node` surface.
+    let mut arena = NodeArena::new();
+    let color = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let density = float(&mut arena, 0.05);
+    let node = FogExp2Node::new(color, density);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
+    let factor = node.factor(&mut arena);
+    let root = node.build_rgb(&mut arena, input);
+    fragment_shader("fog_exp2_node_build_rgb", root, arena);
+    let root = fold(&mut arena, &[factor, root]);
+    fragment_shader("fog_exp2_node_factor", root, arena);
+    let wgsl = node.emit_wgsl(&arena);
+    assert_valid(&wgsl);
+    node.validate(&arena).expect("fog exp2 node validate");
+
+    // Height fog factor node.
+    let mut arena = NodeArena::new();
+    let density = float(&mut arena, 0.05);
+    let height = float(&mut arena, 100.0);
+    let root = exponential_height_fog_factor_node(&mut arena, density, height);
+    fragment_shader("fog_height_factor", root, arena);
+
+    // Node factories: view_z_node, range_fog_factor_node, density_fog_factor_node,
+    // fog_mix_node, fog_rgba_node.
+    let mut arena = NodeArena::new();
+    let view_z = view_z_node(&mut arena);
+    let near = float(&mut arena, 1.0);
+    let far = float(&mut arena, 100.0);
+    let range = range_fog_factor_node(&mut arena, near, far);
+    let density = float(&mut arena, 0.05);
+    let dens = density_fog_factor_node(&mut arena, density);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
+    let fog_color = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let mix = fog_mix_node(&mut arena, input, fog_color, range);
+    let rgba = fog_rgba_node(&mut arena, input, fog_color, dens);
+    let root = fold(&mut arena, &[view_z, range, dens, mix, rgba]);
+    fragment_shader("fog_node_factories", root, arena);
+
+    // Convenience wrappers (input comes first).
     let mut arena = NodeArena::new();
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
-    let root = fog()
-        .color(vec3(&mut arena, 0.5, 0.5, 0.5))
-        .density(float(&mut arena, 0.05))
-        .height(float(&mut arena, 100.0))
-        .build(&mut arena, input)
-        .expect("height fog");
-    fragment_shader("fog_builder_height", root, arena);
-
-    // build_rgb + factor.
-    let mut arena = NodeArena::new();
-    let builder = fog()
-        .color(vec3(&mut arena, 0.5, 0.5, 0.5))
-        .near(float(&mut arena, 1.0))
-        .far(float(&mut arena, 100.0));
-    let input = vec3(&mut arena, 0.5, 0.5, 0.5);
-    let root = builder.build_rgb(&mut arena, input);
-    fragment_shader("fog_builder_rgb", root, arena);
-
-    let mut arena = NodeArena::new();
-    let builder = fog()
-        .color(vec3(&mut arena, 0.5, 0.5, 0.5))
-        .near(float(&mut arena, 1.0))
-        .far(float(&mut arena, 100.0));
-    let root = builder.factor(&mut arena);
-    fragment_shader("fog_builder_factor", root, arena);
-
-    // Convenience wrappers.
-    let mut arena = NodeArena::new();
-    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
-    let root = fog_linear(&mut arena, vec3(&mut arena, 0.5, 0.5, 0.5), float(&mut arena, 1.0), float(&mut arena, 100.0), input);
+    let fog_color = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let near = float(&mut arena, 1.0);
+    let far = float(&mut arena, 100.0);
+    let root = fog_linear(&mut arena, input, fog_color, near, far);
     fragment_shader("fog_linear_wrapper", root, arena);
 
     let mut arena = NodeArena::new();
     let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
-    let root = fog_exp2(&mut arena, vec3(&mut arena, 0.5, 0.5, 0.5), float(&mut arena, 0.05), input);
+    let fog_color = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let density = float(&mut arena, 0.05);
+    let root = fog_exp2(&mut arena, input, fog_color, density);
     fragment_shader("fog_exp2_wrapper", root, arena);
+
+    // Standalone WGSL emitters.
+    let wgsl = fog_linear_wgsl([0.5, 0.5, 0.5], 1.0, 100.0);
+    assert_valid(&wgsl);
+    let wgsl = fog_exp2_wgsl([0.5, 0.5, 0.5], 0.05);
+    assert_valid(&wgsl);
 }
 
 /// The `tone_mapping()` builder with every mode emits valid WGSL.
@@ -2279,7 +2256,7 @@ fn lights_node_all_kinds_validate() {
             height: 10.0,
         },
         LightKind::LightProbe {
-            sh: three_math::SphericalHarmonics3::default(),
+            sh: SphericalHarmonics3::default(),
         },
     ];
 
@@ -2346,10 +2323,14 @@ fn all_uniform_types_validate() {
                 let v = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
                 mat4_mul_vec4(&mut arena, node, v)
             }
-            UniformType::I32 | UniformType::U32 | UniformType::Ivec2 | UniformType::Ivec3
-            | UniformType::Ivec4 | UniformType::Uvec2 | UniformType::Uvec3 | UniformType::Uvec4 => {
-                to_vec4(&mut arena, node)
-            }
+            UniformType::I32
+            | UniformType::U32
+            | UniformType::Ivec2
+            | UniformType::Ivec3
+            | UniformType::Ivec4
+            | UniformType::Uvec2
+            | UniformType::Uvec3
+            | UniformType::Uvec4 => to_vec4(&mut arena, node),
             _ => node,
         };
         let shader = Shader::new(name.to_owned(), root, root, arena);
@@ -2361,7 +2342,9 @@ fn all_uniform_types_validate() {
         let compiled = builder.build(&shader).expect("build");
         assert_valid(&compiled.module);
         assert!(
-            compiled.module.contains(&format!("var<uniform> u : {}", ty.wgsl_type())),
+            compiled
+                .module
+                .contains(&format!("var<uniform> u : {}", ty.wgsl_type())),
             "{name}: missing uniform declaration:\n{}",
             compiled.module
         );
@@ -2451,7 +2434,8 @@ fn vertex_layout_validate() {
     let pos = position(&mut arena);
     let nrm = normal(&mut arena);
     let tex = uv(&mut arena);
-    let root = add(&mut arena, add(&mut arena, pos, nrm), tex);
+    let pos_nrm = add(&mut arena, pos, nrm);
+    let root = add(&mut arena, pos_nrm, tex);
 
     let mut layout = VertexLayout::new();
     layout.add_attribute("position".to_owned(), UniformType::Vec3);
@@ -2466,8 +2450,14 @@ fn vertex_layout_validate() {
         .with_vertex_layout(layout);
     let wgsl = shader.compile_to_wgsl().expect("layout");
     assert_valid(&wgsl);
-    assert!(wgsl.contains("@location( 0 ) position : vec3<f32>"), "{wgsl}");
-    assert!(wgsl.contains("@location( 1 ) normal : vec3<f32>"), "{wgsl}");
+    assert!(
+        wgsl.contains("@location( 0 ) position : vec3<f32>"),
+        "{wgsl}"
+    );
+    assert!(
+        wgsl.contains("@location( 1 ) normal : vec3<f32>"),
+        "{wgsl}"
+    );
     assert!(wgsl.contains("@location( 2 ) uv : vec2<f32>"), "{wgsl}");
 }
 
@@ -2486,13 +2476,19 @@ fn interpolation_validate() {
         let mut builder = NodeBuilder::new(&shader.arena);
         builder
             .context
-            .varying_from_node(value, UniformType::Vec3, Some("v_value"), Some(interpolation), None)
+            .varying_from_node(
+                value,
+                UniformType::Vec3,
+                Some("v_value"),
+                Some(interpolation),
+                None,
+            )
             .expect("varying");
         let compiled = builder.build(&shader).expect("build");
         assert_valid(&compiled.module);
         assert!(
             compiled.module.contains("@interpolate( "),
-            "{name}: {}\n{}",
+            "{name}:\n{}",
             compiled.module
         );
     }
@@ -2515,7 +2511,10 @@ fn context_options_validate() {
     );
     let wgsl = shader.compile_to_wgsl_with(&ctx).expect("options");
     assert_valid(&wgsl);
-    assert!(wgsl.contains("diagnostic( off, derivative_uniformity );"), "{wgsl}");
+    assert!(
+        wgsl.contains("diagnostic( off, derivative_uniformity );"),
+        "{wgsl}"
+    );
 }
 
 /// Struct-typed uniforms emit a `struct` declaration and a uniform binding.
@@ -2543,9 +2542,15 @@ fn struct_uniform_validate() {
         .expect("struct uniform");
     let compiled = builder.build(&shader).expect("build");
     assert_valid(&compiled.module);
-    assert!(compiled.module.contains("struct MyStruct {"), "{}", compiled.module);
     assert!(
-        compiled.module.contains("var<uniform> my_uniform : MyStruct;"),
+        compiled.module.contains("struct MyStruct {"),
+        "{}",
+        compiled.module
+    );
+    assert!(
+        compiled
+            .module
+            .contains("var<uniform> my_uniform : MyStruct;"),
         "{}",
         compiled.module
     );
@@ -2686,7 +2691,6 @@ fn type_inference_validate() {
     let m4v4 = mat4_mul_vec4(&mut arena, m4, v4);
     let refr = refract(&mut arena, v3, v3, f);
     let smooth = three_tsl::math_nodes::smoothstep(&mut arena, f, f, f);
-    let _ = (u, c, uv, pos, nrm, swz, added, dotted, selected, to_f, det, m3v3, m4v4, refr, smooth, v2);
 
     assert_eq!(arena.node_type(f), Ok(NodeType::Float));
     assert_eq!(arena.node_type(i), Ok(NodeType::Int));
@@ -2744,7 +2748,8 @@ fn all_categories_deterministic() {
         let swz = swizzle(&mut arena, vec4(&mut arena, 1.0, 2.0, 3.0, 4.0), SwizzleMask::XYZ);
         let added = add(&mut arena, f, f);
         let dotted = dot(&mut arena, v3, v3);
-        let root = add(&mut arena, added, to_float(&mut arena, dotted));
+        let dotted_f = to_float(&mut arena, dotted);
+        let root = add(&mut arena, added, dotted_f);
         let _ = swz;
         compile("deterministic", root, root, arena)
     };

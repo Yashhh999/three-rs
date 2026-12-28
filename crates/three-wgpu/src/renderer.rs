@@ -968,6 +968,18 @@ impl WebGpuRenderer {
         &self.render_target
     }
 
+    /// Returns the internal floating-point (HDR) render target, if one has
+    /// been allocated.
+    ///
+    /// The target is created lazily by [`WebGpuRenderer::render`] when
+    /// [`WebGpuRenderer::needs_output_transform`] is `true`; it is dropped by
+    /// [`WebGpuRenderer::set_size`], [`WebGpuRenderer::set_pixel_ratio`] and
+    /// [`WebGpuRenderer::dispose`].
+    #[must_use]
+    pub fn hdr_target(&self) -> Option<&RenderTarget> {
+        self.hdr_target.as_ref()
+    }
+
     /// Sets the render target (currently only the offscreen target is supported).
     pub fn set_render_target(&mut self, _target: Option<RenderTargetHandle>) {
         // TODO: support named render targets.
@@ -1126,14 +1138,16 @@ impl WebGpuRenderer {
         let actual_draw_calls = total_slots
             .saturating_sub(stats.indirect_draws)
             .saturating_add(stats.batches);
-        self.info
+        self.info.render.draw_calls = self
+            .info
             .render
             .draw_calls
-            .wrapping_add_assign(actual_draw_calls);
-        self.info
+            .wrapping_add(actual_draw_calls);
+        self.info.render.triangles = self
+            .info
             .render
             .triangles
-            .wrapping_add_assign(stats.triangles);
+            .wrapping_add(stats.triangles);
         self.frame_batches = stats.batches;
         self.frame_indirect_draws = stats.indirect_draws;
         self.frame_instances = stats.instances;
@@ -1760,7 +1774,7 @@ impl WebGpuRenderer {
             .depth_format()
             .unwrap_or(TextureFormat::Depth24Plus);
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label,
+            label: Some(label),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -2670,7 +2684,7 @@ fn read_instance_matrix(attribute: Option<&Attribute>, index: u32) -> Option<Mat
             }
             let mut elements = [0.0f32; 16];
             for (component, element) in elements.iter_mut().enumerate() {
-                let row = base + component / 4;
+                let row = base + (component / 4) as u32;
                 *element = attribute.get_component(row, (component % 4) as u32);
             }
             Some(Matrix4::from_array(&elements))
@@ -3402,5 +3416,1024 @@ mod tests {
         assert!(renderer.info.render.draw_calls >= 1);
         assert!(renderer.info.render.triangles >= 1);
         assert_eq!(renderer.info.frame, 1);
+    }
+}
+
+// ============================================================================
+// HDR tone mapping (agent 23 — wgpu-hdr-tonemapping)
+// ============================================================================
+//
+// Three.js r188 applies tone mapping and output colour-space conversion in
+// `RenderOutputNode` (wrapped by `RenderPipeline` / the deprecated
+// `PostProcessing`). The renderer-side state lives on `WebGPURenderer`
+// (`toneMapping`, `toneMappingExposure`, `outputColorSpace`); when any of them
+// requires a transform, `Renderer.js#needsFrameBufferTarget` allocates an
+// internal floating-point target and the scene is rendered into it before the
+// final fullscreen pass.
+//
+// This section provides:
+//
+// * [`ToneMappingMode`] — the `ToneMapping` constants (`NoToneMapping = 0` …
+//   `NeutralToneMapping = 7`).
+// * CPU reference implementations of every operator (the numerical parity
+//   reference; the WGSL in [`POST_SHADER_WGSL`] is a 1:1 transcription of the
+//   upstream GLSL `tonemapping_pars_fragment.glsl.js`).
+// * [`PostUniform`] — the 16-byte uniform buffer uploaded to the post pass.
+// * [`POST_SHADER_WGSL`] — the fullscreen post-process shader.
+
+/// Tone mapping operator, mirroring the upstream `ToneMapping` constants.
+///
+/// The numeric discriminants match Three.js `constants.js`:
+/// `NoToneMapping = 0`, `LinearToneMapping = 1`, `ReinhardToneMapping = 2`,
+/// `CineonToneMapping = 3`, `ACESFilmicToneMapping = 4`,
+/// `CustomToneMapping = 5` (unsupported), `AgXToneMapping = 6`,
+/// `NeutralToneMapping = 7`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ToneMappingMode {
+    /// No tone mapping (`NoToneMapping = 0`). The colour is passed through.
+    #[default]
+    None,
+    /// Exposure only, clamped to `[0, 1]` (`LinearToneMapping = 1`).
+    Linear,
+    /// `c / (c + 1)`, clamped (`ReinhardToneMapping = 2`).
+    Reinhard,
+    /// Jim Hejl / Richard Burgess-Dawson filmic operator (`CineonToneMapping = 3`).
+    Cineon,
+    /// ACES RRT/ODT fit (`ACESFilmicToneMapping = 4`).
+    AcesFilmic,
+    /// AgX logarithmic tone mapper (`AgXToneMapping = 6`).
+    AgX,
+    /// Khronos PBR neutral tone mapper (`NeutralToneMapping = 7`).
+    Neutral,
+}
+
+impl ToneMappingMode {
+    /// Converts a Three.js numeric `ToneMapping` constant to a mode.
+    ///
+    /// Returns `None` for unknown values and for `CustomToneMapping = 5`
+    /// (there is no generic custom operator in this port).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use three_wgpu::ToneMappingMode;
+    /// assert_eq!(ToneMappingMode::from_three_js(4), Some(ToneMappingMode::AcesFilmic));
+    /// assert_eq!(ToneMappingMode::from_three_js(5), None);
+    /// ```
+    #[must_use]
+    pub fn from_three_js(value: u32) -> Option<Self> {
+        match value {
+            0 => Some(Self::None),
+            1 => Some(Self::Linear),
+            2 => Some(Self::Reinhard),
+            3 => Some(Self::Cineon),
+            4 => Some(Self::AcesFilmic),
+            6 => Some(Self::AgX),
+            7 => Some(Self::Neutral),
+            _ => None,
+        }
+    }
+
+    /// Converts a mode to its Three.js numeric `ToneMapping` constant.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use three_wgpu::ToneMappingMode;
+    /// assert_eq!(ToneMappingMode::AgX.to_three_js(), 6);
+    /// ```
+    #[must_use]
+    pub const fn to_three_js(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Linear => 1,
+            Self::Reinhard => 2,
+            Self::Cineon => 3,
+            Self::AcesFilmic => 4,
+            Self::AgX => 6,
+            Self::Neutral => 7,
+        }
+    }
+
+    /// Returns the upstream constant name (`"NoToneMapping"`, ...).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "NoToneMapping",
+            Self::Linear => "LinearToneMapping",
+            Self::Reinhard => "ReinhardToneMapping",
+            Self::Cineon => "CineonToneMapping",
+            Self::AcesFilmic => "ACESFilmicToneMapping",
+            Self::AgX => "AgXToneMapping",
+            Self::Neutral => "NeutralToneMapping",
+        }
+    }
+
+    /// Returns `true` for [`None`](Self::None) (pass-through).
+    #[must_use]
+    pub const fn is_none(self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+/// Applies `f` component-wise to an RGB triple.
+fn map3(value: [f32; 3], f: impl Fn(f32) -> f32) -> [f32; 3] {
+    [f(value[0]), f(value[1]), f(value[2])]
+}
+
+/// Multiplies a **row-major** 3×3 matrix by a vec3.
+fn mat3_mul_vec3(matrix: &[f32; 9], vector: [f32; 3]) -> [f32; 3] {
+    [
+        matrix[0] * vector[0] + matrix[1] * vector[1] + matrix[2] * vector[2],
+        matrix[3] * vector[0] + matrix[4] * vector[1] + matrix[5] * vector[2],
+        matrix[6] * vector[0] + matrix[7] * vector[1] + matrix[8] * vector[2],
+    ]
+}
+
+/// Linear tone mapping: `clamp(color * exposure, 0, 1)`.
+///
+/// Upstream `linearToneMapping`.
+#[must_use]
+pub fn linear_tone_mapping(color: [f32; 3], exposure: f32) -> [f32; 3] {
+    map3(color, |c| (c * exposure).clamp(0.0, 1.0))
+}
+
+/// Reinhard tone mapping: `clamp(c / (c + 1), 0, 1)` with `c = color * exposure`.
+///
+/// Upstream `reinhardToneMapping`.
+#[must_use]
+pub fn reinhard_tone_mapping(color: [f32; 3], exposure: f32) -> [f32; 3] {
+    map3(color, |c| {
+        let c = c * exposure;
+        (c / (c + 1.0)).clamp(0.0, 1.0)
+    })
+}
+
+/// Cineon tone mapping (Hejl / Burgess-Dawson filmic operator).
+///
+/// Upstream `cineonToneMapping`.
+#[must_use]
+pub fn cineon_tone_mapping(color: [f32; 3], exposure: f32) -> [f32; 3] {
+    map3(color, |c| {
+        let c = (c * exposure - 0.004).max(0.0);
+        let a = c * (c * 6.2 + 0.5);
+        let b = c * (c * 6.2 + 1.7) + 0.06;
+        (a / b).powf(2.2)
+    })
+}
+
+/// The ACES RRT/ODT fit, applied after the ACES input matrix.
+///
+/// Upstream `RRTAndODTFit`.
+#[must_use]
+pub fn rrt_and_odt_fit(color: [f32; 3]) -> [f32; 3] {
+    map3(color, |c| {
+        let a = c * (c + 0.024_578_6) - 0.000_090_537;
+        let b = c * (c * 0.983_729 + 0.432_951_0) + 0.238_081;
+        a / b
+    })
+}
+
+/// ACES input matrix (sRGB → XYZ D65 → D60 → AP1 → RRT_SAT), row-major.
+const ACES_INPUT_MATRIX: [f32; 9] = [
+    0.597_19, 0.354_58, 0.048_23, 0.076_00, 0.908_34, 0.015_66, 0.028_40, 0.133_83, 0.837_77,
+];
+
+/// ACES output matrix (ODT_SAT → XYZ → D60 → D65 → sRGB), row-major.
+const ACES_OUTPUT_MATRIX: [f32; 9] = [
+    1.604_75, -0.531_08, -0.073_67, -0.102_08, 1.108_13, -0.006_05, -0.003_27, -0.072_76, 1.076_02,
+];
+
+/// ACES Filmic tone mapping (Three.js RRT/ODT fit).
+///
+/// Upstream `acesFilmicToneMapping`.
+#[must_use]
+pub fn aces_filmic_tone_mapping(color: [f32; 3], exposure: f32) -> [f32; 3] {
+    let scaled = map3(color, |c| c * exposure / 0.6);
+    let input = mat3_mul_vec3(&ACES_INPUT_MATRIX, scaled);
+    let fitted = rrt_and_odt_fit(input);
+    let output = mat3_mul_vec3(&ACES_OUTPUT_MATRIX, fitted);
+    map3(output, |c| c.clamp(0.0, 1.0))
+}
+
+/// AgX inset matrix (linear sRGB → AgX log space), row-major.
+///
+/// The upstream `mat3(vec3, vec3, vec3)` arguments are columns; they are
+/// transposed here into row-major storage.
+const AGX_INSET_MATRIX: [f32; 9] = [
+    0.856_627_153_315_983,
+    0.095_121_240_538_158_8,
+    0.048_251_606_145_858_3,
+    0.137_318_972_929_847,
+    0.761_241_990_602_591,
+    0.101_439_036_467_562,
+    0.111_898_212_999_95,
+    0.076_799_418_603_190_3,
+    0.811_302_368_396_859,
+];
+
+/// AgX outset matrix (AgX log space → linear sRGB), row-major.
+const AGX_OUTSET_MATRIX: [f32; 9] = [
+    1.127_100_581_814_436_8,
+    -0.110_606_643_096_603_23,
+    -0.016_493_938_717_834_573,
+    -0.141_329_763_498_438_3,
+    1.157_823_702_216_272,
+    -0.016_493_938_717_834_257,
+    -0.141_329_763_498_438_26,
+    -0.110_606_643_096_602_94,
+    1.251_936_406_595_040_5,
+];
+
+/// Linear REC2020 → linear sRGB, row-major.
+const LINEAR_REC2020_TO_LINEAR_SRGB: [f32; 9] = [
+    1.660_5, -0.587_6, -0.072_8, -0.124_6, 1.132_9, -0.008_3, -0.018_2, -0.100_6, 1.118_7,
+];
+
+/// Linear sRGB → linear REC2020, row-major.
+const LINEAR_SRGB_TO_LINEAR_REC2020: [f32; 9] = [
+    0.627_4, 0.329_3, 0.043_3, 0.069_1, 0.919_5, 0.011_3, 0.016_4, 0.088_0, 0.895_6,
+];
+
+/// AgX minimum EV (`AgxMinEv`).
+const AGX_MIN_EV: f32 = -12.473_93;
+
+/// AgX maximum EV (`AgxMaxEv`).
+const AGX_MAX_EV: f32 = 4.026_069;
+
+/// AgX default contrast approximation, applied in the `[0, 1]` log-EV domain.
+///
+/// Upstream `agxDefaultContrastApprox`.
+#[must_use]
+pub fn agx_default_contrast_approx(x: [f32; 3]) -> [f32; 3] {
+    map3(x, |v| {
+        let x2 = v * v;
+        let x4 = x2 * x2;
+        15.5 * (x4 * x2) - 40.14 * (x4 * v)
+            + (31.96 * x4 - 6.868 * (x2 * v) + (0.429_8 * x2 + (0.119_1 * v - 0.002_32)))
+    })
+}
+
+/// AgX tone mapping.
+///
+/// Upstream `agxToneMapping`.
+#[must_use]
+pub fn agx_tone_mapping(color: [f32; 3], exposure: f32) -> [f32; 3] {
+    let mut c = map3(color, |v| v * exposure);
+    c = mat3_mul_vec3(&LINEAR_SRGB_TO_LINEAR_REC2020, c);
+    c = mat3_mul_vec3(&AGX_INSET_MATRIX, c);
+    c = map3(c, |v| v.max(1e-10));
+    c = map3(c, f32::log2);
+    c = map3(c, |v| (v - AGX_MIN_EV) / (AGX_MAX_EV - AGX_MIN_EV));
+    c = map3(c, |v| v.clamp(0.0, 1.0));
+    c = agx_default_contrast_approx(c);
+    c = mat3_mul_vec3(&AGX_OUTSET_MATRIX, c);
+    c = map3(c, |v| v.max(0.0).powf(2.2));
+    c = mat3_mul_vec3(&LINEAR_REC2020_TO_LINEAR_SRGB, c);
+    map3(c, |v| v.clamp(0.0, 1.0))
+}
+
+/// Neutral tone mapping start compression (`0.8 - 0.04`).
+const NEUTRAL_START_COMPRESSION: f32 = 0.8 - 0.04;
+
+/// Neutral tone mapping desaturation (`0.15`).
+const NEUTRAL_DESATURATION: f32 = 0.15;
+
+/// Neutral tone mapping (Khronos PBR neutral).
+///
+/// Upstream `neutralToneMapping`.
+#[must_use]
+pub fn neutral_tone_mapping(color: [f32; 3], exposure: f32) -> [f32; 3] {
+    let mut c = map3(color, |v| v * exposure);
+    let x = c[0].min(c[1]).min(c[2]);
+    let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+    c = map3(c, |v| v - offset);
+    let peak = c[0].max(c[1]).max(c[2]);
+    if peak < NEUTRAL_START_COMPRESSION {
+        return c;
+    }
+    let d = 1.0 - NEUTRAL_START_COMPRESSION;
+    let new_peak = 1.0 - (d * d) / (peak + d - NEUTRAL_START_COMPRESSION);
+    let scale = new_peak / peak;
+    c = map3(c, |v| v * scale);
+    let g = 1.0 - 1.0 / (NEUTRAL_DESATURATION * (peak - new_peak) + 1.0);
+    map3(c, |v| v * (1.0 - g) + new_peak * g)
+}
+
+/// Dispatches to the operator selected by `mode`.
+///
+/// [`ToneMappingMode::None`] is a pass-through.
+#[must_use]
+pub fn apply_tone_mapping(color: [f32; 3], exposure: f32, mode: ToneMappingMode) -> [f32; 3] {
+    match mode {
+        ToneMappingMode::None => color,
+        ToneMappingMode::Linear => linear_tone_mapping(color, exposure),
+        ToneMappingMode::Reinhard => reinhard_tone_mapping(color, exposure),
+        ToneMappingMode::Cineon => cineon_tone_mapping(color, exposure),
+        ToneMappingMode::AcesFilmic => aces_filmic_tone_mapping(color, exposure),
+        ToneMappingMode::AgX => agx_tone_mapping(color, exposure),
+        ToneMappingMode::Neutral => neutral_tone_mapping(color, exposure),
+    }
+}
+
+/// Linear sRGB → sRGB (upstream `sRGBTransferOETF`).
+///
+/// Uses `c <= 0.0031308` (inclusive) exactly like the upstream
+/// `color.lessThanEqual(0.0031308)`.
+#[must_use]
+pub fn linear_to_srgb(color: [f32; 3]) -> [f32; 3] {
+    map3(color, |c| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(0.416_66) - 0.055
+        }
+    })
+}
+
+/// Uniform buffer for the HDR output (tone mapping) pass.
+///
+/// 16 bytes, matching the WGSL `PostUniform` struct in [`POST_SHADER_WGSL`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct PostUniform {
+    /// Tone mapping exposure (`renderer.toneMappingExposure`).
+    pub exposure: f32,
+    /// Tone mapping operator discriminant (`ToneMappingMode::to_three_js`).
+    pub mode: u32,
+    /// Bit flags: bit 0 = linear → sRGB output conversion.
+    pub flags: u32,
+    /// Padding to a 16-byte uniform alignment.
+    pub pad: u32,
+}
+
+impl PostUniform {
+    /// The WGSL struct size in bytes (`16`).
+    pub const SIZE: usize = 16;
+
+    /// Creates a uniform from the renderer state.
+    #[must_use]
+    pub fn new(exposure: f32, mode: ToneMappingMode, srgb_output: bool) -> Self {
+        Self {
+            exposure,
+            mode: mode.to_three_js(),
+            flags: u32::from(srgb_output),
+            pad: 0,
+        }
+    }
+}
+
+/// The WGSL shader for the HDR output pass.
+///
+/// A fullscreen triangle samples the floating-point scene target, applies
+/// `toneMappingExposure` + the selected [`ToneMappingMode`] operator and
+/// optionally converts linear sRGB → sRGB. The tone mapping functions are a
+/// 1:1 transcription of Three.js r188's
+/// [`tonemapping_pars_fragment.glsl.js`](https://github.com/mrdoob/three.js/blob/r188/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js)
+/// (the GLSL `mat3(...)` column order is preserved).
+const POST_SHADER_WGSL: &str = r#"
+struct PostUniform {
+    exposure : f32,
+    mode : u32,
+    flags : u32,
+    pad : u32,
+}
+
+@group(0) @binding(0) var<uniform> post : PostUniform;
+@group(0) @binding(1) var hdr_texture : texture_2d<f32>;
+@group(0) @binding(2) var hdr_sampler : sampler;
+
+// ---------------------------------------------------------------------------
+// Tone mapping operators (upstream tonemapping_pars_fragment.glsl.js)
+// ---------------------------------------------------------------------------
+
+fn linearToneMapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    return clamp( color * exposure, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+
+fn reinhardToneMapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    let c = color * exposure;
+    return clamp( c / ( vec3<f32>( 1.0 ) + c ), vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+
+fn cineonToneMapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    // filmic operator by Jim Hejl and Richard Burgess-Dawson
+    let c = max( vec3<f32>( 0.0 ), color * exposure - 0.004 );
+    let a = c * ( 6.2 * c + 0.5 );
+    let b = c * ( 6.2 * c + 1.7 ) + 0.06;
+    return pow( a / b, vec3<f32>( 2.2 ) );
+}
+
+fn rrtAndODTFit( v : vec3<f32> ) -> vec3<f32> {
+    let a = v * ( v + 0.0245786 ) - 0.000090537;
+    let b = v * ( 0.983729 * v + 0.4329510 ) + 0.238081;
+    return a / b;
+}
+
+fn acesFilmicToneMapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    // sRGB => XYZ => D65_2_D60 => AP1 => RRT_SAT
+    const ACESInputMat : mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>( 0.59719, 0.07600, 0.02840 ),
+        vec3<f32>( 0.35458, 0.90834, 0.13383 ),
+        vec3<f32>( 0.04823, 0.01566, 0.83777 )
+    );
+    // ODT_SAT => XYZ => D60_2_D65 => sRGB
+    const ACESOutputMat : mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>(  1.60475, -0.10208, -0.00327 ),
+        vec3<f32>( -0.53108,  1.10813, -0.07276 ),
+        vec3<f32>( -0.07367, -0.00605,  1.07602 )
+    );
+    var c = color * exposure / 0.6;
+    c = ACESInputMat * c;
+    c = rrtAndODTFit( c );
+    c = ACESOutputMat * c;
+    return clamp( c, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+
+fn agxDefaultContrastApprox( x : vec3<f32> ) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * ( x4 * x2 )
+           - 40.14 * ( x4 * x )
+           + ( 31.96 * x4
+             - 6.868 * ( x2 * x )
+             + ( 0.4298 * x2 + ( 0.1191 * x - 0.00232 ) ) );
+}
+
+fn agxToneMapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    const LINEAR_SRGB_TO_LINEAR_REC2020 : mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>( 0.6274, 0.0691, 0.0164 ),
+        vec3<f32>( 0.3293, 0.9195, 0.0880 ),
+        vec3<f32>( 0.0433, 0.0113, 0.8956 )
+    );
+    const LINEAR_REC2020_TO_LINEAR_SRGB : mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>(  1.6605, -0.1246, -0.0182 ),
+        vec3<f32>( -0.5876,  1.1329, -0.1006 ),
+        vec3<f32>( -0.0728, -0.0083,  1.1187 )
+    );
+    const AgXInsetMatrix : mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>( 0.856627153315983, 0.137318972929847, 0.11189821299995 ),
+        vec3<f32>( 0.0951212405381588, 0.761241990602591, 0.0767994186031903 ),
+        vec3<f32>( 0.0482516061458583, 0.101439036467562, 0.811302368396859 )
+    );
+    const AgXOutsetMatrix : mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>(  1.1271005818144368, -0.1413297634984383,  -0.14132976349843826 ),
+        vec3<f32>( -0.11060664309660323,  1.157823702216272,  -0.11060664309660294 ),
+        vec3<f32>( -0.016493938717834573, -0.016493938717834257, 1.2519364065950405 )
+    );
+    const AgxMinEv : f32 = -12.47393;
+    const AgxMaxEv : f32 = 4.026069;
+
+    var c = color * exposure;
+    c = LINEAR_SRGB_TO_LINEAR_REC2020 * c;
+    c = AgXInsetMatrix * c;
+    // Log2 encoding (avoid 0 or negative numbers for log2).
+    c = max( c, vec3<f32>( 1e-10 ) );
+    c = log2( c );
+    c = ( c - AgxMinEv ) / ( AgxMaxEv - AgxMinEv );
+    c = clamp( c, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+    // Apply sigmoid.
+    c = agxDefaultContrastApprox( c );
+    c = AgXOutsetMatrix * c;
+    // Linearize.
+    c = pow( max( vec3<f32>( 0.0 ), c ), vec3<f32>( 2.2 ) );
+    c = LINEAR_REC2020_TO_LINEAR_SRGB * c;
+    // Gamut mapping. Simple clamp for now.
+    return clamp( c, vec3<f32>( 0.0 ), vec3<f32>( 1.0 ) );
+}
+
+fn neutralToneMapping( color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    const StartCompression : f32 = 0.8 - 0.04;
+    const Desaturation : f32 = 0.15;
+
+    var c = color * exposure;
+    let x = min( c.r, min( c.g, c.b ) );
+    let offset = select( 0.04, x - 6.25 * x * x, x < 0.08 );
+    c = c - offset;
+    let peak = max( c.r, max( c.g, c.b ) );
+    if ( peak < StartCompression ) {
+        return c;
+    }
+    let d = 1.0 - StartCompression;
+    let newPeak = 1.0 - d * d / ( peak + d - StartCompression );
+    c = c * ( newPeak / peak );
+    let g = 1.0 - 1.0 / ( Desaturation * ( peak - newPeak ) + 1.0 );
+    return mix( c, vec3<f32>( newPeak ), g );
+}
+
+fn toneMapping( mode : u32, color : vec3<f32>, exposure : f32 ) -> vec3<f32> {
+    if ( mode == 0u ) { return color; }
+    if ( mode == 1u ) { return linearToneMapping( color, exposure ); }
+    if ( mode == 2u ) { return reinhardToneMapping( color, exposure ); }
+    if ( mode == 3u ) { return cineonToneMapping( color, exposure ); }
+    if ( mode == 4u ) { return acesFilmicToneMapping( color, exposure ); }
+    if ( mode == 6u ) { return agxToneMapping( color, exposure ); }
+    if ( mode == 7u ) { return neutralToneMapping( color, exposure ); }
+    return color;
+}
+
+fn linearToSRGB( c : vec3<f32> ) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow( c, vec3<f32>( 0.41666 ) ) - 0.055;
+    return select( lo, hi, c > vec3<f32>( 0.0031308 ) );
+}
+
+// ---------------------------------------------------------------------------
+// Fullscreen triangle
+// ---------------------------------------------------------------------------
+
+struct VertexOutput {
+    @builtin(position) clip_pos : vec4<f32>,
+    @location(0) uv : vec2<f32>,
+}
+
+@vertex
+fn vs_main( @builtin(vertex_index) vertex_index : u32 ) -> VertexOutput {
+    // Fullscreen triangle: (-1,-1), (3,-1), (-1,3) covers the viewport.
+    let x = f32( vertex_index & 1u ) * 4.0 - 1.0;
+    let y = f32( ( vertex_index >> 1u ) & 1u ) * 4.0 - 1.0;
+    var output : VertexOutput;
+    output.clip_pos = vec4<f32>( x, y, 0.0, 1.0 );
+    output.uv = vec2<f32>( x, y ) * 0.5 + 0.5;
+    return output;
+}
+
+@fragment
+fn fs_main( input : VertexOutput ) -> @location(0) vec4<f32> {
+    let hdr = textureSample( hdr_texture, hdr_sampler, input.uv );
+    let mapped = toneMapping( post.mode, hdr.rgb, post.exposure );
+    let srgb = select( mapped, linearToSRGB( mapped ), ( post.flags & 1u ) != 0u );
+    return vec4<f32>( srgb, clamp( hdr.a, 0.0, 1.0 ) );
+}
+"#;
+
+#[cfg(test)]
+mod hdr_tests {
+    use super::*;
+    use three_core::{CameraHandle, ObjectHandle};
+    use three_geometries::{Attribute, BufferGeometry};
+    use three_materials::{MeshBasicMaterial, MeshBasicMaterialParameters};
+
+    /// Creates a headless renderer, or `None` when no adapter is available.
+    fn headless_renderer() -> Option<WebGpuRenderer> {
+        WebGpuRenderer::new_headless(64, 64).ok()
+    }
+
+    /// Builds a scene with a single triangle facing +Z.
+    ///
+    /// The main shader computes `base * (0.25 + dot(n, normalize(0.5, 1, 0.75)))`
+    /// with `n = (0, 0, 1)`, so the centre pixel radiance is
+    /// `color * 0.807086`.
+    fn hdr_scene(color: [f32; 3]) -> (Scene, CameraHandle) {
+        let mut scene = Scene::new();
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute(
+            "position",
+            Attribute::v3(vec![
+                [-0.5, -0.5, 0.0],
+                [0.5, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+            ]),
+        );
+        geometry.set_attribute(
+            "normal",
+            Attribute::v3(vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]),
+        );
+        geometry.compute_bounding_sphere();
+        let geometry_handle = scene.world.insert_geometry(geometry);
+        let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
+            color: Color::new_rgb(color[0], color[1], color[2]),
+            ..Default::default()
+        });
+        let material_handle = scene.world.insert_material(material);
+        let mesh_handle = scene.create_mesh(geometry_handle, material_handle);
+        scene.add(mesh_handle);
+        scene.set_position(mesh_handle, 0.0, 0.0, 0.0);
+        let camera_handle = scene.create_camera();
+        scene.add(camera_handle);
+        {
+            let camera = scene.world.camera_mut(camera_handle).expect("camera");
+            camera.kind = three_core::CameraKind::Perspective { fov: 60.0, aspect: 1.0 };
+            camera.near = 0.1;
+            camera.far = 100.0;
+            camera.update_projection_matrix();
+        }
+        let object_handle: ObjectHandle = camera_handle.into();
+        scene.set_position(object_handle, 0.0, 0.0, 3.0);
+        scene.update_matrix_world(true);
+        let matrix_world = scene.world.object(object_handle).expect("object").matrix_world;
+        scene
+            .world
+            .camera_mut(camera_handle)
+            .expect("camera")
+            .update_matrix_world_inverse(&matrix_world);
+        (scene, camera_handle)
+    }
+
+    /// Reads the centre pixel of a tightly-packed RGBA8 frame.
+    fn centre_pixel(pixels: &[u8], width: u32, height: u32) -> [u8; 4] {
+        let x = width / 2;
+        let y = height / 2;
+        let offset = ((y * width + x) * 4) as usize;
+        [
+            pixels[offset],
+            pixels[offset + 1],
+            pixels[offset + 2],
+            pixels[offset + 3],
+        ]
+    }
+
+    /// The linear radiance of the centre pixel for `color`.
+    fn centre_radiance(color: [f32; 3]) -> [f32; 3] {
+        let dot = 0.75f32 / (0.5f32 * 0.5 + 1.0 + 0.75 * 0.75).sqrt();
+        let factor = 0.25 + dot;
+        [color[0] * factor, color[1] * factor, color[2] * factor]
+    }
+
+    /// The expected 8-bit channel value for `mode` + `srgb`.
+    fn expected_byte(
+        mode: ToneMappingMode,
+        srgb: bool,
+        radiance: [f32; 3],
+        channel: usize,
+    ) -> u8 {
+        let mapped = apply_tone_mapping(radiance, 1.0, mode);
+        let value = if srgb { linear_to_srgb(mapped) } else { mapped };
+        (value[channel].clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    // --- ToneMappingMode ---------------------------------------------------
+
+    #[test]
+    fn tone_mapping_mode_round_trip() {
+        for mode in [
+            ToneMappingMode::None,
+            ToneMappingMode::Linear,
+            ToneMappingMode::Reinhard,
+            ToneMappingMode::Cineon,
+            ToneMappingMode::AcesFilmic,
+            ToneMappingMode::AgX,
+            ToneMappingMode::Neutral,
+        ] {
+            assert_eq!(ToneMappingMode::from_three_js(mode.to_three_js()), Some(mode));
+        }
+    }
+
+    #[test]
+    fn tone_mapping_mode_three_js_values() {
+        assert_eq!(ToneMappingMode::None.to_three_js(), 0);
+        assert_eq!(ToneMappingMode::Linear.to_three_js(), 1);
+        assert_eq!(ToneMappingMode::Reinhard.to_three_js(), 2);
+        assert_eq!(ToneMappingMode::Cineon.to_three_js(), 3);
+        assert_eq!(ToneMappingMode::AcesFilmic.to_three_js(), 4);
+        assert_eq!(ToneMappingMode::AgX.to_three_js(), 6);
+        assert_eq!(ToneMappingMode::Neutral.to_three_js(), 7);
+        assert_eq!(ToneMappingMode::from_three_js(5), None);
+        assert_eq!(ToneMappingMode::from_three_js(99), None);
+    }
+
+    #[test]
+    fn tone_mapping_mode_names() {
+        assert_eq!(ToneMappingMode::None.name(), "NoToneMapping");
+        assert_eq!(ToneMappingMode::AcesFilmic.name(), "ACESFilmicToneMapping");
+        assert_eq!(ToneMappingMode::AgX.name(), "AgXToneMapping");
+        assert_eq!(ToneMappingMode::Neutral.name(), "NeutralToneMapping");
+        assert!(ToneMappingMode::None.is_none());
+        assert!(!ToneMappingMode::Linear.is_none());
+        assert_eq!(ToneMappingMode::default(), ToneMappingMode::None);
+    }
+
+    // --- CPU parity --------------------------------------------------------
+
+    #[test]
+    fn linear_tone_mapping_known_values() {
+        assert_eq!(linear_tone_mapping([0.5, 1.0, 2.0], 1.0), [0.5, 1.0, 1.0]);
+        assert_eq!(linear_tone_mapping([0.5, 1.0, 2.0], 2.0), [1.0, 1.0, 1.0]);
+        assert_eq!(linear_tone_mapping([0.0, 0.0, 0.0], 1.0), [0.0, 0.0, 0.0]);
+        assert_eq!(linear_tone_mapping([-1.0, 0.5, 2.0], 1.0), [0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn reinhard_tone_mapping_known_values() {
+        let out = reinhard_tone_mapping([0.5, 1.0, 2.0], 1.0);
+        assert!((out[0] - 1.0 / 3.0).abs() < 1e-5);
+        assert!((out[1] - 0.5).abs() < 1e-5);
+        assert!((out[2] - 2.0 / 3.0).abs() < 1e-5);
+        let out = reinhard_tone_mapping([0.5, 1.0, 2.0], 2.0);
+        assert!((out[0] - 0.5).abs() < 1e-5);
+        assert!((out[1] - 2.0 / 3.0).abs() < 1e-5);
+        assert!((out[2] - 0.8).abs() < 1e-5);
+        let out = reinhard_tone_mapping([100.0, 100.0, 100.0], 1.0);
+        assert!(out[0] > 0.99 && out[0] <= 1.0);
+    }
+
+    #[test]
+    fn cineon_tone_mapping_known_values() {
+        let out = cineon_tone_mapping([0.5, 1.0, 2.0], 1.0);
+        assert!((out[0] - 0.500_699_2).abs() < 1e-5);
+        assert!((out[1] - 0.683_541_8).abs() < 1e-5);
+        assert!((out[2] - 0.818_126_3).abs() < 1e-5);
+        let out = cineon_tone_mapping([1.0, 1.0, 1.0], 1.0);
+        assert!((out[0] - 0.683_541_8).abs() < 1e-5);
+        assert_eq!(cineon_tone_mapping([0.0, 0.0, 0.0], 1.0), [0.0, 0.0, 0.0]);
+        assert_eq!(
+            cineon_tone_mapping([-1.0, -1.0, -1.0], 1.0),
+            [0.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn aces_filmic_tone_mapping_known_values() {
+        let out = aces_filmic_tone_mapping([1.0, 1.0, 1.0], 1.0);
+        assert!((out[0] - 0.763_397_4).abs() < 1e-5);
+        assert!((out[1] - 0.763_397_4).abs() < 1e-5);
+        assert!((out[2] - 0.763_389_8).abs() < 1e-5);
+        let out = aces_filmic_tone_mapping([0.18, 0.18, 0.18], 1.0);
+        assert!((out[0] - 0.213_105_4).abs() < 1e-5);
+        let out = aces_filmic_tone_mapping([1.0, 0.0, 0.0], 1.0);
+        assert!((out[0] - 0.957_333_4).abs() < 1e-5);
+        assert!((out[1] - 0.005_323_7).abs() < 1e-5);
+        assert!((out[2] - 0.007_157_7).abs() < 1e-5);
+        assert_eq!(
+            aces_filmic_tone_mapping([0.0, 0.0, 0.0], 1.0),
+            [0.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn agx_tone_mapping_known_values() {
+        let out = agx_tone_mapping([1.0, 1.0, 1.0], 1.0);
+        assert!((out[0] - 0.590_229_4).abs() < 1e-5);
+        assert!((out[1] - 0.590_136_1).abs() < 1e-5);
+        assert!((out[2] - 0.590_102_3).abs() < 1e-5);
+        let out = agx_tone_mapping([0.18, 0.18, 0.18], 1.0);
+        assert!((out[0] - 0.214_548_6).abs() < 1e-5);
+        let out = agx_tone_mapping([1.0, 0.0, 0.0], 1.0);
+        assert!((out[0] - 0.723_275_7).abs() < 1e-5);
+        assert!((out[1] - 0.105_847_2).abs() < 1e-5);
+        assert!((out[2] - 0.066_735_6).abs() < 1e-5);
+        assert_eq!(agx_tone_mapping([0.0, 0.0, 0.0], 1.0), [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn neutral_tone_mapping_known_values() {
+        let out = neutral_tone_mapping([0.18, 0.18, 0.18], 1.0);
+        assert!((out[0] - 0.14).abs() < 1e-5);
+        let out = neutral_tone_mapping([1.0, 1.0, 1.0], 1.0);
+        assert!((out[0] - 0.869_090_9).abs() < 1e-5);
+        let out = neutral_tone_mapping([1.0, 0.0, 0.0], 1.0);
+        assert!((out[0] - 0.88).abs() < 1e-5);
+        assert!((out[1] - 0.015_559_9).abs() < 1e-5);
+        assert_eq!(
+            neutral_tone_mapping([0.0, 0.0, 0.0], 1.0),
+            [0.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn apply_tone_mapping_dispatch() {
+        let color = [0.5, 1.0, 2.0];
+        assert_eq!(apply_tone_mapping(color, 1.0, ToneMappingMode::None), color);
+        for mode in [
+            ToneMappingMode::Linear,
+            ToneMappingMode::Reinhard,
+            ToneMappingMode::Cineon,
+            ToneMappingMode::AcesFilmic,
+            ToneMappingMode::AgX,
+            ToneMappingMode::Neutral,
+        ] {
+            let out = apply_tone_mapping(color, 1.0, mode);
+            for channel in 0..3 {
+                assert!(
+                    out[channel] >= 0.0 && out[channel] <= 1.0,
+                    "{mode:?} channel {channel} out of range: {out:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn linear_to_srgb_known_values() {
+        assert_eq!(linear_to_srgb([0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
+        assert_eq!(linear_to_srgb([1.0, 1.0, 1.0]), [1.0, 1.0, 1.0]);
+        let out = linear_to_srgb([0.5, 0.5, 0.5]);
+        assert!((out[0] - 0.735_360_6).abs() < 1e-5);
+        // The linear segment is exact.
+        let out = linear_to_srgb([0.003_130_8, 0.0, 0.0]);
+        assert!((out[0] - 0.003_130_8 * 12.92).abs() < 1e-6);
+    }
+
+    #[test]
+    fn post_uniform_layout() {
+        assert_eq!(PostUniform::SIZE, 16);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 16);
+        assert_eq!(std::mem::align_of::<PostUniform>(), 4);
+        assert_eq!(bytemuck::bytes_of(&PostUniform::default()).len(), 16);
+        let uniform = PostUniform::new(2.0, ToneMappingMode::AcesFilmic, true);
+        assert_eq!(uniform.exposure, 2.0);
+        assert_eq!(uniform.mode, 4);
+        assert_eq!(uniform.flags, 1);
+        assert_eq!(uniform.pad, 0);
+        let uniform = PostUniform::new(1.0, ToneMappingMode::None, false);
+        assert_eq!(uniform.mode, 0);
+        assert_eq!(uniform.flags, 0);
+    }
+
+    // --- WGSL validation (CONTRACTS.md §9.4) -------------------------------
+
+    #[test]
+    fn post_shader_wgsl_validates() {
+        let module = naga::front::wgsl::parse_str(POST_SHADER_WGSL).expect("post shader must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("post shader must validate");
+        let names: Vec<&str> = module
+            .entry_points
+            .iter()
+            .map(|entry_point| entry_point.name.as_str())
+            .collect();
+        assert!(names.contains(&"vs_main"), "{names:?}");
+        assert!(names.contains(&"fs_main"), "{names:?}");
+    }
+
+    #[test]
+    fn post_shader_wgsl_has_all_operators() {
+        for name in [
+            "linearToneMapping",
+            "reinhardToneMapping",
+            "cineonToneMapping",
+            "acesFilmicToneMapping",
+            "agxToneMapping",
+            "neutralToneMapping",
+            "rrtAndODTFit",
+            "agxDefaultContrastApprox",
+            "linearToSRGB",
+            "toneMapping",
+        ] {
+            assert!(POST_SHADER_WGSL.contains(name), "missing {name}");
+        }
+    }
+
+    // --- renderer state ----------------------------------------------------
+
+    #[test]
+    fn hdr_tonemapping_defaults() {
+        let renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        assert_eq!(renderer.tone_mapping(), ToneMappingMode::None);
+        assert_eq!(renderer.tone_mapping_exposure(), 1.0);
+        assert_eq!(renderer.output_color_space(), ColorSpace::Srgb);
+        assert!(renderer.needs_output_transform());
+        assert!(renderer.srgb_output());
+        assert!(renderer.hdr_target().is_none());
+    }
+
+    #[test]
+    fn hdr_tonemapping_setters() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        renderer.set_tone_mapping(ToneMappingMode::AgX);
+        renderer.set_tone_mapping_exposure(2.5);
+        renderer.set_output_color_space(ColorSpace::LinearSrgb);
+        assert_eq!(renderer.tone_mapping(), ToneMappingMode::AgX);
+        assert_eq!(renderer.tone_mapping_exposure(), 2.5);
+        assert_eq!(renderer.output_color_space(), ColorSpace::LinearSrgb);
+        assert!(renderer.needs_output_transform());
+        assert!(!renderer.srgb_output());
+        renderer.set_tone_mapping(ToneMappingMode::None);
+        assert!(!renderer.needs_output_transform());
+    }
+
+    // --- GPU acceptance ----------------------------------------------------
+
+    /// Acceptance test: every tone mapping operator renders a non-blank frame
+    /// and matches the CPU reference within 8-bit quantisation tolerance.
+    #[test]
+    fn hdr_tonemapping() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = hdr_scene([2.0, 2.0, 2.0]);
+        let camera = scene.camera(camera_handle);
+        let radiance = centre_radiance([2.0, 2.0, 2.0]);
+
+        renderer.set_tone_mapping(ToneMappingMode::None);
+        renderer.render(&scene, camera).expect("render none");
+        assert!(renderer.hdr_target().is_some(), "HDR target must be allocated");
+        assert!(renderer.hdr_target().expect("hdr").is_hdr());
+        let none = renderer.read_pixels().expect("read none");
+        let none_centre = centre_pixel(&none, 64, 64);
+        assert_eq!(none_centre[3], 255, "alpha must be preserved");
+
+        for mode in [
+            ToneMappingMode::Reinhard,
+            ToneMappingMode::Cineon,
+            ToneMappingMode::AcesFilmic,
+            ToneMappingMode::AgX,
+            ToneMappingMode::Neutral,
+        ] {
+            renderer.set_tone_mapping(mode);
+            renderer.render(&scene, camera).expect("render");
+            let pixels = renderer.read_pixels().expect("read");
+            assert_eq!(pixels.len(), none.len());
+            let centre = centre_pixel(&pixels, 64, 64);
+            assert!(
+                centre[0] > 0,
+                "{mode:?} produced a black centre: {centre:?}"
+            );
+            assert_ne!(centre, none_centre, "{mode:?} must change the output");
+            for channel in 0..3 {
+                let expected = expected_byte(mode, true, radiance, channel);
+                let actual = centre[channel];
+                assert!(
+                    actual.abs_diff(expected) <= 3,
+                    "{mode:?} channel {channel}: expected {expected}, got {actual} (centre {centre:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_tonemapping_exposure() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = hdr_scene([0.5, 0.5, 0.5]);
+        let camera = scene.camera(camera_handle);
+        let radiance = centre_radiance([0.5, 0.5, 0.5]);
+
+        renderer.set_tone_mapping(ToneMappingMode::AcesFilmic);
+        renderer.set_tone_mapping_exposure(0.5);
+        renderer.render(&scene, camera).expect("render 0.5");
+        let dark = renderer.read_pixels().expect("read 0.5");
+        renderer.set_tone_mapping_exposure(2.0);
+        renderer.render(&scene, camera).expect("render 2.0");
+        let bright = renderer.read_pixels().expect("read 2.0");
+        let dark_centre = centre_pixel(&dark, 64, 64);
+        let bright_centre = centre_pixel(&bright, 64, 64);
+        assert!(
+            bright_centre[0] > dark_centre[0],
+            "exposure 2.0 must be brighter than 0.5: {dark_centre:?} vs {bright_centre:?}"
+        );
+        let expected = expected_byte(ToneMappingMode::AcesFilmic, true, radiance, 0);
+        assert!(
+            dark_centre[0].abs_diff(expected) <= 3,
+            "exposure 0.5 centre: expected {expected}, got {dark_centre:?}"
+        );
+    }
+
+    #[test]
+    fn hdr_tonemapping_output_color_space() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = hdr_scene([0.5, 0.5, 0.5]);
+        let camera = scene.camera(camera_handle);
+        let radiance = centre_radiance([0.5, 0.5, 0.5]);
+
+        renderer.set_tone_mapping(ToneMappingMode::None);
+        renderer.set_output_color_space(ColorSpace::Srgb);
+        renderer.render(&scene, camera).expect("render srgb");
+        let srgb = renderer.read_pixels().expect("read srgb");
+        renderer.set_output_color_space(ColorSpace::LinearSrgb);
+        renderer.render(&scene, camera).expect("render linear");
+        let linear = renderer.read_pixels().expect("read linear");
+        let srgb_centre = centre_pixel(&srgb, 64, 64);
+        let linear_centre = centre_pixel(&linear, 64, 64);
+        assert!(
+            srgb_centre[0] > linear_centre[0],
+            "sRGB output must be brighter than linear: {srgb_centre:?} vs {linear_centre:?}"
+        );
+        let expected = expected_byte(ToneMappingMode::None, false, radiance, 0);
+        assert!(
+            linear_centre[0].abs_diff(expected) <= 3,
+            "linear centre: expected {expected}, got {linear_centre:?}"
+        );
+    }
+
+    #[test]
+    fn hdr_tonemapping_resize_and_dispose() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = hdr_scene([1.0, 1.0, 1.0]);
+        let camera = scene.camera(camera_handle);
+        renderer.set_tone_mapping(ToneMappingMode::AcesFilmic);
+        renderer.render(&scene, camera).expect("render");
+        assert!(renderer.hdr_target().is_some());
+        // Resizing drops the HDR target; the next render recreates it.
+        renderer.set_size(32, 32);
+        assert!(renderer.hdr_target().is_none());
+        renderer.render(&scene, camera).expect("render after resize");
+        let target = renderer.hdr_target().expect("hdr target");
+        assert_eq!(target.width, 32);
+        assert_eq!(target.height, 32);
+        let frame = renderer.capture_frame().expect("capture");
+        assert_eq!(frame.width, 32);
+        assert_eq!(frame.height, 32);
+        assert!(!frame.is_blank(0));
+        renderer.dispose();
+        assert!(renderer.is_disposed());
+        assert!(renderer.hdr_target().is_none());
     }
 }

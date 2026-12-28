@@ -1515,4 +1515,148 @@ mod tests {
         assert_eq!(info.layer_name, None);
         assert_eq!(info.pixel_aspect, 0.0);
     }
+
+    #[test]
+    fn test_exr_data_window_offset() {
+        let dir = temp_dir();
+        let path = dir.join("offset.exr");
+        // Data window (10, 20)-(11, 21) inside display window (5, 7)-(14, 24).
+        let layer = Layer::new(
+            Vec2(2, 2),
+            LayerAttributes::named("offset").with_position(Vec2(10, 20)),
+            Encoding::FAST_LOSSLESS,
+            SpecificChannels::rgba(|_pos| (1.0f32, 0.5f32, 0.25f32, 1.0f32)),
+        );
+        let attributes = ImageAttributes::new(IntegerBounds::new(Vec2(5, 7), Vec2(10, 18)));
+        let image = Image::empty(attributes).with_layer(layer);
+        image.write().to_file(&path).unwrap();
+        let bytes = read_exr(&path);
+        let doc = ExrLoader::new()
+            .set_data_type(ExrDataType::Float)
+            .parse(&bytes)
+            .unwrap();
+        assert_eq!(doc.width, 2);
+        assert_eq!(doc.height, 2);
+        // Upstream `dataWindow` is the layer rectangle, not the display window.
+        assert_eq!(doc.header.data_window, (10, 20, 11, 21));
+        assert_eq!(doc.header.display_window, (5, 7, 14, 24));
+        let rgba = doc.to_rgba_f32();
+        assert_approx(rgba[0], 1.0);
+        assert_approx(rgba[1], 0.5);
+        assert_approx(rgba[2], 0.25);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn test_exr_half_float_from_f32() {
+        let dir = temp_dir();
+        let path = dir.join("f32_to_half.exr");
+        write_rgba_file(&path, 1, 1, |_, _| (1.0f32, 0.5f32, 0.25f32, 1.0f32)).unwrap();
+        let bytes = read_exr(&path);
+        let doc = ExrLoader::new().parse(&bytes).unwrap();
+        assert_eq!(doc.data_type(), ExrDataType::HalfFloat);
+        let half = doc.data.as_u16().unwrap();
+        assert_eq!(half[0], to_half_float(1.0));
+        assert_eq!(half[1], to_half_float(0.5));
+        assert_eq!(half[2], to_half_float(0.25));
+        assert_eq!(half[3], to_half_float(1.0));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn test_exr_float_from_f16() {
+        let dir = temp_dir();
+        let path = dir.join("f16_to_float.exr");
+        let pixels = SpecificChannels::build()
+            .with_channel::<f16>("R")
+            .with_channel::<f16>("G")
+            .with_channel::<f16>("B")
+            .with_pixel_fn(|_pos| {
+                (f16::from_f32(1.0), f16::from_f32(0.5), f16::from_f32(0.25))
+            });
+        let image = Image::from_channels((1, 1), pixels);
+        image.write().to_file(&path).unwrap();
+        let bytes = read_exr(&path);
+        let doc = ExrLoader::new()
+            .set_data_type(ExrDataType::Float)
+            .parse(&bytes)
+            .unwrap();
+        assert_eq!(doc.data_type(), ExrDataType::Float);
+        let rgba = doc.to_rgba_f32();
+        assert_approx(rgba[0], 1.0);
+        assert_approx(rgba[1], 0.5);
+        assert_approx(rgba[2], 0.25);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn test_exr_scanline_half_float() {
+        let dir = temp_dir();
+        let path = dir.join("scanline_half.exr");
+        let pixels = SpecificChannels::build()
+            .with_channel::<f16>("R")
+            .with_channel::<f16>("G")
+            .with_channel::<f16>("B")
+            .with_channel::<f16>("A")
+            .with_pixel_fn(|pos| {
+                (
+                    f16::from_f32(0.5 + pos.0 as f32 * 0.1),
+                    f16::from_f32(0.25 + pos.1 as f32 * 0.1),
+                    f16::from_f32(0.125),
+                    f16::from_f32(1.0),
+                )
+            });
+        let image = Image::from_encoded_channels(
+            (4, 4),
+            Encoding {
+                compression: Compression::ZIP16,
+                blocks: Blocks::ScanLines,
+                line_order: LineOrder::Increasing,
+            },
+            pixels,
+        );
+        image.write().to_file(&path).unwrap();
+        let bytes = read_exr(&path);
+        let doc = ExrLoader::new().parse(&bytes).unwrap();
+        assert_eq!(doc.header.blocks, ExrBlocks::ScanLines);
+        assert_eq!(doc.header.compression, ExrCompression::Zip16);
+        assert_eq!(doc.data_type(), ExrDataType::HalfFloat);
+        let rgba = doc.to_rgba_f32();
+        // Output row 0 == source row 3 (vertical flip). f16 has ~1e-3
+        // precision, so use the loose comparison.
+        assert_approx_eps(rgba[0], 0.5, 1e-3);
+        assert_approx_eps(rgba[1], 0.55, 1e-3);
+        assert_approx_eps(rgba[2], 0.125, 1e-3);
+        assert_approx_eps(rgba[3], 1.0, 1e-3);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn test_exr_tile_half_float() {
+        let dir = temp_dir();
+        let path = dir.join("tile_half.exr");
+        let layer = Layer::new(
+            Vec2(2, 2),
+            LayerAttributes::named("tile_half"),
+            Encoding {
+                compression: Compression::Uncompressed,
+                blocks: Blocks::Tiles(Vec2(64, 64)),
+                line_order: LineOrder::Increasing,
+            },
+            SpecificChannels::rgba(|_pos| (1.0f16, 0.5f16, 0.25f16, 1.0f16)),
+        );
+        let attributes = ImageAttributes::new(IntegerBounds::from_dimensions(Vec2(2, 2)));
+        let image = Image::empty(attributes).with_layer(layer);
+        image.write().to_file(&path).unwrap();
+        let bytes = read_exr(&path);
+        let doc = ExrLoader::new().parse(&bytes).unwrap();
+        assert!(doc.header.blocks.is_tiled());
+        assert_eq!(doc.data_type(), ExrDataType::HalfFloat);
+        let half = doc.data.as_u16().unwrap();
+        assert_eq!(half[0], 0x3c00); // 1.0
+        assert_eq!(half[1], 0x3800); // 0.5
+        assert_eq!(half[2], 0x3400); // 0.25
+        assert_eq!(half[3], 0x3c00); // 1.0
+        cleanup(&dir);
+    }
 }

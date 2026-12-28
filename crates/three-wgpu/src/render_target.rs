@@ -2093,13 +2093,13 @@ impl PingPong {
 
     /// Returns the index of the write buffer (`0` = target A, `1` = target B).
     #[must_use]
-    pub const fn write_index(&self) -> usize {
+    pub fn write_index(&self) -> usize {
         usize::from(!self.write_a)
     }
 
     /// Returns the index of the read buffer (`0` = target A, `1` = target B).
     #[must_use]
-    pub const fn read_index(&self) -> usize {
+    pub fn read_index(&self) -> usize {
         usize::from(self.write_a)
     }
 
