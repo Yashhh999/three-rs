@@ -1059,17 +1059,6 @@ mod tests {
         (scene, camera_handle)
     }
 
-    /// A small report returned from the `window_create` body.
-    struct WindowReport {
-        size: (u32, u32),
-        physical: (u32, u32),
-        resizable: bool,
-        title: String,
-        frames: u64,
-        msaa: u32,
-        format: wgpu::TextureFormat,
-    }
-
     // ---- config / construction (no window required) ----
 
     #[test]
@@ -1178,9 +1167,77 @@ mod tests {
     }
 
     // ---- acceptance tests (real window; skipped on headless CI) ----
+    //
+    // winit permits only ONE event loop per process (on Windows it also
+    // must be created with `with_any_thread` to run on a libtest worker
+    // thread). Each acceptance test therefore re-executes the test binary
+    // with a phase selector so that `window_create`, `window_resize` and
+    // `window_render` each get a fresh process with a fresh event loop.
+
+    /// Runs a window acceptance phase in an isolated subprocess.
+    fn run_window_phase(phase: &'static str) {
+        let exe = std::env::current_exe().expect("current test executable");
+        let output = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "windowed::tests::window_phase_runner",
+                "--nocapture",
+            ])
+            .env("THREE_RS_WINDOW_PHASE", phase)
+            .output()
+            .expect("spawn test binary");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "window phase `{phase}` failed\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}"
+        );
+    }
 
     #[test]
     fn window_create() {
+        run_window_phase("create");
+    }
+
+    #[test]
+    fn window_resize() {
+        run_window_phase("resize");
+    }
+
+    #[test]
+    fn window_render() {
+        run_window_phase("render");
+    }
+
+    /// The subprocess entry point: runs exactly one acceptance phase.
+    ///
+    /// When run under the normal test harness (no `THREE_RS_WINDOW_PHASE`)
+    /// this is a no-op.
+    #[test]
+    fn window_phase_runner() {
+        let Ok(phase) = std::env::var("THREE_RS_WINDOW_PHASE") else {
+            return;
+        };
+        match phase.as_str() {
+            "create" => phase_create(),
+            "resize" => phase_resize(),
+            "render" => phase_render(),
+            other => panic!("unknown window phase `{other}`"),
+        }
+    }
+
+    /// A small report returned from the `create` phase body.
+    struct WindowReport {
+        size: (u32, u32),
+        physical: (u32, u32),
+        resizable: bool,
+        title: String,
+        frames: u64,
+        msaa: u32,
+        format: wgpu::TextureFormat,
+    }
+
+    fn phase_create() {
         let config = WindowedRendererConfig {
             title: "three-rs window_create".into(),
             width: 320,
@@ -1190,7 +1247,10 @@ mod tests {
             ..Default::default()
         };
         let Some(report) = with_renderer(config, |renderer, _event_loop| {
-            assert!(renderer.is_ready(), "renderer must be ready after can_create_surfaces");
+            assert!(
+                renderer.is_ready(),
+                "renderer must be ready after can_create_surfaces"
+            );
             let window = renderer.window().expect("window must exist");
             assert_eq!(window.title(), "three-rs window_create");
             assert!(window.is_resizable());
@@ -1242,8 +1302,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn window_resize() {
+    fn phase_resize() {
         let config = WindowedRendererConfig {
             width: 320,
             height: 200,
@@ -1325,8 +1384,7 @@ mod tests {
         };
     }
 
-    #[test]
-    fn window_render() {
+    fn phase_render() {
         let config = WindowedRendererConfig {
             width: 64,
             height: 64,

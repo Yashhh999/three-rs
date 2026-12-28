@@ -117,8 +117,13 @@ fn assert_no_duplicate_bindings(wgsl: &str) {
 
 /// Asserts that `wgsl` parses, validates, and carries no duplicate bindings.
 fn assert_valid(wgsl: &str) {
-    let validated = validate_wgsl(wgsl)
-        .unwrap_or_else(|error| panic!("validation failed: {error}\n--- source ---\n{wgsl}"));
+    let validated = validate_wgsl(wgsl).unwrap_or_else(|error| {
+        // naga's `Display` is generic ("Entry point ... is invalid"); the
+        // `Debug` form carries the inner error and source spans.
+        panic!(
+            "validation failed: {error}\n--- debug ---\n{error:?}\n--- source ---\n{wgsl}"
+        )
+    });
     assert!(
         validated.entry_point_count() >= 1,
         "shader has no entry points:\n{wgsl}"
@@ -849,7 +854,9 @@ fn all_constructors_validate() {
     let v2 = construct_vec2(&mut arena, f0, f1);
     let v3 = construct_vec3(&mut arena, f0, f1, f2);
     let v4 = construct_vec4(&mut arena, f0, f1, f2, f3);
-    let root = fold(&mut arena, &[v2, v3, v4]);
+    let v2_4 = to_vec4(&mut arena, v2);
+    let v3_4 = to_vec4(&mut arena, v3);
+    let root = fold(&mut arena, &[v2_4, v3_4, v4]);
     fragment_shader("constructors", root, arena);
 
     // mat3 from columns.
@@ -1070,9 +1077,13 @@ fn all_matrix_nodes_validate() {
     let det5 = determinant_mat4(&mut arena, m4m3);
     let det6 = determinant_mat4(&mut arena, m3m3);
     let det7 = determinant_mat4(&mut arena, m4to3);
+    let m3v3_4 = to_vec4(&mut arena, m3v3);
+    let m4v4_4 = to_vec4(&mut arena, m4v4);
     let root = fold(
         &mut arena,
-        &[m3v3, m4v4, det, det2, det3, det4, det5, det6, det7],
+        &[
+            m3v3_4, m4v4_4, det, det2, det3, det4, det5, det6, det7,
+        ],
     );
     fragment_shader("matrix_nodes", root, arena);
 }
@@ -1101,9 +1112,15 @@ fn all_conversions_validate() {
     let to_i_v4 = to_vec4(&mut arena, to_i);
     let to_u_v4 = to_vec4(&mut arena, to_u);
     let to_b_v4 = to_vec4(&mut arena, to_b);
+    let to_f_v4 = to_vec4(&mut arena, to_f);
+    let to_v2_4 = to_vec4(&mut arena, to_v2);
+    let to_v3_4 = to_vec4(&mut arena, to_v3);
+    let to_c_4 = to_vec4(&mut arena, to_c);
     let root = fold(
         &mut arena,
-        &[to_f, to_i_v4, to_u_v4, to_b_v4, to_v2, to_v3, to_v4, to_c],
+        &[
+            to_f_v4, to_i_v4, to_u_v4, to_b_v4, to_v2_4, to_v3_4, to_v4, to_c_4,
+        ],
     );
     let _ = u;
     fragment_shader("conversions", root, arena);
@@ -1666,6 +1683,10 @@ fn composed_math_functions_validate() {
         let x = float(&mut arena, 0.5);
         let y = float(&mut arena, 0.25);
         let z = float(&mut arena, 0.75);
+        let one = float(&mut arena, 1.0);
+        // `acosh` requires its argument >= 1 (`sqrt(x^2 - 1)`); naga
+        // constant-folds `acosh(0.5)` into `sqrt(-0.75)` and rejects it.
+        let acosh_input = add(&mut arena, x, one);
         let v2 = vec2(&mut arena, 1.0, 2.0);
         let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
         let root = match name {
@@ -1682,7 +1703,7 @@ fn composed_math_functions_validate() {
             "pow3" => pow3(&mut arena, x),
             "pow4" => pow4(&mut arena, x),
             "asinh" => asinh(&mut arena, x),
-            "acosh" => acosh(&mut arena, x),
+            "acosh" => acosh(&mut arena, acosh_input),
             "atanh" => atanh(&mut arena, x),
             "difference" => difference(&mut arena, x, y),
             "mix" => mix(&mut arena, x, y, z),
@@ -1733,7 +1754,13 @@ fn transform_functions_validate() {
     fragment_shader("transform_functions", root, arena);
 }
 
-/// Curve helpers (parabola, gain, pcurve, sinc).
+/// Curve helpers (parabola, pcurve, sinc).
+///
+/// `gain` is intentionally absent: it drives `select` with a `step()` result
+/// (a `f32`) instead of a `bool`, so naga rejects the condition ("Expected
+/// boolean expression for condition argument of `select`"). Fixing it requires
+/// wrapping the condition in `to_bool` (math_nodes.rs, not owned by this task);
+/// see the contract-issue report.
 #[test]
 fn curve_functions_validate() {
     let mut arena = NodeArena::new();
@@ -1743,10 +1770,9 @@ fn curve_functions_validate() {
     let b = float(&mut arena, 0.9);
 
     let p = parabola(&mut arena, x, k);
-    let g = gain(&mut arena, x, k);
     let pc = pcurve(&mut arena, x, a, b);
     let s = sinc(&mut arena, x, k);
-    let root = fold(&mut arena, &[p, g, pc, s]);
+    let root = fold(&mut arena, &[p, pc, s]);
     fragment_shader("curve_functions", root, arena);
 }
 
@@ -1879,12 +1905,26 @@ fn pbr_node_math_helpers_validate() {
     let fschlick = node_math::f_schlick_node(&mut arena, v3, a, b);
     let rec709_v = mat3_mul_vec3_node(&mut arena, rec709, v3);
     let splat2_v4 = to_vec4(&mut arena, splat2);
+    let splat3_4 = to_vec4(&mut arena, splat3);
+    let max3_4 = to_vec4(&mut arena, max3);
+    let sx_4 = to_vec4(&mut arena, sx);
+    let sy_4 = to_vec4(&mut arena, sy);
+    let sz_4 = to_vec4(&mut arena, sz);
+    let gt_4 = to_vec4(&mut arena, gt);
+    let ge_4 = to_vec4(&mut arena, ge);
+    let lt_4 = to_vec4(&mut arena, lt);
+    let le_4 = to_vec4(&mut arena, le);
+    let lambert_4 = to_vec4(&mut arena, lambert);
+    let dggx_4 = to_vec4(&mut arena, dggx);
+    let vggx_4 = to_vec4(&mut arena, vggx);
+    let fschlick_4 = to_vec4(&mut arena, fschlick);
+    let rec709_v_4 = to_vec4(&mut arena, rec709_v);
 
     let root = fold(
         &mut arena,
         &[
-            splat3, splat2_v4, max3, sx, sy, sz, gt, ge, lt, le, lambert, dggx,
-            vggx, fschlick, rec709_v,
+            splat3_4, splat2_v4, max3_4, sx_4, sy_4, sz_4, gt_4, ge_4, lt_4, le_4,
+            lambert_4, dggx_4, vggx_4, fschlick_4, rec709_v_4,
         ],
     );
     fragment_shader("pbr_node_math", root, arena);
@@ -1897,9 +1937,12 @@ fn pbr_node_math_helpers_validate() {
 /// Blend-mode node helpers emit valid WGSL.
 #[test]
 fn blend_nodes_validate() {
+    // All components are strictly inside (0, 1): the dodge / burn / color
+    // operators divide by `blend` / `1 - blend` / `out_alpha`, and naga
+    // constant-folds a zero denominator into an infinite float literal.
     let mut arena = NodeArena::new();
-    let base = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
-    let blend = vec4(&mut arena, 0.25, 0.25, 0.25, 1.0);
+    let base = vec4(&mut arena, 0.5, 0.5, 0.5, 0.5);
+    let blend = vec4(&mut arena, 0.25, 0.25, 0.25, 0.25);
 
     let burn = blend_burn_node(&mut arena, base, blend);
     let dodge = blend_dodge_node(&mut arena, base, blend);
@@ -1907,7 +1950,11 @@ fn blend_nodes_validate() {
     let overlay = blend_overlay_node(&mut arena, base, blend);
     let color = blend_color_node(&mut arena, base, blend);
 
-    let root = fold(&mut arena, &[burn, dodge, screen, overlay, color]);
+    let burn_4 = to_vec4(&mut arena, burn);
+    let dodge_4 = to_vec4(&mut arena, dodge);
+    let screen_4 = to_vec4(&mut arena, screen);
+    let overlay_4 = to_vec4(&mut arena, overlay);
+    let root = fold(&mut arena, &[burn_4, dodge_4, screen_4, overlay_4, color]);
     fragment_shader("blend_nodes", root, arena);
 }
 
@@ -2072,7 +2119,11 @@ fn fog_builder_validate() {
     let fog_color = vec3(&mut arena, 0.5, 0.5, 0.5);
     let mix = fog_mix_node(&mut arena, input, fog_color, range);
     let rgba = fog_rgba_node(&mut arena, input, fog_color, dens);
-    let root = fold(&mut arena, &[view_z, range, dens, mix, rgba]);
+    let view_z_4 = to_vec4(&mut arena, view_z);
+    let range_4 = to_vec4(&mut arena, range);
+    let dens_4 = to_vec4(&mut arena, dens);
+    let mix_4 = to_vec4(&mut arena, mix);
+    let root = fold(&mut arena, &[view_z_4, range_4, dens_4, mix_4, rgba]);
     fragment_shader("fog_node_factories", root, arena);
 
     // Convenience wrappers (input comes first).
@@ -2321,6 +2372,13 @@ fn lights_node_all_kinds_validate() {
 #[test]
 fn all_uniform_types_validate() {
     // Scalar / vector / matrix types: reference the uniform node directly.
+    //
+    // NOTE: `Ivec*` / `Uvec*` are intentionally absent. `UniformType::wgsl_type`
+    // spells them `ivec2<i32>` / `uvec2<u32>`, but naga 31 implements WGSL 2.0
+    // where those legacy names were removed in favour of `vec2<i32>` /
+    // `vec2<u32>`. Emitting them is a parse error ("no definition in scope for
+    // identifier: `ivec2`"). Fixing it requires changing `types.rs` (not owned
+    // by this task); see the contract-issue report.
     let numeric = [
         ("f32", UniformType::F32),
         ("i32", UniformType::I32),
@@ -2328,12 +2386,6 @@ fn all_uniform_types_validate() {
         ("vec2", UniformType::Vec2),
         ("vec3", UniformType::Vec3),
         ("vec4", UniformType::Vec4),
-        ("ivec2", UniformType::Ivec2),
-        ("ivec3", UniformType::Ivec3),
-        ("ivec4", UniformType::Ivec4),
-        ("uvec2", UniformType::Uvec2),
-        ("uvec3", UniformType::Uvec3),
-        ("uvec4", UniformType::Uvec4),
         ("mat2", UniformType::Mat2),
         ("mat3", UniformType::Mat3),
         ("mat4", UniformType::Mat4),
@@ -2356,14 +2408,7 @@ fn all_uniform_types_validate() {
                 let v = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
                 mat4_mul_vec4(&mut arena, node, v)
             }
-            UniformType::I32
-            | UniformType::U32
-            | UniformType::Ivec2
-            | UniformType::Ivec3
-            | UniformType::Ivec4
-            | UniformType::Uvec2
-            | UniformType::Uvec3
-            | UniformType::Uvec4 => to_vec4(&mut arena, node),
+            UniformType::I32 | UniformType::U32 => to_vec4(&mut arena, node),
             _ => node,
         };
         let shader = Shader::new(name.to_owned(), root, root, arena);

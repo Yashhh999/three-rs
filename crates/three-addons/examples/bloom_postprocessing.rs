@@ -1043,33 +1043,36 @@ mod tests {
                 ..MeshStandardMaterialParameters::default()
             },
         ));
-        // Ground plane ONLY (no knot).
-        let ground_geometry = scene.world.insert_geometry(
-            PlaneGeometry::new(PlaneGeometryParameters {
-                width: 24.0,
-                height: 24.0,
-                width_segments: 1,
-                height_segments: 1,
+        // Two spheres: red at x=-2, blue at x=+2.
+        let sphere_geometry = scene.world.insert_geometry(
+            three_geometries::SphereGeometry::new(three_geometries::SphereGeometryParameters {
+                radius: 1.0,
+                width_segments: 16,
+                height_segments: 12,
+                ..three_geometries::SphereGeometryParameters::new()
             })
             .into_buffer_geometry(),
         );
-        let ground_material = scene.world.insert_material(MeshStandardMaterial::new(
-            MeshStandardMaterialParameters {
-                color: Color::new_hex(0x0a_0a_12),
-                roughness: 0.95,
-                metalness: 0.0,
-                ..MeshStandardMaterialParameters::default()
-            },
-        ));
-        let ground = scene.create_mesh(ground_geometry, ground_material);
-        scene.add(ground);
-        scene.set_position(ground, 0.0, -2.2, 0.0);
-        scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
+        for (x, color) in [(-2.0_f32, 0xff_00_00_u32), (2.0, 0x00_00_ff)] {
+            let material = scene.world.insert_material(MeshStandardMaterial::new(
+                MeshStandardMaterialParameters {
+                    color: Color::new_hex(color),
+                    roughness: 0.5,
+                    metalness: 0.0,
+                    ..MeshStandardMaterialParameters::default()
+                },
+            ));
+            let sphere = scene.create_mesh(sphere_geometry, material);
+            scene.add(sphere);
+            scene.set_position(sphere, x, 0.0, 0.0);
+        }
         scene.update_matrix_world(true);
         let mut renderer = make_renderer(320, 180)?;
         renderer.render(&scene, &camera)?;
         let frame = renderer.capture_frame()?;
-        println!("DEBUG ground-only: mean={} unique={} raw={:?}", frame.mean_luma(), frame.unique_colors(), &frame.rgba[..8]);
+        let red_pixels = frame.rgba.chunks_exact(4).filter(|p| p[0] > 100 && p[1] < 50 && p[2] < 50).count();
+        let blue_pixels = frame.rgba.chunks_exact(4).filter(|p| p[2] > 100 && p[0] < 50 && p[1] < 50).count();
+        println!("DEBUG two-spheres: mean={} unique={} red={} blue={}", frame.mean_luma(), frame.unique_colors(), red_pixels, blue_pixels);
         std::fs::create_dir_all(output_dir())?;
         std::fs::write(output_dir().join("debug_minimal.png"), frame.to_png()?)?;
         Ok(())

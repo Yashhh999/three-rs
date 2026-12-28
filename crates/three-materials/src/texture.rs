@@ -78,26 +78,14 @@
 )]
 
 use std::f32::consts::PI;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::Map;
-use serde_json::Value;
-use serde_json::json;
-use three_core::Event;
-use three_core::EventDispatcher;
-use three_core::ListenerId;
-use three_core::Uuid;
-use three_math::ColorSpace;
-use three_math::Matrix3;
-use three_math::Vector2;
-use three_math::Vector3;
-use three_math::floor_power_of_two;
+use serde_json::{Map, Value, json};
+use three_core::{Event, EventDispatcher, ListenerId, Uuid};
+use three_math::{ColorSpace, Matrix3, Vector2, Vector3, floor_power_of_two};
 
 use crate::cube_texture::CubeTexture;
-use crate::texture_source::Image;
-use crate::texture_source::TextureData;
-use crate::texture_source::TextureSource;
+use crate::texture_source::{Image, TextureData, TextureSource};
 
 /// Process-global texture id counter (upstream `let _textureId = 0`).
 static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(0);

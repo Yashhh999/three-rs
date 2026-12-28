@@ -483,11 +483,11 @@ pub fn build_prop_boxes(
             scene
                 .object_mut(mesh.into())
                 .set_rotation_from_euler(&Euler::new(
-                0.0,
-                *rotation_y,
-                0.0,
-                EulerOrder::XYZ,
-            ));
+                    0.0,
+                    *rotation_y,
+                    0.0,
+                    EulerOrder::XYZ,
+                ));
             mesh
         })
         .collect()
