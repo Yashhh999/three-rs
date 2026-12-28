@@ -26,7 +26,33 @@
       "Complete asset loaders",
       "15 reference examples (interactive + headless)",
       "Optional CUDA compute backend (three-cuda)"
-    ]
+    ],
+    "gates": {
+      "test": {
+        "command": "cargo test --workspace --all-targets",
+        "exit": 0,
+        "tests_passed": 3751,
+        "tests_failed": 0,
+        "binaries": 38,
+        "warnings": 0
+      },
+      "clippy": {
+        "command": "cargo clippy --workspace --all-targets -- -D warnings",
+        "exit": 0,
+        "warnings": 0
+      }
+    },
+    "release": {
+      "tag": "v0.2.0",
+      "commit": "9b2a3b0a3622a3a3fdf04c82eac1f50742e63305",
+      "url": "https://github.com/Yashhh999/three-rs/releases/tag/v0.2.0",
+      "latest": true,
+      "author": "Yash Gupta <Yashhh999@users.noreply.github.com>",
+      "co_author": "three-rs Orchestrator <orchestrator@three-rs.dev>",
+      "loc": 253928,
+      "crates": 11,
+      "examples": 15
+    }
   },
   "waves": {
     "current": 4,

@@ -1154,3 +1154,34 @@ documents the correction. Fixed the test to assert `BasicDepthPacking`
 **Note:** `cargo test` is fail-fast by default — the first run stopped at
 this failure (2,199 tests / 30 binaries) and never reached
 three-tsl/three-wgpu. The release gate is re-run in full after the fix.
+
+### FINAL GATE RESULTS (2026-12-29T03:00Z) — GREEN
+```
+$ cargo test --workspace --all-targets
+exit=0  tests_passed=3751  tests_failed=0  binaries=38  warnings=0
+
+$ cargo clippy --workspace --all-targets -- -D warnings
+exit=0  warnings=0
+```
+
+Two repairs were required to reach green:
+1. `parity_depth_packing` — stale v0.1.0 spec error (`RGBADepthPacking`);
+   corrected to upstream `BasicDepthPacking` (`f7b047c`).
+2. `three-cuda/src/interop.rs` — `clippy::assertions_on_constants`;
+   moved two const-only `assert!`s into a `const { }` block (`8683ec3`).
+
+### RELEASE v0.2.0 (2026-12-29T03:05Z)
+* Tag `v0.2.0` → commit `9b2a3b0` (annotated, tagger **Yash Gupta**).
+* GitHub release (Latest):
+  <https://github.com/Yashhh999/three-rs/releases/tag/v0.2.0>
+* **Attribution reversed** per owner request: all 96 commits now
+  **authored + committed by Yash Gupta**
+  (`Yashhh999@users.noreply.github.com`), **co-authored by the
+  three-rs Orchestrator** (`orchestrator@three-rs.dev`). Verified on
+  GitHub: the only author across the whole history is Yash Gupta.
+* The `v0.1.0` annotated tag was remapped to the rewritten commit
+  `430ff50` (same tree/message, new identity); tagger now Yash Gupta.
+* `prepare-commit-msg` hook updated to append the orchestrator
+  co-author trailer; `git config user.name/email` set to Yash Gupta.
+* Pre-rewrite history preserved in local branch
+  `backup-before-attribution-swap` (NOT pushed) as a safety net.
