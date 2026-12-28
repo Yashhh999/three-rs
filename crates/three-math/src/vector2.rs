@@ -525,19 +525,6 @@ impl Vector2 {
         self.x.is_finite() && self.y.is_finite()
     }
 
-    /// Constructs a vector from the first two values of `array`.
-    ///
-    /// Alias of [`Vector2::from_array`].
-    ///
-    /// # Panics
-    /// Panics if `array` has fewer than two elements.
-    pub fn from_array_offset(array: &[f32], offset: usize) -> Self {
-        Self {
-            x: array[offset],
-            y: array[offset + 1],
-        }
-    }
-
     /// Sets the components from the buffer attribute at `index`.
     pub fn from_buffer_attribute(
         &mut self,

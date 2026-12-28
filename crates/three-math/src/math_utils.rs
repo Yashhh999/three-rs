@@ -601,7 +601,7 @@ pub mod MathUtils {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::PI;
+    use std::f32::consts::{FRAC_PI_2, PI};
 
     use bytemuck::{Pod, Zeroable};
 

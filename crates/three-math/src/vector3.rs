@@ -1156,13 +1156,9 @@ mod tests {
     }
 
     fn translation(x: f32, y: f32, z: f32) -> Matrix4 {
-        let mut m = Matrix4::from_array(&[
+        Matrix4::from_array(&[
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0,
-        ]);
-        m.elements[12] = x;
-        m.elements[13] = y;
-        m.elements[14] = z;
-        m
+        ])
     }
 
     #[test]
@@ -1272,10 +1268,11 @@ mod tests {
             Vector3::new(-3.0, 6.0, -3.0)
         );
         // Anti-commutativity.
-        assert_eq!(
-            a.clone().cross(&b),
-            -b.clone().cross(&a)
-        );
+        let mut c1 = a;
+        c1.cross(&b);
+        let mut c2 = b;
+        c2.cross(&a);
+        assert_eq!(c1, -c2);
 
         assert!(approx(a.length_sq(), 14.0));
         assert!(approx(a.length(), 14.0f32.sqrt()));
@@ -1392,8 +1389,6 @@ mod tests {
         // apply_axis_angle matches the quaternion path.
         let axis = Vector3::UNIT_Z;
         let v1 = Vector3::new(1.0, 0.0, 0.0).apply_axis_angle(&axis, FRAC_PI_2);
-        let v2 = Vector3::new(1.0, 0.0, 0.0).apply_quaternion(&q);
-        let _ = v2;
         assert!(approx_vec(v1, Vector3::new(0.0, 1.0, 0.0)));
 
         // apply_euler matches apply_quaternion.
@@ -1468,7 +1463,7 @@ mod tests {
     #[test]
     fn vector3_transform_helpers() {
         // apply_matrix3
-        let m3 = Matrix3::from_array(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        let m3 = Matrix3::identity();
         let v = Vector3::new(1.0, 2.0, 3.0).apply_matrix3(&m3);
         assert_eq!(v, Vector3::new(1.0, 2.0, 3.0));
 

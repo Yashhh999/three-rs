@@ -557,7 +557,7 @@ impl World {
     pub fn insert_object(&mut self, object: Object3D) -> ObjectHandle {
         let matrix_world = object.matrix_world;
         let visible = object.visible;
-        let handle = self.objects.insert_handle(object);
+        let handle = ObjectHandle::from_handle(self.objects.insert_handle(object));
         self.ensure_soa();
         let index = handle.index();
         self.world_matrices[index] = matrix_world;

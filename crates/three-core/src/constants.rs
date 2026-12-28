@@ -977,7 +977,7 @@ mod tests {
             CustomBlending,
             MaterialBlending,
         ];
-        let mut sorted = blending;
+        let mut sorted = blending.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), blending.len());
@@ -991,7 +991,7 @@ mod tests {
             GreaterDepth,
             NotEqualDepth,
         ];
-        let mut sorted = depth;
+        let mut sorted = depth.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), depth.len());
@@ -1005,7 +1005,7 @@ mod tests {
             AgXToneMapping,
             NeutralToneMapping,
         ];
-        let mut sorted = tone;
+        let mut sorted = tone.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), tone.len());
@@ -1014,7 +1014,9 @@ mod tests {
     #[test]
     fn constants_string_values() {
         assert!(REVISION.chars().all(|c| c.is_ascii_digit() || c == 'd' || c == 'e' || c == 'v'));
-        assert!(SRGBColorSpace.chars().all(char::is_ascii_lowercase));
+        assert!(SRGBColorSpace
+            .chars()
+            .all(|character| character.is_ascii_lowercase()));
         assert!(LinearSRGBColorSpace.contains('-'));
         assert!(GLSL3.contains(' '));
         assert_eq!(NoColorSpace.len(), 0);

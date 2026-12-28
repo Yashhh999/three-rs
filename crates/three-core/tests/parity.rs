@@ -23,7 +23,18 @@ fn assert_matrix_near(a: &Matrix4, b: &Matrix4) {
 }
 
 /// Link `child` under `parent` in the arena-backed graph.
+///
+/// `Scene::add` only attaches to the scene root, so nested hierarchies are
+/// built by writing the public `parent` / `children` fields directly — exactly
+/// what `Scene::add` does internally. The child is detached from any previous
+/// parent first, so linking is idempotent.
 fn link(scene: &mut Scene, parent: ObjectHandle, child: ObjectHandle) {
+    if let Some(old_parent) = scene.object(child).parent {
+        scene
+            .object_mut(old_parent)
+            .children
+            .retain(|existing| *existing != child);
+    }
     scene.object_mut(child).parent = Some(parent);
     scene.object_mut(parent).children.push(child);
 }

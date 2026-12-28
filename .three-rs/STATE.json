@@ -38,7 +38,7 @@
   "crates": {
     "three-math": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 8010,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -47,11 +47,12 @@
         3,
         4,
         5
-      ]
+      ],
+      "test_loc": 2389
     },
     "three-core": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 7699,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -61,11 +62,12 @@
         9,
         10,
         11
-      ]
+      ],
+      "test_loc": 2351
     },
     "three-geometries": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 129,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -73,11 +75,12 @@
         13,
         14,
         15
-      ]
+      ],
+      "test_loc": 0
     },
     "three-materials": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 126,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -87,22 +90,24 @@
         19,
         20,
         21
-      ]
+      ],
+      "test_loc": 0
     },
     "three-lights": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 72,
       "tests": 0,
       "warnings": 0,
       "agents": [
         22,
         23,
         24
-      ]
+      ],
+      "test_loc": 0
     },
     "three-animation": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 71,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -110,11 +115,12 @@
         26,
         27,
         28
-      ]
+      ],
+      "test_loc": 0
     },
     "three-tsl": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 88,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -126,11 +132,12 @@
         34,
         35,
         36
-      ]
+      ],
+      "test_loc": 0
     },
     "three-wgpu": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 108,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -141,11 +148,12 @@
         41,
         42,
         43
-      ]
+      ],
+      "test_loc": 0
     },
     "three-loaders": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 70,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -153,18 +161,20 @@
         45,
         46,
         47
-      ]
+      ],
+      "test_loc": 0
     },
     "three-addons": {
       "status": "scaffolded",
-      "loc": 0,
+      "loc": 128,
       "tests": 0,
       "warnings": 0,
       "agents": [
         48,
         49,
         50
-      ]
+      ],
+      "test_loc": 0
     }
   },
   "gates": {
@@ -197,10 +207,10 @@
     }
   },
   "storage": {
-    "reference_clone_mb": 0,
-    "target_dir_mb": 0,
-    "source_loc": 0,
-    "notes": "Tracked in JOURNAL.md and updated by the Orchestrator after each wave."
+    "source_loc": 16501,
+    "source_code_loc": 11327,
+    "test_loc": 4740,
+    "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T14:56:48Z"
 }

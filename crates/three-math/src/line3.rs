@@ -155,8 +155,8 @@ impl Line3 {
         let e = d2x * d2x + d2y * d2y + d2z * d2z; // squared length of S2
         let f = d2x * rx + d2y * ry + d2z * rz;
 
-        let s;
-        let t;
+        let mut s;
+        let mut t;
 
         if a <= EPSILON && e <= EPSILON {
             // Both segments degenerate into points.
@@ -262,6 +262,7 @@ fn apply_matrix4_to_point(v: &Vector3, m: &Matrix4) -> Vector3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::mem::{align_of, size_of};
 
     fn v3(x: f32, y: f32, z: f32) -> Vector3 {
         Vector3 { x, y, z }
@@ -400,7 +401,7 @@ mod tests {
 
     #[test]
     fn line3_pod_size() {
-        assert_eq!(core::mem::size_of::<Line3>(), 24);
-        assert_eq!(core::mem::align_of::<Line3>(), 4);
+        assert_eq!(size_of::<Line3>(), 24);
+        assert_eq!(align_of::<Line3>(), 4);
     }
 }

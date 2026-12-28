@@ -214,9 +214,9 @@ mod tests {
     #[test]
     fn matrix2_set_identity() {
         let mut m = Matrix2::from_row_major(1.0, 2.0, 3.0, 4.0);
+        let m_raw: *const Matrix2 = &m;
         let r = m.set_identity();
-        assert!(std::ptr::eq(r, &m));
-        drop(r);
+        assert!(std::ptr::eq(r, m_raw));
         assert_eq!(m.elements, [1.0, 0.0, 0.0, 1.0]);
     }
 

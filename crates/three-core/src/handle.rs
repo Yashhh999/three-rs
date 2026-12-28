@@ -72,7 +72,7 @@ impl Handle {
     #[inline]
     #[must_use]
     pub const fn is_null(self) -> bool {
-        self == Handle::NULL
+        self.index == u32::MAX && self.generation == 0
     }
 }
 
@@ -596,7 +596,7 @@ mod tests {
         assert_eq!(arena.get(a).map(String::as_str), Some("a"));
         assert_eq!(arena.get(b).map(String::as_str), Some("b"));
         assert_eq!(arena.get(c).map(String::as_str), Some("c"));
-        assert_eq!(arena.get_mut(b).map(String::as_str), Some("b"));
+        assert_eq!(arena.get_mut(b).map(|value| value.as_str()), Some("b"));
         assert!(arena.get(3).is_none());
         assert!(arena.get(u32::MAX).is_none());
 

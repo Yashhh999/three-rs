@@ -18,8 +18,15 @@ const EPS: f32 = 1e-4;
 ///
 /// `Scene::add` only attaches to the scene root, so nested hierarchies are
 /// built by writing the public `parent` / `children` fields directly — exactly
-/// what `Scene::add` does internally.
+/// what `Scene::add` does internally. The child is detached from any previous
+/// parent first, so linking is idempotent.
 fn link(scene: &mut Scene, parent: ObjectHandle, child: ObjectHandle) {
+    if let Some(old_parent) = scene.object(child).parent {
+        scene
+            .object_mut(old_parent)
+            .children
+            .retain(|existing| *existing != child);
+    }
     scene.object_mut(child).parent = Some(parent);
     scene.object_mut(parent).children.push(child);
 }
@@ -420,6 +427,7 @@ fn integration_camera_projection_roundtrip() {
 
     // Place the camera at (0, 0, 5) with identity rotation (looking down -Z).
     let camera_object: ObjectHandle = camera.into();
+    let _ = scene.add(camera_object);
     scene.object_mut(camera_object).position = Vector3::new(0.0, 0.0, 5.0);
     scene.object_mut(camera_object).quaternion = Quaternion::identity();
     scene.object_mut(camera_object).scale = Vector3::new(1.0, 1.0, 1.0);
