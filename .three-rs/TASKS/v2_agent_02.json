@@ -1,0 +1,30 @@
+{
+  "id": 2,
+  "name": "anim-uuid-migration",
+  "crate": "three-animation",
+  "wave": 1,
+  "status": "pending",
+  "owned_files": [
+    "crates/three-animation/src/animation_clip.rs",
+    "crates/three-animation/src/skeleton.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/animation/AnimationClip.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/objects/Skeleton.js"
+  ],
+  "required_contracts": [
+    "AnimationClip",
+    "uuid::Uuid"
+  ],
+  "acceptance_tests": [
+    "clip_uuid_is_uuid",
+    "skeleton_uuid_is_uuid"
+  ],
+  "estimated_loc": 800,
+  "depends_on": [],
+  "notes": [
+    "Switch String ids to uuid::Uuid v4."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-02",
+  "dispatch_prompt": "You are **Subagent 2/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_2.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-2` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}

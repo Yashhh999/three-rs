@@ -1,0 +1,29 @@
+{
+  "id": 36,
+  "name": "load-obj-mtl",
+  "crate": "three-loaders",
+  "wave": 2,
+  "status": "pending",
+  "owned_files": [
+    "crates/three-loaders/src/obj_loader.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/OBJLoader.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/examples/jsm/loaders/MTLLoader.js"
+  ],
+  "required_contracts": [
+    "OBJLoader",
+    "MTLLoader"
+  ],
+  "acceptance_tests": [
+    "obj_parse",
+    "mtl_parse"
+  ],
+  "estimated_loc": 1000,
+  "depends_on": [],
+  "notes": [
+    "OBJ + MTL full spec."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-36",
+  "dispatch_prompt": "You are **Subagent 36/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_36.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-36` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}

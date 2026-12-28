@@ -1,0 +1,30 @@
+{
+  "id": 50,
+  "name": "examples-batch-50",
+  "crate": "three-addons",
+  "wave": 3,
+  "status": "pending",
+  "owned_files": [
+    "examples/cube_camera_refraction.rs",
+    "examples/room_environment.rs",
+    "examples/headless_triangle.rs"
+  ],
+  "upstream_refs": [],
+  "required_contracts": [
+    "example",
+    "headless",
+    "winit"
+  ],
+  "acceptance_tests": [
+    "example_cube_camera_refraction_headless",
+    "example_room_environment_headless",
+    "example_headless_triangle_headless"
+  ],
+  "estimated_loc": 2400,
+  "depends_on": [],
+  "notes": [
+    "Reference scenes: cube_camera_refraction, room_environment, headless_triangle. Dual interactive (winit) + --headless PNG."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-50",
+  "dispatch_prompt": "You are **Subagent 50/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_50.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-50` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}

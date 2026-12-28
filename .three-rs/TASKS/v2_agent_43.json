@@ -1,0 +1,26 @@
+{
+  "id": 43,
+  "name": "cuda-kernels-skinning",
+  "crate": "three-cuda",
+  "wave": 2,
+  "status": "pending",
+  "owned_files": [
+    "crates/three-cuda/src/kernels.rs"
+  ],
+  "upstream_refs": [],
+  "required_contracts": [
+    "skinning",
+    "sm_89",
+    "cudarc"
+  ],
+  "acceptance_tests": [
+    "cuda_skinning"
+  ],
+  "estimated_loc": 1500,
+  "depends_on": [],
+  "notes": [
+    "Batched skinning kernel."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-43",
+  "dispatch_prompt": "You are **Subagent 43/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_43.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-43` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}

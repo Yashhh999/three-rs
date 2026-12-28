@@ -1,0 +1,32 @@
+{
+  "id": 48,
+  "name": "examples-batch-48",
+  "crate": "three-addons",
+  "wave": 3,
+  "status": "pending",
+  "owned_files": [
+    "examples/cascaded_shadows.rs",
+    "examples/bloom_postprocessing.rs",
+    "examples/fog_tonemapping.rs",
+    "examples/morph_targets.rs"
+  ],
+  "upstream_refs": [],
+  "required_contracts": [
+    "example",
+    "headless",
+    "winit"
+  ],
+  "acceptance_tests": [
+    "example_cascaded_shadows_headless",
+    "example_bloom_postprocessing_headless",
+    "example_fog_tonemapping_headless",
+    "example_morph_targets_headless"
+  ],
+  "estimated_loc": 3200,
+  "depends_on": [],
+  "notes": [
+    "Reference scenes: cascaded_shadows, bloom_postprocessing, fog_tonemapping, morph_targets. Dual interactive (winit) + --headless PNG."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-48",
+  "dispatch_prompt": "You are **Subagent 48/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_48.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-48` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}

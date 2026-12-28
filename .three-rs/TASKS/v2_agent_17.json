@@ -1,0 +1,29 @@
+{
+  "id": 17,
+  "name": "tsl-skinning-morph",
+  "crate": "three-tsl",
+  "wave": 1,
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/skinning_nodes.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/accessors/Skinning.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/accessors/Morph.js"
+  ],
+  "required_contracts": [
+    "skinning",
+    "morph"
+  ],
+  "acceptance_tests": [
+    "skinning_validates",
+    "morph_validates"
+  ],
+  "estimated_loc": 1200,
+  "depends_on": [],
+  "notes": [
+    "Skinning + morph node emitters."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-17",
+  "dispatch_prompt": "You are **Subagent 17/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_17.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-17` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}

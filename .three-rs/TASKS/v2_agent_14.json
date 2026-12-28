@@ -1,0 +1,31 @@
+{
+  "id": 14,
+  "name": "tsl-tonemapping-aces",
+  "crate": "three-tsl",
+  "wave": 1,
+  "status": "pending",
+  "owned_files": [
+    "crates/three-tsl/src/tonemapping_nodes.rs"
+  ],
+  "upstream_refs": [
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/display/ToneMappingNode.js",
+    "C:/Users/gupta/AppData/Local/Temp/threejs-ref/src/nodes/display/ToneMappingFunctions.js"
+  ],
+  "required_contracts": [
+    "tone_mapping",
+    "aces_filmic",
+    "agx",
+    "neutral"
+  ],
+  "acceptance_tests": [
+    "tonemapping_aces_validates",
+    "tonemapping_agx_validates"
+  ],
+  "estimated_loc": 1500,
+  "depends_on": [],
+  "notes": [
+    "ACES Filmic, AgX, Neutral, Reinhard tone mapping."
+  ],
+  "env": "CARGO_TARGET_DIR=/tmp/three-rs-agent-14",
+  "dispatch_prompt": "You are **Subagent 14/50** upgrading `three-rs` to **v0.2.0**.\n1. Read `.three-rs/CONTRACTS.md` and `.three-rs/TASKS/v2_agent_14.json`.\n2. Compare against `C:\\Users\\gupta\\AppData\\Local\\Temp\\threejs-ref\\` for 1:1 parity with Three.js r188.\n3. Edit ONLY your assigned files. Set `CARGO_TARGET_DIR=/tmp/three-rs-agent-14` when running cargo to avoid target lock contention.\n4. Ensure zero rustc/clippy warnings and complete tests before finishing.\n"
+}
