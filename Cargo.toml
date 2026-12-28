@@ -11,10 +11,11 @@ members = [
     "crates/three-wgpu",
     "crates/three-loaders",
     "crates/three-addons",
+    "crates/three-cuda",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -47,6 +48,11 @@ png = "0.18"
 log = "0.4"
 tracing = "0.1"
 env_logger = "0.11"
+# ---- v0.2.0 additions ----
+winit = "0.31"
+uuid = { version = "1", features = ["v4", "serde"] }
+cudarc = "0.19"
+ash = "0.38"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

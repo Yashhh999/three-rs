@@ -1,0 +1,37 @@
+[package]
+name = "three-cuda"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Optional NVIDIA CUDA compute accelerator for three-rs: zero-copy Vulkan-CUDA interop, batched skinning, morph blending, 100k-instance transforms"
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+# Enable the real CUDA backend. Without this feature the crate compiles to a
+# pure-Rust CPU/WGSL fallback so CI passes on machines without an NVIDIA GPU.
+cuda = ["dep:cudarc", "dep:ash"]
+
+[dependencies]
+three-math = { path = "../three-math" }
+three-core = { path = "../three-core" }
+three-geometries = { path = "../three-geometries" }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+thiserror = { workspace = true }
+rayon = { workspace = true }
+smallvec = { workspace = true }
+num-traits = { workspace = true }
+cudarc = { workspace = true, optional = true }
+ash = { workspace = true, optional = true }
+# NOTE: `optional` is set here (crate level), not in the workspace dependency
+# table — Cargo rejects optional workspace dependencies.
+
+[dev-dependencies]
+anyhow = { workspace = true }
+
+[lints]
+workspace = true
