@@ -164,7 +164,7 @@
     },
     "three-loaders": {
       "status": "pending",
-      "loc": 24600,
+      "loc": 24652,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -173,7 +173,7 @@
         46,
         47
       ],
-      "test_loc": 12754
+      "test_loc": 12806
     },
     "three-addons": {
       "status": "pending",
@@ -225,9 +225,9 @@
     }
   },
   "storage": {
-    "source_loc": 179674,
-    "source_code_loc": 129403,
-    "test_loc": 64141,
+    "source_loc": 179726,
+    "source_code_loc": 129433,
+    "test_loc": 64193,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T16:10:00Z"

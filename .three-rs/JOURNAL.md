@@ -514,6 +514,17 @@ trailer to every future commit automatically. Verified via `gh api`.
 61. 6 × `ambiguous_glob_reexports` at `lib.rs:60` (math_nodes ↔ pbr_nodes:
     `one_minus`, `reciprocal`, `saturate`, `pow2`, `pow4`, `smoothstep`).
 
+**TSL (from agent 33)**
+62. `src/nodes/pbr/*.js` does NOT exist in r188 — PBR was split into
+    `src/nodes/functions/BSDF/`, `src/nodes/functions/{PhysicalLightingModel,
+    PhongLightingModel}.js`, `src/nodes/lighting/EnvironmentNode.js`,
+    `src/nodes/pmrem/`. Task JSON corrected.
+63. **Glob re-export ambiguity FIXED** — pbr_nodes' scalar helpers
+    (`saturate`/`one_minus`/`pow2`/`pow4`/`reciprocal`/`smoothstep`) are now
+    private; `math_nodes::*` is the canonical home.
+64. `Node` is `Copy` despite node.rs docs saying "Clone (not Copy)" — doc fix
+    needed in agent 29's file.
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

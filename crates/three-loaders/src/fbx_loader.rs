@@ -523,12 +523,16 @@ impl FbxValue {
     }
 
     /// Returns the value as an `i64`, if it is an integer.
+    ///
+    /// Float variants are truncated (upstream `parseInt`).
     #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Self::I16(v) => Some(i64::from(*v)),
             Self::I32(v) => Some(i64::from(*v)),
             Self::I64(v) => Some(*v),
+            Self::F32(v) => Some(*v as i64),
+            Self::F64(v) => Some(*v as i64),
             _ => None,
         }
     }
@@ -658,6 +662,24 @@ impl FbxNode {
         self.children.iter().filter(move |child| child.name == name)
     }
 
+    /// Returns all direct children named `name` as a vector.
+    ///
+    /// The FBX `Objects` node stores every object of a kind as a sibling
+    /// (upstream `fbxTree.Objects.Model[id]`), so callers must iterate all
+    /// same-named children rather than the children of the first one.
+    #[must_use]
+    pub fn children_vec(&self, name: &str) -> Vec<&FbxNode> {
+        self.children.iter().filter(|child| child.name == name).collect()
+    }
+
+    /// Returns the first direct child named `name` with the given id.
+    #[must_use]
+    pub fn child_with_id(&self, name: &str, id: i64) -> Option<&FbxNode> {
+        self.children
+            .iter()
+            .find(|child| child.name == name && child.id == Some(id))
+    }
+
     /// Returns the number of direct children.
     #[must_use]
     pub fn child_count(&self) -> usize {
@@ -700,21 +722,41 @@ impl FbxNode {
     }
 
     /// Returns a numeric property as `f64`.
+    ///
+    /// ASCII properties are stored as strings, so string values are parsed
+    /// (upstream `parseFloat`).
     #[must_use]
     pub fn number(&self, name: &str) -> Option<f64> {
-        self.value(name).and_then(FbxValue::as_f64)
+        self.value(name).and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        })
     }
 
     /// Returns a numeric property as `i64`.
+    ///
+    /// ASCII properties are stored as strings, so string values are parsed
+    /// (upstream `parseInt`).
     #[must_use]
     pub fn integer(&self, name: &str) -> Option<i64> {
-        self.value(name).and_then(FbxValue::as_i64)
+        self.value(name).and_then(|value| {
+            value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
     }
 
     /// Returns a boolean property.
     #[must_use]
     pub fn boolean(&self, name: &str) -> Option<bool> {
-        self.value(name).and_then(FbxValue::as_bool)
+        self.value(name).and_then(|value| {
+            value.as_bool().or_else(|| {
+                value.as_str().map(|s| {
+                    matches!(s.trim().to_lowercase().as_str(), "1" | "true" | "t" | "y" | "yes")
+                })
+            })
+        })
     }
 
     /// Returns an array property as `f64` values.
@@ -1980,11 +2022,12 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return Ok(images);
         };
-        let Some(video_nodes) = objects.child("Video") else {
+        let video_nodes = objects.children_vec("Video");
+        if video_nodes.is_empty() {
             return Ok(images);
-        };
+        }
 
-        for video_node in &video_nodes.children {
+        for video_node in video_nodes {
             let id = video_node.id.unwrap_or(0);
             let filename = video_node
                 .string("RelativeFilename")
@@ -2015,11 +2058,12 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return Ok(texture_map);
         };
-        let Some(texture_nodes) = objects.child("Texture") else {
+        let texture_nodes = objects.children_vec("Texture");
+        if texture_nodes.is_empty() {
             return Ok(texture_map);
-        };
+        }
 
-        for texture_node in &texture_nodes.children {
+        for texture_node in texture_nodes {
             let id = texture_node.id.unwrap_or(0);
             let texture = self.parse_texture(scene, texture_node, images)?;
             texture_map.insert(id, texture);
@@ -2088,11 +2132,12 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return Ok(material_map);
         };
-        let Some(material_nodes) = objects.child("Material") else {
+        let material_nodes = objects.children_vec("Material");
+        if material_nodes.is_empty() {
             return Ok(material_map);
-        };
+        }
 
-        for material_node in &material_nodes.children {
+        for material_node in material_nodes {
             let id = material_node.id.unwrap_or(0);
             if let Some(material) = self.parse_material(scene, material_node, texture_map)? {
                 material_map.insert(id, material);
@@ -2329,12 +2374,10 @@ impl<'a> FbxTreeParser<'a> {
         mut id: i64,
     ) -> Option<TextureHandle> {
         if let Some(objects) = self.objects() {
-            if let Some(layered) = objects.child("LayeredTexture") {
-                if layered.children.iter().any(|node| node.id == Some(id)) {
-                    if let Some(connections) = self.connections.get(&id) {
-                        if let Some(child) = connections.children.first() {
-                            id = child.id;
-                        }
+            if objects.children_named("LayeredTexture").any(|node| node.id == Some(id)) {
+                if let Some(connections) = self.connections.get(&id) {
+                    if let Some(child) = connections.children.first() {
+                        id = child.id;
                     }
                 }
             }
@@ -2348,11 +2391,12 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return deformers;
         };
-        let Some(deformer_nodes) = objects.child("Deformer") else {
+        let deformer_nodes = objects.children_vec("Deformer");
+        if deformer_nodes.is_empty() {
             return deformers;
-        };
+        }
 
-        for deformer_node in &deformer_nodes.children {
+        for deformer_node in deformer_nodes {
             let id = deformer_node.id.unwrap_or(0);
             let relationships = self.connections.get(&id).cloned().unwrap_or_default();
 
@@ -2364,10 +2408,7 @@ impl<'a> FbxTreeParser<'a> {
                     bones: Vec::new(),
                 };
                 for child in &relationships.children {
-                    let Some(bone_node) = objects
-                        .child("Deformer")
-                        .and_then(|d| d.children.iter().find(|n| n.id == Some(child.id)))
-                    else {
+                    let Some(bone_node) = objects.child_with_id("Deformer", child.id) else {
                         continue;
                     };
                     if bone_node.attr_type.as_deref() != Some("Cluster") {
@@ -2390,10 +2431,7 @@ impl<'a> FbxTreeParser<'a> {
             } else if deformer_node.attr_type.as_deref() == Some("BlendShape") {
                 let mut morph_target = MorphTargetData { id, raw_targets: Vec::new() };
                 for child in &relationships.children {
-                    let Some(channel_node) = objects
-                        .child("Deformer")
-                        .and_then(|d| d.children.iter().find(|n| n.id == Some(child.id)))
-                    else {
+                    let Some(channel_node) = objects.child_with_id("Deformer", child.id) else {
                         continue;
                     };
                     if channel_node.attr_type.as_deref() != Some("BlendShapeChannel") {
@@ -2438,16 +2476,17 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return Ok(geometry_map);
         };
-        let Some(geometry_nodes) = objects.child("Geometry") else {
+        let geometry_nodes = objects.children_vec("Geometry");
+        if geometry_nodes.is_empty() {
             return Ok(geometry_map);
-        };
+        }
 
         let mut parser = GeometryParser {
             tree: self.tree,
             negative_material_indices: false,
         };
 
-        for geometry_node in &geometry_nodes.children {
+        for geometry_node in geometry_nodes {
             let id = geometry_node.id.unwrap_or(0);
             let relationships = self.connections.get(&id).cloned().unwrap_or_default();
             if let Some(geometry) = parser.parse_geometry(&relationships, geometry_node, deformers)? {
@@ -2612,11 +2651,12 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return Ok(model_map);
         };
-        let Some(model_nodes) = objects.child("Model") else {
+        let model_nodes = objects.children_vec("Model");
+        if model_nodes.is_empty() {
             return Ok(model_map);
-        };
+        }
 
-        for model_node in &model_nodes.children {
+        for model_node in model_nodes {
             let id = model_node.id.unwrap_or(0);
             let relationships = self.connections.get(&id).cloned().unwrap_or_default();
 
@@ -2719,8 +2759,7 @@ impl<'a> FbxTreeParser<'a> {
         for child in &relationships.children {
             if let Some(attr) = self
                 .objects()
-                .and_then(|o| o.child("NodeAttribute"))
-                .and_then(|n| n.children.iter().find(|node| node.id == Some(child.id)))
+                .and_then(|o| o.child_with_id("NodeAttribute", child.id))
             {
                 camera_attribute = Some(attr);
             }
@@ -2785,8 +2824,7 @@ impl<'a> FbxTreeParser<'a> {
         for child in &relationships.children {
             if let Some(attr) = self
                 .objects()
-                .and_then(|o| o.child("NodeAttribute"))
-                .and_then(|n| n.children.iter().find(|node| node.id == Some(child.id)))
+                .and_then(|o| o.child_with_id("NodeAttribute", child.id))
             {
                 light_attribute = Some(attr);
             }
@@ -3001,11 +3039,12 @@ impl<'a> FbxTreeParser<'a> {
         let Some(objects) = self.objects() else {
             return bind_matrices;
         };
-        let Some(pose_nodes) = objects.child("Pose") else {
+        let pose_nodes = objects.children_vec("Pose");
+        if pose_nodes.is_empty() {
             return bind_matrices;
-        };
+        }
 
-        for pose_node in &pose_nodes.children {
+        for pose_node in pose_nodes {
             if pose_node.attr_type.as_deref() != Some("BindPose") {
                 continue;
             }
@@ -3227,10 +3266,12 @@ impl<'a> GeometryParser<'a> {
             .parents
             .iter()
             .filter_map(|parent| {
-                self.tree
-                    .child("Objects")
-                    .and_then(|o| o.child("Model"))
-                    .and_then(|m| m.children.iter().find(|n| n.id == Some(parent.id)))
+                self.tree.child("Objects").and_then(|objects| {
+                    objects
+                        .children
+                        .iter()
+                        .find(|node| node.name == "Model" && node.id == Some(parent.id))
+                })
             })
             .collect();
 
@@ -3725,8 +3766,7 @@ impl<'a> GeometryParser<'a> {
                 let morph_geo_node = self
                     .tree
                     .child("Objects")
-                    .and_then(|o| o.child("Geometry"))
-                    .and_then(|g| g.children.iter().find(|n| n.id == Some(raw_target.geo_id)));
+                    .and_then(|o| o.child_with_id("Geometry", raw_target.geo_id));
                 if let Some(morph_geo_node) = morph_geo_node {
                     self.gen_morph_geometry(
                         parent_geo,
@@ -4135,12 +4175,7 @@ struct AnimationParser<'a> {
 impl<'a> AnimationParser<'a> {
     /// Returns the model node with the given id.
     fn model_node(&self, id: i64) -> Option<&'a FbxNode> {
-        self.tree
-            .child("Objects")?
-            .child("Model")?
-            .children
-            .iter()
-            .find(|node| node.id == Some(id))
+        self.tree.child("Objects")?.child_with_id("Model", id)
     }
 
     /// Parses all animation clips (upstream `AnimationParser.parse`).
@@ -4170,7 +4205,7 @@ impl<'a> AnimationParser<'a> {
         // Since the actual transformation data is stored in
         // FBXTree.Objects.AnimationCurve, if this is undefined we can safely
         // assume there are no animations.
-        if objects.child("AnimationCurve").is_none() {
+        if objects.children_named("AnimationCurve").next().is_none() {
             return None;
         }
 
@@ -4187,11 +4222,12 @@ impl<'a> AnimationParser<'a> {
         let Some(objects) = self.tree.child("Objects") else {
             return map;
         };
-        let Some(raw_curve_nodes) = objects.child("AnimationCurveNode") else {
+        let raw_curve_nodes = objects.children_vec("AnimationCurveNode");
+        if raw_curve_nodes.is_empty() {
             return map;
-        };
+        }
 
-        for raw_curve_node in &raw_curve_nodes.children {
+        for raw_curve_node in raw_curve_nodes {
             let attr_name = raw_curve_node.attr_name.clone().unwrap_or_default();
             if attr_name.contains('S')
                 || attr_name.contains('R')
@@ -4214,11 +4250,12 @@ impl<'a> AnimationParser<'a> {
         let Some(objects) = self.tree.child("Objects") else {
             return;
         };
-        let Some(raw_curves) = objects.child("AnimationCurve") else {
+        let raw_curves = objects.children_vec("AnimationCurve");
+        if raw_curves.is_empty() {
             return;
-        };
+        }
 
-        for raw_curve in &raw_curves.children {
+        for raw_curve in raw_curves {
             let animation_curve = AnimationCurve {
                 id: raw_curve.id.unwrap_or(0),
                 times: raw_curve
@@ -4273,11 +4310,12 @@ impl<'a> AnimationParser<'a> {
         let Some(objects) = self.tree.child("Objects") else {
             return layers_map;
         };
-        let Some(raw_layers) = objects.child("AnimationLayer") else {
+        let raw_layers = objects.children_vec("AnimationLayer");
+        if raw_layers.is_empty() {
             return layers_map;
-        };
+        }
 
-        for raw_layer in &raw_layers.children {
+        for raw_layer in raw_layers {
             let layer_id = raw_layer.id.unwrap_or(0);
             let mut layer_curve_nodes: Vec<Option<LayerCurveNode>> = Vec::new();
 
@@ -4402,8 +4440,7 @@ impl<'a> AnimationParser<'a> {
                                     .map(sanitize_node_name)
                                     .unwrap_or_default();
                                 let morph_name = objects
-                                    .child("Deformer")
-                                    .and_then(|d| d.children.iter().find(|n| n.id == Some(deformer_id)))
+                                    .child_with_id("Deformer", deformer_id)
                                     .and_then(|n| n.attr_name.clone())
                                     .unwrap_or_default();
                                 layer_curve_nodes[i] = Some(LayerCurveNode {
@@ -4438,11 +4475,12 @@ impl<'a> AnimationParser<'a> {
         let Some(objects) = self.tree.child("Objects") else {
             return raw_clips;
         };
-        let Some(raw_stacks) = objects.child("AnimationStack") else {
+        let raw_stacks = objects.children_vec("AnimationStack");
+        if raw_stacks.is_empty() {
             return raw_clips;
-        };
+        }
 
-        for raw_stack in &raw_stacks.children {
+        for raw_stack in raw_stacks {
             let node_id = raw_stack.id.unwrap_or(0);
             let children = self
                 .connections
@@ -5424,24 +5462,6 @@ mod tests {
         }
     }
 
-    fn int_array_node(name: &str, values: &[i64]) -> FbxNode {
-        FbxNode {
-            name: name.to_string(),
-            property_list: vec![FbxValue::I64Array(values.to_vec())],
-            single_property: true,
-            ..Default::default()
-        }
-    }
-
-    fn prop_node(name: &str, values: &[f64]) -> FbxNode {
-        FbxNode {
-            name: name.to_string(),
-            property_list: vec![FbxValue::F64Array(values.to_vec())],
-            single_property: true,
-            ..Default::default()
-        }
-    }
-
     fn string_node(name: &str, value: &str) -> FbxNode {
         FbxNode {
             name: name.to_string(),
@@ -5463,7 +5483,7 @@ mod tests {
             "Vertices",
             &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
         ));
-        node.children.push(array_node("PolygonVertexIndex", &[0.0, 1.0, 2.0, -3.0]));
+        node.children.push(array_node("PolygonVertexIndex", &[0.0, 1.0, 2.0, -4.0]));
         node
     }
 
@@ -5568,12 +5588,8 @@ mod tests {
 
         assert_eq!(tree.children.len(), 2);
         assert_eq!(tree.children[0].name, "FBXHeaderExtension");
-        let header_version = tree.children[0]
-            .child("FBXHeaderVersion")
-            .unwrap()
-            .property_list
-            .first()
-            .and_then(FbxValue::as_i64);
+        // A single non-array property is flattened into a named property.
+        let header_version = tree.children[0].integer("FBXHeaderVersion");
         assert_eq!(header_version, Some(1003));
 
         let global = &tree.children[1];
@@ -5685,7 +5701,7 @@ mod tests {
                      \t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0\n\
                      \t\t}\n\
                      \t\tPolygonVertexIndex: *4 {\n\
-                     \t\t\ta: 0,1,2,-3\n\
+                     \t\t\ta: 0,1,2,-4\n\
                      \t\t}\n\
                      \t}\n\
                      }\n";
@@ -5992,7 +6008,7 @@ mod tests {
             buffer: vec![10.0, 11.0, 12.0, 20.0, 21.0, 22.0],
             indices: vec![1],
             mapping_type: "AllSame".to_string(),
-            reference_type: "IndexToDirect".to_string(),
+            reference_type: "Direct".to_string(),
         };
         let data = get_data(0, 0, 0, &info);
         assert_eq!(data[0], 20.0);
@@ -6049,7 +6065,7 @@ mod tests {
                      \t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0\n\
                      \t\t}\n\
                      \t\tPolygonVertexIndex: *4 {\n\
-                     \t\t\ta: 0,1,2,-3\n\
+                     \t\t\ta: 0,1,2,-4\n\
                      \t\t}\n\
                      \t}\n\
                      \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
@@ -6198,7 +6214,9 @@ mod tests {
         assert_approx(phong.parameters.color.r, 1.0);
         assert_approx(phong.parameters.color.g, 0.0);
         assert_approx(phong.parameters.shininess, 50.0);
-        assert_approx(phong.parameters.specular.r, 0.5);
+        // Specular (0.5, 0.5, 0.5) is converted from sRGB to the linear
+        // working space: 0.5 sRGB -> ~0.2140 linear.
+        assert_approx(phong.parameters.specular.r, 0.21404114);
     }
 
     #[test]
@@ -6441,6 +6459,7 @@ mod tests {
                      }\n\
                      Connections:  {\n\
                      \tC: \"OO\",1,10,\"X\"\n\
+                     \tC: \"OO\",10,200\n\
                      \tC: \"OO\",10,20\n\
                      \tC: \"OO\",20,30\n\
                      }\n";
@@ -6489,7 +6508,7 @@ mod tests {
 
     #[test]
     fn test_fbx_sanitize_node_name() {
-        assert_eq!(sanitize_node_name("Model::Cube"), "Model::Cube");
+        assert_eq!(sanitize_node_name("Model::Cube"), "ModelCube");
         assert_eq!(sanitize_node_name("My Node"), "My_Node");
         assert_eq!(sanitize_node_name("a.b[c]:d/e"), "abcde");
         assert_eq!(sanitize_node_name(""), "");
@@ -6646,7 +6665,9 @@ mod tests {
     fn test_fbx_parse_number_array() {
         assert_eq!(parse_number_array("1,2,3"), vec![1.0, 2.0, 3.0]);
         assert_eq!(parse_number_array("1.5,2.5"), vec![1.5, 2.5]);
-        assert_eq!(parse_number_array(""), vec![f64::NAN]);
+        let empty = parse_number_array("");
+        assert_eq!(empty.len(), 1);
+        assert!(empty[0].is_nan());
     }
 
     #[test]

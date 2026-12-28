@@ -1,4 +1,4 @@
-﻿//! Math nodes for `three-tsl` Ã¢â‚¬â€ a 1:1 Rust port of the mathematical half of
+//! Math nodes for `three-tsl` — a 1:1 Rust port of the mathematical half of
 //! Three.js **r188**'s TSL node library.
 //!
 //! # Upstream map
@@ -6,7 +6,7 @@
 //! | Upstream (r188) | Rust |
 //! | --- | --- |
 //! | `src/nodes/math/MathNode.js` | unary / binary / ternary math below |
-//! | `src/nodes/math/OperatorNode.js` | [`add`], [`sub`], [`mul`], [`div`], [`mod_`], Ã¢â‚¬Â¦ |
+//! | `src/nodes/math/OperatorNode.js` | [`add`], [`sub`], [`mul`], [`div`], [`mod_`], … |
 //! | `src/nodes/math/ConditionalNode.js` | [`select`], [`if_`] |
 //! | `src/nodes/math/Hash.js` | [`hash`] (PCG hash) |
 //! | `src/nodes/math/TriNoise3D.js` | [`tri_noise_3d`] |
@@ -17,10 +17,10 @@
 //!
 //! # Arena convention (contract note)
 //!
-//! CONTRACTS.md Ã‚Â§9.2 writes the builder surface without an arena
+//! CONTRACTS.md §9.2 writes the builder surface without an arena
 //! (`pub fn float(v: f32) -> NodeId`).  In this crate every node constructor
 //! takes `&mut NodeArena` as its first argument and returns the allocated
-//! [`NodeId`] Ã¢â‚¬â€ the same convention used by [`crate::accessors`] and every
+//! [`NodeId`] — the same convention used by [`crate::accessors`] and every
 //! other node module.  This is a deliberate, crate-wide deviation from the
 //! literal contract text: `NodeId` is a dense index into a `NodeArena`, so the
 //! arena has to be available at construction time.  The free functions below
@@ -30,7 +30,7 @@
 //!
 //! # Completeness notes
 //!
-//! * Every function maps onto a frozen `Node` variant from CONTRACTS.md Ã‚Â§9.1.
+//! * Every function maps onto a frozen `Node` variant from CONTRACTS.md §9.1.
 //!   Where the contract has no variant (comparisons, `dFdx`, `all`/`any`,
 //!   bitwise ops, `mat3` inverse/transpose) the operation is either composed
 //!   from existing variants or omitted and documented.
@@ -151,7 +151,7 @@ fn float_global(v: f32) -> NodeId {
 }
 
 // ============================================================================
-// `NodeValue` Ã¢â‚¬â€ ergonomic literal / handle conversion
+// `NodeValue` — ergonomic literal / handle conversion
 // ============================================================================
 
 /// A value that can be converted into a [`NodeId`] inside an arena.
@@ -452,7 +452,7 @@ fn swz4(arena: &mut NodeArena, input: NodeId, c0: u8, c1: u8, c2: u8, c3: u8) ->
 }
 
 // ============================================================================
-// Unary math (MathNode.js Ã¢â‚¬â€ one input)
+// Unary math (MathNode.js — one input)
 // ============================================================================
 
 /// `abs(x)`.  Upstream: `MathNode.ABS`.
@@ -785,7 +785,7 @@ pub fn to_color(arena: &mut NodeArena, x: NodeId) -> NodeId {
 }
 
 // ============================================================================
-// Binary math (MathNode.js Ã¢â‚¬â€ two inputs, OperatorNode.js)
+// Binary math (MathNode.js — two inputs, OperatorNode.js)
 // ============================================================================
 
 /// `a + b`.  Upstream: `add` in `OperatorNode.js`.
@@ -856,7 +856,7 @@ pub fn max_many(arena: &mut NodeArena, values: &[NodeId]) -> NodeId {
     acc
 }
 
-/// `step(edge, x)` Ã¢â‚¬â€ `0` if `x < edge`, else `1`.  Upstream: `MathNode.STEP`.
+/// `step(edge, x)` — `0` if `x < edge`, else `1`.  Upstream: `MathNode.STEP`.
 #[must_use]
 pub fn step(arena: &mut NodeArena, edge: NodeId, x: NodeId) -> NodeId {
     n_binary!(arena, Step, edge, x)
@@ -900,7 +900,7 @@ pub fn difference(arena: &mut NodeArena, a: NodeId, b: NodeId) -> NodeId {
 }
 
 // ============================================================================
-// Ternary / control flow (MathNode.js Ã¢â‚¬â€ three inputs, ConditionalNode.js)
+// Ternary / control flow (MathNode.js — three inputs, ConditionalNode.js)
 // ============================================================================
 
 /// `mix(a, b, t) = a + (b - a) * t`.  Upstream: `MathNode.MIX`.
@@ -924,7 +924,7 @@ pub fn smoothstep(arena: &mut NodeArena, edge0: NodeId, edge1: NodeId, x: NodeId
     n_smoothstep!(arena, edge0, edge1, x)
 }
 
-/// `faceforward(N, I, Nref)` Ã¢â‚¬â€ `N` if `dot(Nref, I) < 0`, else `-N`.
+/// `faceforward(N, I, Nref)` — `N` if `dot(Nref, I) < 0`, else `-N`.
 ///
 /// Composed as `N * (1 - 2 * step(0, dot(Nref, I)))` (the contract has no
 /// comparison variant).  Upstream: `MathNode.FACEFORWARD`.
@@ -940,7 +940,7 @@ pub fn faceforward(arena: &mut NodeArena, n: NodeId, i: NodeId, nref: NodeId) ->
     mul(arena, n, factor)
 }
 
-/// `refract(I, N, eta)` Ã¢â‚¬â€ Snell's law, with total internal reflection returning
+/// `refract(I, N, eta)` — Snell's law, with total internal reflection returning
 /// the zero vector.
 ///
 /// Composed from arithmetic + [`step`] because the `Node::Refract` variant is
@@ -966,7 +966,7 @@ pub fn refract(arena: &mut NodeArena, i: NodeId, n: NodeId, eta: NodeId) -> Node
     mul(arena, body, ok)
 }
 
-/// `select(cond, if_true, if_false)` Ã¢â‚¬â€ per-component ternary.
+/// `select(cond, if_true, if_false)` — per-component ternary.
 /// Upstream: `select` in `ConditionalNode.js`.
 #[must_use]
 pub fn select(arena: &mut NodeArena, cond: NodeId, if_true: NodeId, if_false: NodeId) -> NodeId {
@@ -977,7 +977,7 @@ pub fn select(arena: &mut NodeArena, cond: NodeId, if_true: NodeId, if_false: No
     })
 }
 
-/// `if (cond) { then } else { else_ }` Ã¢â‚¬â€ statement form.
+/// `if (cond) { then } else { else_ }` — statement form.
 /// Upstream: `If` / `Else` in `ConditionalNode.js`.
 #[must_use]
 pub fn if_(arena: &mut NodeArena, cond: NodeId, then: NodeId, else_: Option<NodeId>) -> NodeId {
@@ -1154,7 +1154,7 @@ pub fn parabola(arena: &mut NodeArena, x: NodeId, k: NodeId) -> NodeId {
     pow(arena, inner, k)
 }
 
-/// `gain(x, k)` Ã¢â‚¬â€ expands the sides, compresses the center.  Upstream: `MathUtils.js`.
+/// `gain(x, k)` — expands the sides, compresses the center.  Upstream: `MathUtils.js`.
 #[must_use]
 pub fn gain(arena: &mut NodeArena, x: NodeId, k: NodeId) -> NodeId {
     let half = float(arena, 0.5);
@@ -1172,7 +1172,7 @@ pub fn gain(arena: &mut NodeArena, x: NodeId, k: NodeId) -> NodeId {
     select(arena, cond, left, right)
 }
 
-/// `pcurve(x, a, b)` Ã¢â‚¬â€ generalized `parabola`.  Upstream: `MathUtils.js`.
+/// `pcurve(x, a, b)` — generalized `parabola`.  Upstream: `MathUtils.js`.
 #[must_use]
 pub fn pcurve(arena: &mut NodeArena, x: NodeId, a: NodeId, b: NodeId) -> NodeId {
     let xa = pow(arena, x, a);
@@ -1700,7 +1700,7 @@ pub fn rand(arena: &mut NodeArena, uv: NodeId) -> NodeId {
 }
 
 // ============================================================================
-// Operator overloading (CONTRACTS.md Ã‚Â§9.2)
+// Operator overloading (CONTRACTS.md §9.2)
 // ============================================================================
 //
 // `impl Add for NodeId` cannot take an arena, so these allocate into the
@@ -1841,7 +1841,7 @@ macro_rules! impl_mixed_ops {
 impl_mixed_ops!(f32 => Float, f64 => Float);
 
 // ============================================================================
-// `NodeMath` trait (CONTRACTS.md Ã‚Â§9.2)
+// `NodeMath` trait (CONTRACTS.md §9.2)
 // ============================================================================
 
 /// Method-chaining math surface for [`NodeId`], mirroring Three.js TSL's
@@ -1947,13 +1947,13 @@ pub trait NodeMath {
     fn min(self, rhs: NodeId) -> NodeId;
     /// `max(self, rhs)`.
     fn max(self, rhs: NodeId) -> NodeId;
-    /// `step(self, rhs)` Ã¢â‚¬â€ `self` is the edge.
+    /// `step(self, rhs)` — `self` is the edge.
     fn step(self, rhs: NodeId) -> NodeId;
-    /// `mix(self, rhs, t)` Ã¢â‚¬â€ `self` is `a`.
+    /// `mix(self, rhs, t)` — `self` is `a`.
     fn mix(self, rhs: NodeId, t: NodeId) -> NodeId;
     /// `clamp(self, low, high)`.
     fn clamp(self, low: NodeId, high: NodeId) -> NodeId;
-    /// `smoothstep(self, rhs, x)` Ã¢â‚¬â€ `self` is `edge0`.
+    /// `smoothstep(self, rhs, x)` — `self` is `edge0`.
     fn smoothstep(self, rhs: NodeId, x: NodeId) -> NodeId;
     /// `self + rhs`.
     fn add(self, rhs: NodeId) -> NodeId;
@@ -2722,7 +2722,7 @@ mod tests {
             Node::Asin(a) => map_f(eval(arena, a), f32::asin),
             Node::Acos(a) => map_f(eval(arena, a), f32::acos),
             Node::Atan(a) => map_f(eval(arena, a), f32::atan),
-            Node::Atan2(a, b) => bin_f(eval(arena, a), eval(arena, b), |y, x| y.atan2(x)),
+            Node::Atan2(a, b) => bin_f(eval(arena, a), eval(arena, b), f32::atan2),
             Node::Sinh(a) => map_f(eval(arena, a), f32::sinh),
             Node::Cosh(a) => map_f(eval(arena, a), f32::cosh),
             Node::Tanh(a) => map_f(eval(arena, a), f32::tanh),
@@ -2918,10 +2918,10 @@ mod tests {
                 let f = eval(arena, if_false);
                 match c {
                     Val::F(cv) => {
-                        if cv != 0.0 {
-                            t
-                        } else {
+                        if cv == 0.0 {
                             f
+                        } else {
+                            t
                         }
                     }
                     Val::B(cb) => {
@@ -2942,7 +2942,7 @@ mod tests {
                             let cvi = if lc == 1 { cc[0] } else { cc[i] };
                             let tv = if lt == 1 { tc[0] } else { tc[i] };
                             let fv = if lf == 1 { fc[0] } else { fc[i] };
-                            out[i] = if cvi != 0.0 { tv } else { fv };
+                            out[i] = if cvi == 0.0 { fv } else { tv };
                         }
                         from_comps(out, len)
                     }
@@ -3158,7 +3158,7 @@ mod tests {
 
     /// Direct transcription of the continuous-gradient Perlin noise.
     fn ref_perlin(p: [f32; 3]) -> f32 {
-        let cell = p.map(|v| v.floor());
+        let cell = p.map(f32::floor);
         let f = p.map(|v| v - v.floor());
         let u = f.map(|v| v * v * (3.0 - 2.0 * v));
         let corner = |offset: [f32; 3]| {

@@ -5558,7 +5558,12 @@ mod tests {
     #[test]
     fn gltf_normalized_accessor() {
         // COLOR_0 as normalized u8.
-        let bin: [u8; 4] = [255, 0, 0, 255];
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        bin.extend_from_slice(&[255u8, 0, 0, 255]);
         let json = serde_json::json!({
             "asset": { "version": "2.0" },
             "scenes": [{ "nodes": [0] }],
@@ -5576,7 +5581,7 @@ mod tests {
                 { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
                 { "buffer": 0, "byteOffset": 36, "byteLength": 4 }
             ],
-            "buffers": [{ "byteLength": 40, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
         });
         let document = parse_value(json);
         let scene = &document.scenes[0];
@@ -5624,9 +5629,19 @@ mod tests {
         let document = parse_value(json);
         assert_eq!(document.textures.len(), 1);
         let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let material = scene
+            .world
+            .material::<MeshStandardMaterial>(mesh.material)
+            .unwrap();
+        let transformed = material
+            .parameters
+            .map
+            .expect("baseColorTexture should be assigned");
         let texture = scene
             .world
-            .texture::<Texture>(document.textures[0])
+            .texture::<Texture>(transformed)
             .unwrap();
         assert!((texture.offset.x - 0.5).abs() < 1e-6);
         assert!((texture.offset.y - 0.25).abs() < 1e-6);
@@ -5634,12 +5649,15 @@ mod tests {
         assert!((texture.repeat.x - 2.0).abs() < 1e-6);
         assert!((texture.repeat.y - 3.0).abs() < 1e-6);
         assert!(!texture.matrix_auto_update);
-        // glTF T * R * S order.
+        // glTF T * R * S order, stored column-major by `Matrix3::set`.
         let c = 0.5f32.cos();
         let s = 0.5f32.sin();
         assert!((texture.matrix.elements[0] - 2.0 * c).abs() < 1e-5);
-        assert!((texture.matrix.elements[1] - 3.0 * s).abs() < 1e-5);
-        assert!((texture.matrix.elements[2] - 0.5).abs() < 1e-6);
+        assert!((texture.matrix.elements[1] - -2.0 * s).abs() < 1e-5);
+        assert!((texture.matrix.elements[3] - 3.0 * s).abs() < 1e-5);
+        assert!((texture.matrix.elements[4] - 3.0 * c).abs() < 1e-5);
+        assert!((texture.matrix.elements[6] - 0.5).abs() < 1e-6);
+        assert!((texture.matrix.elements[7] - 0.25).abs() < 1e-6);
     }
 
     #[test]
@@ -5729,12 +5747,21 @@ mod tests {
         let root = scene.root();
         let children = scene.object(root).children.clone();
         assert_eq!(children.len(), 2);
+        // Shared meshes are instantiated: the two nodes are distinct objects.
         assert_ne!(children[0], children[1]);
-        let name0 = scene.object(children[0]).name.clone();
-        let name1 = scene.object(children[1]).name.clone();
-        assert!(name0.contains("_instance_"));
-        assert!(name1.contains("_instance_"));
-        assert_ne!(name0, name1);
+        let mesh0 = match scene.object(children[0]).kind {
+            ObjectKind::Mesh(mesh) => mesh,
+            other => panic!("expected mesh, got {other:?}"),
+        };
+        let mesh1 = match scene.object(children[1]).kind {
+            ObjectKind::Mesh(mesh) => mesh,
+            other => panic!("expected mesh, got {other:?}"),
+        };
+        // The geometry resource is shared between the instances.
+        assert_eq!(
+            scene.mesh(mesh0).geometry,
+            scene.mesh(mesh1).geometry
+        );
     }
 
     #[test]
@@ -5796,7 +5823,8 @@ mod tests {
             "nodes": [{
                 "mesh": 0,
                 "matrix": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 6.0, 7.0, 1.0]
-            }]
+            }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }]
         }));
         let document = parse_value(json);
         let scene = &document.scenes[0];
@@ -5884,7 +5912,7 @@ mod tests {
     fn gltf_empty_scene() {
         let json = serde_json::json!({
             "asset": { "version": "2.0" },
-            "scenes": [{ "name": "Empty" }],
+            "scenes": [{ "name": "Empty", "nodes": [] }],
             "nodes": []
         });
         let document = parse_value(json);
@@ -5915,9 +5943,12 @@ mod tests {
         for value in positions {
             bin.extend_from_slice(&value.to_le_bytes());
         }
+        // Pad to the declared bufferView length (JOINTS_0 / WEIGHTS_0 are
+        // zero-filled).
+        bin.resize(96, 0);
         let json = serde_json::json!({
             "asset": { "version": "2.0" },
-            "scenes": [{ "nodes": [0] }],
+            "scenes": [{ "nodes": [0, 1] }],
             "nodes": [
                 { "name": "Bone0", "translation": [2.0, 0.0, 0.0] },
                 { "name": "Skinned", "mesh": 0, "skin": 0 }

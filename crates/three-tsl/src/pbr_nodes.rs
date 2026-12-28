@@ -84,32 +84,32 @@ pub const XYZ_TO_REC709: Mat3 = Mat3::from_cols(
 
 /// Component-wise saturate (`clamp(x, 0, 1)`).
 #[inline]
-pub const fn saturate(x: f32) -> f32 {
+const fn saturate(x: f32) -> f32 {
     x.clamp(0.0, 1.0)
 }
 
 /// Component-wise `1 - x`.
 #[inline]
-pub const fn one_minus(x: f32) -> f32 {
+const fn one_minus(x: f32) -> f32 {
     1.0 - x
 }
 
 /// Component-wise `x²`.
 #[inline]
-pub const fn pow2(x: f32) -> f32 {
+const fn pow2(x: f32) -> f32 {
     x * x
 }
 
 /// Component-wise `x⁴`.
 #[inline]
-pub const fn pow4(x: f32) -> f32 {
+const fn pow4(x: f32) -> f32 {
     let x2 = x * x;
     x2 * x2
 }
 
 /// Component-wise `1 / x`.
 #[inline]
-pub const fn reciprocal(x: f32) -> f32 {
+const fn reciprocal(x: f32) -> f32 {
     1.0 / x
 }
 
@@ -121,7 +121,7 @@ pub const fn max3(a: f32, b: f32, c: f32) -> f32 {
 
 /// Hermite smooth step (`smoothstep(edge0, edge1, x)`).
 #[inline]
-pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -216,7 +216,7 @@ pub mod brdf {
     /// Upstream: `functions/BSDF/D_GGX.js` (equation 33 of Walter et al. 2007).
     #[inline]
     pub fn d_ggx(alpha: f32, dot_nh: f32) -> f32 {
-        let a2 = alpha * alpha;
+        let a2 = pow2(alpha);
         let denom = 1.0 - dot_nh * dot_nh * (1.0 - a2);
         a2 / (denom * denom) * RECIPROCAL_PI
     }
@@ -226,7 +226,7 @@ pub mod brdf {
     /// Upstream: `functions/BSDF/V_GGX_SmithCorrelated.js` (Frostbite 3.0, p.12).
     #[inline]
     pub fn v_ggx_smith_correlated(alpha: f32, dot_nl: f32, dot_nv: f32) -> f32 {
-        let a2 = alpha * alpha;
+        let a2 = pow2(alpha);
         let gv = dot_nl * (a2 + (1.0 - a2) * dot_nv * dot_nv).sqrt();
         let gl = dot_nv * (a2 + (1.0 - a2) * dot_nl * dot_nl).sqrt();
         0.5 / (gv + gl).max(EPSILON)
@@ -475,7 +475,7 @@ pub mod brdf {
     /// Upstream: `functions/BSDF/BRDF_Sheen.js` (Estevez & Kulla 2017).
     #[inline]
     pub fn d_charlie(roughness: f32, dot_nh: f32) -> f32 {
-        let alpha = roughness * roughness;
+        let alpha = pow2(roughness);
         let inv_alpha = 1.0 / alpha;
         let cos2h = dot_nh * dot_nh;
         let sin2h = (1.0 - cos2h).max(0.0078125); // 2^(-14/2), so sin2h^2 > 0 in fp16
