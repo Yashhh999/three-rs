@@ -329,8 +329,14 @@ pub const MULTI_DRAW_INDIRECT: wgpu::Features = wgpu::Features::MULTI_DRAW_INDIR
 
 /// Bytes per object/material dynamic-uniform slot (both offsets are 256-aligned).
 const UNIFORM_SLOT_BYTES: u64 = 512;
-/// Bytes per non-indexed or indexed indirect argument record.
-const INDIRECT_ARGS_SIZE: usize = size_of::<wgpu::util::DrawIndirectArgs>();
+/// Bytes per non-indexed indirect argument record (four `u32` fields).
+const DRAW_INDIRECT_ARGS_SIZE: usize = size_of::<wgpu::util::DrawIndirectArgs>();
+/// Bytes per indexed indirect argument record (five `u32` fields).
+const DRAW_INDEXED_INDIRECT_ARGS_SIZE: usize = size_of::<wgpu::util::DrawIndexedIndirectArgs>();
+/// Maximum indirect argument record size, used for buffer capacity. Actual
+/// non-indexed commands remain tightly packed at `DRAW_INDIRECT_ARGS_SIZE`.
+const INDIRECT_ARGS_SIZE: usize =
+    DRAW_INDIRECT_ARGS_SIZE.max(DRAW_INDEXED_INDIRECT_ARGS_SIZE);
 
 /// Capability snapshot controlling indirect and instanced rendering.
 ///
@@ -3683,8 +3689,10 @@ mod tests {
         assert_eq!(InstanceData::SIZE, 80);
         assert_eq!(size_of::<InstanceData>(), 80);
         assert_eq!(align_of::<InstanceData>(), 16);
-        assert_eq!(size_of::<wgpu::util::DrawIndirectArgs>(), 20);
+        assert_eq!(size_of::<wgpu::util::DrawIndirectArgs>(), 16);
+        assert_eq!(DRAW_INDIRECT_ARGS_SIZE, 16);
         assert_eq!(size_of::<wgpu::util::DrawIndexedIndirectArgs>(), 20);
+        assert_eq!(DRAW_INDEXED_INDIRECT_ARGS_SIZE, 20);
         assert_eq!(INDIRECT_ARGS_SIZE, 20);
         assert_eq!(MULTI_DRAW_INDIRECT, wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
     }
@@ -3733,7 +3741,7 @@ mod tests {
         let mut geometry = BufferGeometry::new();
         let mut flat = Matrix4::make_translation(2.0, 3.0, 4.0).elements.to_vec();
         flat.extend_from_slice(&Matrix4::IDENTITY.elements);
-        geometry.set_attribute("matrix", Attribute::f32(flat, 16));
+        geometry.set_attribute("instanceMatrix", Attribute::f32(flat, 16));
         let handle = world.insert_geometry(geometry);
         let mesh = three_core::Mesh {
             geometry: handle,

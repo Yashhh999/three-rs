@@ -208,10 +208,12 @@ const OUTPUT_MAIN_WGSL: &str = r"
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     let texel = textureSample(tDiffuse, tSampler, uv);
-    var c = texel;
-    c.rgb = tone_map(c.rgb, output.tone_mapping_mode, output.tone_mapping_exposure);
+    // WGSL forbids swizzle assignment, so rebuild the vec4 instead of
+    // writing `c.rgb`.
+    let mapped = tone_map(texel.rgb, output.tone_mapping_mode, output.tone_mapping_exposure);
+    let c = vec4<f32>(mapped, texel.a);
     if (output.srgb_transfer != 0u) {
-        c = srgb_transfer_oetf(c);
+        return srgb_transfer_oetf(c);
     }
     return c;
 }

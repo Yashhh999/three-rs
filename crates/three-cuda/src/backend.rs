@@ -8,9 +8,9 @@
 //! (on a `cuda` build) an owned [`cudarc::driver::CudaContext`] + default
 //! stream so callers can launch kernels without re-probing the device.
 
-use crate::ComputeResult;
 #[cfg(feature = "cuda")]
 use crate::ComputeError;
+use crate::ComputeResult;
 
 /// The active compute backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,9 +123,7 @@ impl DeviceInfo {
     /// # Errors
     /// * [`ComputeError::NoDevice`] — a device-property query failed.
     #[cfg(feature = "cuda")]
-    pub fn from_cuda_context(
-        ctx: &cudarc::driver::CudaContext,
-    ) -> ComputeResult<Self> {
+    pub fn from_cuda_context(ctx: &cudarc::driver::CudaContext) -> ComputeResult<Self> {
         let name = ctx
             .name()
             .map_err(|err| ComputeError::NoDevice(format!("CUDA device name: {err}")))?;
@@ -136,7 +134,9 @@ impl DeviceInfo {
             .total_mem()
             .map_err(|err| ComputeError::NoDevice(format!("CUDA total memory: {err}")))?;
         let multiprocessor_count = ctx
-            .attribute(cudarc::driver::sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)
+            .attribute(
+                cudarc::driver::sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT,
+            )
             .map_err(|err| ComputeError::NoDevice(format!("CUDA SM count: {err}")))?;
         Ok(Self {
             name,
@@ -232,19 +232,14 @@ impl CudaCapabilities {
     /// # Errors
     /// * [`ComputeError::NoDevice`] — a device-property query failed.
     #[cfg(feature = "cuda")]
-    pub fn probe(
-        ctx: &cudarc::driver::CudaContext,
-        device: &DeviceInfo,
-    ) -> ComputeResult<Self> {
+    pub fn probe(ctx: &cudarc::driver::CudaContext, device: &DeviceInfo) -> ComputeResult<Self> {
         use cudarc::driver::sys::CUdevice_attribute;
         let max_threads_per_block = ctx
             .attribute(CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK)
             .map_err(|err| ComputeError::NoDevice(format!("CUDA max threads/block: {err}")))?;
         let max_threads_per_multiprocessor = ctx
             .attribute(CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR)
-            .map_err(|err| {
-                ComputeError::NoDevice(format!("CUDA max threads/SM: {err}"))
-            })?;
+            .map_err(|err| ComputeError::NoDevice(format!("CUDA max threads/SM: {err}")))?;
         let max_shared_memory_per_block = ctx
             .attribute(CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK)
             .map_err(|err| {
@@ -372,8 +367,7 @@ impl BackendContext {
         #[cfg(feature = "cuda")]
         {
             if let Some(cuda) = &self.cuda {
-                cuda
-                    .synchronize()
+                cuda.synchronize()
                     .map_err(|err| ComputeError::Kernel(format!("CUDA synchronise: {err}")))?;
             }
             Ok(())
@@ -406,10 +400,7 @@ impl BackendContext {
     /// * [`ComputeError::Kernel`] — the stream could not be created.
     #[cfg(feature = "cuda")]
     pub fn create_stream(&self) -> ComputeResult<std::sync::Arc<cudarc::driver::CudaStream>> {
-        let cuda = self
-            .cuda
-            .as_ref()
-            .ok_or(ComputeError::FeatureDisabled)?;
+        let cuda = self.cuda.as_ref().ok_or(ComputeError::FeatureDisabled)?;
         cuda.new_stream()
             .map_err(|err| ComputeError::Kernel(format!("CUDA stream: {err}")))
     }
@@ -441,10 +432,26 @@ mod tests {
 
     #[test]
     fn sm_89_detection() {
-        let ada = DeviceInfo { major: 8, minor: 9, ..Default::default() };
-        let hopper = DeviceInfo { major: 9, minor: 0, ..Default::default() };
-        let turing = DeviceInfo { major: 7, minor: 5, ..Default::default() };
-        let ampere = DeviceInfo { major: 8, minor: 6, ..Default::default() };
+        let ada = DeviceInfo {
+            major: 8,
+            minor: 9,
+            ..Default::default()
+        };
+        let hopper = DeviceInfo {
+            major: 9,
+            minor: 0,
+            ..Default::default()
+        };
+        let turing = DeviceInfo {
+            major: 7,
+            minor: 5,
+            ..Default::default()
+        };
+        let ampere = DeviceInfo {
+            major: 8,
+            minor: 6,
+            ..Default::default()
+        };
         assert!(ada.supports_sm_89());
         assert!(hopper.supports_sm_89());
         assert!(!turing.supports_sm_89());
@@ -501,7 +508,10 @@ mod tests {
         assert!(!caps.can_run_kernels());
         assert!(!caps.supports_zero_copy_interop());
 
-        let no_threads = CudaCapabilities { max_threads_per_block: 0, ..Default::default() };
+        let no_threads = CudaCapabilities {
+            max_threads_per_block: 0,
+            ..Default::default()
+        };
         assert_eq!(no_threads.recommended_block_size(), 1);
         assert!(!no_threads.can_run_kernels());
 

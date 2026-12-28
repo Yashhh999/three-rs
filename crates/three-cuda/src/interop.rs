@@ -51,7 +51,8 @@ pub const VK_KHR_EXTERNAL_SEMAPHORE_FD_NAME: &str = "VK_KHR_external_semaphore_f
 /// `VK_KHR_external_semaphore_win32` — Win32 `HANDLE` semaphores.
 pub const VK_KHR_EXTERNAL_SEMAPHORE_WIN32_NAME: &str = "VK_KHR_external_semaphore_win32";
 /// `VK_KHR_external_semaphore_capabilities` — semaphore capability queries.
-pub const VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_NAME: &str = "VK_KHR_external_semaphore_capabilities";
+pub const VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_NAME: &str =
+    "VK_KHR_external_semaphore_capabilities";
 /// `VK_KHR_timeline_semaphore` — monotonically increasing signal values.
 pub const VK_KHR_TIMELINE_SEMAPHORE_NAME: &str = "VK_KHR_timeline_semaphore";
 /// `VK_KHR_dedicated_allocation` — dedicated `VkDeviceMemory` for a buffer.
@@ -61,7 +62,8 @@ pub const VK_EXT_EXTERNAL_MEMORY_DMA_BUF_NAME: &str = "VK_EXT_external_memory_dm
 /// `VK_FUCHSIA_external_memory_zircon` — Zircon VMO handle type.
 pub const VK_FUCHSIA_EXTERNAL_MEMORY_ZIRCON_NAME: &str = "VK_FUCHSIA_external_memory_zircon";
 /// `VK_ANDROID_external_memory_android_hardware_buffer` — AHardwareBuffer.
-pub const VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME: &str = "VK_ANDROID_external_memory_android_hardware_buffer";
+pub const VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME: &str =
+    "VK_ANDROID_external_memory_android_hardware_buffer";
 
 /// The minimum alignment (in bytes) required by CUDA for imported external
 /// memory. `cuImportExternalMemory` rejects allocations whose size is not a
@@ -246,12 +248,22 @@ impl ExternalMemoryHandleType {
     pub const fn required_extensions(self) -> &'static [&'static str] {
         match self {
             Self::OpaqueFd => &[VK_KHR_EXTERNAL_MEMORY_NAME, VK_KHR_EXTERNAL_MEMORY_FD_NAME],
-            Self::DmaBuf => &[VK_KHR_EXTERNAL_MEMORY_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_NAME],
-            Self::ZirconVmo => &[VK_KHR_EXTERNAL_MEMORY_NAME, VK_FUCHSIA_EXTERNAL_MEMORY_ZIRCON_NAME],
-            Self::AndroidHardwareBuffer => {
-                &[VK_KHR_EXTERNAL_MEMORY_NAME, VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME]
-            }
-            _ => &[VK_KHR_EXTERNAL_MEMORY_NAME, VK_KHR_EXTERNAL_MEMORY_WIN32_NAME],
+            Self::DmaBuf => &[
+                VK_KHR_EXTERNAL_MEMORY_NAME,
+                VK_EXT_EXTERNAL_MEMORY_DMA_BUF_NAME,
+            ],
+            Self::ZirconVmo => &[
+                VK_KHR_EXTERNAL_MEMORY_NAME,
+                VK_FUCHSIA_EXTERNAL_MEMORY_ZIRCON_NAME,
+            ],
+            Self::AndroidHardwareBuffer => &[
+                VK_KHR_EXTERNAL_MEMORY_NAME,
+                VK_ANDROID_EXTERNAL_MEMORY_AHB_NAME,
+            ],
+            _ => &[
+                VK_KHR_EXTERNAL_MEMORY_NAME,
+                VK_KHR_EXTERNAL_MEMORY_WIN32_NAME,
+            ],
         }
     }
 
@@ -308,7 +320,9 @@ impl ExternalMemoryHandleType {
     pub fn cuda_handle_type(self) -> Option<cudarc::driver::sys::CUexternalMemoryHandleType> {
         use cudarc::driver::sys::CUexternalMemoryHandleType;
         match self {
-            Self::OpaqueFd => Some(CUexternalMemoryHandleType::CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD),
+            Self::OpaqueFd => {
+                Some(CUexternalMemoryHandleType::CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD)
+            }
             Self::OpaqueWin32 => {
                 Some(CUexternalMemoryHandleType::CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32)
             }
@@ -476,8 +490,7 @@ impl ExternalMemoryHandleTypeFlags {
     /// No handle types.
     pub const NONE: Self = Self(0);
     /// Every handle type bit.
-    pub const ALL_BITS: u32 =
-        0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400;
+    pub const ALL_BITS: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400;
 
     /// Empty flags.
     #[must_use]
@@ -652,7 +665,8 @@ impl ExternalMemoryProperties {
     /// `true` when this type can be exported to `ty` after import.
     #[must_use]
     pub const fn can_export_to(self, ty: ExternalMemoryHandleType) -> bool {
-        self.export_from_imported_handle_types.contains_handle_type(ty)
+        self.export_from_imported_handle_types
+            .contains_handle_type(ty)
     }
 
     /// `true` when `other` describes a compatible handle-type set.
@@ -906,13 +920,21 @@ impl CudaBuffer {
     /// Construct a descriptor for a buffer of `len` bytes.
     #[must_use]
     pub const fn new(len: usize) -> Self {
-        Self { handle: 0, len, mapped: false }
+        Self {
+            handle: 0,
+            len,
+            mapped: false,
+        }
     }
 
     /// Construct a descriptor with an explicit device handle.
     #[must_use]
     pub const fn with_handle(handle: u64, len: usize) -> Self {
-        Self { handle, len, mapped: false }
+        Self {
+            handle,
+            len,
+            mapped: false,
+        }
     }
 
     /// The byte length.
@@ -953,7 +975,11 @@ impl CudaBuffer {
     /// The device pointer, when the buffer is valid.
     #[must_use]
     pub const fn device_ptr(&self) -> Option<u64> {
-        if self.handle == 0 { None } else { Some(self.handle) }
+        if self.handle == 0 {
+            None
+        } else {
+            Some(self.handle)
+        }
     }
 
     /// A sub-range descriptor.
@@ -974,7 +1000,11 @@ impl CudaBuffer {
             .handle
             .checked_add(offset as u64)
             .ok_or_else(|| ComputeError::Kernel("sub_range handle overflow".into()))?;
-        Ok(Self { handle, len, mapped: self.mapped })
+        Ok(Self {
+            handle,
+            len,
+            mapped: self.mapped,
+        })
     }
 }
 
@@ -1193,9 +1223,9 @@ impl ExternalMemoryDescriptor {
                 "external memory mapping length must be non-zero".into(),
             ));
         }
-        let end = self
-            .map_end()
-            .ok_or_else(|| ComputeError::Interop("external memory mapping range overflow".into()))?;
+        let end = self.map_end().ok_or_else(|| {
+            ComputeError::Interop("external memory mapping range overflow".into())
+        })?;
         if end > self.size as u64 {
             return Err(ComputeError::Interop(format!(
                 "external memory mapping [{:#x}, {:#x}) exceeds object size {:#x}",
@@ -1413,7 +1443,9 @@ impl ExternalBufferConfig {
             return Err(ComputeError::Interop("buffer size must be non-zero".into()));
         }
         if self.usage == 0 {
-            return Err(ComputeError::Interop("buffer usage must be non-zero".into()));
+            return Err(ComputeError::Interop(
+                "buffer usage must be non-zero".into(),
+            ));
         }
         self.handle_type
             .validate_size(self.aligned_size() as usize)?;
@@ -1599,13 +1631,21 @@ impl ExternalSemaphoreConfig {
     /// A binary (non-timeline) semaphore.
     #[must_use]
     pub const fn binary(handle_type: ExternalSemaphoreHandleType) -> Self {
-        Self { handle_type, initial_value: 0, timeline: false }
+        Self {
+            handle_type,
+            initial_value: 0,
+            timeline: false,
+        }
     }
 
     /// A timeline semaphore with `initial_value`.
     #[must_use]
     pub const fn timeline(handle_type: ExternalSemaphoreHandleType, initial_value: u64) -> Self {
-        Self { handle_type, initial_value, timeline: true }
+        Self {
+            handle_type,
+            initial_value,
+            timeline: true,
+        }
     }
 
     /// Validate the configuration.
@@ -1624,9 +1664,7 @@ impl ExternalSemaphoreConfig {
 
     /// Build `VkExportSemaphoreCreateInfo`.
     #[cfg(feature = "cuda")]
-    pub fn vk_export_semaphore_create_info(
-        &self,
-    ) -> ash::vk::ExportSemaphoreCreateInfo<'static> {
+    pub fn vk_export_semaphore_create_info(&self) -> ash::vk::ExportSemaphoreCreateInfo<'static> {
         ash::vk::ExportSemaphoreCreateInfo::default().handle_types(
             ash::vk::ExternalSemaphoreHandleTypeFlags::from_raw(self.handle_type.vk_flags()),
         )
@@ -1703,15 +1741,11 @@ impl ExternalSemaphoreConfig {
 /// * [`ComputeError::Interop`] — the descriptor or the import is invalid.
 /// * [`ComputeError::NoDevice`] — no CUDA device is present.
 #[allow(unsafe_code)] // CUDA FFI boundary; the SAFETY comment is on the call.
-pub fn import_external_memory(
-    handle: u64,
-    len: usize,
-) -> Result<ImportedCudaBuffer, ComputeError> {
+pub fn import_external_memory(handle: u64, len: usize) -> Result<ImportedCudaBuffer, ComputeError> {
     #[cfg(feature = "cuda")]
     {
         use cudarc::driver::DevicePtr;
-        let descriptor =
-            ExternalMemoryDescriptor::new(platform_native_handle_type(), handle, len);
+        let descriptor = ExternalMemoryDescriptor::new(platform_native_handle_type(), handle, len);
         descriptor.validate()?;
         let cuda = cudarc::driver::CudaContext::new(0)
             .map_err(|err| ComputeError::NoDevice(format!("CUDA device 0: {err}")))?;
@@ -1721,13 +1755,17 @@ pub fn import_external_memory(
         // thread (cudarc binds it internally).
         let external = unsafe { cuda.import_external_memory(file, len as u64) }
             .map_err(|err| ComputeError::Interop(format!("cuImportExternalMemory: {err}")))?;
-        let mapped = external
-            .map_all()
-            .map_err(|err| ComputeError::Interop(format!("cuExternalMemoryGetMappedBuffer: {err}")))?;
+        let mapped = external.map_all().map_err(|err| {
+            ComputeError::Interop(format!("cuExternalMemoryGetMappedBuffer: {err}"))
+        })?;
         let stream = cuda.default_stream();
         let ptr = mapped.device_ptr(&stream).0;
         Ok(ImportedCudaBuffer {
-            buffer: CudaBuffer { handle: ptr, len, mapped: true },
+            buffer: CudaBuffer {
+                handle: ptr,
+                len,
+                mapped: true,
+            },
             mapped: Some(mapped),
         })
     }
@@ -1940,7 +1978,9 @@ impl VulkanCudaInterop {
         handle_type: ExternalMemoryHandleType,
     ) -> ComputeResult<ExternalMemoryProperties> {
         let info = ash::vk::PhysicalDeviceExternalBufferInfo::default()
-            .usage(ash::vk::BufferUsageFlags::from_raw(buffer_usage::COMPUTE_STORAGE))
+            .usage(ash::vk::BufferUsageFlags::from_raw(
+                buffer_usage::COMPUTE_STORAGE,
+            ))
             .handle_type(ExternalMemoryHandleTypeFlags::from_handle_type(handle_type).into_vk());
         let mut props = ash::vk::ExternalBufferProperties::default();
         // SAFETY: `info` and `props` are valid, aligned Vulkan structs with
@@ -1954,7 +1994,9 @@ impl VulkanCudaInterop {
                     &mut props,
                 )
         };
-        Ok(ExternalMemoryProperties::from_vk(props.external_memory_properties))
+        Ok(ExternalMemoryProperties::from_vk(
+            props.external_memory_properties,
+        ))
     }
 
     /// Query the external-semaphore properties of `handle_type`.
@@ -1965,10 +2007,9 @@ impl VulkanCudaInterop {
         &self,
         handle_type: ExternalSemaphoreHandleType,
     ) -> ComputeResult<ash::vk::ExternalSemaphoreProperties<'static>> {
-        let info = ash::vk::PhysicalDeviceExternalSemaphoreInfo::default()
-            .handle_type(ash::vk::ExternalSemaphoreHandleTypeFlags::from_raw(
-                handle_type.vk_flags(),
-            ));
+        let info = ash::vk::PhysicalDeviceExternalSemaphoreInfo::default().handle_type(
+            ash::vk::ExternalSemaphoreHandleTypeFlags::from_raw(handle_type.vk_flags()),
+        );
         let mut props = ash::vk::ExternalSemaphoreProperties::default();
         // SAFETY: `info` and `props` are valid, aligned Vulkan structs with
         // null `p_next` chains; `physical_device` is a live handle. The
@@ -2011,9 +2052,8 @@ impl VulkanCudaInterop {
         let info = config.vk_buffer_create_info(&mut ext);
         // SAFETY: `info` describes a valid buffer with a valid
         // `VkExternalMemoryBufferCreateInfo` chain; `self.device` is live.
-        let buffer = unsafe { self.device.create_buffer(&info, None) }.map_err(|err| {
-            ComputeError::Interop(format!("vkCreateBuffer: {err:?}"))
-        })?;
+        let buffer = unsafe { self.device.create_buffer(&info, None) }
+            .map_err(|err| ComputeError::Interop(format!("vkCreateBuffer: {err:?}")))?;
         let requirements = self.get_buffer_memory_requirements(buffer)?;
         let memory_type_index = self.select_memory_type(requirements.memory_type_bits)?;
         let mut alloc_ext = config.vk_export_memory_allocate_info();
@@ -2100,10 +2140,15 @@ impl VulkanCudaInterop {
         // SAFETY: `file` owns a valid external-memory handle, `size` is the
         // total object size in bytes and the CUDA context is current on this
         // thread (cudarc binds it internally).
-        let external = unsafe { self.cuda.import_external_memory(file, descriptor.size as u64) }
-            .map_err(|err| ComputeError::Interop(format!("cuImportExternalMemory: {err}")))?;
+        let external = unsafe {
+            self.cuda
+                .import_external_memory(file, descriptor.size as u64)
+        }
+        .map_err(|err| ComputeError::Interop(format!("cuImportExternalMemory: {err}")))?;
         let mapped = external
-            .map_range(descriptor.offset as usize..(descriptor.offset as usize + descriptor.map_len))
+            .map_range(
+                descriptor.offset as usize..(descriptor.offset as usize + descriptor.map_len),
+            )
             .map_err(|err| {
                 ComputeError::Interop(format!("cuExternalMemoryGetMappedBuffer: {err}"))
             })?;
@@ -2114,7 +2159,10 @@ impl VulkanCudaInterop {
             mapped: true,
         };
         drop(_guard);
-        Ok(ImportedCudaBuffer { buffer, mapped: Some(mapped) })
+        Ok(ImportedCudaBuffer {
+            buffer,
+            mapped: Some(mapped),
+        })
     }
 
     /// Export a Vulkan `VkDeviceMemory` as a raw platform handle.
@@ -2156,8 +2204,8 @@ impl VulkanCudaInterop {
                 .handle_type(flags);
             // SAFETY: `info` is a valid `VkMemoryGetWin32HandleInfoKHR`;
             // `memory` is a live allocation exported with `flags`.
-            let handle = unsafe { self.ext_win32.get_memory_win32_handle(&info) }
-                .map_err(|err| {
+            let handle =
+                unsafe { self.ext_win32.get_memory_win32_handle(&info) }.map_err(|err| {
                     ComputeError::Interop(format!("vkGetMemoryWin32HandleKHR: {err:?}"))
                 })?;
             u64::try_from(handle).map_err(|_| {
@@ -2171,11 +2219,7 @@ impl VulkanCudaInterop {
     ///
     /// # Errors
     /// * [`ComputeError::Interop`] — the signal failed.
-    pub fn signal_vulkan(
-        &self,
-        semaphore: ash::vk::Semaphore,
-        value: u64,
-    ) -> ComputeResult<()> {
+    pub fn signal_vulkan(&self, semaphore: ash::vk::Semaphore, value: u64) -> ComputeResult<()> {
         let info = ash::vk::SemaphoreSignalInfo::default()
             .semaphore(semaphore)
             .value(value);
@@ -2220,10 +2264,7 @@ impl VulkanCudaInterop {
     ///
     /// # Errors
     /// * [`ComputeError::Interop`] — the handle is not a valid external handle.
-    fn validate_external_handle(
-        &self,
-        descriptor: &ExternalMemoryDescriptor,
-    ) -> ComputeResult<()> {
+    fn validate_external_handle(&self, descriptor: &ExternalMemoryDescriptor) -> ComputeResult<()> {
         let flags =
             ExternalMemoryHandleTypeFlags::from_handle_type(descriptor.handle_type).into_vk();
         if descriptor.handle_type.is_posix() {
@@ -2232,15 +2273,18 @@ impl VulkanCudaInterop {
             let mut props = ash::vk::MemoryFdPropertiesKHR::default();
             // SAFETY: `props` is a valid `VkMemoryFdPropertiesKHR`; `fd` is a
             // valid file descriptor for `flags`.
-            unsafe { self.ext_fd.get_memory_fd_properties(flags, fd, &mut props) }.map_err(|err| {
-                ComputeError::Interop(format!(
-                    "vkGetMemoryFdPropertiesKHR({}): {err:?}",
-                    descriptor.handle_type.name()
-                ))
-            })?;
+            unsafe { self.ext_fd.get_memory_fd_properties(flags, fd, &mut props) }.map_err(
+                |err| {
+                    ComputeError::Interop(format!(
+                        "vkGetMemoryFdPropertiesKHR({}): {err:?}",
+                        descriptor.handle_type.name()
+                    ))
+                },
+            )?;
         } else {
-            let handle = isize::try_from(descriptor.handle)
-                .map_err(|_| ComputeError::Interop("handle does not fit in a Win32 HANDLE".into()))?;
+            let handle = isize::try_from(descriptor.handle).map_err(|_| {
+                ComputeError::Interop("handle does not fit in a Win32 HANDLE".into())
+            })?;
             let mut props = ash::vk::MemoryWin32HandlePropertiesKHR::default();
             // SAFETY: `props` is a valid `VkMemoryWin32HandlePropertiesKHR`;
             // `handle` is a valid Win32 handle for `flags`.
@@ -2264,8 +2308,10 @@ impl VulkanCudaInterop {
     /// * [`ComputeError::Interop`] — no suitable memory type exists.
     fn select_memory_type(&self, type_bits: u32) -> ComputeResult<u32> {
         // SAFETY: `self.physical_device` is a live physical device.
-        let props =
-            unsafe { self.instance.get_physical_device_memory_properties(self.physical_device) };
+        let props = unsafe {
+            self.instance
+                .get_physical_device_memory_properties(self.physical_device)
+        };
         for (index, memory_type) in props.memory_types.iter().enumerate() {
             let bit = 1u32 << index;
             if type_bits & bit != 0
@@ -2393,7 +2439,12 @@ impl CudaExternalSemaphore {
                 "cuImportExternalSemaphore: {result:?}"
             )));
         }
-        Ok(Self { handle: ext_semaphore as u64, handle_type, ctx, stream })
+        Ok(Self {
+            handle: ext_semaphore as u64,
+            handle_type,
+            ctx,
+            stream,
+        })
     }
 
     /// Signal the external semaphore with `value`.
@@ -2408,12 +2459,14 @@ impl CudaExternalSemaphore {
                     value,
                 },
                 // The `fence` variant of the nvSciSync union.
-                nvSciSync: sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
-                    fence: std::ptr::null_mut(),
-                },
-                keyedMutex: sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_3 {
-                    key: 0,
-                },
+                nvSciSync:
+                    sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
+                        fence: std::ptr::null_mut(),
+                    },
+                keyedMutex:
+                    sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_3 {
+                        key: 0,
+                    },
                 reserved: [0; 12],
             },
             flags: 0,
@@ -2450,13 +2503,15 @@ impl CudaExternalSemaphore {
                     value,
                 },
                 // The `fence` variant of the nvSciSync union.
-                nvSciSync: sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
-                    fence: std::ptr::null_mut(),
-                },
-                keyedMutex: sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_3 {
-                    key: 0,
-                    timeoutMs: 0,
-                },
+                nvSciSync:
+                    sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
+                        fence: std::ptr::null_mut(),
+                    },
+                keyedMutex:
+                    sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_3 {
+                        key: 0,
+                        timeoutMs: 0,
+                    },
                 reserved: [0; 10],
             },
             flags: 0,
@@ -2466,12 +2521,7 @@ impl CudaExternalSemaphore {
         // SAFETY: `ext_semaphore` is a live imported semaphore; `params` is a
         // valid wait-params struct; the stream is live.
         let result = unsafe {
-            sys::cuWaitExternalSemaphoresAsync(
-                &ext_semaphore,
-                &params,
-                1,
-                self.stream.cu_stream(),
-            )
+            sys::cuWaitExternalSemaphoresAsync(&ext_semaphore, &params, 1, self.stream.cu_stream())
         };
         if result != sys::CUresult::CUDA_SUCCESS {
             return Err(ComputeError::Kernel(format!(
@@ -2513,7 +2563,8 @@ impl Drop for CudaExternalSemaphore {
         use cudarc::driver::sys;
         // SAFETY: `handle` is a live `CUexternalSemaphore` imported by
         // `cuImportExternalSemaphore`; the context is live.
-        let result = unsafe { sys::cuDestroyExternalSemaphore(self.handle as sys::CUexternalSemaphore) };
+        let result =
+            unsafe { sys::cuDestroyExternalSemaphore(self.handle as sys::CUexternalSemaphore) };
         let _ = result;
     }
 }
@@ -2567,11 +2618,11 @@ fn device_name(instance: &ash::Instance, physical_device: ash::vk::PhysicalDevic
 fn cstr_to_string(bytes: &[std::ffi::c_char]) -> String {
     // SAFETY: `c_char` is one byte wide and `bytes` is a valid, NUL-terminated
     // Vulkan string; reinterpreting the storage as `u8` does not change it.
-    let bytes = unsafe {
-        std::slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), bytes.len())
-    };
-    std::ffi::CStr::from_bytes_until_nul(bytes)
-        .map_or_else(|_| String::new(), |cstr| cstr.to_string_lossy().into_owned())
+    let bytes = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), bytes.len()) };
+    std::ffi::CStr::from_bytes_until_nul(bytes).map_or_else(
+        |_| String::new(),
+        |cstr| cstr.to_string_lossy().into_owned(),
+    )
 }
 
 #[cfg(feature = "cuda")]
@@ -2584,9 +2635,7 @@ fn probe_capabilities(
     // `instance`.
     let extensions = unsafe { instance.enumerate_device_extension_properties(physical_device) }
         .map_err(|err| {
-            ComputeError::Interop(format!(
-                "vkEnumerateDeviceExtensionProperties: {err:?}"
-            ))
+            ComputeError::Interop(format!("vkEnumerateDeviceExtensionProperties: {err:?}"))
         })?;
     let mut capabilities = InteropCapabilities {
         extensions: extensions
@@ -2603,7 +2652,9 @@ fn probe_capabilities(
     let native = platform_native_handle_type();
     let props = {
         let info = ash::vk::PhysicalDeviceExternalBufferInfo::default()
-            .usage(ash::vk::BufferUsageFlags::from_raw(buffer_usage::COMPUTE_STORAGE))
+            .usage(ash::vk::BufferUsageFlags::from_raw(
+                buffer_usage::COMPUTE_STORAGE,
+            ))
             .handle_type(ExternalMemoryHandleTypeFlags::from_handle_type(native).into_vk());
         let mut props = ash::vk::ExternalBufferProperties::default();
         // SAFETY: `info` and `props` are valid Vulkan structs;
@@ -2622,8 +2673,9 @@ fn probe_capabilities(
     capabilities.compatible_handle_types = props.compatible_handle_types;
     capabilities.export_from_imported_handle_types = props.export_from_imported_handle_types;
     let sem_native = platform_native_semaphore_type();
-    let sem_info = ash::vk::PhysicalDeviceExternalSemaphoreInfo::default()
-        .handle_type(ash::vk::ExternalSemaphoreHandleTypeFlags::from_raw(sem_native.vk_flags()));
+    let sem_info = ash::vk::PhysicalDeviceExternalSemaphoreInfo::default().handle_type(
+        ash::vk::ExternalSemaphoreHandleTypeFlags::from_raw(sem_native.vk_flags()),
+    );
     let mut sem_props = ash::vk::ExternalSemaphoreProperties::default();
     // SAFETY: `sem_info` and `sem_props` are valid Vulkan structs;
     // `physical_device` is live. The Vulkan function is void.
@@ -2682,7 +2734,10 @@ mod tests {
     #[test]
     fn handle_type_round_trip() {
         for ty in ExternalMemoryHandleType::ALL {
-            assert_eq!(ExternalMemoryHandleType::from_vk_flags(ty.vk_flags()), Some(ty));
+            assert_eq!(
+                ExternalMemoryHandleType::from_vk_flags(ty.vk_flags()),
+                Some(ty)
+            );
             assert!(!ty.name().is_empty());
         }
         assert_eq!(ExternalMemoryHandleType::from_vk_flags(0), None);
@@ -2720,33 +2775,75 @@ mod tests {
 
     #[test]
     fn handle_type_extensions() {
-        assert!(ExternalMemoryHandleType::OpaqueFd
-            .required_extensions()
-            .contains(&VK_KHR_EXTERNAL_MEMORY_FD_NAME));
-        assert!(ExternalMemoryHandleType::OpaqueWin32
-            .required_extensions()
-            .contains(&VK_KHR_EXTERNAL_MEMORY_WIN32_NAME));
-        assert!(ExternalMemoryHandleType::DmaBuf
-            .required_extensions()
-            .contains(&VK_EXT_EXTERNAL_MEMORY_DMA_BUF_NAME));
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .required_extensions()
+                .contains(&VK_KHR_EXTERNAL_MEMORY_FD_NAME)
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueWin32
+                .required_extensions()
+                .contains(&VK_KHR_EXTERNAL_MEMORY_WIN32_NAME)
+        );
+        assert!(
+            ExternalMemoryHandleType::DmaBuf
+                .required_extensions()
+                .contains(&VK_EXT_EXTERNAL_MEMORY_DMA_BUF_NAME)
+        );
     }
 
     #[test]
     fn handle_validation() {
-        assert!(ExternalMemoryHandleType::OpaqueFd.validate_handle(0).is_ok());
-        assert!(ExternalMemoryHandleType::OpaqueFd.validate_handle(3).is_ok());
-        assert!(ExternalMemoryHandleType::OpaqueFd.validate_handle(u64::MAX).is_err());
-        assert!(ExternalMemoryHandleType::OpaqueWin32.validate_handle(0).is_err());
-        assert!(ExternalMemoryHandleType::OpaqueWin32.validate_handle(1).is_ok());
-        assert!(ExternalMemoryHandleType::OpaqueWin32.validate_handle(u64::MAX).is_err());
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .validate_handle(0)
+                .is_ok()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .validate_handle(3)
+                .is_ok()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .validate_handle(u64::MAX)
+                .is_err()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueWin32
+                .validate_handle(0)
+                .is_err()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueWin32
+                .validate_handle(1)
+                .is_ok()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueWin32
+                .validate_handle(u64::MAX)
+                .is_err()
+        );
     }
 
     #[test]
     fn size_validation() {
         assert!(ExternalMemoryHandleType::OpaqueFd.validate_size(0).is_err());
-        assert!(ExternalMemoryHandleType::OpaqueFd.validate_size(128).is_err());
-        assert!(ExternalMemoryHandleType::OpaqueFd.validate_size(256).is_ok());
-        assert!(ExternalMemoryHandleType::OpaqueFd.validate_size(4 * KIB).is_ok());
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .validate_size(128)
+                .is_err()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .validate_size(256)
+                .is_ok()
+        );
+        assert!(
+            ExternalMemoryHandleType::OpaqueFd
+                .validate_size(4 * KIB)
+                .is_ok()
+        );
     }
 
     // ---- flags ------------------------------------------------------------
@@ -2789,7 +2886,9 @@ mod tests {
             ),
             compatible_handle_types: ExternalMemoryHandleTypeFlags::from_handle_type(
                 ExternalMemoryHandleType::OpaqueFd,
-            ) | ExternalMemoryHandleTypeFlags::from_handle_type(ExternalMemoryHandleType::DmaBuf),
+            ) | ExternalMemoryHandleTypeFlags::from_handle_type(
+                ExternalMemoryHandleType::DmaBuf,
+            ),
         };
         assert!(props.supports_import());
         assert!(props.supports_export());
@@ -2832,7 +2931,10 @@ mod tests {
     #[test]
     fn capabilities_complete() {
         let mut caps = InteropCapabilities {
-            extensions: REQUIRED_VK_DEVICE_EXTENSIONS.iter().map(|s| s.to_string()).collect(),
+            extensions: REQUIRED_VK_DEVICE_EXTENSIONS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             external_memory_importable: true,
             external_memory_exportable: true,
             external_semaphore_importable: true,
@@ -2956,7 +3058,9 @@ mod tests {
     #[test]
     fn descriptor_validation() {
         assert!(
-            ExternalMemoryDescriptor::new(ExternalMemoryHandleType::OpaqueFd, 3, 0).validate().is_err()
+            ExternalMemoryDescriptor::new(ExternalMemoryHandleType::OpaqueFd, 3, 0)
+                .validate()
+                .is_err()
         );
         assert!(
             ExternalMemoryDescriptor::new(ExternalMemoryHandleType::OpaqueFd, 3, 128)
@@ -2994,13 +3098,17 @@ mod tests {
             .dedicated(true);
         assert_eq!(config.usage, buffer_usage::STORAGE_BUFFER);
         assert!(config.dedicated);
-        assert!(ExternalBufferConfig::new(4 * KIB64, handle_type)
-            .usage(0)
-            .validate()
-            .is_err());
-        assert!(ExternalBufferConfig::new(0, handle_type)
-            .validate()
-            .is_err());
+        assert!(
+            ExternalBufferConfig::new(4 * KIB64, handle_type)
+                .usage(0)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            ExternalBufferConfig::new(0, handle_type)
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]
@@ -3025,11 +3133,22 @@ mod tests {
     #[test]
     fn semaphore_handle_type_round_trip() {
         for ty in ExternalSemaphoreHandleType::ALL {
-            assert_eq!(ExternalSemaphoreHandleType::from_vk_flags(ty.vk_flags()), Some(ty));
+            assert_eq!(
+                ExternalSemaphoreHandleType::from_vk_flags(ty.vk_flags()),
+                Some(ty)
+            );
         }
         assert_eq!(ExternalSemaphoreHandleType::from_vk_flags(0x20), None);
-        assert!(ExternalSemaphoreHandleType::OpaqueFd.validate_handle(0).is_ok());
-        assert!(ExternalSemaphoreHandleType::OpaqueWin32.validate_handle(0).is_err());
+        assert!(
+            ExternalSemaphoreHandleType::OpaqueFd
+                .validate_handle(0)
+                .is_ok()
+        );
+        assert!(
+            ExternalSemaphoreHandleType::OpaqueWin32
+                .validate_handle(0)
+                .is_err()
+        );
     }
 
     // ---- free functions ---------------------------------------------------

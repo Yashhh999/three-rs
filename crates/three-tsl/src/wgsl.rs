@@ -1632,7 +1632,16 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 if ta == UniformType::Bool {
                     Ok(sa)
                 } else if ta.is_integer() {
-                    Ok(format!("( {sa} != 0 )"))
+                    // v0.2.0: WGSL forbids `vecN != scalar`; integer vectors
+                    // must compare against a zero vector of the same type.
+                    if ta.is_vector() {
+                        Ok(format!("( {sa} != {}( 0 ) )", ta.wgsl_type()))
+                    } else {
+                        Ok(format!("( {sa} != 0 )"))
+                    }
+                } else if ta.is_vector() {
+                    // v0.2.0: float vectors compare against `vecN<f32>( 0.0 )`.
+                    Ok(format!("( {sa} != {}( 0.0 ) )", ta.wgsl_type()))
                 } else {
                     Ok(format!("( {sa} != 0.0 )"))
                 }

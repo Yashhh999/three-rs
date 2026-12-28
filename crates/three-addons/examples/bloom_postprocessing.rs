@@ -276,9 +276,15 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         );
         bundle.camera = *bundle.scene.camera(bundle.camera_handle);
 
-        renderer.render(&bundle.scene, &bundle.camera)?;
         if frame % snapshot_every == 0 || frame + 1 == frames {
-            let capture = renderer.capture_frame()?;
+            let capture = render_composited(
+                &mut renderer,
+                &mut bundle.scene,
+                &bundle.camera,
+                bundle.camera_handle,
+                &bundle.meshes,
+                Color::new_hex(0x00_00_00),
+            )?;
             let bloomed = apply_bloom(&capture.rgba, capture.width, capture.height);
             let bloom_frame = Frame::new(capture.width, capture.height, bloomed)?;
             let path = args
@@ -305,6 +311,8 @@ struct BloomScene {
     camera: Camera,
     /// The camera arena handle (needed by the interactive loop).
     camera_handle: three_core::CameraHandle,
+    /// Every mesh handle (needed by the composited renderer workaround).
+    meshes: Vec<three_core::MeshHandle>,
 }
 
 /// Builds the bloom reference scene (bright hero + emissive accents + dark floor).
@@ -407,6 +415,7 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
     );
     let knot = scene.create_mesh(knot_geometry, hero);
     scene.add(knot);
+    let mut meshes = vec![knot];
 
     // --- three emissive accents ---
     let ico_geometry = scene.world.insert_geometry(
@@ -424,6 +433,7 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
         let mesh = scene.create_mesh(ico_geometry, material);
         scene.add(mesh);
         scene.set_position(mesh, position.x, position.y, position.z);
+        meshes.push(mesh);
     }
 
     // --- dark ground plane ---
@@ -440,6 +450,7 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
     scene.add(ground);
     scene.set_position(ground, 0.0, -2.2, 0.0);
     scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
+    meshes.push(ground);
 
     // --- dark contrast ring ---
     let ring_geometry = scene.world.insert_geometry(
@@ -457,6 +468,7 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
     let ring_mesh = scene.create_mesh(ring_geometry, ring);
     scene.add(ring_mesh);
     scene.object_mut(ring_mesh.into()).rotate_x(std::f32::consts::FRAC_PI_2);
+    meshes.push(ring_mesh);
 
     scene.update_matrix_world(true);
 
@@ -464,6 +476,7 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
         scene,
         camera,
         camera_handle,
+        meshes,
     }
 }
 
@@ -880,12 +893,12 @@ fn render_composited(
             .object(meshes[a].into())
             .matrix_world
             .extract_position()
-            .distance_sq_to(cam_pos);
+            .distance_sq_to(&cam_pos);
         let db = scene
             .object(meshes[b].into())
             .matrix_world
             .extract_position()
-            .distance_sq_to(cam_pos);
+            .distance_sq_to(&cam_pos);
         da.total_cmp(&db)
     });
 

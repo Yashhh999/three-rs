@@ -405,27 +405,41 @@ impl WindowedRenderer {
         let width = self.config.resolved_width();
         let height = self.config.resolved_height();
 
-        // 1. Create the winit window. `with_surface_size` takes a logical
-        //    size; winit converts it to physical pixels using the monitor's
-        //    scale factor.
+        // 1. Resolve the pixel ratio. `None` (auto) uses the primary
+        //    monitor's scale factor (the native equivalent of
+        //    `window.devicePixelRatio`); an explicit ratio is honoured.
+        let monitor_scale = event_loop
+            .primary_monitor()
+            .map_or(1.0, |monitor| monitor.scale_factor());
+        let pixel_ratio = self
+            .config
+            .pixel_ratio
+            .unwrap_or(monitor_scale as f32)
+            .max(1e-6);
+
+        // 2. Create the winit window with the *physical* drawing-buffer size
+        //    so the window's surface size matches the swapchain exactly.
+        //    (A logical size would be scaled by the monitor's DPI, which
+        //    desynchronises the window from an explicit pixel ratio.)
+        let physical_width = (f64::from(width) * f64::from(pixel_ratio))
+            .round()
+            .max(1.0) as u32;
+        let physical_height = (f64::from(height) * f64::from(pixel_ratio))
+            .round()
+            .max(1.0) as u32;
         let attributes = WindowAttributes::default()
             .with_title(self.config.title.clone())
             .with_resizable(self.config.resizable)
             .with_visible(self.config.visible)
-            .with_surface_size(winit::dpi::LogicalSize::new(
-                f64::from(width),
-                f64::from(height),
+            .with_surface_size(winit::dpi::PhysicalSize::new(
+                physical_width,
+                physical_height,
             ));
         let window = event_loop.create_window(attributes)?;
 
-        // 2. Resolve the pixel ratio and the physical drawing-buffer size.
-        let scale_factor = window.scale_factor();
+        // 3. The actual physical size (winit may snap it) is authoritative
+        //    for the swapchain configuration.
         let physical = window.surface_size();
-        let pixel_ratio = self
-            .config
-            .pixel_ratio
-            .unwrap_or_else(|| scale_factor as f32)
-            .max(1e-6);
 
         // 3. Create the wgpu instance and the surface. The window is wrapped
         //    in an Arc so both the surface (which needs a 'static handle
@@ -1438,7 +1452,9 @@ mod tests {
                 renderer.render_frame(&scene, camera).expect("render_frame 2");
             }
             assert_eq!(renderer.frames_rendered(), 2);
-            assert!(renderer.renderer().expect("inner").info.render.calls >= 2);
+            // `info.calls` is the total render-call count since creation
+            // (`info.render.calls` is the per-frame count, reset each frame).
+            assert!(renderer.renderer().expect("inner").info.calls >= 2);
 
             // The frame callback fires on RedrawRequested.
             let fired = Arc::new(AtomicU32::new(0));
