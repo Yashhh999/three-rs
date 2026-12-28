@@ -163,13 +163,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Propagates every [`RendererError`] and every I/O error from the PNG write.
 fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let bundle = build_scene(args.width, args.height);
+    let mut bundle = build_scene(args.width, args.height);
     let mut renderer = make_renderer(args.width, args.height)?;
 
-    renderer.render(&bundle.scene, &bundle.camera)?;
-    let base = renderer.capture_frame()?;
-    renderer.render(&bundle.scene, &bundle.camera)?;
-    let base_again = renderer.capture_frame()?;
+    let base = render_composited(
+        &mut renderer,
+        &mut bundle.scene,
+        &bundle.camera,
+        bundle.camera_handle,
+        &bundle.meshes,
+        Color::new_hex(0x00_00_00),
+    )?;
+    let base_again = render_composited(
+        &mut renderer,
+        &mut bundle.scene,
+        &bundle.camera,
+        bundle.camera_handle,
+        &bundle.meshes,
+        Color::new_hex(0x00_00_00),
+    )?;
     assert_eq!(
         base.rgba, base_again.rgba,
         "{EXAMPLE_NAME}: base frames are not deterministic"
