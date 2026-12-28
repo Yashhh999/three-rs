@@ -1512,12 +1512,17 @@ impl WebGpuRenderer {
     }
 
     /// Reads back the colour buffer as RGBA8 bytes.
+    ///
+    /// The GPU-side rows are padded to a 256-byte multiple (the
+    /// `COPY_BUFFER_ALIGNMENT` requirement of `copy_texture_to_buffer`);
+    /// the returned Vec is tightly packed RGBA8.
     pub fn read_pixels(&mut self) -> Result<Vec<u8>, RendererError> {
         let width = self.render_target.width;
         let height = self.render_target.height;
-        let buffer_size = u64::from(width) * u64::from(height) * 4;
-        // Align to 256 bytes (COPY_BUFFER_ALIGNMENT).
-        let buffer_size = (buffer_size + 255) & !255;
+        let row_bytes = u64::from(width) * 4;
+        // `bytes_per_row` must be a multiple of 256.
+        let bytes_per_row = (row_bytes + 255) / 256 * 256;
+        let buffer_size = bytes_per_row * u64::from(height);
 
         let buffer = self.device.create_buffer(&BufferDescriptor {
             label: Some("three-rs readback"),
@@ -1542,7 +1547,7 @@ impl WebGpuRenderer {
                 buffer: &buffer,
                 layout: TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(u32::try_from(width * 4).unwrap_or(0)),
+                    bytes_per_row: Some(u32::try_from(bytes_per_row).unwrap_or(0)),
                     rows_per_image: Some(height),
                 },
             },
@@ -1576,10 +1581,19 @@ impl WebGpuRenderer {
             let view = buffer_slice
                 .get_mapped_range()
                 .map_err(|error| RendererError::Gpu(format!("buffer map failed: {error}")))?;
-            let mut bytes = vec![0u8; (width * height * 4) as usize];
             let source = view.as_ref();
-            let len = bytes.len().min(source.len());
-            bytes[..len].copy_from_slice(&source[..len]);
+            // De-pad: copy `row_bytes` from each padded GPU row into the
+            // tightly-packed output.
+            let mut bytes = vec![0u8; (row_bytes * u64::from(height)) as usize];
+            for row in 0..height {
+                let src_start = (u64::from(row) * bytes_per_row) as usize;
+                let src_end = src_start + row_bytes as usize;
+                let dst_start = (u64::from(row) * row_bytes) as usize;
+                let dst_end = dst_start + row_bytes as usize;
+                if src_end <= source.len() && dst_end <= bytes.len() {
+                    bytes[dst_start..dst_end].copy_from_slice(&source[src_start..src_end]);
+                }
+            }
             drop(view);
             bytes
         };

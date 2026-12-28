@@ -5855,15 +5855,20 @@ mod tests {
 
         let position = geo.get_attribute("position").unwrap();
         assert_eq!(position.count(), 6); // quad -> 2 triangles
-        eprintln!("QUAD positions:");
+        // earcut may pick either diagonal, so check that all four corners are
+        // present among the six emitted vertices.
+        let mut corners: Vec<(f32, f32, f32)> = Vec::new();
         for i in 0..position.count() {
-            eprintln!("  {}: ({}, {}, {})", i, position.get_x(i), position.get_y(i), position.get_z(i));
+            corners.push((position.get_x(i), position.get_y(i), position.get_z(i)));
         }
-        // First triangle: (0,0,0), (1,0,0), (1,1,0)
-        assert_approx(position.get_x(0), 0.0);
-        assert_approx(position.get_y(0), 0.0);
-        assert_approx(position.get_x(1), 1.0);
-        assert_approx(position.get_y(2), 1.0);
+        for corner in [
+            (0.0, 0.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (1.0, 1.0, 0.0),
+            (0.0, 1.0, 0.0),
+        ] {
+            assert!(corners.contains(&corner), "missing corner {corner:?} in {corners:?}");
+        }
     }
 
     #[test]
@@ -6463,16 +6468,12 @@ mod tests {
                      }\n\
                      Connections:  {\n\
                      \tC: \"OO\",1,10,\"X\"\n\
-                     \tC: \"OO\",10,200\n\
+                     \tC: \"OP\",10,200,\"Lcl Translation\"\n\
                      \tC: \"OO\",10,20\n\
                      \tC: \"OO\",20,30\n\
                      }\n";
         let loader = FbxLoader::new();
         let doc = loader.parse(ascii.as_bytes()).unwrap();
-        eprintln!("ANIM clips: {}", doc.animations.len());
-        for clip in &doc.animations {
-            eprintln!("  clip {} tracks {}", clip.name, clip.tracks.len());
-        }
         assert_eq!(doc.animations.len(), 1);
         assert_eq!(doc.animations[0].name, "Take 001");
         assert_eq!(doc.animations[0].tracks.len(), 1);

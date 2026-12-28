@@ -541,6 +541,19 @@ trailer to every future commit automatically. Verified via `gh api`.
 69. Perlin noise: `ImprovedNoise.js` uses a random permutation table (not
     expressible in the AST) — implemented hash-based continuous-gradient Perlin.
 
+**Loaders (from agent 44)**
+70. `three-loaders/Cargo.toml` was missing `three-animation` (required by
+    `GltfDocument.animations: Vec<AnimationClip>`). Added.
+71. `three-loaders/src/lib.rs` was missing `pub mod gltf_loader;`. Added.
+72. CUBICSPLINE — `three-animation` has no CUBICSPLINE interpolant; the loader
+    extracts spline-vertex values into a LINEAR track (tangents dropped).
+73. `Object3D` has no `user_data` — glTF node/animation `extras` are dropped.
+74. `three_core::Light` carries only kind/color/intensity — point `range`, spot
+    `angle`/`penumbra` parsed but not stored.
+75. `Scene` is not `Clone` → `GltfDocument` derives `Debug, Default` only.
+76. `fbx_loader.rs` (agent 46) has 3 failing tests: `test_fbx_animations_full_pipeline`,
+    `test_fbx_ascii_parse_objects`, `test_fbx_meshes_quad`.
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
