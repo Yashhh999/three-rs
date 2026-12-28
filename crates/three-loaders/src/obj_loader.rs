@@ -609,10 +609,10 @@ impl MaterialCreator {
                 let lower = property.to_ascii_lowercase();
                 // Upstream `createMaterial_` skips empty property values
                 // (`if ( value === '' ) continue;`).
-                if let MtlValue::Text(text) = value {
-                    if text.is_empty() {
-                        continue;
-                    }
+                if let MtlValue::Text(text) = value
+                    && text.is_empty()
+                {
+                    continue;
                 }
                 match lower.as_str() {
                     "kd" | "ka" | "ks" => {
@@ -872,12 +872,11 @@ impl ObjObjectState {
     /// Starts a new material slot (upstream `startMaterial`).
     fn start_material(&mut self, name: &str, libraries: &[String]) -> &mut ObjMaterialState {
         let previous = self.finalize(false);
-        if let Some(previous) = &previous {
-            if (previous.inherited || previous.group_count <= 0)
-                && previous.index < self.materials.len()
-            {
-                self.materials.remove(previous.index);
-            }
+        if let Some(previous) = &previous
+            && (previous.inherited || previous.group_count <= 0)
+            && previous.index < self.materials.len()
+        {
+            self.materials.remove(previous.index);
         }
 
         let index = self.materials.len();
@@ -1066,15 +1065,15 @@ impl ParserState {
                 if line_data.contains('/') {
                     for part in &line_parts {
                         let parts: Vec<&str> = part.split('/').collect();
-                        if let Some(vertex) = parts.first() {
-                            if !vertex.is_empty() {
-                                line_vertices.push((*vertex).to_string());
-                            }
+                        if let Some(vertex) = parts.first()
+                            && !vertex.is_empty()
+                        {
+                            line_vertices.push((*vertex).to_string());
                         }
-                        if let Some(uv) = parts.get(1) {
-                            if !uv.is_empty() {
-                                line_uvs.push((*uv).to_string());
-                            }
+                        if let Some(uv) = parts.get(1)
+                            && !uv.is_empty()
+                        {
+                            line_uvs.push((*uv).to_string());
                         }
                     }
                 } else {
@@ -1137,16 +1136,16 @@ impl ParserState {
         self.object.finalize(true);
 
         let mut new_object = ObjObjectState::new(name, from_declaration);
-        if let Some(previous) = previous_material {
-            if !previous.name.is_empty() {
-                let mut declared = previous;
-                declared.index = 0;
-                declared.group_start = 0;
-                declared.group_end = -1;
-                declared.group_count = -1;
-                declared.inherited = true;
-                new_object.materials.push(declared);
-            }
+        if let Some(previous) = previous_material
+            && !previous.name.is_empty()
+        {
+            let mut declared = previous;
+            declared.index = 0;
+            declared.group_start = 0;
+            declared.group_end = -1;
+            declared.group_count = -1;
+            declared.inherited = true;
+            new_object.materials.push(declared);
         }
 
         self.objects

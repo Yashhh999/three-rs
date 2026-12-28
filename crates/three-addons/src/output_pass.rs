@@ -30,8 +30,7 @@ use three_math::ColorSpace;
 use three_tsl::tonemapping_nodes::ToneMappingMode;
 use three_wgpu::{RenderTarget, RendererError, WebGpuRenderer};
 use wgpu::{
-    BindGroup, BindGroupLayout, Buffer, LoadOp, Sampler, ShaderStages, TextureSampleType,
-    TextureViewDimension,
+    BindGroupLayout, Buffer, LoadOp, Sampler, ShaderStages, TextureSampleType, TextureViewDimension,
 };
 
 use crate::effect_composer::{
@@ -218,14 +217,16 @@ fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
 }
 ";
 
-/// The complete output fragment shader.
-const OUTPUT_FRAGMENT_WGSL: &str = concat!(
-    OUTPUT_PARS_WGSL,
-    "\n",
-    TONE_MAPPING_WGSL,
-    "\n",
-    OUTPUT_MAIN_WGSL,
-);
+/// The complete output fragment shader (assembled lazily).
+fn output_fragment_wgsl() -> &'static str {
+    use std::sync::OnceLock;
+    static SOURCE: OnceLock<String> = OnceLock::new();
+    SOURCE.get_or_init(|| {
+        format!(
+            "{OUTPUT_PARS_WGSL}\n{TONE_MAPPING_WGSL}\n{OUTPUT_MAIN_WGSL}"
+        )
+    })
+}
 
 /// The output pass (JS `OutputPass`).
 ///
@@ -376,7 +377,7 @@ impl OutputPass {
             device,
             &mut self.pipeline_cache,
             "three-rs output",
-            OUTPUT_FRAGMENT_WGSL,
+            output_fragment_wgsl(),
             bind_group_layout,
             target.format,
             target.sample_count,
@@ -492,7 +493,7 @@ mod tests {
         assert_eq!(uniform.tone_mapping_exposure, 1.0);
         assert_eq!(uniform.tone_mapping_mode, 0);
         assert_eq!(uniform.srgb_transfer, 0);
-        assert_eq!(std::mem::size_of::<OutputUniform>(), 16);
+        assert_eq!(size_of::<OutputUniform>(), 16);
         assert_eq!(bytemuck::bytes_of(&uniform).len(), 16);
     }
 

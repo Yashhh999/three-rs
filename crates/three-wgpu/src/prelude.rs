@@ -85,9 +85,8 @@ pub use crate::shadow_pass::*;
 pub use crate::texture::*;
 #[allow(unused_imports)]
 pub use crate::uniform::*;
-// TEMPORARY (agent 24 verification): see lib.rs module list.
-// #[allow(unused_imports)]
-// pub use crate::window::*;
+#[allow(unused_imports)]
+pub use crate::window::*;
 
 #[cfg(test)]
 mod tests {

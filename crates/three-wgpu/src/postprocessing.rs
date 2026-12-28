@@ -2267,7 +2267,7 @@ mod tests {
 
     #[test]
     fn composer_ping_pong_reads_alternate() {
-        let Some(renderer) = headless_renderer() else {
+        let Some(mut renderer) = headless_renderer() else {
             eprintln!("composer_ping_pong_reads_alternate: no adapter, skipping");
             return;
         };
@@ -2286,7 +2286,7 @@ mod tests {
         // write = rt1, read = rt2 initially; every pass swaps, so the read
         // buffer alternates rt2, rt1, rt2. A stale pre-loop buffer snapshot
         // would instead yield [rt2, rt2, rt2].
-        assert_eq!(recorded, vec![rt2, rt1, rt2]);
+        assert_eq!(recorded, vec![rt2.clone(), rt1, rt2]);
     }
 
     #[test]

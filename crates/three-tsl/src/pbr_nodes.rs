@@ -3984,7 +3984,10 @@ impl BrdfGgxNode {
         wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
         wgsl.push_str(&wgsl_bool_const("USE_IRIDESCENCE", self.use_iridescence));
         wgsl.push_str(&wgsl_f32_const("IRIDESCENCE", self.iridescence));
-        wgsl.push_str(&wgsl_vec3_const("IRIDESCENCE_FRESNEL", self.iridescence_fresnel));
+        wgsl.push_str(&wgsl_vec3_const(
+            "IRIDESCENCE_FRESNEL",
+            self.iridescence_fresnel,
+        ));
         wgsl.push_str(&wgsl_bool_const("USE_ANISOTROPY", self.use_anisotropy));
         wgsl.push_str(&wgsl_f32_const("ALPHA_T", self.alpha_t));
         wgsl.push_str(&wgsl_vec3_const("ANISOTROPY_T", self.anisotropy_t));
@@ -8902,8 +8905,7 @@ mod tests {
             "{source}"
         );
         assert!(source.contains("const IRIDESCENCE: f32 = 0.0;"), "{source}");
-        node.validate()
-            .expect("special-float WGSL must validate");
+        node.validate().expect("special-float WGSL must validate");
     }
 
     #[test]
@@ -9002,8 +9004,7 @@ fn main() -> @location(0) vec4<f32> {
             0.0,
             "ggx from params",
         );
-        node.validate()
-            .expect("ggx from params WGSL must validate");
+        node.validate().expect("ggx from params WGSL must validate");
     }
 
     #[test]
@@ -9026,8 +9027,7 @@ fn main() -> @location(0) vec4<f32> {
                 * brdf::d_ggx(alpha, dot_nh)
         };
         assert_v3(node.evaluate(), expected, 1e-6, "ggx node parity");
-        node.validate()
-            .expect("ggx node parity WGSL must validate");
+        node.validate().expect("ggx node parity WGSL must validate");
     }
 
     // ========================================================================

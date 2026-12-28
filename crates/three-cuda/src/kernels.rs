@@ -27,7 +27,7 @@
 //!
 //! # CUDA
 //!
-//! The `cuda` feature compiles [`SKINNING_CUDA_SRC`] with NVRTC for `sm_89`
+//! The `cuda` feature compiles `SKINNING_CUDA_SRC` with NVRTC for `sm_89`
 //! (Ada Lovelace) and launches it through `cudarc`. The kernel is unrolled
 //! over the four influences and uses `fmaf` for the matrix products. Without
 //! the feature the CUDA items are absent and every API above runs on the CPU.
@@ -535,7 +535,7 @@ pub fn skinning(
 
 /// Full three.js r188 batched skinning pipeline (positions + optional normals).
 ///
-/// This is the CPU reference for [`CudaSkinningKernel`] and implements
+/// This is the CPU reference for `CudaSkinningKernel` and implements
 /// `SkinnedMesh.applyBoneTransform` exactly:
 ///
 /// ```text
@@ -1158,6 +1158,7 @@ impl CudaSkinningKernel {
                 .arg(&bone_count)
                 .launch(config)
         }
+        .map(|_| ())
         .map_err(|e| ComputeError::Kernel(format!("CUDA skinning position launch failed: {e}")))
     }
 
@@ -1208,6 +1209,7 @@ impl CudaSkinningKernel {
                 .arg(&bone_count)
                 .launch(config)
         }
+        .map(|_| ())
         .map_err(|e| ComputeError::Kernel(format!("CUDA skinning normal launch failed: {e}")))
     }
 }
@@ -1910,7 +1912,7 @@ impl MorphKernel {
             name,
             major: major as u32,
             minor: minor as u32,
-            total_memory,
+            total_memory: total_memory as u64,
             multiprocessor_count,
         })
     }
@@ -2120,7 +2122,7 @@ fn launch_morph(
     params: &MorphBlendParams,
 ) -> ComputeResult<()> {
     use cudarc::driver::LaunchConfig;
-    let grid = u32::try_from((params.count as usize).div_ceil(MORPH_BLOCK_THREADS))
+    let grid = u32::try_from((params.count as usize).div_ceil(MORPH_BLOCK_THREADS as usize))
         .map_err(|_| ComputeError::Kernel("morph grid exceeds u32".into()))?;
     let cfg = LaunchConfig {
         grid_dim: (grid, 1, 1),
@@ -2165,7 +2167,7 @@ fn launch_morph_batch(
 ) -> ComputeResult<()> {
     use cudarc::driver::LaunchConfig;
     let total = (params.batch_count as usize) * (params.count as usize);
-    let grid = u32::try_from(total.div_ceil(MORPH_BLOCK_THREADS))
+    let grid = u32::try_from(total.div_ceil(MORPH_BLOCK_THREADS as usize))
         .map_err(|_| ComputeError::Kernel("morph batch grid exceeds u32".into()))?;
     let cfg = LaunchConfig {
         grid_dim: (grid, 1, 1),
@@ -2406,12 +2408,14 @@ pub fn transform_points_single_cpu(points: &mut [f32], model: &Mat4) -> ComputeR
 /// to apply transforms through the instancing kernels.
 ///
 /// ```
-/// use three_cuda::{InstanceBatch, mat4_translation};
+/// use three_cuda::InstanceBatch;
 ///
 /// let mut batch = InstanceBatch::grid(2, 2, 1, 1.0);
 /// assert_eq!(batch.len(), 4);
 /// batch.translate(0.0, 1.0, 0.0).unwrap();
-/// assert!((batch.get(0).unwrap()[13] - 1.0).abs() < 1e-6);
+/// // Instance 0 starts at (-0.5, -0.5); the world-space translation moves it
+/// // to (-0.5, 0.5).
+/// assert!((batch.get(0).unwrap()[13] - 0.5).abs() < 1e-6);
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InstanceBatch {
@@ -4285,10 +4289,10 @@ mod morph_tests {
 
     #[test]
     fn morph_params_pod_layout() {
-        assert_eq!(std::mem::size_of::<MorphBlendParams>(), 16);
-        assert_eq!(std::mem::align_of::<MorphBlendParams>(), 4);
-        assert_eq!(std::mem::size_of::<MorphBlendBatchParams>(), 16);
-        assert_eq!(std::mem::align_of::<MorphBlendBatchParams>(), 4);
+        assert_eq!(size_of::<MorphBlendParams>(), 16);
+        assert_eq!(align_of::<MorphBlendParams>(), 4);
+        assert_eq!(size_of::<MorphBlendBatchParams>(), 16);
+        assert_eq!(align_of::<MorphBlendBatchParams>(), 4);
         let params = MorphBlendParams {
             count: 3,
             target_count: 2,
@@ -4297,7 +4301,7 @@ mod morph_tests {
         };
         assert_eq!(
             bytemuck::bytes_of(&params).len(),
-            std::mem::size_of::<MorphBlendParams>()
+            size_of::<MorphBlendParams>()
         );
         assert_eq!(MorphBlendParams::default(), MorphBlendParams::zeroed());
         assert_eq!(

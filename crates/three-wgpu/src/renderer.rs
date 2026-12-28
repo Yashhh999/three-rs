@@ -20,6 +20,32 @@
 //! (camera / object / material uniform buffers in group 0), with the
 //! uniform structs from [`crate::bind_groups`].
 //!
+//! ## Instancing and multi-draw-indirect
+//!
+//! [`RenderList::batch_instanced`] groups contiguous pipeline-compatible
+//! items without sorting or copying them. Runs of two or more items are
+//! submitted with `RenderPass::multi_draw_(indexed_)indirect`; singleton runs
+//! and capability fallbacks use direct draws. Object transforms, material
+//! colours, draw groups, draw ranges and instance counts are encoded in GPU
+//! storage/indirect buffers, so batching does not collapse draws onto the last
+//! object's uniforms.
+//!
+//! The storage shader indexes `draw_ids[instance_index]` to select a
+//! [`DrawObject`] and `instances[instance_index]` to select an
+//! [`InstanceData`]. Nonzero indirect `first_instance` offsets therefore map
+//! every draw to its own object and instances without requiring the optional
+//! `draw_index` builtin. `instanceMatrix` and `instanceColor` geometry
+//! attributes provide per-instance transforms/colours; missing attributes use
+//! identity/white. The legacy uniform shader repeats direct draws to preserve
+//! `instance_count` on adapters without vertex storage.
+//!
+//! wgpu 31 names the optional native feature
+//! `Features::MULTI_DRAW_INDIRECT_COUNT`; [`MULTI_DRAW_INDIRECT`] is the
+//! compatibility alias used by this module. The feature is requested when
+//! supported but is not required: wgpu emulates multi-draw, and devices
+//! without indirect execution or `INDIRECT_FIRST_INSTANCE` automatically use
+//! the direct path.
+//!
 //! ## Module ownership
 //!
 //! The pipeline cache, bind-group cache, render list, render target,
@@ -617,6 +643,8 @@ pub struct WebGpuRenderer {
     disposed: bool,
     // --- HDR output (tone mapping) state ---
     hdr_target: Option<RenderTarget>,
+    hdr_pipeline: Option<RenderPipeline>,
+    hdr_pipeline_key: Option<(TextureFormat, TextureFormat, u32)>,
     post_pipeline: Option<RenderPipeline>,
     post_pipeline_layout: Option<PipelineLayout>,
     post_bind_group_layout: Option<BindGroupLayout>,
@@ -664,7 +692,8 @@ fn create_renderer_device(config: &RendererConfig) -> Result<Device, RendererErr
             // Optional native features must never make an otherwise usable
             // adapter unavailable. Retry with the plain WebGPU feature set and
             // preserve the original error if that also fails.
-            let fallback_features = supported_features(&adapter);
+            let fallback_features = supported_features(&adapter)
+                & !(wgpu::Features::INDIRECT_FIRST_INSTANCE | MULTI_DRAW_INDIRECT);
             if fallback_features == features {
                 return Err(error.into());
             }
@@ -854,6 +883,8 @@ impl WebGpuRenderer {
             tone_mapping_exposure: 1.0,
             output_color_space: ColorSpace::Srgb,
             hdr_target: None,
+            hdr_pipeline: None,
+            hdr_pipeline_key: None,
             post_pipeline: None,
             post_pipeline_layout: None,
             post_bind_group_layout: None,
@@ -1075,8 +1106,13 @@ impl WebGpuRenderer {
         let mut next_slot = 0u32;
         let stats = if self.needs_output_transform() {
             self.ensure_hdr_target();
+            self.ensure_hdr_pipeline();
             self.ensure_post_pipeline();
             self.ensure_post_bind_group()?;
+            let hdr_pipeline = self
+                .hdr_pipeline
+                .clone()
+                .ok_or_else(|| RendererError::InvalidState("HDR pipeline not initialised".to_string()))?;
             let (colour_view, depth_view, resolve_target) = self.hdr_views();
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("three-rs main hdr"),
@@ -1101,7 +1137,8 @@ impl WebGpuRenderer {
                 }),
                 ..Default::default()
             });
-            let stats = self.draw_scene(
+            let stats = self.draw_scene_with(
+                hdr_pipeline,
                 &mut render_pass,
                 scene,
                 camera,
@@ -1328,6 +1365,8 @@ impl WebGpuRenderer {
         self.frame_indirect_draws = 0;
         self.frame_instances = 0;
         self.hdr_target = None;
+        self.hdr_pipeline = None;
+        self.hdr_pipeline_key = None;
         self.post_pipeline = None;
         self.post_pipeline_layout = None;
         self.post_bind_group_layout = None;
@@ -1475,13 +1514,13 @@ impl WebGpuRenderer {
         match &self.hdr_target {
             Some(target) => (
                 target.view.clone(),
-                target.resolve_target.clone(),
                 target.depth_view.clone(),
+                target.resolve_target.clone(),
             ),
             None => (
                 self.render_target.view.clone(),
-                self.render_target.resolve_target.clone(),
                 self.render_target.depth_view.clone(),
+                self.render_target.resolve_target.clone(),
             ),
         }
     }
@@ -1780,6 +1819,43 @@ impl WebGpuRenderer {
             bind_group_layouts,
             immediate_size: 0,
         });
+        // Match the render target's depth format (the sibling `RenderTarget`
+        // defaults to `Depth24Plus`); a mismatch is a wgpu validation error.
+        let depth_format = self
+            .render_target
+            .depth_format()
+            .unwrap_or(TextureFormat::Depth24Plus);
+        let pipeline = Self::build_main_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            label,
+            self.colour_format,
+            depth_format,
+            self.msaa.samples.max(1),
+        );
+        self.bind_group_layout = Some(bind_group_layout);
+        self.pipeline_layout = Some(pipeline_layout);
+        self.storage_bind_group_layout = storage_bind_group_layout;
+        self.pipeline = Some(pipeline);
+    }
+
+    /// Builds a main-pass render pipeline for the given colour / depth formats.
+    ///
+    /// The vertex layout (position + normal, 24-byte stride), primitive state,
+    /// depth-stencil state and multisample state are shared with
+    /// [`WebGpuRenderer::ensure_pipeline`]; only the colour-target format, the
+    /// depth-stencil format and the sample count differ. The HDR pass uses
+    /// this with the floating-point target format.
+    fn build_main_pipeline(
+        device: &Device,
+        shader: &wgpu::ShaderModule,
+        pipeline_layout: &PipelineLayout,
+        label: &'static str,
+        format: TextureFormat,
+        depth_format: TextureFormat,
+        samples: u32,
+    ) -> RenderPipeline {
         // Position (location 0) + normal (location 1), 24-byte stride.
         let vertex_layout = VertexLayout::new().with_buffer(
             VertexBufferLayout::new(24, VertexStepMode::Vertex)
@@ -1795,27 +1871,21 @@ impl WebGpuRenderer {
                 }),
         );
         let buffers = vertex_layout.to_wgpu_options();
-        // Match the render target's depth format (the sibling `RenderTarget`
-        // defaults to `Depth24Plus`); a mismatch is a wgpu validation error.
-        let depth_format = self
-            .render_target
-            .depth_format()
-            .unwrap_or(TextureFormat::Depth24Plus);
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(label),
-            layout: Some(&pipeline_layout),
+            layout: Some(pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &buffers,
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: self.colour_format,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1837,17 +1907,85 @@ impl WebGpuRenderer {
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample: MultisampleState {
-                count: self.msaa.samples.max(1),
+                count: samples,
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
             multiview_mask: None,
             cache: None,
-        });
-        self.bind_group_layout = Some(bind_group_layout);
-        self.pipeline_layout = Some(pipeline_layout);
-        self.storage_bind_group_layout = storage_bind_group_layout;
-        self.pipeline = Some(pipeline);
+        })
+    }
+
+    /// Ensures the HDR-pass render pipeline exists for the current HDR target.
+    ///
+    /// The pipeline shares the main bind-group / pipeline layouts but targets
+    /// the floating-point HDR format (and the HDR target's depth format and
+    /// sample count). It is rebuilt when that key changes.
+    fn ensure_hdr_pipeline(&mut self) {
+        let Some(hdr_target) = self.hdr_target.clone() else {
+            return;
+        };
+        let format = hdr_target.format;
+        let depth_format = hdr_target
+            .depth_format()
+            .unwrap_or(TextureFormat::Depth24Plus);
+        let samples = hdr_target.sample_count.max(1);
+        let key = (format, depth_format, samples);
+        if self.hdr_pipeline.is_some() && self.hdr_pipeline_key == Some(key) {
+            return;
+        }
+        let Some(pipeline_layout) = self.pipeline_layout.clone() else {
+            return;
+        };
+        let device = &self.device;
+        let (shader_source, label) = if self.storage_pipeline {
+            (STORAGE_SHADER_WGSL, "three-rs storage hdr")
+        } else {
+            (MAIN_SHADER_WGSL, "three-rs hdr")
+        };
+        let shader = device.create_shader_module_from_wgsl(label, shader_source);
+        let pipeline = Self::build_main_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            label,
+            format,
+            depth_format,
+            samples,
+        );
+        self.hdr_pipeline = Some(pipeline);
+        self.hdr_pipeline_key = Some(key);
+    }
+
+    /// Draws the scene with an explicit `pipeline`.
+    ///
+    /// Used by the HDR pass, whose colour format differs from the default
+    /// render target. The pipeline is swapped in for the duration of the
+    /// draw and restored afterwards (including on the error path).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_scene_with(
+        &mut self,
+        pipeline: RenderPipeline,
+        render_pass: &mut RenderPass<'_>,
+        scene: &Scene,
+        camera: &Camera,
+        opaque: &[RenderItem],
+        transparent: &[RenderItem],
+        transmissive: &[RenderItem],
+        next_slot: &mut u32,
+    ) -> Result<DrawStats, RendererError> {
+        let saved = self.pipeline.replace(pipeline);
+        let result = self.draw_scene(
+            render_pass,
+            scene,
+            camera,
+            opaque,
+            transparent,
+            transmissive,
+            next_slot,
+        );
+        self.pipeline = saved;
+        result
     }
 
     fn ensure_bind_group(&mut self) -> Result<(), RendererError> {
@@ -1905,11 +2043,25 @@ impl WebGpuRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: dynamic_uniform_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &dynamic_uniform_buffer,
+                        offset: 0,
+                        size: Some(
+                            std::num::NonZeroU64::new(ObjectUniform::SIZE as u64)
+                                .unwrap_or(std::num::NonZeroU64::MIN),
+                        ),
+                    }),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: dynamic_uniform_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &dynamic_uniform_buffer,
+                        offset: 0,
+                        size: Some(
+                            std::num::NonZeroU64::new(MaterialUniform::SIZE as u64)
+                                .unwrap_or(std::num::NonZeroU64::MIN),
+                        ),
+                    }),
                 },
             ],
         });
@@ -4550,7 +4702,9 @@ mod hdr_tests {
     #[test]
     fn linear_to_srgb_known_values() {
         assert_eq!(linear_to_srgb([0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
-        assert_eq!(linear_to_srgb([1.0, 1.0, 1.0]), [1.0, 1.0, 1.0]);
+        // `1.055 * 1.0 - 0.055` is not exactly 1.0 in f32 (upstream quirk).
+        let out = linear_to_srgb([1.0, 1.0, 1.0]);
+        assert!((out[0] - 1.0).abs() < 1e-6);
         let out = linear_to_srgb([0.5, 0.5, 0.5]);
         assert!((out[0] - 0.735_360_6).abs() < 1e-5);
         // The linear segment is exact.

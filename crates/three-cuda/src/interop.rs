@@ -1090,6 +1090,7 @@ impl ImportedCudaBuffer {
     pub fn copy_to_host(&self, out: &mut [u8]) -> ComputeResult<()> {
         #[cfg(feature = "cuda")]
         {
+            use cudarc::driver::DeviceSlice;
             if out.len() != self.buffer.len {
                 return Err(ComputeError::Kernel(format!(
                     "copy_to_host length mismatch: {} != {}",
@@ -1691,8 +1692,8 @@ impl ExternalSemaphoreConfig {
         export: &'a mut ash::vk::ExportSemaphoreCreateInfo<'_>,
         semaphore_type: &'a mut ash::vk::SemaphoreTypeCreateInfo<'_>,
     ) -> ash::vk::SemaphoreCreateInfo<'a> {
-        export.p_next = &*semaphore_type as *const ash::vk::SemaphoreTypeCreateInfo<'_>
-            as *const std::ffi::c_void;
+        let semaphore_type_ptr: *const ash::vk::SemaphoreTypeCreateInfo<'_> = semaphore_type;
+        export.p_next = semaphore_type_ptr as *const std::ffi::c_void;
         ash::vk::SemaphoreCreateInfo::default().push_next(export)
     }
 }
@@ -1714,6 +1715,7 @@ impl ExternalSemaphoreConfig {
 /// * [`ComputeError::FeatureDisabled`] — the `cuda` feature is off.
 /// * [`ComputeError::Interop`] — the descriptor or the import is invalid.
 /// * [`ComputeError::NoDevice`] — no CUDA device is present.
+#[allow(unsafe_code)] // CUDA FFI boundary; the SAFETY comment is on the call.
 pub fn import_external_memory(
     handle: u64,
     len: usize,
@@ -1736,7 +1738,7 @@ pub fn import_external_memory(
             .map_all()
             .map_err(|err| ComputeError::Interop(format!("cuExternalMemoryGetMappedBuffer: {err}")))?;
         let stream = cuda.default_stream();
-        let (ptr, _guard) = mapped.device_ptr(&stream);
+        let ptr = mapped.device_ptr(&stream).0;
         Ok(ImportedCudaBuffer {
             buffer: CudaBuffer { handle: ptr, len, mapped: true },
             mapped: Some(mapped),
@@ -1955,7 +1957,8 @@ impl VulkanCudaInterop {
             .handle_type(ExternalMemoryHandleTypeFlags::from_handle_type(handle_type).into_vk());
         let mut props = ash::vk::ExternalBufferProperties::default();
         // SAFETY: `info` and `props` are valid, aligned Vulkan structs with
-        // null `p_next` chains; `physical_device` is a live handle.
+        // null `p_next` chains; `physical_device` is a live handle. The
+        // Vulkan function is void and cannot fail.
         unsafe {
             self.instance
                 .get_physical_device_external_buffer_properties(
@@ -1963,13 +1966,7 @@ impl VulkanCudaInterop {
                     &info,
                     &mut props,
                 )
-        }
-        .map_err(|err| {
-            ComputeError::Interop(format!(
-                "vkGetPhysicalDeviceExternalBufferProperties({}): {err:?}",
-                handle_type.name()
-            ))
-        })?;
+        };
         Ok(ExternalMemoryProperties::from_vk(props.external_memory_properties))
     }
 
@@ -1987,7 +1984,8 @@ impl VulkanCudaInterop {
             ));
         let mut props = ash::vk::ExternalSemaphoreProperties::default();
         // SAFETY: `info` and `props` are valid, aligned Vulkan structs with
-        // null `p_next` chains; `physical_device` is a live handle.
+        // null `p_next` chains; `physical_device` is a live handle. The
+        // Vulkan function is void and cannot fail.
         unsafe {
             self.instance
                 .get_physical_device_external_semaphore_properties(
@@ -1995,13 +1993,7 @@ impl VulkanCudaInterop {
                     &info,
                     &mut props,
                 )
-        }
-        .map_err(|err| {
-            ComputeError::Interop(format!(
-                "vkGetPhysicalDeviceExternalSemaphoreProperties({}): {err:?}",
-                handle_type.name()
-            ))
-        })?;
+        };
         Ok(props)
     }
 
@@ -2134,6 +2126,7 @@ impl VulkanCudaInterop {
             len: descriptor.map_len,
             mapped: true,
         };
+        drop(_guard);
         Ok(ImportedCudaBuffer { buffer, mapped: Some(mapped) })
     }
 
@@ -2215,13 +2208,15 @@ impl VulkanCudaInterop {
         value: u64,
         timeout_ns: u64,
     ) -> ComputeResult<()> {
+        let semaphores = [semaphore];
+        let values = [value];
         let info = ash::vk::SemaphoreWaitInfo::default()
-            .semaphores(&[semaphore])
-            .values(&[value]);
+            .semaphores(&semaphores)
+            .values(&values);
         // SAFETY: `info` is a valid `VkSemaphoreWaitInfo`; `semaphore` is a
-        // live timeline semaphore and `self.queue` supports timeline waits.
-        unsafe { self.device.queue_wait_semaphores(self.queue, &info, timeout_ns) }
-            .map_err(|err| ComputeError::Interop(format!("vkQueueWaitSemaphores: {err:?}")))
+        // live timeline semaphore.
+        unsafe { self.device.wait_semaphores(&info, timeout_ns) }
+            .map_err(|err| ComputeError::Interop(format!("vkWaitSemaphores: {err:?}")))
     }
 
     /// Synchronise the CUDA stream with the host.
@@ -2379,18 +2374,16 @@ impl CudaExternalSemaphore {
         let handle_union = if handle_type.is_posix() {
             let fd = i32::try_from(handle)
                 .map_err(|_| ComputeError::Interop("semaphore handle is not a valid fd".into()))?;
-            // SAFETY: initialising the `fd` variant of the handle union.
-            unsafe { sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st__bindgen_ty_1 { fd } }
+            // The `fd` variant of the handle union.
+            sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st__bindgen_ty_1 { fd }
         } else {
             let h = handle as isize;
-            // SAFETY: initialising the `win32` variant of the handle union.
-            unsafe {
-                sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st__bindgen_ty_1 {
-                    win32: sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st__bindgen_ty_1__bindgen_ty_1 {
-                        handle: h as *mut std::ffi::c_void,
-                        name: std::ptr::null(),
-                    },
-                }
+            // The `win32` variant of the handle union.
+            sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st__bindgen_ty_1 {
+                win32: sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st__bindgen_ty_1__bindgen_ty_1 {
+                    handle: h as *mut std::ffi::c_void,
+                    name: std::ptr::null(),
+                },
             }
         };
         let desc = sys::CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC_st {
@@ -2427,11 +2420,9 @@ impl CudaExternalSemaphore {
                 fence: sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_1 {
                     value,
                 },
-                // SAFETY: initialising the `fence` variant of the nvSciSync union.
-                nvSciSync: unsafe {
-                    sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
-                        fence: std::ptr::null_mut(),
-                    }
+                // The `fence` variant of the nvSciSync union.
+                nvSciSync: sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
+                    fence: std::ptr::null_mut(),
                 },
                 keyedMutex: sys::CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS_st__bindgen_ty_1__bindgen_ty_3 {
                     key: 0,
@@ -2471,11 +2462,9 @@ impl CudaExternalSemaphore {
                 fence: sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_1 {
                     value,
                 },
-                // SAFETY: initialising the `fence` variant of the nvSciSync union.
-                nvSciSync: unsafe {
-                    sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
-                        fence: std::ptr::null_mut(),
-                    }
+                // The `fence` variant of the nvSciSync union.
+                nvSciSync: sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_2 {
+                    fence: std::ptr::null_mut(),
                 },
                 keyedMutex: sys::CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS_st__bindgen_ty_1__bindgen_ty_3 {
                     key: 0,
@@ -2582,7 +2571,20 @@ fn device_name(instance: &ash::Instance, physical_device: ash::vk::PhysicalDevic
     // SAFETY: `physical_device` is a live physical device belonging to
     // `instance`.
     let props = unsafe { instance.get_physical_device_properties(physical_device) };
-    props.device_name.to_string_lossy().into_owned()
+    cstr_to_string(&props.device_name)
+}
+
+/// Convert a fixed-size Vulkan `c_char` array to a lossy `String`.
+#[cfg(feature = "cuda")]
+#[allow(unsafe_code)] // FFI helper: reinterprets a `c_char` array as bytes.
+fn cstr_to_string(bytes: &[std::ffi::c_char]) -> String {
+    // SAFETY: `c_char` is one byte wide and `bytes` is a valid, NUL-terminated
+    // Vulkan string; reinterpreting the storage as `u8` does not change it.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), bytes.len())
+    };
+    std::ffi::CStr::from_bytes_until_nul(bytes)
+        .map_or_else(|_| String::new(), |cstr| cstr.to_string_lossy().into_owned())
 }
 
 #[cfg(feature = "cuda")]
@@ -2602,7 +2604,7 @@ fn probe_capabilities(
     let mut capabilities = InteropCapabilities {
         extensions: extensions
             .iter()
-            .map(|ext| ext.extension_name.to_string_lossy().into_owned())
+            .map(|ext| cstr_to_string(&ext.extension_name))
             .collect(),
         dedicated_allocation: false,
         timeline_semaphore: false,
@@ -2618,19 +2620,14 @@ fn probe_capabilities(
             .handle_type(ExternalMemoryHandleTypeFlags::from_handle_type(native).into_vk());
         let mut props = ash::vk::ExternalBufferProperties::default();
         // SAFETY: `info` and `props` are valid Vulkan structs;
-        // `physical_device` is live.
+        // `physical_device` is live. The Vulkan function is void.
         unsafe {
             instance.get_physical_device_external_buffer_properties(
                 physical_device,
                 &info,
                 &mut props,
             )
-        }
-        .map_err(|err| {
-            ComputeError::Interop(format!(
-                "vkGetPhysicalDeviceExternalBufferProperties: {err:?}"
-            ))
-        })?;
+        };
         ExternalMemoryProperties::from_vk(props.external_memory_properties)
     };
     capabilities.external_memory_importable = props.supports_import();
@@ -2642,19 +2639,14 @@ fn probe_capabilities(
         .handle_type(ash::vk::ExternalSemaphoreHandleTypeFlags::from_raw(sem_native.vk_flags()));
     let mut sem_props = ash::vk::ExternalSemaphoreProperties::default();
     // SAFETY: `sem_info` and `sem_props` are valid Vulkan structs;
-    // `physical_device` is live.
+    // `physical_device` is live. The Vulkan function is void.
     unsafe {
         instance.get_physical_device_external_semaphore_properties(
             physical_device,
             &sem_info,
             &mut sem_props,
         )
-    }
-    .map_err(|err| {
-        ComputeError::Interop(format!(
-            "vkGetPhysicalDeviceExternalSemaphoreProperties: {err:?}"
-        ))
-    })?;
+    };
     capabilities.external_semaphore_importable = sem_props
         .external_semaphore_features
         .contains(ash::vk::ExternalSemaphoreFeatureFlags::IMPORTABLE);

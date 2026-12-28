@@ -1017,7 +1017,7 @@ pub struct MorphNode {
     /// Per-target normal deltas.
     pub morph_normals: Vec<[f32; 3]>,
     /// Whether the geometry provides morph colors (upstream `hasMorphColors`,
-    /// `geometry.morphAttributes.color !== undefined`).
+    /// `builder.material.vertexColors === true && geometry.morphAttributes.color !== undefined`).
     pub has_color: bool,
     /// Per-target color deltas (RGBA; upstream `morphAttributes.color`).
     pub morph_colors: Vec<[f32; 4]>,
@@ -1035,7 +1035,8 @@ pub struct MorphNode {
     pub height: u32,
     /// Number of vec4 slots per vertex (1 = position, 2 = +normal, 3 = +color).
     pub vertex_data_count: u32,
-    /// Whether the geometry provides morph normals (upstream `hasMorphNormals`).
+    /// Whether the geometry provides morph normals (upstream `hasMorphNormals`,
+    /// `geometry.hasAttribute('normal') && geometry.morphAttributes.normal !== undefined`).
     pub has_normal: bool,
     /// Whether the mesh is instanced (upstream `mesh.isInstancedMesh`).
     ///

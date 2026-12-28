@@ -1751,34 +1751,61 @@ fn curve_functions_validate() {
 }
 
 /// Noise helpers (snoise, snoise_vec3, perlin_noise, tri_noise_3d, hash, rand).
+///
+/// Each noise function is compiled in its **own** shader: the emitter inlines
+/// shared subexpressions rather than hoisting them into `let` bindings, so
+/// folding several large noise DAGs into one expression would produce an
+/// exponentially large WGSL string.
 #[test]
 fn noise_functions_validate() {
-    let mut arena = NodeArena::new();
-    let v3 = vec3(&mut arena, 0.5, 0.25, 0.75);
-    let v2 = vec2(&mut arena, 0.5, 0.25);
-    let seed = uint(&mut arena, 42);
-    let speed = float(&mut arena, 1.0);
-    let time = float(&mut arena, 0.5);
-
-    let sn = snoise(&mut arena, v3);
-    let snv = snoise_vec3(&mut arena, v3);
-    let pn = perlin_noise(&mut arena, v3);
-    let tn = tri_noise_3d(&mut arena, v3, speed, time);
-    let h = hash(&mut arena, seed);
-    let r = rand(&mut arena, v2);
-    let h_f = to_float(&mut arena, h);
-
-    let root = fold(&mut arena, &[sn, snv, pn, tn, h_f, r]);
-    fragment_shader("noise_functions", root, arena);
+    let cases: [(&str, fn(&mut NodeArena) -> NodeId); 6] = [
+        ("snoise", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            snoise(arena, v3)
+        }),
+        ("snoise_vec3", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            snoise_vec3(arena, v3)
+        }),
+        ("perlin_noise", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            perlin_noise(arena, v3)
+        }),
+        ("tri_noise_3d", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            let speed = float(arena, 1.0);
+            let time = float(arena, 0.5);
+            tri_noise_3d(arena, v3, speed, time)
+        }),
+        ("hash", |arena| {
+            let seed = uint(arena, 42);
+            hash(arena, seed)
+        }),
+        ("rand", |arena| {
+            let v2 = vec2(arena, 0.5, 0.25);
+            rand(arena, v2)
+        }),
+    ];
+    for (name, build) in cases {
+        let mut arena = NodeArena::new();
+        let root = build(&mut arena);
+        let wgsl = fragment_shader(&format!("noise_{name}"), root, arena);
+        assert!(wgsl.contains("@fragment"), "{name}: {wgsl}");
+    }
 }
 
 /// Every [`NodeMath`] trait method emits valid WGSL.
+///
+/// The trait methods allocate into the thread-local global arena (they cannot
+/// take an arena argument), so the expression is built with the trait methods
+/// and then compiled from the drained arena. Matrix-producing methods
+/// (`transpose`, `inverse`) are reduced through `determinant` so they can be
+/// folded into the vec4 tree.
 #[test]
 fn node_math_trait_validate() {
-    let mut arena = NodeArena::new();
-    let v = vec3(&mut arena, 1.0, 2.0, 3.0);
-    let m = mat4(&mut arena, IDENTITY_4X4);
-
+    // Build the expression with the trait methods (global arena).
+    let v = with_global_arena(|arena| vec3(arena, 1.0, 2.0, 3.0));
+    let m = with_global_arena(|arena| mat4(arena, IDENTITY_4X4));
     let nodes = [
         v.sin(), v.cos(), v.tan(), v.asin(), v.acos(), v.atan(), v.sinh(),
         v.cosh(), v.tanh(), v.exp(), v.exp2(), v.log(), v.log2(), v.sqrt(),
@@ -1786,18 +1813,25 @@ fn node_math_trait_validate() {
         v.round(), v.normalize(), v.length(), v.length_sq(), v.negate(),
         v.one_minus(), v.reciprocal(), v.trunc(), v.radians(), v.degrees(),
         v.saturate(), v.cbrt(), v.pow2(), v.pow3(), v.pow4(), v.asinh(),
-        v.acosh(), v.atanh(), v.transpose(), v.determinant(), v.inverse(),
-        v.dot(v), v.cross(v), v.distance(v), v.reflect(v), v.pow(v),
-        NodeMath::min(v, v), NodeMath::max(v, v), v.step(v), v.mix(v, v),
-        NodeMath::clamp(v, v, v), v.smoothstep(v, v), v.add(v), v.sub(v),
-        v.mul(v), v.div(v), v.rem(v),
+        v.acosh(), v.atanh(), v.determinant(), v.dot(v), v.cross(v),
+        v.distance(v), v.reflect(v), v.pow(v), NodeMath::min(v, v),
+        NodeMath::max(v, v), v.step(v), v.mix(v, v), NodeMath::clamp(v, v, v),
+        v.smoothstep(v, v), v.add(v), v.sub(v), v.mul(v), v.div(v), v.rem(v),
     ];
+    let transposed = v.transpose();
+    let inverted = v.inverse();
     let _ = m;
-    // Fold the (mostly vec3/float) results into one balanced tree.
+
+    // Drain the global arena and compile the expression locally.
+    let mut arena = drain_global_arena();
+    let transpose_det = determinant_mat4(&mut arena, transposed);
+    let inverse_det = determinant_mat4(&mut arena, inverted);
     let mut level: Vec<NodeId> = nodes
-        .into_iter()
-        .map(|node| to_vec4(&mut arena, node))
+        .iter()
+        .map(|node| to_vec4(&mut arena, *node))
         .collect();
+    level.push(to_vec4(&mut arena, transpose_det));
+    level.push(to_vec4(&mut arena, inverse_det));
     while level.len() > 1 {
         let mut next = Vec::with_capacity((level.len() + 1) / 2);
         for pair in level.chunks(2) {
@@ -1809,7 +1843,8 @@ fn node_math_trait_validate() {
         }
         level = next;
     }
-    fragment_shader("node_math_trait", level[0], arena);
+    let wgsl = compile("node_math_trait", level[0], level[0], arena);
+    assert_valid(&wgsl);
 }
 
 // ---------------------------------------------------------------------------

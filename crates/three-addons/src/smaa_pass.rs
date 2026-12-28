@@ -21,15 +21,12 @@
 //! functions of the interpolated UV.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use three_wgpu::{RenderTarget, RenderTargetOptions, RendererError, WebGpuRenderer};
 use wgpu::{LoadOp, TextureFormat, TextureUsages, TextureView};
 
 use crate::effect_composer::{
-    MaskPassKind, Pass, FullscreenShader, PipelineKey, create_bind_group, create_bind_group_layout,
-    create_sampler, draw_fullscreen, begin_color_pass, sample_view, sampler_entry, texture_entry,
-    uniform_entry, FullscreenTriangle,
+    MaskPassKind, Pass, FullscreenShader, PipelineKey, begin_color_pass, sample_view,
 };
 
 /// SMAA edge-detection threshold (upstream `SMAA_THRESHOLD`).
@@ -743,7 +740,7 @@ fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     var offset : array<vec4<f32>, 3>;
     offset[0] = vec4<f32>(uv, uv) + vec4<f32>(resolution, resolution) * vec4<f32>(-0.25, 0.125, 1.25, 0.125);
     offset[1] = vec4<f32>(uv, uv) + vec4<f32>(resolution, resolution) * vec4<f32>(-0.125, 0.25, -0.125, -1.25);
-    offset[2] = vec4<f32>(offset[0].xz, offset[1].yw) + vec4<f32>(-2.0, 2.0, -2.0, 2.0) * vec2<f32>(resolution.x, resolution.x, resolution.y, resolution.y) * f32(SMAA_MAX_SEARCH_STEPS);
+    offset[2] = vec4<f32>(offset[0].xz, offset[1].yw) + vec4<f32>(-2.0, 2.0, -2.0, 2.0) * vec4<f32>(resolution.x, resolution.x, resolution.y, resolution.y) * f32(SMAA_MAX_SEARCH_STEPS);
     return blending_weight_calculation(uv, pixcoord, offset, tDiffuse, s0, tArea, s1, tSearch, s2, resolution);
 }
 ";
@@ -803,7 +800,7 @@ fn base64_decode(input: &str) -> Vec<u8> {
         .iter()
         .enumerate()
     {
-        table[usize::from(*byte)] = i as u8;
+        table[(*byte) as usize] = i as u8;
     }
     let bytes: Vec<u8> = input
         .bytes()
@@ -812,10 +809,10 @@ fn base64_decode(input: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
     let mut i = 0;
     while i + 4 <= bytes.len() {
-        let c0 = u32::from(table[usize::from(bytes[i])]);
-        let c1 = u32::from(table[usize::from(bytes[i + 1])]);
-        let c2 = u32::from(table[usize::from(bytes[i + 2])]);
-        let c3 = u32::from(table[usize::from(bytes[i + 3])]);
+        let c0 = u32::from(table[(bytes[i]) as usize]);
+        let c1 = u32::from(table[(bytes[i + 1]) as usize]);
+        let c2 = u32::from(table[(bytes[i + 2]) as usize]);
+        let c3 = u32::from(table[(bytes[i + 3]) as usize]);
         let chunk = (c0 << 18) | (c1 << 12) | ((c2 & 63) << 6) | (c3 & 63);
         out.push((chunk >> 16) as u8);
         if bytes[i + 2] != b'=' {
@@ -886,13 +883,13 @@ fn create_texture(
         (
             wgpu::FilterMode::Linear,
             wgpu::FilterMode::Linear,
-            wgpu::FilterMode::Linear,
+            wgpu::MipmapFilterMode::Linear,
         )
     } else {
         (
             wgpu::FilterMode::Nearest,
             wgpu::FilterMode::Nearest,
-            wgpu::FilterMode::Nearest,
+            wgpu::MipmapFilterMode::Nearest,
         )
     };
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -989,7 +986,7 @@ impl SMAAPass {
             None => self.weights_target = Some(RenderTarget::new_with_options(device, options)),
         }
         self.resolution_uniform.resolution =
-            [1.0 / f32::from(width), 1.0 / f32::from(height)];
+            [1.0 / (width) as f32, 1.0 / (height) as f32];
         if self.edges_shader.is_none() {
             self.edges_shader = Some(FullscreenShader::new(
                 device,
@@ -997,7 +994,7 @@ impl SMAAPass {
                 EDGES_FRAGMENT_WGSL,
                 1,
                 &[true],
-                std::mem::size_of::<ResolutionUniform>(),
+                size_of::<ResolutionUniform>(),
                 None,
             ));
             self.weights_shader = Some(FullscreenShader::new(
@@ -1006,7 +1003,7 @@ impl SMAAPass {
                 WEIGHTS_FRAGMENT_WGSL,
                 3,
                 &[true, true, false],
-                std::mem::size_of::<ResolutionUniform>(),
+                size_of::<ResolutionUniform>(),
                 None,
             ));
             self.blend_shader = Some(FullscreenShader::new(
@@ -1015,7 +1012,7 @@ impl SMAAPass {
                 BLEND_FRAGMENT_WGSL,
                 2,
                 &[true, true],
-                std::mem::size_of::<ResolutionUniform>(),
+                size_of::<ResolutionUniform>(),
                 None,
             ));
         }
@@ -1165,7 +1162,7 @@ impl Pass for SMAAPass {
 
     fn set_size(&mut self, width: u32, height: u32) {
         self.resolution_uniform.resolution =
-            [1.0 / f32::from(width.max(1)), 1.0 / f32::from(height.max(1))];
+            [1.0 / (width.max(1) as f32), 1.0 / (height.max(1) as f32)];
     }
 
     fn dispose(&mut self) {
@@ -1310,7 +1307,7 @@ mod tests {
 
     #[test]
     fn test_resolution_uniform_size() {
-        assert_eq!(std::mem::size_of::<ResolutionUniform>(), 16);
+        assert_eq!(size_of::<ResolutionUniform>(), 16);
         assert_eq!(bytemuck::bytes_of(&ResolutionUniform::default()).len(), 16);
     }
 

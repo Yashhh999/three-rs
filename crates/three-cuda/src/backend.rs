@@ -308,8 +308,8 @@ impl BackendContext {
         let device = DeviceInfo::from_cuda_context(&cuda)?;
         let capabilities = CudaCapabilities::probe(&cuda, &device)?;
         Ok(Self {
-            cuda,
-            stream,
+            cuda: Some(cuda),
+            stream: Some(stream),
             backend: CudaBackend::Cuda,
             device,
             capabilities,

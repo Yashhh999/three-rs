@@ -212,10 +212,10 @@ fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
 /// merged into a single bilinear fetch.
 #[must_use]
 pub fn blur_kernel(kernel_radius: u32) -> (Vec<f32>, Vec<f32>, f32) {
-    let sigma = f32::from(kernel_radius) / 3.0;
+    let sigma = (kernel_radius) as f32 / 3.0;
     let mut coefficients = Vec::with_capacity(kernel_radius as usize);
     for i in 0..kernel_radius {
-        let fi = f32::from(i);
+        let fi = (i) as f32;
         coefficients.push(0.39894 * (-0.5 * fi * fi / (sigma * sigma)).exp() / sigma);
     }
     let mut offsets = Vec::new();
@@ -229,7 +229,7 @@ pub fn blur_kernel(kernel_radius: u32) -> (Vec<f32>, Vec<f32>, f32) {
             0.0
         };
         let w = wa + wb;
-        offsets.push((f32::from(i) * wa + f32::from(i + 1) * wb) / w);
+        offsets.push(((i) as f32 * wa + (i + 1) as f32 * wb) / w);
         weights.push(w);
         i += 2;
     }
@@ -251,11 +251,11 @@ fn pad_to<const N: usize>(values: &[f32]) -> [f32; N] {
 /// Mirrors `resx = Math.round(resolution.x / 2)` then halving per mip.
 #[must_use]
 pub fn mip_size(width: u32, height: u32, level: usize) -> (u32, u32) {
-    let mut resx = (f32::from(width) / 2.0).round().max(1.0) as u32;
-    let mut resy = (f32::from(height) / 2.0).round().max(1.0) as u32;
+    let mut resx = ((width) as f32 / 2.0).round().max(1.0) as u32;
+    let mut resy = ((height) as f32 / 2.0).round().max(1.0) as u32;
     for _ in 0..level {
-        resx = (f32::from(resx) / 2.0).round().max(1.0) as u32;
-        resy = (f32::from(resy) / 2.0).round().max(1.0) as u32;
+        resx = ((resx) as f32 / 2.0).round().max(1.0) as u32;
+        resy = ((resy) as f32 / 2.0).round().max(1.0) as u32;
     }
     (resx, resy)
 }
@@ -438,7 +438,7 @@ impl UnrealBloomPass {
             HIGH_PASS_FRAGMENT_WGSL,
             1,
             &[true],
-            std::mem::size_of::<HighPassUniform>(),
+            size_of::<HighPassUniform>(),
             None,
         ));
         for i in 0..NUM_MIPS {
@@ -448,7 +448,7 @@ impl UnrealBloomPass {
                 BLUR_FRAGMENT_WGSL,
                 1,
                 &[true],
-                std::mem::size_of::<BlurUniform>(),
+                size_of::<BlurUniform>(),
                 None,
             ));
         }
@@ -458,7 +458,7 @@ impl UnrealBloomPass {
             COMPOSITE_FRAGMENT_WGSL,
             NUM_MIPS,
             &[true; NUM_MIPS],
-            std::mem::size_of::<CompositeUniform>(),
+            size_of::<CompositeUniform>(),
             None,
         ));
         self.blend = Some(FullscreenShader::new(
@@ -467,7 +467,7 @@ impl UnrealBloomPass {
             BLEND_FRAGMENT_WGSL,
             1,
             &[true],
-            std::mem::size_of::<BlendUniform>(),
+            size_of::<BlendUniform>(),
             Some(ADDITIVE_BLEND),
         ));
         self.base_copy = Some(CopyPass::new(device));
@@ -477,7 +477,7 @@ impl UnrealBloomPass {
     fn update_blur_uniforms(&mut self, width: u32, height: u32) {
         for i in 0..NUM_MIPS {
             let (w, h) = mip_size(width, height, i);
-            self.blur_uniforms[i].inv_size = [1.0 / f32::from(w), 1.0 / f32::from(h)];
+            self.blur_uniforms[i].inv_size = [1.0 / (w) as f32, 1.0 / (h) as f32];
         }
     }
 
@@ -649,7 +649,7 @@ impl Pass for UnrealBloomPass {
 
     fn set_size(&mut self, width: u32, height: u32) {
         // Render targets are resized lazily in `render` (no device here).
-        self.resolution = Vector2::new(f32::from(width), f32::from(height));
+        self.resolution = Vector2::new((width) as f32, (height) as f32);
         self.update_blur_uniforms(width, height);
     }
 
@@ -795,10 +795,10 @@ mod tests {
 
     #[test]
     fn test_uniform_sizes() {
-        assert_eq!(std::mem::size_of::<HighPassUniform>(), 16);
-        assert_eq!(std::mem::size_of::<BlurUniform>(), 128);
-        assert_eq!(std::mem::size_of::<CompositeUniform>(), 112);
-        assert_eq!(std::mem::size_of::<BlendUniform>(), 16);
+        assert_eq!(size_of::<HighPassUniform>(), 16);
+        assert_eq!(size_of::<BlurUniform>(), 128);
+        assert_eq!(size_of::<CompositeUniform>(), 112);
+        assert_eq!(size_of::<BlendUniform>(), 16);
         assert_eq!(bytemuck::bytes_of(&HighPassUniform::default()).len(), 16);
         assert_eq!(bytemuck::bytes_of(&BlurUniform::default()).len(), 128);
         assert_eq!(bytemuck::bytes_of(&CompositeUniform::default()).len(), 112);

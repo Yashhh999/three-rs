@@ -57,8 +57,7 @@ use three_tsl::{
     tonemapping_nodes::{srgb_transfer_oetf, apply_tone_mapping, ToneMappingMode},
 };
 use three_wgpu::{
-    headless::{HeadlessDevice, HEADLESS_BACKENDS},
-    RendererConfig, RendererError, WebGpuRenderer,
+    headless::HEADLESS_BACKENDS, Device, RendererConfig, RendererError, WebGpuRenderer,
 };
 
 /// Name of the example (also the PNG stem and the acceptance-test suffix).
@@ -299,7 +298,7 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     println!("{EXAMPLE_NAME}: interactive loop, {width}x{height}, {frames} frames");
 
     for frame in 0..frames {
-        let t = f32::from(frame) / f32::from(frames);
+        let t = (frame) as f32 / (frames) as f32;
         let angle = t * std::f32::consts::TAU;
         let position = Vector3::new(14.0 * angle.cos(), 4.0, 14.0 * angle.sin());
         update_camera(
@@ -364,7 +363,7 @@ fn build_scene(width: u32, height: u32) -> FogScene {
     scene.background = Some(Background::Color(fog_color));
     scene.fog = Some(fog);
 
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     let camera_handle = make_camera(
         &mut scene,
         45.0,
@@ -418,11 +417,11 @@ fn build_scene(width: u32, height: u32) -> FogScene {
     // --- sphere grid: x ∈ [-6, 6], z ∈ [0, -30] ---
     for row in 0..GRID_ROWS {
         for col in 0..GRID_COLS {
-            let x = (f32::from(col) - f32::from(GRID_COLS - 1) / 2.0) * GRID_SPACING;
-            let z = -f32::from(row) * GRID_SPACING;
+            let x = ((col) as f32 - (GRID_COLS - 1) as f32 / 2.0) * GRID_SPACING;
+            let z = -(row as f32) * GRID_SPACING;
             // Deterministic colour ramp: hue sweeps with depth, lightness with column.
-            let hue = f32::from(row) / f32::from(GRID_ROWS - 1);
-            let lightness = 0.45 + 0.1 * f32::from(col % 2);
+            let hue = (row) as f32 / (GRID_ROWS - 1) as f32;
+            let lightness = 0.45 + 0.1 * (col % 2) as f32;
             let color = Color::new_hsl(hue, 0.65, lightness);
             let material = scene.world.insert_material(MeshStandardMaterial::new(
                 MeshStandardMaterialParameters {
@@ -450,7 +449,7 @@ fn build_scene(width: u32, height: u32) -> FogScene {
     let ground = scene.create_mesh(ground_geometry, ground_material);
     scene.add(ground);
     scene.set_position(ground, 0.0, 0.0, -15.0);
-    scene.object_mut(ground).rotate_x(-std::f32::consts::FRAC_PI_2);
+    scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
 
     scene.update_matrix_world(true);
 
@@ -484,7 +483,7 @@ fn make_camera(
     }
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);
@@ -503,13 +502,13 @@ fn update_camera(
     scene.set_position(handle, position.x, position.y, position.z);
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     {
         let camera = scene.camera_mut(handle);
         camera.kind = CameraKind::Perspective { fov: 45.0, aspect };
         camera.update_projection_matrix();
     }
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);
@@ -522,14 +521,14 @@ fn update_camera(
 ///
 /// Propagates [`RendererError`] when no headless adapter can be created.
 fn make_renderer(width: u32, height: u32) -> Result<WebGpuRenderer, RendererError> {
-    let headless = HeadlessDevice::new_sync(HEADLESS_BACKENDS)?;
+    let device = Device::new_headless(HEADLESS_BACKENDS)?;
     let config = RendererConfig {
         width,
         height,
         msaa_samples: 1,
         ..RendererConfig::default()
     };
-    let mut renderer = WebGpuRenderer::from_device(headless.device, config, None)?;
+    let mut renderer = WebGpuRenderer::from_device(device, config, None)?;
     renderer.set_clear_color(Color::new_hex(FOG_COLOR), 1.0);
     Ok(renderer)
 }
@@ -621,7 +620,7 @@ fn read_depth_buffer(renderer: &WebGpuRenderer) -> Result<Vec<f32>, RendererErro
                     source[offset + 2],
                     source[offset + 3],
                 ]);
-                depths.push(f32::from(raw) / 16_777_215.0); // 0xFFFFFF
+                depths.push((raw) as f32 / 16_777_215.0); // 0xFFFFFF
             }
         }
         drop(view);

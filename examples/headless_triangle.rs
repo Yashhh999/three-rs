@@ -268,7 +268,7 @@ pub fn make_camera(
         let payload = scene.camera_mut(camera);
         payload.kind = CameraKind::Perspective {
             fov: 45.0,
-            aspect: f32::from(WIDTH) / f32::from(HEIGHT),
+            aspect: WIDTH as f32 / HEIGHT as f32,
         };
         payload.near = 0.1;
         payload.far = 500.0;

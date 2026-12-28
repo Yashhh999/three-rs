@@ -57,7 +57,7 @@ use three_core::{
 };
 use three_geometries::{
     BoxGeometry, BoxGeometryParameters, BufferGeometry, SphereGeometry, SphereGeometryParameters,
-    TorusGeometry, TorusGeometryParameters,
+    TorusGeometry, TorusParameters,
 };
 use three_loaders::gltf_loader::GltfLoader;
 use three_materials::{
@@ -144,11 +144,6 @@ impl std::fmt::Display for Report {
 
 /// Builds the scene, renders it twice offscreen, asserts non-blank +
 /// deterministic output and writes a PNG.
-fn verify(name: &str) -> Result<Report, Box<dyn Error>> {
-    verify_in(name, WIDTH, HEIGHT, &output_dir())
-}
-
-/// Like [`verify`] but with an explicit framebuffer size and output directory.
 fn verify_in(
     name: &str,
     width: u32,
@@ -219,7 +214,7 @@ fn render_frame_sequence(
     let mut app = App::build()?;
     std::fs::create_dir_all(out_dir)?;
     for index in 0..frames {
-        let t = f32::from(index) / f32::from(frames.max(1));
+        let t = index as f32 / frames.max(1) as f32;
         app.set_time(t * 8.0);
         app.rig.yaw = t * std::f32::consts::TAU;
         let frame = app.render(&mut renderer)?;
@@ -259,12 +254,13 @@ impl App {
         // 1. Procedural helmet mesh → glTF JSON → GltfLoader → Scene.
         let gltf_json = build_helmet_gltf();
         let loader = GltfLoader::new();
-        let document = loader.parse(gltf_json.as_bytes())?;
+        let mut document = loader.parse(gltf_json.as_bytes())?;
         if document.scenes.is_empty() {
             return Err("glTF document contains no scenes".into());
         }
         let scene_index = document.scene.min(document.scenes.len() - 1);
         let mut scene = std::mem::take(&mut document.scenes[scene_index]);
+        scene.background = Some(Background::Color(Color::new_hex(CLEAR_COLOR)));
 
         // 2. Studio rig: IBL environment, lights, ground, camera.
         let environment = build_environment(&mut scene);
@@ -277,7 +273,7 @@ impl App {
             let cam = scene.camera_mut(camera);
             cam.kind = CameraKind::Perspective {
                 fov: 40.0,
-                aspect: f32::from(WIDTH) / f32::from(HEIGHT),
+                aspect: WIDTH as f32 / HEIGHT as f32,
             };
             cam.near = 0.1;
             cam.far = 100.0;
@@ -347,12 +343,14 @@ fn build_helmet_mesh() -> (Vec<f32>, Vec<f32>, Vec<u32>) {
     dome.scale(1.0, DOME_STRETCH, 1.0);
 
     // --- brim (torus lying in the XZ plane) -----------------------------
-    let mut brim = TorusGeometry::new(TorusGeometryParameters {
+    let mut brim = TorusGeometry::new(TorusParameters {
         radius: DOME_RADIUS * 0.98,
         tube: 0.07,
         radial_segments: 12,
         tubular_segments: 48,
         arc: std::f32::consts::TAU,
+        theta_start: 0.0,
+        theta_length: std::f32::consts::TAU,
     })
     .into_buffer_geometry();
     brim.rotate_x(-std::f32::consts::FRAC_PI_2);
@@ -635,8 +633,8 @@ fn build_environment(scene: &mut Scene) -> TextureHandle {
     let mut data = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
-            let v = f32::from(y) / f32::from(height - 1);
-            let u = f32::from(x) / f32::from(width - 1);
+            let v = y as f32 / (height - 1) as f32;
+            let u = x as f32 / (width - 1) as f32;
             let (r, g, b) = if v < 0.5 {
                 let t = v * 2.0;
                 (
@@ -860,11 +858,11 @@ fn ascii_preview(frame: &Frame, cols: usize) -> String {
             let x = (col * frame.width as usize) / cols;
             let y = (row * frame.height as usize) / rows;
             let pixel = frame.pixel(x as u32, y as u32).unwrap_or([0, 0, 0, 255]);
-            let luma = (0.2126 * f32::from(pixel[0])
-                + 0.7152 * f32::from(pixel[1])
-                + 0.0722 * f32::from(pixel[2]))
+            let luma = (0.2126 * (pixel[0]) as f32
+                + 0.7152 * (pixel[1]) as f32
+                + 0.0722 * (pixel[2]) as f32)
                 / 255.0;
-            let index = (luma * f32::from(RAMP.len() - 1)).round() as usize;
+            let index = (luma * (RAMP.len() - 1) as f32).round() as usize;
             out.push(char::from(RAMP[index.min(RAMP.len() - 1)]));
         }
         out.push('\n');
@@ -1034,7 +1032,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// renders a deterministic non-blank framebuffer and exports a PNG.
 #[test]
 fn example_damaged_helmet_gltf_headless() {
-    let report = verify("damaged_helmet_gltf")
+    let report = verify_in("damaged_helmet_gltf", WIDTH, HEIGHT, &output_dir())
         .unwrap_or_else(|error| panic!("headless verification failed: {error}"));
     assert!(
         report.non_blank,

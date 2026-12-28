@@ -1425,10 +1425,7 @@ pub fn is_fbx_format_ascii(text: &str) -> bool {
 pub fn get_fbx_version(text: &str) -> FbxResult<u32> {
     const PREFIX: &str = "FBXVersion: ";
     let mut search = text;
-    loop {
-        let Some(pos) = search.find(PREFIX) else {
-            break;
-        };
+    while let Some(pos) = search.find(PREFIX) {
         let after = &search[pos + PREFIX.len()..];
         let digits: String = after
             .chars()
@@ -1437,7 +1434,7 @@ pub fn get_fbx_version(text: &str) -> FbxResult<u32> {
         if !digits.is_empty() {
             // JS `parseInt` returns a double; parse through `f64` so that
             // oversized versions saturate instead of failing.
-            if let Some(version) = digits.parse::<f64>().ok() {
+            if let Ok(version) = digits.parse::<f64>() {
                 return Ok(version as u32);
             }
         }
@@ -6994,14 +6991,11 @@ mod tests {
         let loader = FbxLoader::new();
         let doc = loader.parse(ascii.as_bytes()).unwrap();
         let model = doc.scene.get_object_by_name("Camera").unwrap();
-        let CameraKind::Perspective { fov, aspect } = match doc
-            .scene
-            .world
-            .object(model)
-            .unwrap()
-            .kind
-        {
-            ObjectKind::Camera(handle) => doc.scene.world.camera(handle).unwrap().kind,
+        let (fov, aspect) = match doc.scene.world.object(model).unwrap().kind {
+            ObjectKind::Camera(handle) => match doc.scene.world.camera(handle).unwrap().kind {
+                CameraKind::Perspective { fov, aspect } => (fov, aspect),
+                other => panic!("expected perspective camera, got {other:?}"),
+            },
             other => panic!("expected camera, got {other:?}"),
         };
         // `setFocalLength(35)` with aspect 1: fov = 2*atan(0.5*35/35).
@@ -7990,11 +7984,11 @@ mod tests {
         assert_eq!(js_parse_float("1.5"), 1.5);
         assert_eq!(js_parse_float(" 1.5"), 1.5);
         assert_eq!(js_parse_float("1.5abc"), 1.5);
-        assert_eq!(js_parse_float("abc"), f64::NAN);
-        assert_eq!(js_parse_float(""), f64::NAN);
+        assert!(js_parse_float("abc").is_nan());
+        assert!(js_parse_float("").is_nan());
         assert_eq!(js_parse_float("0x10"), 0.0);
         assert_eq!(js_parse_float(".5"), 0.5);
-        assert_eq!(js_parse_float("."), f64::NAN);
+        assert!(js_parse_float(".").is_nan());
         assert_eq!(js_parse_float("1e"), 1.0);
         assert_eq!(js_parse_float("1e+"), 1.0);
         assert_eq!(js_parse_float("1e3"), 1000.0);

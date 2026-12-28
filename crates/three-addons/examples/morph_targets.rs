@@ -53,7 +53,7 @@ use three_geometries::{
 };
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
 use three_math::{Color, Vector3};
-use three_wgpu::{Frame, RendererError, WebGpuRenderer};
+use three_wgpu::{RendererError, WebGpuRenderer};
 
 /// Name of the example (also the PNG stem and the acceptance-test suffix).
 const EXAMPLE_NAME: &str = "morph_targets";
@@ -296,13 +296,13 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let mut sign = 1.0_f32;
     for frame in 0..frames {
         // Upstream ping-pong: influence[1] += step * sign, flip at the ends.
-        let step = MORPH_SPEED / f32::from(frames.max(1));
+        let step = MORPH_SPEED / (frames.max(1)) as f32;
         influences[1] += step * sign;
         if influences[1] <= 0.0 || influences[1] >= 1.0 {
             influences[1] = influences[1].clamp(0.0, 1.0);
             sign *= -1.0;
         }
-        influences[0] = 0.5 + 0.5 * (f32::from(frame) / f32::from(frames.max(1))).sin();
+        influences[0] = 0.5 + 0.5 * ((frame) as f32 / (frames.max(1)) as f32).sin();
 
         // Re-bake the morph into a fresh geometry handle.
         let baked = bake_morph(&bundle.base_geometry, &influences);
@@ -315,7 +315,7 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         // Slow Y rotation, like the upstream `mesh.rotation.y += step`.
         bundle
             .scene
-            .object_mut(bundle.mesh_handle)
+            .object_mut(bundle.mesh_handle.into())
             .rotate_y(step * 2.0);
         bundle.scene.update_matrix_world(true);
         bundle.camera = *bundle.scene.camera(bundle.camera_handle);
@@ -361,7 +361,7 @@ fn build_scene(width: u32, height: u32, influences: [f32; 2]) -> MorphScene {
     let mut scene = Scene::new();
     scene.background = Some(Background::Color(Color::new_hex(0x1a_1a_2e)));
 
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     let camera_handle = make_camera(
         &mut scene,
         CAMERA_FOV,
@@ -422,7 +422,7 @@ fn build_scene(width: u32, height: u32, influences: [f32; 2]) -> MorphScene {
     }
     // Upstream: mesh.rotation.z = Math.PI / 2.
     scene
-        .object_mut(mesh_handle)
+        .object_mut(mesh_handle.into())
         .rotate_z(std::f32::consts::FRAC_PI_2);
 
     // --- ground plane + context ring ---
@@ -446,7 +446,7 @@ fn build_scene(width: u32, height: u32, influences: [f32; 2]) -> MorphScene {
     let ground = scene.create_mesh(ground_geometry, ground_material);
     scene.add(ground);
     scene.set_position(ground, 0.0, -1.6, 0.0);
-    scene.object_mut(ground).rotate_x(-std::f32::consts::FRAC_PI_2);
+    scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
 
     scene.update_matrix_world(true);
 
@@ -614,7 +614,7 @@ fn make_camera(
     }
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);

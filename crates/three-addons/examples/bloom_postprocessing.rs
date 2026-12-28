@@ -52,7 +52,7 @@ use std::path::{Path, PathBuf};
 use three_core::{Background, Camera, CameraKind, LightKind, Scene};
 use three_geometries::{
     IcosahedronGeometry, IcosahedronParameters, PlaneGeometry, PlaneGeometryParameters,
-    TorusGeometry, TorusGeometryParameters, TorusKnotGeometry, TorusKnotParameters,
+    TorusGeometry, TorusParameters, TorusKnotGeometry, TorusKnotParameters,
 };
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
 use three_math::{Color, Vector3};
@@ -251,7 +251,7 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     println!("{EXAMPLE_NAME}: interactive loop, {width}x{height}, {frames} frames");
 
     for frame in 0..frames {
-        let t = f32::from(frame) / f32::from(frames);
+        let t = (frame) as f32 / (frames) as f32;
         let angle = t * std::f32::consts::TAU;
         let position = Vector3::new(7.0 * angle.cos(), 2.5, 7.0 * angle.sin());
         update_camera(
@@ -300,7 +300,7 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
     let mut scene = Scene::new();
     scene.background = Some(Background::Color(Color::new_hex(0x00_00_00)));
 
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     let camera_handle = make_camera(
         &mut scene,
         40.0,
@@ -427,22 +427,24 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
     let ground = scene.create_mesh(ground_geometry, floor);
     scene.add(ground);
     scene.set_position(ground, 0.0, -2.2, 0.0);
-    scene.object_mut(ground).rotate_x(-std::f32::consts::FRAC_PI_2);
+    scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
 
     // --- dark contrast ring ---
     let ring_geometry = scene.world.insert_geometry(
-        TorusGeometry::new(TorusGeometryParameters {
+        TorusGeometry::new(TorusParameters {
             radius: 3.2,
             tube: 0.08,
             radial_segments: 16,
             tubular_segments: 96,
             arc: std::f32::consts::TAU,
+            theta_start: 0.0,
+            theta_length: std::f32::consts::TAU,
         })
         .into_buffer_geometry(),
     );
     let ring_mesh = scene.create_mesh(ring_geometry, ring);
     scene.add(ring_mesh);
-    scene.object_mut(ring_mesh).rotate_x(std::f32::consts::FRAC_PI_2);
+    scene.object_mut(ring_mesh.into()).rotate_x(std::f32::consts::FRAC_PI_2);
 
     scene.update_matrix_world(true);
 
@@ -475,7 +477,7 @@ fn make_camera(
     }
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);
@@ -494,13 +496,13 @@ fn update_camera(
     scene.set_position(handle, position.x, position.y, position.z);
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     {
         let camera = scene.camera_mut(handle);
         camera.kind = CameraKind::Perspective { fov: 40.0, aspect };
         camera.update_projection_matrix();
     }
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);
@@ -524,8 +526,15 @@ fn luminance(rgb: [f32; 3]) -> f32 {
 }
 
 /// GLSL `smoothstep(edge0, edge1, x)` with the upstream clamping semantics.
+///
+/// `edge0 >= edge1` is undefined in GLSL; we return the step function so the
+/// helper is total (the upstream always passes `edge1 = edge0 + smoothWidth`
+/// with `smoothWidth > 0`).
 #[must_use]
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if edge1 <= edge0 {
+        return if x < edge0 { 0.0 } else { 1.0 };
+    }
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -568,14 +577,14 @@ fn downsample(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     let dw = dw.max(1);
     let dh = dh.max(1);
     let mut out = vec![0.0f32; (dw as usize) * (dh as usize) * 4];
-    let x_ratio = f32::from(sw) / f32::from(dw);
-    let y_ratio = f32::from(sh) / f32::from(dh);
+    let x_ratio = (sw) as f32 / (dw) as f32;
+    let y_ratio = (sh) as f32 / (dh) as f32;
     for y in 0..dh {
         for x in 0..dw {
-            let x0 = (f32::from(x) * x_ratio).floor() as u32;
-            let x1 = ((f32::from(x + 1) * x_ratio).floor() as u32).max(x0 + 1);
-            let y0 = (f32::from(y) * y_ratio).floor() as u32;
-            let y1 = ((f32::from(y + 1) * y_ratio).floor() as u32).max(y0 + 1);
+            let x0 = ((x) as f32 * x_ratio).floor() as u32;
+            let x1 = (((x + 1) as f32 * x_ratio).floor() as u32).max(x0 + 1);
+            let y0 = ((y) as f32 * y_ratio).floor() as u32;
+            let y1 = (((y + 1) as f32 * y_ratio).floor() as u32).max(y0 + 1);
             let mut sum = [0.0f32; 4];
             let mut n = 0.0f32;
             for sy in y0..y1.min(sh) {
@@ -603,15 +612,15 @@ fn upsample_bilinear(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32
         return out;
     }
     for y in 0..dh {
-        let fy = f32::from(y) * f32::from(sh - 1) / f32::from(dh.max(2) - 1);
+        let fy = (y) as f32 * (sh - 1) as f32 / (dh.max(2) - 1) as f32;
         let y0 = fy.floor() as u32;
         let y1 = (y0 + 1).min(sh - 1);
-        let wy = fy - f32::from(y0);
+        let wy = fy - (y0) as f32;
         for x in 0..dw {
-            let fx = f32::from(x) * f32::from(sw - 1) / f32::from(dw.max(2) - 1);
+            let fx = (x) as f32 * (sw - 1) as f32 / (dw.max(2) - 1) as f32;
             let x0 = fx.floor() as u32;
             let x1 = (x0 + 1).min(sw - 1);
-            let wx = fx - f32::from(x0);
+            let wx = fx - (x0) as f32;
             let offset = ((y as usize) * (dw as usize) + x as usize) * 4;
             for c in 0..4 {
                 let top = src[((y0 as usize) * (sw as usize) + x0 as usize) * 4 + c]
@@ -651,22 +660,79 @@ fn bright_pass(
 /// Computes the r188 Gaussian coefficients
 /// `0.39894 * exp(-0.5 * i² / σ²) / σ` with `σ = radius / 3`.
 fn gaussian_coefficients(radius: usize) -> Vec<f32> {
-    let sigma = f32::from(radius as u32) / 3.0;
+    let sigma = radius as f32 / 3.0;
     let mut coefficients = Vec::with_capacity(radius);
     for i in 0..radius {
-        let fi = f32::from(i as u32);
+        let fi = i as f32;
         let value = 0.39894 * (-0.5 * fi * fi / (sigma * sigma)).exp() / sigma;
         coefficients.push(value);
     }
     coefficients
 }
 
+/// Bilinearly samples `src` at `(x, y)` in pixel coordinates along one axis
+/// (the other axis is an exact integer row / column), with clamp-to-edge
+/// wrapping — the GPU `texture2D` linear-filter behaviour the upstream blur
+/// relies on.
+fn sample_axis(
+    src: &[f32],
+    width: u32,
+    height: u32,
+    x: f32,
+    y: f32,
+    horizontal: bool,
+    channel: usize,
+) -> f32 {
+    let max_x = f32::from(width.saturating_sub(1));
+    let max_y = f32::from(height.saturating_sub(1));
+    let x = x.clamp(0.0, max_x);
+    let y = y.clamp(0.0, max_y);
+    let (x0, y0) = (x.floor() as u32, y.floor() as u32);
+    let (x1, y1) = (
+        (x0 + 1).min(width.saturating_sub(1)),
+        (y0 + 1).min(height.saturating_sub(1)),
+    );
+    let wx = x - f32::from(x0);
+    let wy = y - f32::from(y0);
+    let index = |xx: u32, yy: u32| {
+        ((yy as usize) * (width as usize) + xx as usize) * 4 + channel
+    };
+    if horizontal {
+        // y is an exact row; interpolate along x only.
+        src[index(x0, y0)] * (1.0 - wx) + src[index(x1, y0)] * wx
+    } else {
+        // x is an exact column; interpolate along y only.
+        src[index(x0, y0)] * (1.0 - wy) + src[index(x0, y1)] * wy
+    }
+}
+
 /// Separable Gaussian blur (horizontal then vertical pass) with clamp-to-edge
-/// sampling, matching the GPU render-target texture wrapping.
+/// bilinear sampling, matching the GPU render-target texture wrapping.
+///
+/// The kernel is the r188 `UnrealBloomPass` separable blur: a centre tap
+/// (`coefficients[0]`) plus symmetric pairs at
+/// `±(i·wa + (i+1)·wb) / (wa + wb)` with weight `wa + wb` (the merged
+/// bilinear-fetch pairs of `_getSeparableBlurMaterial`).
 fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f32> {
     let coefficients = gaussian_coefficients(radius);
     let width = width.max(1);
     let height = height.max(1);
+
+    // Build the symmetric tap list: (offset, weight) around the centre.
+    let mut taps: Vec<(f32, f32)> = Vec::with_capacity(radius);
+    taps.push((0.0, coefficients[0]));
+    let mut i = 1;
+    while i < radius {
+        let wa = coefficients[i];
+        let wb = if i + 1 < radius { coefficients[i + 1] } else { 0.0 };
+        let weight = wa + wb;
+        if weight > 0.0 {
+            let offset = (f32::from(i as u32) * wa + f32::from((i + 1) as u32) * wb) / weight;
+            taps.push((offset, weight));
+        }
+        i += 2;
+    }
+
     let mut horizontal = vec![0.0f32; src.len()];
     let mut output = vec![0.0f32; src.len()];
 
@@ -674,12 +740,11 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
     for y in 0..height {
         for x in 0..width {
             let mut sum = [0.0f32; 4];
-            for (i, coefficient) in coefficients.iter().enumerate() {
-                let offset = i as i64 - i64::try_from(radius / 2).unwrap_or(0);
-                let sx = (i64::from(x) + offset).clamp(0, i64::from(width) - 1) as u32;
-                let offset_src = ((y as usize) * (width as usize) + sx as usize) * 4;
+            for (offset, weight) in &taps {
+                let sample_x = f32::from(x) + offset;
                 for c in 0..4 {
-                    sum[c] += src[offset_src + c] * coefficient;
+                    sum[c] += sample_axis(src, width, height, sample_x, f32::from(y), true, c)
+                        * weight;
                 }
             }
             let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
@@ -693,12 +758,11 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
     for y in 0..height {
         for x in 0..width {
             let mut sum = [0.0f32; 4];
-            for (i, coefficient) in coefficients.iter().enumerate() {
-                let offset = i as i64 - i64::try_from(radius / 2).unwrap_or(0);
-                let sy = (i64::from(y) + offset).clamp(0, i64::from(height) - 1) as u32;
-                let offset_src = ((sy as usize) * (width as usize) + x as usize) * 4;
+            for (offset, weight) in &taps {
+                let sample_y = f32::from(y) + offset;
                 for c in 0..4 {
-                    sum[c] += horizontal[offset_src + c] * coefficient;
+                    sum[c] += sample_axis(&horizontal, width, height, f32::from(x), sample_y, false, c)
+                        * weight;
                 }
             }
             let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
@@ -814,7 +878,9 @@ mod tests {
         assert_eq!(smoothstep(0.0, 1.0, 0.0), 0.0);
         assert_eq!(smoothstep(0.0, 1.0, 1.0), 1.0);
         assert!((smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
-        assert_eq!(smoothstep(0.5, 0.5, 0.5), 0.5);
+        // Degenerate edges (undefined in GLSL) fall back to a step function.
+        assert_eq!(smoothstep(0.5, 0.5, 0.4), 0.0);
+        assert_eq!(smoothstep(0.5, 0.5, 0.5), 1.0);
     }
 
     /// `lerpBloomFactor` mirrors the composite shader's `mix(f, 1.2 - f, r)`.

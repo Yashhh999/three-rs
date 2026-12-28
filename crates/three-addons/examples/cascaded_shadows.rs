@@ -208,7 +208,7 @@ fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         "{EXAMPLE_NAME}: shadow pass should update every frame"
     );
     assert_eq!(
-        shadow_layers, u32::from(CASCADE_COUNT),
+        shadow_layers, CASCADE_COUNT as u32,
         "{EXAMPLE_NAME}: expected one atlas layer per cascade"
     );
 
@@ -261,7 +261,7 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     println!("{EXAMPLE_NAME}: interactive loop, {width}x{height}, {frames} frames");
 
     for frame in 0..frames {
-        let t = f32::from(frame) / f32::from(frames);
+        let t = (frame) as f32 / (frames) as f32;
         let angle = t * std::f32::consts::TAU;
         let radius = 180.0;
         let position = Vector3::new(
@@ -325,7 +325,7 @@ fn build_scene(width: u32, height: u32) -> ShadowScene {
     let mut scene = Scene::new();
     scene.background = Some(Background::Color(Color::new_hex(0x45_4e_61)));
 
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     let camera_handle = make_camera(
         &mut scene,
         70.0,
@@ -425,15 +425,15 @@ fn build_scene(width: u32, height: u32) -> ShadowScene {
     // --- ground plane, rotated -90° about X (upstream floor.rotation.x) ---
     let ground = scene.create_mesh(ground_geometry, floor_material);
     scene.add(ground);
-    scene.object_mut(ground).rotate_x(-std::f32::consts::FRAC_PI_2);
+    scene.object_mut(ground.into()).rotate_x(-std::f32::consts::FRAC_PI_2);
 
     // --- two rows of 40 boxes ---
     for row in 0..BOX_ROWS {
         let z = if row == 0 { -30.0 } else { 30.0 };
         for i in 0..BOX_COUNT {
-            let x = -f32::from(i) * 25.0;
+            let x = -(i as f32) * 25.0;
             // Deterministic stand-in for upstream `Math.random() * 2 + 6`.
-            let scale_y = 6.0 + f32::from(i % 5);
+            let scale_y = 6.0 + (i % 5) as f32;
             let material = if (i + row) % 2 == 0 { cyan } else { pink };
             let cube = scene.create_mesh(box_geometry, material);
             scene.add(cube);
@@ -445,7 +445,7 @@ fn build_scene(width: u32, height: u32) -> ShadowScene {
     scene.update_matrix_world(true);
 
     // --- CPU-side cascade plan (what CSMShadowNode.updateFrustums does) ---
-    let light_world = scene.object(sun).matrix_world;
+    let light_world = scene.object(sun.into()).matrix_world;
     let cascade = CascadeConfig::compute(
         SHADOW_MAP_SIZE,
         camera.near,
@@ -496,7 +496,7 @@ fn make_camera(
     }
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);
@@ -515,13 +515,13 @@ fn update_camera(
     scene.set_position(handle, position.x, position.y, position.z);
     scene.look_at(handle, target);
     scene.update_matrix_world(true);
-    let aspect = f32::from(width) / f32::from(height);
+    let aspect = (width) as f32 / (height) as f32;
     {
         let camera = scene.camera_mut(handle);
         camera.kind = CameraKind::Perspective { fov: 70.0, aspect };
         camera.update_projection_matrix();
     }
-    let matrix_world = scene.object(handle).matrix_world;
+    let matrix_world = scene.object(handle.into()).matrix_world;
     scene
         .camera_mut(handle)
         .update_matrix_world_inverse(&matrix_world);
@@ -707,6 +707,23 @@ mod tests {
         let mut broken = bundle.cascade.clone();
         broken.splits[2] = broken.splits[1];
         assert!(verify_cascade_plan(&broken, &bundle.plan).is_err());
+    }
+
+    /// The directional light's world matrix is the upstream
+    /// `(-1, -1, -1).normalize() * -200` position.
+    #[test]
+    fn test_light_world_matrix() {
+        let bundle = build_scene(320, 180);
+        let position = bundle.light_world.extract_position();
+        let expected = 200.0 / 3.0_f32.sqrt();
+        assert!((position.x - expected).abs() < 0.01, "light x = {}", position.x);
+        assert!((position.y - expected).abs() < 0.01, "light y = {}", position.y);
+        assert!((position.z - expected).abs() < 0.01, "light z = {}", position.z);
+        assert_eq!(
+            bundle.shadow_config.map_size,
+            [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE]
+        );
+        assert_eq!(bundle.shadow_config.bias, -0.0001);
     }
 
     /// The light payload carries the shadow configuration (shadow pass input).

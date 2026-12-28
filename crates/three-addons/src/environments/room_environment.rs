@@ -357,12 +357,12 @@ mod tests {
         assert_eq!(actual.z, expected[2], "z component");
     }
 
-    /// Asserts a world-matrix translation against `expected` within `1e-5`
-    /// (matrix products round differently from scalar addition).
+    /// Asserts a world-matrix translation against `expected` within `1e-6`
+    /// (the workspace epsilon for approximate float comparisons).
     fn assert_world_translation(matrix: Matrix4, expected: [f32; 3]) {
-        assert!((matrix.elements[12] - expected[0]).abs() < 1e-5, "world x");
-        assert!((matrix.elements[13] - expected[1]).abs() < 1e-5, "world y");
-        assert!((matrix.elements[14] - expected[2]).abs() < 1e-5, "world z");
+        assert!((matrix.elements[12] - expected[0]).abs() < 1e-6, "world x");
+        assert!((matrix.elements[13] - expected[1]).abs() < 1e-6, "world y");
+        assert!((matrix.elements[14] - expected[2]).abs() < 1e-6, "world z");
     }
 
     // ------------------------------------------------------------------

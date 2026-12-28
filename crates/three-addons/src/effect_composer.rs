@@ -53,8 +53,8 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, BlendComponent, BlendFactor, BlendOperation, BlendState,
     Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, CommandEncoder, FilterMode,
-    LoadOp, Sampler, SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource,
-    ShaderStages, StoreOp, TextureSampleType, TextureView, TextureViewDimension,
+    LoadOp, Sampler, SamplerBindingType, ShaderModuleDescriptor, ShaderSource, ShaderStages,
+    StoreOp, TextureSampleType, TextureView, TextureViewDimension,
 };
 
 /// The shared fullscreen-triangle vertex stage.
@@ -103,7 +103,7 @@ impl FullscreenTriangle {
         ];
         let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("three-rs fullscreen triangle"),
-            size: std::mem::size_of_val(&vertices) as u64,
+            size: size_of_val(&vertices) as u64,
             usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -137,34 +137,33 @@ pub(crate) fn create_fullscreen_pipeline(
     bind_group_layout: &BindGroupLayout,
     color_format: wgpu::TextureFormat,
     samples: u32,
-    blend: Option<wgpu::BlendState>,
+    blend: Option<BlendState>,
 ) -> wgpu::RenderPipeline {
     let source = format!("{FULLSCREEN_VERTEX_WGSL}\n{fragment_wgsl}");
-    let module = device.create_shader_module(&ShaderModuleDescriptor {
+    let module = device.create_shader_module(ShaderModuleDescriptor {
         label: Some(label),
         source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&source)),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
-        bind_group_layouts: &[bind_group_layout],
+        bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
-    let buffers = [wgpu::VertexBufferLayout {
+    let attribute0 = wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 0,
+        shader_location: 0,
+    };
+    let attribute1 = wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 8,
+        shader_location: 1,
+    };
+    let buffer = wgpu::VertexBufferLayout {
         array_stride: FULLSCREEN_VERTEX_STRIDE,
         step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x2,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x2,
-                offset: 8,
-                shader_location: 1,
-            },
-        ],
-    }];
+        attributes: &[attribute0, attribute1],
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&pipeline_layout),
@@ -172,7 +171,7 @@ pub(crate) fn create_fullscreen_pipeline(
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
-            buffers: &buffers,
+            buffers: &[Some(buffer)],
         },
         fragment: Some(wgpu::FragmentState {
             module: &module,
@@ -217,7 +216,7 @@ pub(crate) fn get_or_create_pipeline(
     bind_group_layout: &BindGroupLayout,
     format: wgpu::TextureFormat,
     samples: u32,
-    blend: Option<wgpu::BlendState>,
+    blend: Option<BlendState>,
 ) -> wgpu::RenderPipeline {
     let key = (format, samples.max(1));
     if let Some(pipeline) = cache.get(&key) {
@@ -304,7 +303,7 @@ pub(crate) fn create_uniform_buffer<T: bytemuck::Pod>(
 ) -> Buffer {
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some(label),
-        size: std::mem::size_of::<T>() as u64,
+        size: size_of::<T>() as u64,
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -328,15 +327,19 @@ pub(crate) fn write_uniform_buffer<T: bytemuck::Pod>(
 /// Creates a clamp-to-edge sampler (linear or nearest).
 pub(crate) fn create_sampler(device: &GpuDevice, filtering: bool, label: &str) -> Sampler {
     let (mag, min, mip) = if filtering {
-        (FilterMode::Linear, FilterMode::Linear, FilterMode::Linear)
+        (
+            FilterMode::Linear,
+            FilterMode::Linear,
+            wgpu::MipmapFilterMode::Linear,
+        )
     } else {
         (
             FilterMode::Nearest,
             FilterMode::Nearest,
-            FilterMode::Nearest,
+            wgpu::MipmapFilterMode::Nearest,
         )
     };
-    device.create_sampler(&SamplerDescriptor {
+    device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some(label),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -627,11 +630,13 @@ pub(crate) const ADDITIVE_BLEND: BlendState = BlendState {
 /// @group(0) @binding(2*N) var<uniform> params : ...;   // uniform block
 /// ```
 pub(crate) struct FullscreenShader {
-    triangle: FullscreenTriangle,
+    /// The shared fullscreen triangle.
+    pub(crate) triangle: FullscreenTriangle,
     bind_group_layout: BindGroupLayout,
     samplers: Vec<Sampler>,
     uniform_buffer: Buffer,
-    pipeline_cache: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    /// Per-`(format, samples)` pipeline cache (shared with the SSAO pass).
+    pub(crate) pipeline_cache: HashMap<PipelineKey, wgpu::RenderPipeline>,
     fragment_wgsl: String,
     blend: Option<BlendState>,
     num_textures: usize,
@@ -1020,10 +1025,21 @@ impl EffectComposer {
         let target = match render_target {
             Some(target) => target,
             None => {
+                // JS clones renderTarget1 and setSize's it. wgpu `Clone` shares
+                // the underlying textures, so build a *fresh* target with the
+                // same configuration instead (a clone would be destroyed by the
+                // `dispose` below).
                 let (effective_width, effective_height) = self.effective_size();
-                let mut target = self.render_target1.clone();
-                target.resize(&self.renderer.device, effective_width, effective_height);
-                target
+                let options = RenderTargetOptions {
+                    width: effective_width,
+                    height: effective_height,
+                    format: self.render_target1.format,
+                    sample_count: self.render_target1.sample_count,
+                    depth_buffer: self.render_target1.has_depth(),
+                    depth_format: self.render_target1.depth_format(),
+                    ..RenderTargetOptions::default()
+                };
+                RenderTarget::new_with_options(&self.renderer.device, options)
             }
         };
         self.render_target1.dispose();

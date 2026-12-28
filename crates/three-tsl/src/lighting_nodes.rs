@@ -6634,7 +6634,7 @@ mod tests {
         for x in 0..8 {
             for y in 0..8 {
                 let n = interleaved_gradient_noise(Vector2::new(x as f32, y as f32));
-                assert!(n >= 0.0 && n < 1.0, "IGN({x},{y}) = {n}");
+                assert!((0.0..1.0).contains(&n), "IGN({x},{y}) = {n}");
             }
         }
         // Different pixels give different noise (the per-pixel rotation seed).
@@ -6755,7 +6755,7 @@ mod tests {
         // A radius large enough to straddle the depth edge averages the taps.
         let depth_at = |uv: Vector2| if uv.x > 0.5 { 0.5 } else { 0.3 };
         let pcf = pcf_shadow_filter(depth_at, coord, map_size, 1.0, screen, false);
-        assert!(pcf >= 0.0 && pcf <= 1.0, "{pcf}");
+        assert!((0.0..=1.0).contains(&pcf), "{pcf}");
     }
 
     #[test]
@@ -6926,7 +6926,7 @@ mod tests {
 
         let mut logarithmic = Vec::new();
         logarithmic_split(4, 1.0, 100.0, &mut logarithmic);
-        let expected_log = vec![
+        let expected_log = [
             (100.0f32).powf(0.25) / 100.0,
             10.0 / 100.0,
             (100.0f32).powf(0.75) / 100.0,

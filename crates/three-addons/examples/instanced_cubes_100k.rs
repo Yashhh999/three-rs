@@ -137,10 +137,6 @@ impl std::fmt::Display for Report {
 struct InstancedScene {
     /// The scene holding the instanced mesh.
     scene: Scene,
-    /// The instanced mesh handle.
-    mesh: MeshHandle,
-    /// The scene-graph object handle.
-    object: ObjectHandle,
     /// The instanced geometry handle.
     geometry: three_core::GeometryHandle,
 }
@@ -185,12 +181,7 @@ impl InstancedScene {
         scene.object_mut(object).name = "InstancedCubes100k".to_string();
         scene.add(object);
 
-        Self {
-            scene,
-            mesh,
-            object,
-            geometry,
-        }
+        Self { scene, geometry }
     }
 
     /// Verifies the instancing structure through the renderer's render list.
@@ -222,7 +213,7 @@ impl InstancedScene {
             .map(|name| {
                 let count = geometry
                     .get_attribute(name)
-                    .map_or(0, three_geometries::Attribute::count);
+                    .map_or(0, Attribute::count);
                 (name, count)
             })
             .collect()
@@ -240,15 +231,15 @@ fn instance_stream(count: u32) -> (Vec<[f32; 3]>, Vec<f32>, Vec<[f32; 3]>) {
     let mut scales = Vec::with_capacity(count as usize);
     let mut colors = Vec::with_capacity(count as usize);
     for index in 0..count {
-        let t = f32::from(index) / f32::from(count);
+        let t = index as f32 / count as f32;
         let radius = FIELD_RADIUS * t.sqrt();
-        let angle = f32::from(index) * GOLDEN_ANGLE;
+        let angle = index as f32 * GOLDEN_ANGLE;
         let x = radius * angle.cos();
         let z = radius * angle.sin();
         let y = -1.6 + 3.4 * t;
         offsets.push([x, y, z]);
         // Golden-ratio fractional jitter for deterministic scale variation.
-        let jitter = (f32::from(index) * 0.754_877_666_2).fract();
+        let jitter = (index as f32 * 0.754_877_666_2).fract();
         scales.push(0.55 + 0.75 * jitter);
         let color = Color::new_hsl((t * 1.6) % 1.0, 0.55, 0.5 + 0.2 * jitter);
         colors.push([color.r, color.g, color.b]);
@@ -283,11 +274,11 @@ fn bake_merged_geometry(count: u32) -> BufferGeometry {
     let mut merged_indices = Vec::with_capacity(index_count as usize * count as usize);
 
     for index in 0..count {
-        let t = f32::from(index) / f32::from(count);
+        let t = index as f32 / count as f32;
         let radius = FIELD_RADIUS * t.sqrt();
-        let angle = f32::from(index) * GOLDEN_ANGLE;
+        let angle = index as f32 * GOLDEN_ANGLE;
         let (sin, cos) = angle.sin_cos();
-        let scale = 0.55 + 0.75 * (f32::from(index) * 0.754_877_666_2).fract();
+        let scale = 0.55 + 0.75 * (index as f32 * 0.754_877_666_2).fract();
         let translate = Vector3::new(
             radius * cos,
             -1.6 + 3.4 * t,
@@ -323,11 +314,6 @@ fn bake_merged_geometry(count: u32) -> BufferGeometry {
 
 /// Builds the scene, renders it twice offscreen, asserts non-blank +
 /// deterministic output, verifies the instancing structure and writes a PNG.
-fn verify(name: &str) -> Result<Report, Box<dyn Error>> {
-    verify_in(name, WIDTH, HEIGHT, &output_dir())
-}
-
-/// Like [`verify`] but with an explicit framebuffer size and output directory.
 fn verify_in(
     name: &str,
     width: u32,
@@ -407,7 +393,7 @@ fn render_frame_sequence(
     let mut app = App::build();
     std::fs::create_dir_all(out_dir)?;
     for index in 0..frames {
-        let t = f32::from(index) / f32::from(frames.max(1));
+        let t = index as f32 / frames.max(1) as f32;
         app.set_time(t * 8.0);
         app.rig.yaw = t * std::f32::consts::TAU;
         let frame = app.render(&mut renderer)?;
@@ -466,7 +452,7 @@ impl App {
             let cam = scene.camera_mut(camera);
             cam.kind = CameraKind::Perspective {
                 fov: 50.0,
-                aspect: f32::from(WIDTH) / f32::from(HEIGHT),
+                aspect: WIDTH as f32 / HEIGHT as f32,
             };
             cam.near = 0.1;
             cam.far = 200.0;
@@ -633,11 +619,11 @@ fn ascii_preview(frame: &Frame, cols: usize) -> String {
             let x = (col * frame.width as usize) / cols;
             let y = (row * frame.height as usize) / rows;
             let pixel = frame.pixel(x as u32, y as u32).unwrap_or([0, 0, 0, 255]);
-            let luma = (0.2126 * f32::from(pixel[0])
-                + 0.7152 * f32::from(pixel[1])
-                + 0.0722 * f32::from(pixel[2]))
+            let luma = (0.2126 * (pixel[0]) as f32
+                + 0.7152 * (pixel[1]) as f32
+                + 0.0722 * (pixel[2]) as f32)
                 / 255.0;
-            let index = (luma * f32::from(RAMP.len() - 1)).round() as usize;
+            let index = (luma * (RAMP.len() - 1) as f32).round() as usize;
             out.push(char::from(RAMP[index.min(RAMP.len() - 1)]));
         }
         out.push('\n');
@@ -808,7 +794,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// PNG.
 #[test]
 fn example_instanced_cubes_100k_headless() {
-    let report = verify("instanced_cubes_100k")
+    let report = verify_in("instanced_cubes_100k", WIDTH, HEIGHT, &output_dir())
         .unwrap_or_else(|error| panic!("headless verification failed: {error}"));
     assert!(
         report.non_blank,

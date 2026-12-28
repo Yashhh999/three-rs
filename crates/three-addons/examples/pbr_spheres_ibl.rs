@@ -132,11 +132,6 @@ impl std::fmt::Display for Report {
 ///
 /// This is the single verification entry point shared by `main --headless`
 /// and the `example_pbr_spheres_ibl_headless` acceptance test.
-fn verify(name: &str) -> Result<Report, Box<dyn Error>> {
-    verify_in(name, WIDTH, HEIGHT, &output_dir())
-}
-
-/// Like [`verify`] but with an explicit framebuffer size and output directory.
 fn verify_in(
     name: &str,
     width: u32,
@@ -198,7 +193,7 @@ fn render_frame_sequence(
     let mut app = App::build();
     std::fs::create_dir_all(out_dir)?;
     for index in 0..frames {
-        let t = f32::from(index) / f32::from(frames.max(1));
+        let t = index as f32 / frames.max(1) as f32;
         app.set_time(t * 8.0);
         app.rig.yaw = t * std::f32::consts::TAU;
         let frame = app.render(&mut renderer)?;
@@ -245,7 +240,7 @@ impl App {
             let cam = scene.camera_mut(camera);
             cam.kind = CameraKind::Perspective {
                 fov: 45.0,
-                aspect: f32::from(WIDTH) / f32::from(HEIGHT),
+                aspect: WIDTH as f32 / HEIGHT as f32,
             };
             cam.near = 0.1;
             cam.far = 100.0;
@@ -292,8 +287,8 @@ fn build_environment(scene: &mut Scene) -> TextureHandle {
     let mut data = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
-            let v = f32::from(y) / f32::from(height - 1);
-            let u = f32::from(x) / f32::from(width - 1);
+            let v = y as f32 / (height - 1) as f32;
+            let u = x as f32 / (width - 1) as f32;
             // Sky: zenith blue -> horizon pale. Ground: warm brown -> dark.
             let (r, g, b) = if v < 0.5 {
                 let t = v * 2.0;
@@ -414,15 +409,15 @@ fn add_sphere_grid(scene: &mut Scene) {
 
     for row in 0..ROWS {
         for col in 0..COLS {
-            let hue = f32::from(col) / f32::from(COLS - 1);
+            let hue = col as f32 / (COLS - 1) as f32;
             let mut parameters = MeshPhysicalMaterialParameters {
                 color: Color::new_hsl(hue, 0.62, 0.55),
-                roughness: 0.12 + 0.08 * f32::from(row),
-                metalness: 0.15 * f32::from(col),
+                roughness: 0.12 + 0.08 * row as f32,
+                metalness: 0.15 * col as f32,
                 env_map_intensity: 1.0,
                 ..MeshPhysicalMaterialParameters::default()
             };
-            let t = f32::from(col) / f32::from(COLS - 1);
+            let t = col as f32 / (COLS - 1) as f32;
             match row {
                 0 => {
                     parameters.clearcoat = t;
@@ -453,9 +448,9 @@ fn add_sphere_grid(scene: &mut Scene) {
             let sphere = scene.create_mesh(geometry, material);
             scene.set_position(
                 sphere,
-                origin_x + f32::from(col) * SPACING,
+                origin_x + col as f32 * SPACING,
                 0.0,
-                origin_z + f32::from(row) * SPACING,
+                origin_z + row as f32 * SPACING,
             );
             scene.add(sphere);
         }
@@ -516,11 +511,11 @@ fn ascii_preview(frame: &Frame, cols: usize) -> String {
             let x = (col * frame.width as usize) / cols;
             let y = (row * frame.height as usize) / rows;
             let pixel = frame.pixel(x as u32, y as u32).unwrap_or([0, 0, 0, 255]);
-            let luma = (0.2126 * f32::from(pixel[0])
-                + 0.7152 * f32::from(pixel[1])
-                + 0.0722 * f32::from(pixel[2]))
+            let luma = (0.2126 * (pixel[0]) as f32
+                + 0.7152 * (pixel[1]) as f32
+                + 0.0722 * (pixel[2]) as f32)
                 / 255.0;
-            let index = (luma * f32::from(RAMP.len() - 1)).round() as usize;
+            let index = (luma * (RAMP.len() - 1) as f32).round() as usize;
             out.push(char::from(RAMP[index.min(RAMP.len() - 1)]));
         }
         out.push('\n');
@@ -693,7 +688,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// non-blank framebuffer and exports a PNG.
 #[test]
 fn example_pbr_spheres_ibl_headless() {
-    let report = verify("pbr_spheres_ibl")
+    let report = verify_in("pbr_spheres_ibl", WIDTH, HEIGHT, &output_dir())
         .unwrap_or_else(|error| panic!("headless verification failed: {error}"));
     assert!(report.non_blank, "pbr_spheres_ibl rendered a blank frame");
     assert!(

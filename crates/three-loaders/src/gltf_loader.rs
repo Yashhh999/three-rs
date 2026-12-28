@@ -5420,6 +5420,8 @@ mod tests {
         extras: Option<Value>,
     ) -> Value {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        // A relative morph delta: vertex 1 moves +1 on Y.
+        let delta: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
         let mut bin = Vec::new();
         push_f32_slice(&mut bin, &positions);
         let mut accessors = vec![
@@ -5431,10 +5433,10 @@ mod tests {
         let mut targets = Vec::new();
         for _ in 0..target_count {
             let start = bin.len();
-            push_f32_slice(&mut bin, &positions);
+            push_f32_slice(&mut bin, &delta);
             accessors.push(serde_json::json!({
                 "bufferView": 0, "byteOffset": start, "componentType": 5126, "count": 3,
-                "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+                "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [0.0, 1.0, 0.0]
             }));
             targets.push(serde_json::json!({ "POSITION": accessors.len() - 1 }));
         }
@@ -5755,7 +5757,7 @@ mod tests {
         ];
         let morph_positions: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
         let morph_colors: [f32; 12] = [
-            0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+            0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0,
         ];
         let mut bin = Vec::new();
         push_f32_slice(&mut bin, &positions);

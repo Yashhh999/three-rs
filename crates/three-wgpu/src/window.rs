@@ -3993,7 +3993,7 @@ mod tests {
         );
         assert_eq!(
             PointerType::from_winit_source(&PointerSource::Touch {
-                finger_id: 0,
+                finger_id: winit::event::FingerId::from_raw(0),
                 force: None,
             }),
             PointerType::Touch
@@ -4003,7 +4003,7 @@ mod tests {
             PointerType::Mouse
         );
         assert_eq!(
-            PointerType::from_winit_kind(PointerKind::Touch(0)),
+            PointerType::from_winit_kind(PointerKind::Touch(winit::event::FingerId::from_raw(0))),
             PointerType::Touch
         );
         assert_eq!(PointerType::Unknown.as_str(), "unknown");

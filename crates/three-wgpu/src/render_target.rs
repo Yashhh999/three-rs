@@ -43,12 +43,13 @@
 //! for the colour format, `wgpu` will emit a validation error — query
 //! `Adapter::get_texture_format_features` before enabling MSAA in production.
 //!
-//! Cube render targets resolve **per face**: [`RenderTarget::new_cube`]
-//! allocates a single-sampled six-layer resolve texture alongside the
-//! multisampled cube, and [`RenderTarget::cube_face_attachment`] returns the
-//! colour attachment for one face with the matching single-layer resolve view
-//! (upstream `WebGPUBackend#_createExternalTextureViews`). The resolved cube
-//! can be sampled through [`RenderTarget::cube_resolve_view`].
+//! Cube render targets resolve **per face**: WebGPU forbids multisampled
+//! array textures, so [`RenderTarget::new_cube`] keeps the cube colour texture
+//! single-sampled and [`RenderTarget::cube_face_attachment`] allocates a
+//! temporary single-layer multisampled texture per face, resolving into the
+//! matching layer of the cube texture (upstream
+//! `WebGPUBackend#_getExternalMSAATextures` / `_createExternalTextureViews`).
+//! The resolved cube can be sampled through [`RenderTarget::cube_resolve_view`].
 //!
 //! # Contract extensions
 //!
@@ -432,12 +433,18 @@ impl RenderTarget {
     /// `renderer.setRenderTarget(target, face)`; the resulting array texture
     /// can be sampled as a `Cube` view.
     ///
-    /// When `samples > 1` a single-sampled six-layer resolve texture is
-    /// allocated alongside the multisampled cube (upstream
-    /// `resolveColorBuffer` defaults to `true`). Render each face through
-    /// [`RenderTarget::cube_face_attachment`] so the driver resolves the face
-    /// at the end of the pass; the resolved cube is then readable through
-    /// [`RenderTarget::cube_resolve_view`].
+    /// # MSAA
+    ///
+    /// WebGPU forbids multisampled array textures (`depthOrArrayLayers` must
+    /// be `1` when `sampleCount > 1`), so the cube colour / depth textures are
+    /// always **single-sampled**. When `samples > 1`,
+    /// [`RenderTarget::cube_face_attachment`] allocates a temporary
+    /// single-layer multisampled texture per face and resolves into the
+    /// matching layer of the cube texture — exactly upstream
+    /// `WebGPUBackend#_getExternalMSAATextures` /
+    /// `_createExternalTextureViews`. [`RenderTarget::sample_count`] reports
+    /// the requested MSAA count; [`RenderTarget::is_msaa`] is therefore
+    /// `true` even though the cube texture itself is single-sampled.
     ///
     /// # Panics
     ///
@@ -452,7 +459,9 @@ impl RenderTarget {
             | TextureUsages::COPY_DST;
         // A cube target is a 2D-array texture with six layers; `create_texture`
         // always builds a single-layer 2D texture, so the descriptor is built
-        // directly here.
+        // directly here. The colour texture is single-sampled: it is the
+        // resolve destination for the per-face temporary MSAA textures (see
+        // `cube_face_attachment`).
         let descriptor = TextureDescriptor {
             label: Some("cube.color"),
             size: Extent3d {
@@ -461,7 +470,7 @@ impl RenderTarget {
                 depth_or_array_layers: 6,
             },
             mip_level_count: 1,
-            sample_count,
+            sample_count: 1,
             dimension: TextureDimension::D2,
             format,
             usage,
@@ -482,7 +491,7 @@ impl RenderTarget {
                 depth_or_array_layers: 6,
             },
             mip_level_count: 1,
-            sample_count,
+            sample_count: 1,
             dimension: TextureDimension::D2,
             format: depth_format,
             usage: TextureUsages::RENDER_ATTACHMENT
@@ -497,34 +506,6 @@ impl RenderTarget {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..TextureViewDescriptor::default()
         });
-        // The resolve texture is single-sampled but still a six-layer array,
-        // so each face resolves into its own layer (upstream
-        // `WebGPUBackend#_createExternalTextureViews` creates one MSAA texture
-        // per active cube face and resolves into the matching layer).
-        let resolve_target = if sample_count > 1 {
-            let resolve_descriptor = TextureDescriptor {
-                label: Some("cube.resolve"),
-                size: Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: 6,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            };
-            let resolve_texture = device.create_texture(&resolve_descriptor);
-            Some(resolve_texture.create_view(&TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::Cube),
-                ..TextureViewDescriptor::default()
-            }))
-        } else {
-            None
-        };
         Self {
             texture,
             view,
@@ -534,7 +515,7 @@ impl RenderTarget {
             height: size,
             format,
             sample_count,
-            resolve_target,
+            resolve_target: None,
         }
     }
 
@@ -873,81 +854,104 @@ impl RenderTarget {
         }))
     }
 
-    /// Returns a single-sampled resolve view for one cube face.
+    /// Returns the single-sampled view that receives the resolve for one cube
+    /// face.
     ///
-    /// The view is a 2D view over exactly one array layer of the resolve
-    /// texture, matching the extent of [`RenderTarget::cube_face_view`] so it
-    /// can be used as the `resolve_target` of a face's colour attachment.
+    /// WebGPU forbids multisampled array textures, so upstream resolves each
+    /// face into the matching layer of the **original** cube texture (which is
+    /// single-sampled). This method returns that destination view — a 2D view
+    /// over exactly one array layer of the cube colour texture, matching the
+    /// extent of [`RenderTarget::cube_face_view`].
     ///
-    /// Returns `None` when the target has no resolve texture (MSAA disabled,
-    /// resolve opted out, or not a cube) or `face >= 6`.
+    /// Returns `None` when MSAA is disabled (`sample_count <= 1`) or
+    /// `face >= 6`.
     #[must_use]
     pub fn cube_face_resolve_view(&self, face: u32) -> Option<TextureView> {
-        if face >= 6 {
+        if self.sample_count <= 1 {
             return None;
         }
-        let resolve = self.resolve_target.as_ref()?;
-        if resolve.texture().depth_or_array_layers() != 6 {
-            return None;
-        }
-        Some(resolve.texture().create_view(&TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2),
-            base_array_layer: face,
-            array_layer_count: Some(1),
-            ..TextureViewDescriptor::default()
-        }))
+        self.cube_face_view(face)
     }
 
-    /// Returns a cube view over the six faces of the resolve texture.
+    /// Returns a cube view over the six faces of the resolved image.
     ///
-    /// This is the sampled form of a resolved multisampled cube: after every
-    /// face has been rendered through [`RenderTarget::cube_face_attachment`],
-    /// the resolved image can be bound as a `Cube` texture.
+    /// Because the cube colour texture is itself the resolve destination (see
+    /// [`RenderTarget::cube_face_resolve_view`]), this is the `Cube` view of
+    /// the colour texture. After every face has been rendered through
+    /// [`RenderTarget::cube_face_attachment`], the resolved image can be bound
+    /// as a `Cube` texture.
     ///
-    /// Returns `None` when the target has no resolve texture.
+    /// Returns `None` when MSAA is disabled (`sample_count <= 1`).
     #[must_use]
     pub fn cube_resolve_view(&self) -> Option<TextureView> {
-        let resolve = self.resolve_target.as_ref()?;
-        if resolve.texture().depth_or_array_layers() != 6 {
+        if self.sample_count <= 1 {
             return None;
         }
-        Some(resolve.texture().create_view(&TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::Cube),
-            ..TextureViewDescriptor::default()
-        }))
+        self.cube_view()
     }
 
     /// Returns the colour attachment for one face of a cube render target.
     ///
-    /// The returned [`CubeFaceAttachment`] owns the single-face colour view
-    /// and, when the target is multisampled, the matching single-sampled
-    /// resolve view. Build the `wgpu` attachment with
-    /// [`CubeFaceAttachment::attachment`] so the driver resolves the face at
-    /// the end of the render pass (upstream
-    /// `WebGPUBackend#_createExternalTextureViews`).
+    /// When the target is multisampled (`sample_count > 1`) a temporary
+    /// single-layer multisampled texture is allocated for this face and
+    /// resolved into the matching layer of the cube texture at the end of the
+    /// pass (upstream `WebGPUBackend#_getExternalMSAATextures` /
+    /// `_createExternalTextureViews`). The returned [`CubeFaceAttachment`]
+    /// owns the temporary texture so it stays alive for the whole pass.
+    ///
+    /// Build the `wgpu` attachment with [`CubeFaceAttachment::attachment`].
     ///
     /// Returns `None` when the target is not a six-layer cube or `face >= 6`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects the temporary texture descriptor.
     #[must_use]
-    pub fn cube_face_attachment(&self, face: u32) -> Option<CubeFaceAttachment> {
-        let view = self.cube_face_view(face)?;
-        let resolve_target = self.cube_face_resolve_view(face);
-        Some(CubeFaceAttachment {
-            face,
-            view,
-            resolve_target,
-        })
+    pub fn cube_face_attachment(&self, device: &Device, face: u32) -> Option<CubeFaceAttachment> {
+        let face_view = self.cube_face_view(face)?;
+        if self.sample_count > 1 {
+            let usage = TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_SRC
+                | TextureUsages::COPY_DST;
+            let msaa_texture = create_texture(
+                device,
+                Some("cube.msaa"),
+                self.width,
+                self.height,
+                1,
+                self.sample_count,
+                self.format,
+                usage,
+            );
+            let view = msaa_texture.create_view(&TextureViewDescriptor::default());
+            Some(CubeFaceAttachment {
+                face,
+                view,
+                resolve_target: Some(face_view),
+                msaa_texture: Some(msaa_texture),
+            })
+        } else {
+            Some(CubeFaceAttachment {
+                face,
+                view: face_view,
+                resolve_target: None,
+                msaa_texture: None,
+            })
+        }
     }
 }
 
 /// A single cube face's colour attachment, including its MSAA resolve target.
 ///
 /// Returned by [`RenderTarget::cube_face_attachment`]. The struct owns the
-/// per-face colour and resolve views so the caller can build a
+/// per-face colour view, the resolve view and (when multisampled) the
+/// temporary multisampled texture, so the caller can build a
 /// [`RenderPassColorAttachment`] that borrows them for the duration of the
 /// render pass:
 ///
 /// ```rust,ignore
-/// let face = target.cube_face_attachment(0)?;
+/// let face = target.cube_face_attachment(&device, 0)?;
 /// let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
 ///     color_attachments: &[Some(face.attachment(LoadOp::Clear(color), StoreOp::Store))],
 ///     ..Default::default()
@@ -956,8 +960,14 @@ impl RenderTarget {
 #[derive(Clone, Debug)]
 pub struct CubeFaceAttachment {
     face: u32,
+    /// The view to attach: the temporary multisampled view when MSAA is
+    /// active, otherwise the single-sampled colour face view.
     view: TextureView,
+    /// The single-sampled resolve destination (the colour face view) when
+    /// MSAA is active.
     resolve_target: Option<TextureView>,
+    /// Keeps the temporary multisampled texture alive for the pass.
+    msaa_texture: Option<Texture>,
 }
 
 impl CubeFaceAttachment {
@@ -968,14 +978,17 @@ impl CubeFaceAttachment {
         self.face
     }
 
-    /// The single-face colour view (2D, exactly one array layer).
+    /// The view to attach to the render pass (2D, exactly one array layer).
+    ///
+    /// When MSAA is active this is the temporary multisampled view; otherwise
+    /// it is the single-sampled colour face view.
     #[must_use]
     pub const fn view(&self) -> &TextureView {
         &self.view
     }
 
     /// The single-sampled resolve view for this face, or `None` when the
-    /// target is not multisampled or resolve was opted out.
+    /// target is not multisampled.
     #[must_use]
     pub const fn resolve_target(&self) -> Option<&TextureView> {
         self.resolve_target.as_ref()
@@ -986,6 +999,13 @@ impl CubeFaceAttachment {
     #[must_use]
     pub const fn has_resolve(&self) -> bool {
         self.resolve_target.is_some()
+    }
+
+    /// Returns `true` when this attachment renders into a temporary
+    /// multisampled texture (`sample_count > 1`).
+    #[must_use]
+    pub const fn is_msaa(&self) -> bool {
+        self.msaa_texture.is_some()
     }
 
     /// Builds the [`RenderPassColorAttachment`] for this face.
@@ -1891,7 +1911,9 @@ impl RenderContexts {
     }
 
     /// Iterates over the cached contexts and their keys.
-    #[must_use]
+    ///
+    /// The returned iterator is [`must_use`](std::iter::Iterator), so the
+    /// attribute is deliberately omitted (clippy::double_must_use).
     pub fn iter(&self) -> impl Iterator<Item = (&String, &RenderContext)> {
         self.contexts.iter()
     }
@@ -2769,7 +2791,10 @@ mod tests {
 
         let id = {
             let context = contexts.get(Some(&target), None, 0, Some(camera));
-            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-default-perspective");
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm:true:false-default-perspective"
+            );
             assert_eq!(context.sample_count, 1);
             assert_eq!(context.clear_depth_value.to_bits(), 1.0_f32.to_bits());
             assert_eq!(context.clear_stencil_value, 1);
@@ -2795,17 +2820,17 @@ mod tests {
             let context = contexts.get(Some(&target), Some(42), 0, Some(camera));
             assert_ne!(context.id, id);
             assert_eq!(context.mrt, Some(42));
-            assert_eq!(
-                context.build_key,
-                "1:Rgba8Unorm:true:false-42-perspective"
-            );
+            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-42-perspective");
         }
 
         // Orthographic camera -> different context.
         {
             let context = contexts.get(Some(&target), None, 0, Some(ortho));
             assert_ne!(context.id, id);
-            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-default-orthographic");
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm:true:false-default-orthographic"
+            );
         }
 
         // Default framebuffer -> its own context.
@@ -2821,7 +2846,10 @@ mod tests {
             let context = contexts.get(Some(&msaa_target), None, 0, Some(camera));
             assert_ne!(context.id, id);
             assert_eq!(context.sample_count, 4);
-            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-default-perspective");
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm:true:false-default-perspective"
+            );
         }
 
         assert_eq!(contexts.len(), 6);
@@ -3380,15 +3408,12 @@ mod hdr_tests {
         let target = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 4);
         assert_eq!(target.sample_count, 4);
         assert!(target.is_msaa());
-        assert!(target.has_resolve());
-        assert_eq!(target.texture.sample_count(), 4);
+        // WebGPU forbids multisampled array textures: the cube colour texture
+        // is single-sampled and is itself the resolve destination.
+        assert!(!target.has_resolve());
+        assert_eq!(target.texture.sample_count(), 1);
         assert_eq!(target.texture.depth_or_array_layers(), 6);
-
-        // The resolve texture is single-sampled but still a six-layer array.
-        let resolve = target.resolve_target.as_ref().expect("cube resolve view");
-        assert_eq!(resolve.texture().sample_count(), 1);
-        assert_eq!(resolve.texture().depth_or_array_layers(), 6);
-        assert!(resolve.texture().usage().contains(TextureUsages::COPY_SRC));
+        assert_eq!(target.depth.as_ref().expect("depth").sample_count(), 1);
 
         let cube_resolve = target.cube_resolve_view().expect("cube resolve cube view");
         assert_eq!(cube_resolve.texture().sample_count(), 1);
@@ -3396,35 +3421,47 @@ mod hdr_tests {
 
         for face in 0..6 {
             let face_view = target.cube_face_view(face).expect("face view");
-            assert_eq!(face_view.texture().sample_count(), 4);
+            assert_eq!(face_view.texture().sample_count(), 1);
 
             let resolve_view = target.cube_face_resolve_view(face).expect("face resolve");
             assert_eq!(resolve_view.texture().sample_count(), 1);
+            // The resolve destination is the colour face view itself.
+            assert_eq!(resolve_view.texture(), face_view.texture());
 
-            let attachment = target.cube_face_attachment(face).expect("face attachment");
+            let attachment = target
+                .cube_face_attachment(&device, face)
+                .expect("face attachment");
             assert_eq!(attachment.face(), face);
             assert!(attachment.has_resolve());
-            assert_eq!(attachment.view(), &face_view);
-            assert_eq!(attachment.resolve_target(), Some(&resolve_view));
+            assert!(attachment.is_msaa());
+            // The attachment view is the temporary single-layer MSAA texture.
+            assert_eq!(attachment.view().texture().sample_count(), 4);
+            assert_eq!(attachment.view().texture().depth_or_array_layers(), 1);
+            assert!(attachment.resolve_target().is_some());
 
             let wgpu_attachment =
                 attachment.attachment(LoadOp::Clear(wgpu::Color::BLACK), StoreOp::Store);
-            assert_eq!(wgpu_attachment.view, &face_view);
-            assert_eq!(wgpu_attachment.resolve_target, Some(&resolve_view));
+            assert_eq!(wgpu_attachment.view, attachment.view());
+            assert!(wgpu_attachment.resolve_target.is_some());
             assert!(matches!(wgpu_attachment.ops.load, LoadOp::Clear(_)));
             assert_eq!(wgpu_attachment.ops.store, StoreOp::Store);
         }
 
         assert!(target.cube_face_resolve_view(6).is_none());
-        assert!(target.cube_face_attachment(6).is_none());
+        assert!(target.cube_face_attachment(&device, 6).is_none());
 
-        // Single-sample cubes have no resolve texture.
+        // Single-sample cubes have no temporary MSAA texture and no resolve.
         let target = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 1);
+        assert!(!target.is_msaa());
         assert!(!target.has_resolve());
         assert!(target.cube_resolve_view().is_none());
         assert!(target.cube_face_resolve_view(0).is_none());
-        let attachment = target.cube_face_attachment(0).expect("face attachment");
+        let attachment = target
+            .cube_face_attachment(&device, 0)
+            .expect("face attachment");
         assert!(!attachment.has_resolve());
+        assert!(!attachment.is_msaa());
+        assert_eq!(attachment.view().texture().sample_count(), 1);
         assert!(
             attachment
                 .attachment(LoadOp::Clear(wgpu::Color::BLACK), StoreOp::Store)
@@ -3432,7 +3469,7 @@ mod hdr_tests {
                 .is_none()
         );
 
-        // Resizing a cube preserves the six-layer layout and the resolve.
+        // Resizing a cube preserves the six-layer layout and the MSAA count.
         let mut target = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 4);
         target.resize(&device, 32, 32);
         assert!(target.is_cube());
@@ -3440,7 +3477,6 @@ mod hdr_tests {
         assert_eq!(target.width, 32);
         assert_eq!(target.height, 32);
         assert_eq!(target.sample_count, 4);
-        assert!(target.has_resolve());
         assert!(target.cube_resolve_view().is_some());
     }
 
@@ -3473,7 +3509,19 @@ fn fs_main() -> @location(0) vec4<f32> {
         let device = require_device();
         let queue = device.queue();
         let size = 16u32;
-        let target = RenderTarget::new(&device, size, size, TextureFormat::Rgba8Unorm, 4);
+        // No depth buffer: the test pipeline has no depth-stencil state, and
+        // wgpu rejects a pass whose depth attachment format does not match the
+        // pipeline's `depth_stencil` format.
+        let target = RenderTarget::new_with_options(
+            &device,
+            RenderTargetOptions {
+                width: size,
+                height: size,
+                sample_count: 4,
+                depth_buffer: false,
+                ..RenderTargetOptions::default()
+            },
+        );
         assert!(target.has_resolve());
         let resolve_texture = target
             .resolve_target

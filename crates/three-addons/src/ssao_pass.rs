@@ -41,9 +41,9 @@ use wgpu::{
 };
 
 use crate::effect_composer::{
-    MaskPassKind, Pass, FullscreenShader, FullscreenTriangle, PipelineKey, begin_color_pass,
-    create_bind_group, create_bind_group_layout, create_sampler, draw_fullscreen, sample_view,
-    sampler_entry, texture_entry, uniform_entry,
+    MaskPassKind, Pass, FullscreenShader, PipelineKey, begin_color_pass, create_bind_group,
+    create_bind_group_layout, create_sampler, create_uniform_buffer, draw_fullscreen,
+    get_or_create_pipeline, sample_view, sampler_entry, texture_entry, uniform_entry,
 };
 
 /// The default SSAO kernel size (upstream `kernelSize = 32`).
@@ -121,7 +121,7 @@ pub struct NormalUniform {
 /// Blur uniform block (16 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct BlurUniform {
+pub struct SsaoBlurUniform {
     /// Render-target resolution.
     pub resolution: [f32; 2],
     /// Padding.
@@ -143,7 +143,7 @@ pub struct DepthUniform {
 /// Multiplicative blend (JS `CustomBlending` with `DstColorFactor`/`ZeroFactor`).
 pub(crate) const MULTIPLY_BLEND: BlendState = BlendState {
     color: BlendComponent {
-        src_factor: BlendFactor::DstColor,
+        src_factor: BlendFactor::Dst,
         dst_factor: BlendFactor::Zero,
         operation: BlendOperation::Add,
     },
@@ -266,13 +266,13 @@ fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
 
 /// SSAO blur fragment shader (`SSAOBlurShader`).
 const BLUR_FRAGMENT_WGSL: &str = r"
-struct BlurUniform {
+struct SsaoBlurUniform {
     resolution : vec2<f32>,
     _pad : vec2<f32>,
 }
 @group(0) @binding(0) var tDiffuse : texture_2d<f32>;
 @group(0) @binding(1) var tSampler : sampler;
-@group(0) @binding(2) var<uniform> params : BlurUniform;
+@group(0) @binding(2) var<uniform> params : SsaoBlurUniform;
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
     let texelSize = 1.0 / params.resolution;
@@ -367,10 +367,10 @@ impl SimplexNoise {
         let j = (yin + s).floor() as i32;
         let k = (zin + s).floor() as i32;
         let g3 = 1.0 / 6.0;
-        let t = f32::from(i + j + k) * g3;
-        let x0 = xin - (f32::from(i) - t);
-        let y0 = yin - (f32::from(j) - t);
-        let z0 = zin - (f32::from(k) - t);
+        let t = (i + j + k) as f32 * g3;
+        let x0 = xin - ((i) as f32 - t);
+        let y0 = yin - ((j) as f32 - t);
+        let z0 = zin - ((k) as f32 - t);
         let (i1, j1, k1, i2, j2, k2);
         if x0 >= y0 {
             if y0 >= z0 {
@@ -387,22 +387,22 @@ impl SimplexNoise {
         } else {
             (i1, j1, k1, i2, j2, k2) = (0, 1, 0, 1, 1, 0);
         }
-        let x1 = x0 - f32::from(i1) + g3;
-        let y1 = y0 - f32::from(j1) + g3;
-        let z1 = z0 - f32::from(k1) + g3;
-        let x2 = x0 - f32::from(i2) + 2.0 * g3;
-        let y2 = y0 - f32::from(j2) + 2.0 * g3;
-        let z2 = z0 - f32::from(k2) + 2.0 * g3;
+        let x1 = x0 - (i1) as f32 + g3;
+        let y1 = y0 - (j1) as f32 + g3;
+        let z1 = z0 - (k1) as f32 + g3;
+        let x2 = x0 - (i2) as f32 + 2.0 * g3;
+        let y2 = y0 - (j2) as f32 + 2.0 * g3;
+        let z2 = z0 - (k2) as f32 + 2.0 * g3;
         let x3 = x0 - 1.0 + 3.0 * g3;
         let y3 = y0 - 1.0 + 3.0 * g3;
         let z3 = z0 - 1.0 + 3.0 * g3;
         let ii = i & 255;
         let jj = j & 255;
         let kk = k & 255;
-        let gi0 = usize::from(self.perm[usize::from(ii) + usize::from(self.perm[usize::from(jj) + usize::from(self.perm[usize::from(kk)])])]) % 12;
-        let gi1 = usize::from(self.perm[usize::from(ii) + usize::from(i1) + usize::from(self.perm[usize::from(jj) + usize::from(j1) + usize::from(self.perm[usize::from(kk) + usize::from(k1)])])]) % 12;
-        let gi2 = usize::from(self.perm[usize::from(ii) + usize::from(i2) + usize::from(self.perm[usize::from(jj) + usize::from(j2) + usize::from(self.perm[usize::from(kk) + usize::from(k2)])])]) % 12;
-        let gi3 = usize::from(self.perm[usize::from(ii) + 1 + usize::from(self.perm[usize::from(jj) + 1 + usize::from(self.perm[usize::from(kk) + 1])])]) % 12;
+        let gi0 = usize::from(self.perm[(ii) as usize + usize::from(self.perm[(jj) as usize + usize::from(self.perm[(kk) as usize])])]) % 12;
+        let gi1 = usize::from(self.perm[(ii) as usize + (i1) as usize + usize::from(self.perm[(jj) as usize + (j1) as usize + usize::from(self.perm[(kk) as usize + (k1) as usize])])]) % 12;
+        let gi2 = usize::from(self.perm[(ii) as usize + (i2) as usize + usize::from(self.perm[(jj) as usize + (j2) as usize + usize::from(self.perm[(kk) as usize + (k2) as usize])])]) % 12;
+        let gi3 = usize::from(self.perm[(ii) as usize + 1 + usize::from(self.perm[(jj) as usize + 1 + usize::from(self.perm[(kk) as usize + 1])])]) % 12;
         let mut n0 = 0.0;
         let mut n1 = 0.0;
         let mut n2 = 0.0;
@@ -509,7 +509,7 @@ pub struct SSAOPass {
     /// Per-frame object uniform buffers, kept alive until submission.
     frame_buffers: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     ssao_uniform: SsaoUniform,
-    blur_uniform: BlurUniform,
+    blur_uniform: SsaoBlurUniform,
     depth_uniform: DepthUniform,
     copy_uniform: [f32; 4],
     pipeline_cache: HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -528,7 +528,6 @@ impl SSAOPass {
     pub fn new(scene: Scene, camera: Camera, width: u32, height: u32, kernel_size: u32) -> Self {
         let kernel_size = kernel_size.clamp(1, MAX_KERNEL_SIZE as u32);
         let kernel = generate_sample_kernel(kernel_size);
-        let noise = generate_noise();
         let mut ssao_uniform = SsaoUniform {
             camera_near: camera.near,
             camera_far: camera.far,
@@ -536,7 +535,7 @@ impl SSAOPass {
             min_distance: DEFAULT_MIN_DISTANCE,
             max_distance: DEFAULT_MAX_DISTANCE,
             kernel_size,
-            resolution: [f32::from(width), f32::from(height)],
+            resolution: [(width) as f32, (height) as f32],
             camera_projection_matrix: matrix4_to_cols(&camera.projection_matrix),
             camera_inverse_projection_matrix: matrix4_to_cols(&camera.projection_matrix_inverse),
             kernel: [[0.0; 4]; MAX_KERNEL_SIZE],
@@ -573,8 +572,8 @@ impl SSAOPass {
             geometry_cache: HashMap::new(),
             frame_buffers: Vec::new(),
             ssao_uniform,
-            blur_uniform: BlurUniform {
-                resolution: [f32::from(width), f32::from(height)],
+            blur_uniform: SsaoBlurUniform {
+                resolution: [(width) as f32, (height) as f32],
                 _pad: [0.0; 2],
             },
             depth_uniform: DepthUniform {
@@ -635,8 +634,8 @@ impl SSAOPass {
             Some(target) => target.resize(device, width, height),
             None => self.blur_target = Some(RenderTarget::new_with_options(device, color_options)),
         }
-        self.ssao_uniform.resolution = [f32::from(width), f32::from(height)];
-        self.blur_uniform.resolution = [f32::from(width), f32::from(height)];
+        self.ssao_uniform.resolution = [(width) as f32, (height) as f32];
+        self.blur_uniform.resolution = [(width) as f32, (height) as f32];
         if self.normal_pipeline.is_none() {
             self.create_normal_pipeline(device);
         }
@@ -647,7 +646,7 @@ impl SSAOPass {
                 SSAO_FRAGMENT_WGSL,
                 3,
                 &[true, true, true],
-                std::mem::size_of::<SsaoUniform>(),
+                size_of::<SsaoUniform>(),
                 None,
             ));
             self.blur_shader = Some(FullscreenShader::new(
@@ -656,7 +655,7 @@ impl SSAOPass {
                 BLUR_FRAGMENT_WGSL,
                 1,
                 &[true],
-                std::mem::size_of::<BlurUniform>(),
+                size_of::<SsaoBlurUniform>(),
                 None,
             ));
             self.depth_shader = Some(FullscreenShader::new(
@@ -665,7 +664,7 @@ impl SSAOPass {
                 DEPTH_FRAGMENT_WGSL,
                 1,
                 &[false],
-                std::mem::size_of::<DepthUniform>(),
+                size_of::<DepthUniform>(),
                 None,
             ));
             self.copy_shader = Some(FullscreenShader::new(
@@ -674,7 +673,7 @@ impl SSAOPass {
                 COPY_FRAGMENT_WGSL,
                 1,
                 &[true],
-                std::mem::size_of::<[f32; 4]>(),
+                size_of::<[f32; 4]>(),
                 None,
             ));
             self.ao_blend_shader = Some(FullscreenShader::new(
@@ -683,7 +682,7 @@ impl SSAOPass {
                 COPY_FRAGMENT_WGSL,
                 1,
                 &[true],
-                std::mem::size_of::<[f32; 4]>(),
+                size_of::<[f32; 4]>(),
                 Some(MULTIPLY_BLEND),
             ));
         }
@@ -751,40 +750,40 @@ impl SSAOPass {
             "three-rs ssao normal bgl",
             &[uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT)],
         );
-        let pipeline_layout = device.inner.create_pipeline_layout(wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = device.inner.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("three-rs ssao normal layout"),
-            bind_group_layouts: &[&bind_group_layout],
+            bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
-        let buffers = [
-            wgpu::VertexBufferLayout {
-                array_stride: 12,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &[wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 0,
-                    shader_location: 0,
-                }],
-            },
-            wgpu::VertexBufferLayout {
-                array_stride: 12,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &[wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 0,
-                    shader_location: 1,
-                }],
-            },
-        ];
+        let position_attribute = wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 0,
+            shader_location: 0,
+        };
+        let normal_attribute = wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 0,
+            shader_location: 1,
+        };
+        let position_buffer = wgpu::VertexBufferLayout {
+            array_stride: 12,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[position_attribute],
+        };
+        let normal_buffer = wgpu::VertexBufferLayout {
+            array_stride: 12,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[normal_attribute],
+        };
         let depth_format = TextureFormat::Depth24Plus;
-        let pipeline = device.inner.create_render_pipeline(wgpu::RenderPipelineDescriptor {
+        let pipeline = device.inner.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("three-rs ssao normal"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &buffers,
+                buffers: &[Some(position_buffer), Some(normal_buffer)],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
@@ -918,8 +917,17 @@ impl SSAOPass {
             .clone()
             .expect("normal bind-group layout initialised");
         let color_view = target.view.clone();
-        let depth_view = target.depth_view.clone();
-        let mut render_pass = encoder.begin_render_pass(wgpu::RenderPassDescriptor {
+        let depth_attachment = target.depth_view.as_ref().map(|view| {
+            wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }
+        });
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("three-rs ssao normals"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &color_view,
@@ -930,14 +938,7 @@ impl SSAOPass {
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: depth_view.map(|view| wgpu::RenderPassDepthStencilAttachment {
-                view: &view,
-                depth_ops: Some(wgpu::Operations {
-                    load: LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
+            depth_stencil_attachment: depth_attachment,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
@@ -998,7 +999,7 @@ impl SSAOPass {
             };
             let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("three-rs ssao object uniform"),
-                size: std::mem::size_of::<NormalUniform>() as u64,
+                size: size_of::<NormalUniform>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -1022,7 +1023,7 @@ impl SSAOPass {
                 render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..gpu.index_count, 0, 0..1);
             } else {
-                render_pass.draw(0..gpu.vertex_count, 0, 0..1);
+                render_pass.draw(0..gpu.vertex_count, 0..1);
             }
             frame_buffers.push((uniform_buffer, bind_group));
         }
@@ -1300,11 +1301,10 @@ fn generate_sample_kernel(kernel_size: u32) -> Vec<Vector3> {
         let x = next_random(&mut state) * 2.0 - 1.0;
         let y = next_random(&mut state) * 2.0 - 1.0;
         let z = next_random(&mut state);
-        let mut sample = Vector3::new(x, y, z);
-        sample.normalize();
-        let scale = f32::from(i) / f32::from(kernel_size);
+        let scale = i as f32 / kernel_size as f32;
         let scale = 0.1 + (1.0 - 0.1) * (scale * scale);
-        sample.multiply_scalar(scale);
+        // normalize() and multiply_scalar() take self by value (JS parity).
+        let sample = Vector3::new(x, y, z).normalize().multiply_scalar(scale);
         kernel.push(sample);
     }
     kernel
@@ -1355,8 +1355,8 @@ impl Pass for SSAOPass {
     fn set_size(&mut self, width: u32, height: u32) {
         self.width = width;
         self.height = height;
-        self.ssao_uniform.resolution = [f32::from(width), f32::from(height)];
-        self.blur_uniform.resolution = [f32::from(width), f32::from(height)];
+        self.ssao_uniform.resolution = [(width) as f32, (height) as f32];
+        self.blur_uniform.resolution = [(width) as f32, (height) as f32];
     }
 
     fn dispose(&mut self) {
@@ -1461,7 +1461,7 @@ mod tests {
         assert_eq!(kernel.len(), 32);
         for (i, sample) in kernel.iter().enumerate() {
             let length = sample.length();
-            let expected_scale = 0.1 + 0.9 * (f32::from(i as u32) / 32.0).powi(2);
+            let expected_scale = 0.1 + 0.9 * ((i as u32) as f32 / 32.0).powi(2);
             assert!((length - expected_scale).abs() < 1e-4, "sample {i} length {length}");
         }
     }
@@ -1489,7 +1489,7 @@ mod tests {
     fn parity_simplex_noise_range() {
         let simplex = SimplexNoise::new(7);
         for i in 0..100 {
-            let x = f32::from(i) * 0.37;
+            let x = (i) as f32 * 0.37;
             let value = simplex.noise3d(x, x * 0.5, x * 0.25);
             assert!(value >= -1.0 && value <= 1.0, "value {value}");
         }
@@ -1497,10 +1497,10 @@ mod tests {
 
     #[test]
     fn parity_uniform_sizes() {
-        assert_eq!(std::mem::size_of::<SsaoUniform>(), 672);
-        assert_eq!(std::mem::size_of::<NormalUniform>(), 192);
-        assert_eq!(std::mem::size_of::<BlurUniform>(), 16);
-        assert_eq!(std::mem::size_of::<DepthUniform>(), 16);
+        assert_eq!(size_of::<SsaoUniform>(), 672);
+        assert_eq!(size_of::<NormalUniform>(), 192);
+        assert_eq!(size_of::<SsaoBlurUniform>(), 16);
+        assert_eq!(size_of::<DepthUniform>(), 16);
         assert_eq!(bytemuck::bytes_of(&SsaoUniform::default()).len(), 672);
     }
 
@@ -1532,7 +1532,7 @@ mod tests {
         }
     }
 
-    impl Default for BlurUniform {
+    impl Default for SsaoBlurUniform {
         fn default() -> Self {
             Self {
                 resolution: [0.0; 2],

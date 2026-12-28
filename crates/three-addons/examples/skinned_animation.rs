@@ -54,10 +54,11 @@ use std::time::Instant;
 
 use three_animation::{
     AnimationClip, AnimationMixer, Bone, PropertyBinding, QuaternionKeyframeTrack, Skeleton,
-    SkeletonHandle, SkeletonStore, SkinnedMesh,
+    SkeletonStore, SkinnedMesh,
 };
 use three_core::{
     Background, CameraHandle, CameraKind, LightKind, Mesh, ObjectHandle, Scene, ShadowConfig,
+    SkeletonHandle,
 };
 use three_geometries::{
     Attribute, BufferGeometry, CylinderGeometry, CylinderGeometryParameters, PlaneGeometry,
@@ -146,11 +147,6 @@ impl std::fmt::Display for Report {
 
 /// Builds the scene, poses the skeleton, renders twice offscreen, asserts
 /// non-blank + deterministic output and writes a PNG.
-fn verify(name: &str) -> Result<Report, Box<dyn Error>> {
-    verify_in(name, WIDTH, HEIGHT, &output_dir())
-}
-
-/// Like [`verify`] but with an explicit framebuffer size and output directory.
 fn verify_in(
     name: &str,
     width: u32,
@@ -232,7 +228,7 @@ fn render_frame_sequence(
     let mut app = App::build();
     std::fs::create_dir_all(out_dir)?;
     for index in 0..frames {
-        let t = f32::from(index) / f32::from(frames.max(1));
+        let t = index as f32 / frames.max(1) as f32;
         app.set_time(t * 2.0);
         app.rig.yaw = 0.4 + t * std::f32::consts::TAU;
         let frame = app.render(&mut renderer)?;
@@ -360,7 +356,7 @@ impl App {
             let cam = scene.camera_mut(camera);
             cam.kind = CameraKind::Perspective {
                 fov: 42.0,
-                aspect: f32::from(WIDTH) / f32::from(HEIGHT),
+                aspect: WIDTH as f32 / HEIGHT as f32,
             };
             cam.near = 0.1;
             cam.far = 100.0;
@@ -427,7 +423,7 @@ impl App {
             if track.value_type_name() != "quaternion" {
                 continue;
             }
-            if track_node_name(track.name()) != Some(bone_name) {
+            if track_node_name(track.name()).as_deref() != Some(bone_name) {
                 continue;
             }
             let mut result = [0.0_f32; 4];
@@ -524,6 +520,11 @@ fn build_skinned_geometry(
         theta_length: std::f32::consts::TAU,
     })
     .into_buffer_geometry();
+    // The cylinder is a single-material mesh: drop the torso/cap draw groups
+    // so the render list emits one draw item (multi-group geometries expand
+    // into same-batch items, which the v0.2.0 multi-draw-indirect path does
+    // not yet size correctly).
+    geometry.clear_groups();
     geometry.translate(0.0, 1.3, 0.0);
     geometry.compute_bounding_sphere();
 
@@ -566,7 +567,7 @@ fn skin_blend(y: f32) -> (Vector4, Vector4) {
     }
     if y >= BONE_HEIGHTS[last] {
         return (
-            Vector4::new(f32::from(last as u32), 0.0, 0.0, 0.0),
+            Vector4::new((last as u32) as f32, 0.0, 0.0, 0.0),
             Vector4::new(1.0, 0.0, 0.0, 0.0),
         );
     }
@@ -576,8 +577,8 @@ fn skin_blend(y: f32) -> (Vector4, Vector4) {
         if y >= lower && y <= upper {
             let t = (y - lower) / (upper - lower);
             let mut indices = Vector4::ZERO;
-            indices = indices.set_component(0, f32::from(index as u32));
-            indices = indices.set_component(1, f32::from(index as u32 + 1));
+            indices = indices.set_component(0, (index as u32) as f32);
+            indices = indices.set_component(1, (index as u32 + 1) as f32);
             let mut weights = Vector4::ZERO;
             weights = weights.set_component(0, 1.0 - t);
             weights = weights.set_component(1, t);
@@ -620,12 +621,12 @@ fn add_bone_markers(scene: &mut Scene, bones: &[ObjectHandle]) {
 fn build_sway_clip() -> AnimationClip {
     let mut clip = AnimationClip::new("Sway");
     for (index, name) in BONE_NAMES.iter().enumerate() {
-        let phase = f32::from(index) * 0.7;
+        let phase = index as f32 * 0.7;
         let values: Vec<f32> = KEY_TIMES
             .iter()
             .enumerate()
             .flat_map(|(key, _)| {
-                let angle = 0.24 * (f32::from(key) * std::f32::consts::FRAC_PI_2 - phase).sin();
+                let angle = 0.24 * (key as f32 * std::f32::consts::FRAC_PI_2 - phase).sin();
                 let quaternion = Quaternion::from_axis_angle(&Vector3::UNIT_Z, angle);
                 [quaternion.x, quaternion.y, quaternion.z, quaternion.w]
             })
@@ -643,12 +644,12 @@ fn build_sway_clip() -> AnimationClip {
 fn build_curl_clip() -> AnimationClip {
     let mut clip = AnimationClip::new("Curl");
     for (index, name) in BONE_NAMES.iter().enumerate() {
-        let depth = f32::from(index + 1) / f32::from(BONE_NAMES.len());
+        let depth = (index + 1) as f32 / BONE_NAMES.len() as f32;
         let values: Vec<f32> = KEY_TIMES
             .iter()
             .enumerate()
             .flat_map(|(key, _)| {
-                let angle = 0.34 * (f32::from(key) / 4.0) * depth;
+                let angle = 0.34 * (key as f32 / 4.0) * depth;
                 let quaternion = Quaternion::from_axis_angle(&Vector3::UNIT_X, angle);
                 [quaternion.x, quaternion.y, quaternion.z, quaternion.w]
             })
@@ -792,11 +793,11 @@ fn ascii_preview(frame: &Frame, cols: usize) -> String {
             let x = (col * frame.width as usize) / cols;
             let y = (row * frame.height as usize) / rows;
             let pixel = frame.pixel(x as u32, y as u32).unwrap_or([0, 0, 0, 255]);
-            let luma = (0.2126 * f32::from(pixel[0])
-                + 0.7152 * f32::from(pixel[1])
-                + 0.0722 * f32::from(pixel[2]))
+            let luma = (0.2126 * (pixel[0]) as f32
+                + 0.7152 * (pixel[1]) as f32
+                + 0.0722 * (pixel[2]) as f32)
                 / 255.0;
-            let index = (luma * f32::from(RAMP.len() - 1)).round() as usize;
+            let index = (luma * (RAMP.len() - 1) as f32).round() as usize;
             out.push(char::from(RAMP[index.min(RAMP.len() - 1)]));
         }
         out.push('\n');
@@ -969,7 +970,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// a deterministic non-blank framebuffer and exports a PNG.
 #[test]
 fn example_skinned_animation_headless() {
-    let report = verify("skinned_animation")
+    let report = verify_in("skinned_animation", WIDTH, HEIGHT, &output_dir())
         .unwrap_or_else(|error| panic!("headless verification failed: {error}"));
     assert!(
         report.non_blank,

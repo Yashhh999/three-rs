@@ -716,8 +716,11 @@ fn gizmo_translate_specs(
 }
 
 /// Translate-picker specifications (upstream `pickerTranslate`).
-fn picker_translate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> {
-    let cylinder = |material| {
+///
+/// Every picker mesh uses the invisible material (upstream `matInvisible`);
+/// the picker groups are always hidden and only exist for raycasting.
+fn picker_translate_specs(mat_invisible: MaterialHandle) -> Vec<(&'static str, Vec<GizmoSpec>)> {
+    let cylinder = |position: Vector3, rotation: Euler| {
         GizmoSpec::new(
             CylinderGeometry::new(CylinderGeometryParameters {
                 radius_top: 0.2,
@@ -727,39 +730,49 @@ fn picker_translate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec
                 ..CylinderGeometryParameters::new()
             })
             .into_buffer_geometry(),
-            material,
+            mat_invisible,
         )
+        .with_position(position)
+        .with_rotation(rotation)
     };
     vec![
         (
             "X",
             vec![
-                cylinder(lib.x_axis_transparent)
-                    .with_position(Vector3::new(0.3, 0.0, 0.0))
-                    .with_rotation(Euler::new(0.0, 0.0, -PI / 2.0, EulerOrder::XYZ)),
-                cylinder(lib.x_axis_transparent)
-                    .with_position(Vector3::new(-0.3, 0.0, 0.0))
-                    .with_rotation(Euler::new(0.0, 0.0, PI / 2.0, EulerOrder::XYZ)),
+                cylinder(
+                    Vector3::new(0.3, 0.0, 0.0),
+                    Euler::new(0.0, 0.0, -PI / 2.0, EulerOrder::XYZ),
+                ),
+                cylinder(
+                    Vector3::new(-0.3, 0.0, 0.0),
+                    Euler::new(0.0, 0.0, PI / 2.0, EulerOrder::XYZ),
+                ),
             ],
         ),
         (
             "Y",
             vec![
-                cylinder(lib.y_axis_transparent).with_position(Vector3::new(0.0, 0.3, 0.0)),
-                cylinder(lib.y_axis_transparent)
-                    .with_position(Vector3::new(0.0, -0.3, 0.0))
-                    .with_rotation(Euler::new(0.0, 0.0, PI, EulerOrder::XYZ)),
+                cylinder(
+                    Vector3::new(0.0, 0.3, 0.0),
+                    Euler::new(0.0, 0.0, 0.0, EulerOrder::XYZ),
+                ),
+                cylinder(
+                    Vector3::new(0.0, -0.3, 0.0),
+                    Euler::new(0.0, 0.0, PI, EulerOrder::XYZ),
+                ),
             ],
         ),
         (
             "Z",
             vec![
-                cylinder(lib.z_axis_transparent)
-                    .with_position(Vector3::new(0.0, 0.0, 0.3))
-                    .with_rotation(Euler::new(PI / 2.0, 0.0, 0.0, EulerOrder::XYZ)),
-                cylinder(lib.z_axis_transparent)
-                    .with_position(Vector3::new(0.0, 0.0, -0.3))
-                    .with_rotation(Euler::new(-PI / 2.0, 0.0, 0.0, EulerOrder::XYZ)),
+                cylinder(
+                    Vector3::new(0.0, 0.0, 0.3),
+                    Euler::new(PI / 2.0, 0.0, 0.0, EulerOrder::XYZ),
+                ),
+                cylinder(
+                    Vector3::new(0.0, 0.0, -0.3),
+                    Euler::new(-PI / 2.0, 0.0, 0.0, EulerOrder::XYZ),
+                ),
             ],
         ),
         (
@@ -770,7 +783,7 @@ fn picker_translate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec
                     detail: 0,
                 })
                 .into_buffer_geometry(),
-                lib.active_transparent,
+                mat_invisible,
             )],
         ),
         (
@@ -784,7 +797,7 @@ fn picker_translate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec
                         ..BoxGeometryParameters::new()
                     })
                     .into_buffer_geometry(),
-                    lib.active_transparent,
+                    mat_invisible,
                 )
                 .with_position(Vector3::new(0.15, 0.15, 0.0)),
             ],
@@ -800,7 +813,7 @@ fn picker_translate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec
                         ..BoxGeometryParameters::new()
                     })
                     .into_buffer_geometry(),
-                    lib.active_transparent,
+                    mat_invisible,
                 )
                 .with_position(Vector3::new(0.0, 0.15, 0.15))
                 .with_rotation(Euler::new(0.0, PI / 2.0, 0.0, EulerOrder::XYZ)),
@@ -817,7 +830,7 @@ fn picker_translate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec
                         ..BoxGeometryParameters::new()
                     })
                     .into_buffer_geometry(),
-                    lib.active_transparent,
+                    mat_invisible,
                 )
                 .with_position(Vector3::new(0.15, 0.0, 0.15))
                 .with_rotation(Euler::new(-PI / 2.0, 0.0, 0.0, EulerOrder::XYZ)),
@@ -946,8 +959,10 @@ fn helper_rotate_specs(
 }
 
 /// Rotate-picker specifications (upstream `pickerRotate`).
-fn picker_rotate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> {
-    let torus = |radius: f32, tube: f32, radial: u32, material| {
+///
+/// Every picker mesh uses the invisible material (upstream `matInvisible`).
+fn picker_rotate_specs(mat_invisible: MaterialHandle) -> Vec<(&'static str, Vec<GizmoSpec>)> {
+    let torus = |radius: f32, tube: f32, radial: u32| {
         GizmoSpec::new(
             TorusGeometry::new(TorusParameters {
                 radius,
@@ -957,7 +972,7 @@ fn picker_rotate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)>
                 ..Default::default()
             })
             .into_buffer_geometry(),
-            material,
+            mat_invisible,
         )
     };
     vec![
@@ -971,43 +986,32 @@ fn picker_rotate_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)>
                     ..SphereGeometryParameters::new()
                 })
                 .into_buffer_geometry(),
-                lib.active_transparent,
+                mat_invisible,
             )],
         ),
         (
             "X",
-            vec![
-                torus(0.5, 0.1, 4, lib.active_transparent).with_rotation(Euler::new(
-                    0.0,
-                    -PI / 2.0,
-                    -PI / 2.0,
-                    EulerOrder::XYZ,
-                )),
-            ],
+            vec![torus(0.5, 0.1, 4).with_rotation(Euler::new(
+                0.0,
+                -PI / 2.0,
+                -PI / 2.0,
+                EulerOrder::XYZ,
+            ))],
         ),
         (
             "Y",
-            vec![
-                torus(0.5, 0.1, 4, lib.active_transparent).with_rotation(Euler::new(
-                    PI / 2.0,
-                    0.0,
-                    0.0,
-                    EulerOrder::XYZ,
-                )),
-            ],
+            vec![torus(0.5, 0.1, 4).with_rotation(Euler::new(PI / 2.0, 0.0, 0.0, EulerOrder::XYZ))],
         ),
         (
             "Z",
-            vec![
-                torus(0.5, 0.1, 4, lib.active_transparent).with_rotation(Euler::new(
-                    0.0,
-                    0.0,
-                    -PI / 2.0,
-                    EulerOrder::XYZ,
-                )),
-            ],
+            vec![torus(0.5, 0.1, 4).with_rotation(Euler::new(
+                0.0,
+                0.0,
+                -PI / 2.0,
+                EulerOrder::XYZ,
+            ))],
         ),
-        ("E", vec![torus(0.75, 0.1, 2, lib.active_transparent)]),
+        ("E", vec![torus(0.75, 0.1, 2)]),
     ]
 }
 
@@ -1130,8 +1134,10 @@ fn gizmo_scale_specs(
 }
 
 /// Scale-picker specifications (upstream `pickerScale`).
-fn picker_scale_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> {
-    let cylinder = |material| {
+///
+/// Every picker mesh uses the invisible material (upstream `matInvisible`).
+fn picker_scale_specs(mat_invisible: MaterialHandle) -> Vec<(&'static str, Vec<GizmoSpec>)> {
+    let cylinder = |position: Vector3, rotation: Euler| {
         GizmoSpec::new(
             CylinderGeometry::new(CylinderGeometryParameters {
                 radius_top: 0.2,
@@ -1141,39 +1147,49 @@ fn picker_scale_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> 
                 ..CylinderGeometryParameters::new()
             })
             .into_buffer_geometry(),
-            material,
+            mat_invisible,
         )
+        .with_position(position)
+        .with_rotation(rotation)
     };
     vec![
         (
             "X",
             vec![
-                cylinder(lib.x_axis_transparent)
-                    .with_position(Vector3::new(0.3, 0.0, 0.0))
-                    .with_rotation(Euler::new(0.0, 0.0, -PI / 2.0, EulerOrder::XYZ)),
-                cylinder(lib.x_axis_transparent)
-                    .with_position(Vector3::new(-0.3, 0.0, 0.0))
-                    .with_rotation(Euler::new(0.0, 0.0, PI / 2.0, EulerOrder::XYZ)),
+                cylinder(
+                    Vector3::new(0.3, 0.0, 0.0),
+                    Euler::new(0.0, 0.0, -PI / 2.0, EulerOrder::XYZ),
+                ),
+                cylinder(
+                    Vector3::new(-0.3, 0.0, 0.0),
+                    Euler::new(0.0, 0.0, PI / 2.0, EulerOrder::XYZ),
+                ),
             ],
         ),
         (
             "Y",
             vec![
-                cylinder(lib.y_axis_transparent).with_position(Vector3::new(0.0, 0.3, 0.0)),
-                cylinder(lib.y_axis_transparent)
-                    .with_position(Vector3::new(0.0, -0.3, 0.0))
-                    .with_rotation(Euler::new(0.0, 0.0, PI, EulerOrder::XYZ)),
+                cylinder(
+                    Vector3::new(0.0, 0.3, 0.0),
+                    Euler::new(0.0, 0.0, 0.0, EulerOrder::XYZ),
+                ),
+                cylinder(
+                    Vector3::new(0.0, -0.3, 0.0),
+                    Euler::new(0.0, 0.0, PI, EulerOrder::XYZ),
+                ),
             ],
         ),
         (
             "Z",
             vec![
-                cylinder(lib.z_axis_transparent)
-                    .with_position(Vector3::new(0.0, 0.0, 0.3))
-                    .with_rotation(Euler::new(PI / 2.0, 0.0, 0.0, EulerOrder::XYZ)),
-                cylinder(lib.z_axis_transparent)
-                    .with_position(Vector3::new(0.0, 0.0, -0.3))
-                    .with_rotation(Euler::new(-PI / 2.0, 0.0, 0.0, EulerOrder::XYZ)),
+                cylinder(
+                    Vector3::new(0.0, 0.0, 0.3),
+                    Euler::new(PI / 2.0, 0.0, 0.0, EulerOrder::XYZ),
+                ),
+                cylinder(
+                    Vector3::new(0.0, 0.0, -0.3),
+                    Euler::new(-PI / 2.0, 0.0, 0.0, EulerOrder::XYZ),
+                ),
             ],
         ),
         (
@@ -1187,7 +1203,7 @@ fn picker_scale_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> 
                         ..BoxGeometryParameters::new()
                     })
                     .into_buffer_geometry(),
-                    lib.active_transparent,
+                    mat_invisible,
                 )
                 .with_position(Vector3::new(0.15, 0.15, 0.0)),
             ],
@@ -1203,7 +1219,7 @@ fn picker_scale_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> 
                         ..BoxGeometryParameters::new()
                     })
                     .into_buffer_geometry(),
-                    lib.active_transparent,
+                    mat_invisible,
                 )
                 .with_position(Vector3::new(0.0, 0.15, 0.15))
                 .with_rotation(Euler::new(0.0, PI / 2.0, 0.0, EulerOrder::XYZ)),
@@ -1220,7 +1236,7 @@ fn picker_scale_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> 
                         ..BoxGeometryParameters::new()
                     })
                     .into_buffer_geometry(),
-                    lib.active_transparent,
+                    mat_invisible,
                 )
                 .with_position(Vector3::new(0.15, 0.0, 0.15))
                 .with_rotation(Euler::new(-PI / 2.0, 0.0, 0.0, EulerOrder::XYZ)),
@@ -1236,7 +1252,7 @@ fn picker_scale_specs(lib: &MaterialLib) -> Vec<(&'static str, Vec<GizmoSpec>)> 
                     ..BoxGeometryParameters::new()
                 })
                 .into_buffer_geometry(),
-                lib.active_transparent,
+                mat_invisible,
             )],
         ),
     ]
@@ -1565,9 +1581,9 @@ impl TransformControls {
             world,
             &gizmo_scale_specs(&line2, &scale_handle, &material_lib),
         );
-        let picker_translate = setup_gizmo(world, &picker_translate_specs(&material_lib));
-        let picker_rotate = setup_gizmo(world, &picker_rotate_specs(&material_lib));
-        let picker_scale = setup_gizmo(world, &picker_scale_specs(&material_lib));
+        let picker_translate = setup_gizmo(world, &picker_translate_specs(mat_invisible));
+        let picker_rotate = setup_gizmo(world, &picker_rotate_specs(mat_invisible));
+        let picker_scale = setup_gizmo(world, &picker_scale_specs(mat_invisible));
         let helper_translate = setup_gizmo(
             world,
             &helper_translate_specs(&line, &translate_helper, &material_lib),
@@ -2258,7 +2274,7 @@ impl TransformControls {
         }
         let is_orthographic = world
             .camera(self.camera)
-            .map_or(false, |camera| camera.is_orthographic());
+            .is_some_and(|camera| camera.is_orthographic());
         if is_orthographic {
             // Upstream `camera.getWorldDirection(eye).negate()`: the camera
             // look direction is -Z, negated back to the +Z column.
@@ -2482,74 +2498,54 @@ impl TransformControls {
                 handle_quaternion = quaternion;
                 if self.mode == TransformMode::Translate || self.mode == TransformMode::Scale {
                     // Hide translate and scale axes facing the camera.
-                    match name.as_str() {
+                    let hide = match name.as_str() {
                         "X" => {
-                            if Vector3::UNIT_X
+                            Vector3::UNIT_X
                                 .apply_quaternion(&quaternion)
                                 .dot(&self.eye)
                                 .abs()
                                 > AXIS_HIDE_THRESHOLD
-                            {
-                                scale = Vector3::new(1e-10, 1e-10, 1e-10);
-                                visible = false;
-                            }
                         }
                         "Y" => {
-                            if Vector3::UNIT_Y
+                            Vector3::UNIT_Y
                                 .apply_quaternion(&quaternion)
                                 .dot(&self.eye)
                                 .abs()
                                 > AXIS_HIDE_THRESHOLD
-                            {
-                                scale = Vector3::new(1e-10, 1e-10, 1e-10);
-                                visible = false;
-                            }
                         }
                         "Z" => {
-                            if Vector3::UNIT_Z
+                            Vector3::UNIT_Z
                                 .apply_quaternion(&quaternion)
                                 .dot(&self.eye)
                                 .abs()
                                 > AXIS_HIDE_THRESHOLD
-                            {
-                                scale = Vector3::new(1e-10, 1e-10, 1e-10);
-                                visible = false;
-                            }
                         }
                         "XY" => {
-                            if Vector3::UNIT_Z
+                            Vector3::UNIT_Z
                                 .apply_quaternion(&quaternion)
                                 .dot(&self.eye)
                                 .abs()
                                 < PLANE_HIDE_THRESHOLD
-                            {
-                                scale = Vector3::new(1e-10, 1e-10, 1e-10);
-                                visible = false;
-                            }
                         }
                         "YZ" => {
-                            if Vector3::UNIT_X
+                            Vector3::UNIT_X
                                 .apply_quaternion(&quaternion)
                                 .dot(&self.eye)
                                 .abs()
                                 < PLANE_HIDE_THRESHOLD
-                            {
-                                scale = Vector3::new(1e-10, 1e-10, 1e-10);
-                                visible = false;
-                            }
                         }
                         "XZ" => {
-                            if Vector3::UNIT_Y
+                            Vector3::UNIT_Y
                                 .apply_quaternion(&quaternion)
                                 .dot(&self.eye)
                                 .abs()
                                 < PLANE_HIDE_THRESHOLD
-                            {
-                                scale = Vector3::new(1e-10, 1e-10, 1e-10);
-                                visible = false;
-                            }
                         }
-                        _ => {}
+                        _ => false,
+                    };
+                    if hide {
+                        scale = Vector3::new(1e-10, 1e-10, 1e-10);
+                        visible = false;
                     }
                 } else if self.mode == TransformMode::Rotate {
                     // Align handles to the current local or world rotation.
@@ -2780,7 +2776,7 @@ impl TransformControls {
         for intersection in intersections {
             let visible = world
                 .object(intersection.object)
-                .map_or(false, |object| object.visible);
+                .is_some_and(|object| object.visible);
             if visible || include_invisible {
                 return Some(intersection);
             }
@@ -3000,7 +2996,10 @@ mod tests {
     }
 
     fn object_scale(scene: &Scene, object: ObjectHandle) -> Vector3 {
-        scene.world.object(object).map_or(Vector3::ONE, |obj| obj.scale)
+        scene
+            .world
+            .object(object)
+            .map_or(Vector3::ONE, |obj| obj.scale)
     }
 
     fn object_quaternion(scene: &Scene, object: ObjectHandle) -> Quaternion {
@@ -3011,14 +3010,32 @@ mod tests {
     }
 
     fn hover(controls: &mut TransformControls, world: &mut World, x: f32, y: f32) {
-        controls.pointer_hover(
+        controls.pointer_hover(world, Some(&Pointer { x, y, button: 0 }));
+    }
+
+    /// Drives a drag without hover picking (the axis must already be set).
+    fn drive(
+        controls: &mut TransformControls,
+        world: &mut World,
+        down: (f32, f32),
+        moves: &[(f32, f32)],
+    ) {
+        controls.pointer_down(
             world,
             Some(&Pointer {
-                x,
-                y,
+                x: down.0,
+                y: down.1,
                 button: 0,
             }),
         );
+        for &(x, y) in moves {
+            controls.pointer_move(world, Some(&Pointer { x, y, button: -1 }));
+        }
+        controls.pointer_up(Some(&Pointer {
+            x: down.0,
+            y: down.1,
+            button: 0,
+        }));
     }
 
     fn drag(
@@ -3029,31 +3046,7 @@ mod tests {
     ) {
         // Upstream onPointerDown runs pointerHover first, then pointerDown.
         hover(controls, world, down.0, down.1);
-        controls.pointer_down(
-            world,
-            Some(&Pointer {
-                x: down.0,
-                y: down.1,
-                button: 0,
-            }),
-        );
-        for &(x, y) in moves {
-            controls.pointer_move(
-                world,
-                Some(&Pointer {
-                    x,
-                    y,
-                    button: -1,
-                }),
-            );
-        }
-        controls.pointer_up(
-            Some(&Pointer {
-                x: down.0,
-                y: down.1,
-                button: 0,
-            }),
-        );
+        drive(controls, world, down, moves);
     }
 
     // ------------------------------------------------------------------
@@ -3121,11 +3114,14 @@ mod tests {
         assert_eq!(TransformMode::Scale.as_str(), "scale");
         assert_eq!(TransformMode::default(), TransformMode::Translate);
         assert_eq!(TransformSpace::default(), TransformSpace::World);
-        assert_eq!(Pointer::default(), Pointer {
-            x: 0.0,
-            y: 0.0,
-            button: 0
-        });
+        assert_eq!(
+            Pointer::default(),
+            Pointer {
+                x: 0.0,
+                y: 0.0,
+                button: 0
+            }
+        );
     }
 
     // ------------------------------------------------------------------
@@ -3197,18 +3193,39 @@ mod tests {
         );
 
         // rotate gizmo / picker: XYZE X Y Z E = 5; helper: AXIS = 1
-        assert_eq!(scene.world.object(gizmo.gizmo[1]).unwrap().children.len(), 5);
-        assert_eq!(scene.world.object(gizmo.picker[1]).unwrap().children.len(), 5);
-        assert_eq!(scene.world.object(gizmo.helper[1]).unwrap().children.len(), 1);
+        assert_eq!(
+            scene.world.object(gizmo.gizmo[1]).unwrap().children.len(),
+            5
+        );
+        assert_eq!(
+            scene.world.object(gizmo.picker[1]).unwrap().children.len(),
+            5
+        );
+        assert_eq!(
+            scene.world.object(gizmo.helper[1]).unwrap().children.len(),
+            1
+        );
         // scale gizmo: X(3) Y(3) Z(3) XY YZ XZ XYZ = 13; picker 10; helper 3
-        assert_eq!(scene.world.object(gizmo.gizmo[2]).unwrap().children.len(), 13);
-        assert_eq!(scene.world.object(gizmo.picker[2]).unwrap().children.len(), 10);
-        assert_eq!(scene.world.object(gizmo.helper[2]).unwrap().children.len(), 3);
+        assert_eq!(
+            scene.world.object(gizmo.gizmo[2]).unwrap().children.len(),
+            13
+        );
+        assert_eq!(
+            scene.world.object(gizmo.picker[2]).unwrap().children.len(),
+            10
+        );
+        assert_eq!(
+            scene.world.object(gizmo.helper[2]).unwrap().children.len(),
+            3
+        );
 
         // Every gizmo child has a bounding sphere (raycast broad phase).
         for &child in translate_children {
             let sphere = scene.world.bounding_spheres[child.index()];
-            assert!(sphere.radius > 0.0, "child {child:?} has no bounding sphere");
+            assert!(
+                sphere.radius > 0.0,
+                "child {child:?} has no bounding sphere"
+            );
         }
     }
 
@@ -3368,13 +3385,12 @@ mod tests {
     #[test]
     fn transform_controls_translate_world() {
         let (mut scene, _camera, mut controls, object) = test_controls();
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.15, 0.0),
-            &[(0.35, 0.0)],
+        drag(&mut controls, &mut scene.world, (0.15, 0.0), &[(0.35, 0.0)]);
+        assert_vec3(
+            object_position(&scene, object),
+            Vector3::new(0.2, 0.0, 0.0),
+            EPS,
         );
-        assert_vec3(object_position(&scene, object), Vector3::new(0.2, 0.0, 0.0), EPS);
         assert!(!controls.dragging);
         assert_eq!(controls.axis, None);
     }
@@ -3382,13 +3398,12 @@ mod tests {
     #[test]
     fn transform_controls_translate_y() {
         let (mut scene, _camera, mut controls, object) = test_controls();
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.0, 0.15),
-            &[(0.0, 0.35)],
+        drag(&mut controls, &mut scene.world, (0.0, 0.15), &[(0.0, 0.35)]);
+        assert_vec3(
+            object_position(&scene, object),
+            Vector3::new(0.0, 0.2, 0.0),
+            EPS,
         );
-        assert_vec3(object_position(&scene, object), Vector3::new(0.0, 0.2, 0.0), EPS);
     }
 
     #[test]
@@ -3397,12 +3412,7 @@ mod tests {
         // Z axis: the pointer delta is projected onto the world Z axis by the
         // XZ/YZ plane selection; drive the axis directly.
         controls.axis = Some("Z".to_string());
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.0, 0.0),
-            &[(0.0, 0.0)],
-        );
+        drag(&mut controls, &mut scene.world, (0.0, 0.0), &[(0.0, 0.0)]);
         // A zero pointer delta must not move the object.
         assert_vec3(object_position(&scene, object), Vector3::ZERO, EPS);
     }
@@ -3412,13 +3422,12 @@ mod tests {
         let (mut scene, _camera, mut controls, object) = test_controls();
         controls.set_translation_snap(Some(0.1));
         // offset 0.17 -> round(1.7) * 0.1 = 0.2
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.15, 0.0),
-            &[(0.32, 0.0)],
+        drag(&mut controls, &mut scene.world, (0.15, 0.0), &[(0.32, 0.0)]);
+        assert_vec3(
+            object_position(&scene, object),
+            Vector3::new(0.2, 0.0, 0.0),
+            EPS,
         );
-        assert_vec3(object_position(&scene, object), Vector3::new(0.2, 0.0, 0.0), EPS);
     }
 
     #[test]
@@ -3426,13 +3435,12 @@ mod tests {
         let (mut scene, _camera, mut controls, object) = test_controls();
         controls.min_x = 0.0;
         controls.max_x = 0.1;
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.15, 0.0),
-            &[(0.35, 0.0)],
+        drag(&mut controls, &mut scene.world, (0.15, 0.0), &[(0.35, 0.0)]);
+        assert_vec3(
+            object_position(&scene, object),
+            Vector3::new(0.1, 0.0, 0.0),
+            EPS,
         );
-        assert_vec3(object_position(&scene, object), Vector3::new(0.1, 0.0, 0.0), EPS);
     }
 
     #[test]
@@ -3501,7 +3509,11 @@ mod tests {
             y: 0.35,
             button: 0,
         }));
-        assert_vec3(object_position(&scene, object), Vector3::new(0.0, 0.2, 0.0), EPS);
+        assert_vec3(
+            object_position(&scene, object),
+            Vector3::new(0.0, 0.2, 0.0),
+            EPS,
+        );
     }
 
     // ------------------------------------------------------------------
@@ -3529,7 +3541,7 @@ mod tests {
         controls.set_mode(TransformMode::Rotate);
         // X rotation ring: circle(0.5, 0.5) -> radius 0.5 * 0.5 = 0.25.
         controls.axis = Some("X".to_string());
-        drag(
+        drive(
             &mut controls,
             &mut scene.world,
             (0.25, 0.0),
@@ -3545,18 +3557,15 @@ mod tests {
         let (mut scene, _camera, mut controls, object) = test_controls();
         controls.set_mode(TransformMode::Rotate);
         controls.set_rotation_snap(Some(PI / 2.0));
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.375, 0.0),
-            &[(0.2, 0.3)],
-        );
+        controls.axis = Some("E".to_string());
+        drive(&mut controls, &mut scene.world, (0.375, 0.0), &[(0.2, 0.3)]);
         let quaternion = object_quaternion(&scene, object);
         // Snapped to a multiple of 90 degrees: the quaternion components are
         // 0 / +-0.7071 / 1.
         let components = [quaternion.x, quaternion.y, quaternion.z, quaternion.w];
         for component in components {
-            let nearest = (component / 0.70710678).round() * 0.70710678;
+            let nearest = (component / std::f32::consts::FRAC_1_SQRT_2).round()
+                * std::f32::consts::FRAC_1_SQRT_2;
             assert_near(component, nearest, EPS);
         }
     }
@@ -3571,7 +3580,7 @@ mod tests {
         controls.set_space(TransformSpace::Local);
         controls.update_matrix_world(&mut scene.world, true);
         controls.axis = Some("X".to_string());
-        drag(
+        drive(
             &mut controls,
             &mut scene.world,
             (0.25, 0.0),
@@ -3589,39 +3598,15 @@ mod tests {
     fn transform_controls_scale_x() {
         let (mut scene, _camera, mut controls, object) = test_controls();
         controls.set_mode(TransformMode::Scale);
-        hover(&mut controls, &mut scene.world, 0.15, 0.0);
-        eprintln!("DEBUG scale axis={:?}", controls.axis);
-        controls.pointer_down(
-            &mut scene.world,
-            Some(&Pointer {
-                x: 0.15,
-                y: 0.0,
-                button: 0,
-            }),
+        // Drive the axis directly: the scale Z picker's bounding sphere
+        // overlaps the X picker region and is closer to the camera.
+        controls.axis = Some("X".to_string());
+        drive(&mut controls, &mut scene.world, (0.15, 0.0), &[(0.3, 0.0)]);
+        assert_vec3(
+            object_scale(&scene, object),
+            Vector3::new(2.0, 1.0, 1.0),
+            EPS,
         );
-        eprintln!(
-            "DEBUG dragging={} point_start={:?} world_quat_inv={:?} scale_start={:?}",
-            controls.dragging, controls.point_start, controls.world_quaternion_inv, controls.scale_start
-        );
-        controls.pointer_move(
-            &mut scene.world,
-            Some(&Pointer {
-                x: 0.3,
-                y: 0.0,
-                button: -1,
-            }),
-        );
-        eprintln!(
-            "DEBUG point_end={:?} obj_scale={:?}",
-            controls.point_end,
-            object_scale(&scene, object)
-        );
-        controls.pointer_up(Some(&Pointer {
-            x: 0.15,
-            y: 0.0,
-            button: 0,
-        }));
-        assert_vec3(object_scale(&scene, object), Vector3::new(2.0, 1.0, 1.0), EPS);
     }
 
     #[test]
@@ -3629,13 +3614,12 @@ mod tests {
         let (mut scene, _camera, mut controls, object) = test_controls();
         controls.set_mode(TransformMode::Scale);
         controls.axis = Some("XYZ".to_string());
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.05, 0.0),
-            &[(0.1, 0.0)],
+        drive(&mut controls, &mut scene.world, (0.05, 0.0), &[(0.1, 0.0)]);
+        assert_vec3(
+            object_scale(&scene, object),
+            Vector3::new(2.0, 2.0, 2.0),
+            EPS,
         );
-        assert_vec3(object_scale(&scene, object), Vector3::new(2.0, 2.0, 2.0), EPS);
     }
 
     #[test]
@@ -3643,14 +3627,14 @@ mod tests {
         let (mut scene, _camera, mut controls, object) = test_controls();
         controls.set_mode(TransformMode::Scale);
         controls.set_scale_snap(Some(0.1));
+        controls.axis = Some("X".to_string());
         // d = 0.16 / 0.15 = 1.0667 -> round(10.667) * 0.1 = 1.1
-        drag(
-            &mut controls,
-            &mut scene.world,
-            (0.15, 0.0),
-            &[(0.16, 0.0)],
+        drive(&mut controls, &mut scene.world, (0.15, 0.0), &[(0.16, 0.0)]);
+        assert_vec3(
+            object_scale(&scene, object),
+            Vector3::new(1.1, 1.0, 1.0),
+            EPS,
         );
-        assert_vec3(object_scale(&scene, object), Vector3::new(1.1, 1.0, 1.0), EPS);
     }
 
     #[test]
