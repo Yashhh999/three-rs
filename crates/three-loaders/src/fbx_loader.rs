@@ -834,12 +834,6 @@ impl<'a> BinaryReader<'a> {
         Ok(if self.little_endian { i16::from_le_bytes(bytes) } else { i16::from_be_bytes(bytes) })
     }
 
-    /// Reads a `u16`.
-    fn read_u16(&mut self) -> FbxResult<u16> {
-        let bytes = self.read_exact::<2>()?;
-        Ok(if self.little_endian { u16::from_le_bytes(bytes) } else { u16::from_be_bytes(bytes) })
-    }
-
     /// Reads an `i32`.
     fn read_i32(&mut self) -> FbxResult<i32> {
         let bytes = self.read_exact::<4>()?;
@@ -1655,6 +1649,7 @@ struct RawBone {
 
 /// A parsed skin deformer (upstream `skeletons[nodeID]`).
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)] // `id` / `geometry_id` are parsed for upstream parity
 struct SkeletonData {
     /// The deformer object id.
     id: i64,
@@ -1668,6 +1663,7 @@ struct SkeletonData {
 
 /// A blend-shape channel (upstream `rawMorphTarget`).
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)] // parsed for upstream parity; not consumed by the scene builder
 struct RawMorphTarget {
     /// The channel name.
     name: String,
@@ -1683,6 +1679,7 @@ struct RawMorphTarget {
 
 /// A parsed blend-shape deformer (upstream `morphTargets[nodeID]`).
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)] // `id` is parsed for upstream parity
 struct MorphTargetData {
     /// The deformer object id.
     id: i64,
@@ -1807,6 +1804,7 @@ struct CurveNode {
 
 /// A layer curve node (upstream `layerCurveNodes[i]`).
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)] // `id` / `initial_position` / `initial_scale` are upstream parity fields
 struct LayerCurveNode {
     model_name: String,
     id: i64,
@@ -2446,7 +2444,6 @@ impl<'a> FbxTreeParser<'a> {
 
         let mut parser = GeometryParser {
             tree: self.tree,
-            connections: &self.connections,
             negative_material_indices: false,
         };
 
@@ -2470,7 +2467,7 @@ impl<'a> FbxTreeParser<'a> {
     fn parse_scene(
         &self,
         scene: &mut Scene,
-        _skeletons: &mut SkeletonStore,
+        skeletons: &mut SkeletonStore,
         deformers: &mut Deformers,
         geometry_map: &HashMap<i64, GeometryHandle>,
         material_map: &HashMap<i64, MaterialHandle>,
@@ -2633,8 +2630,8 @@ impl<'a> FbxTreeParser<'a> {
 
             if model.is_none() {
                 let handle: ObjectHandle = match model_node.attr_type.as_deref() {
-                    Some("Camera") => scene.create_camera().into(),
-                    Some("Light") => scene.create_light().into(),
+                    Some("Camera") => self.create_camera(scene, &relationships).into(),
+                    Some("Light") => self.create_light(scene, &relationships).into(),
                     Some("Mesh") => self
                         .create_mesh(scene, &relationships, geometry_map, material_map)
                         .into(),
@@ -3201,7 +3198,6 @@ fn collect_handles(scene: &Scene, root: ObjectHandle) -> Vec<ObjectHandle> {
 /// The geometry parser (upstream `GeometryParser`).
 struct GeometryParser<'a> {
     tree: &'a FbxNode,
-    connections: &'a HashMap<i64, Connections>,
     negative_material_indices: bool,
 }
 

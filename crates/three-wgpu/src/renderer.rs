@@ -2405,7 +2405,7 @@ mod tests {
         // `Scene::update_matrix_world` does not refresh the camera's
         // `matrix_world_inverse`; do it explicitly (mirrors Three.js
         // `camera.updateMatrixWorld()`).
-        let matrix_world = scene.world.camera(camera_handle).unwrap().matrix_world;
+        let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
         scene
             .world
             .camera_mut(camera_handle)

@@ -1997,19 +1997,16 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         if let Some(&handle) = self.node_cache.get(&node_index) {
             return Ok(handle);
         }
+        let node = self.parser.node_def(node_index)?;
         let handle = self.load_node_shallow(node_index)?;
         self.node_cache.insert(node_index, handle);
 
-        let children = self
-            .parser
-            .node_def(node_index)?
-            .children;
-        for child_index in children {
+        for child_index in node.children {
             let child = self.load_node(child_index)?;
             object3d::add(&mut self.world.objects, handle, child);
         }
 
-        if let Some(skin_index) = self.parser.node_def(node_index)?.skin {
+        if let Some(skin_index) = node.skin {
             let skeleton = self.load_skin(skin_index)?;
             self.bind_skin(handle, skeleton);
         }
@@ -3087,12 +3084,24 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     ObjectKind::Mesh(mesh) => Some(mesh),
                     _ => None,
                 });
-            if let Some(mesh_handle) = mesh_handle {
-                if let Some(mesh) = self.world.mesh_mut(mesh_handle) {
-                    mesh.skeleton = Some(skeleton);
-                    mesh.bind_matrix = Matrix4::identity();
-                    mesh.bind_matrix_inverse = Matrix4::identity();
-                }
+            let Some(mesh_handle) = mesh_handle else {
+                continue;
+            };
+            // Only skinned meshes (those carrying JOINTS_0 / WEIGHTS_0) are
+            // bound, mirroring upstream's `if (!mesh.isSkinnedMesh) return`.
+            let geometry_handle = self.world.mesh(mesh_handle).map(|mesh| mesh.geometry);
+            let is_skinned = geometry_handle
+                .and_then(|handle| self.world.geometry::<BufferGeometry>(handle))
+                .is_some_and(|geometry| {
+                    geometry.has_attribute("skinIndex") && geometry.has_attribute("skinWeight")
+                });
+            if !is_skinned {
+                continue;
+            }
+            if let Some(mesh) = self.world.mesh_mut(mesh_handle) {
+                mesh.skeleton = Some(skeleton);
+                mesh.bind_matrix = Matrix4::identity();
+                mesh.bind_matrix_inverse = Matrix4::identity();
             }
         }
     }

@@ -1,4 +1,4 @@
-﻿//! Math nodes for `three-tsl` â€” a 1:1 Rust port of the mathematical half of
+//! Math nodes for `three-tsl` â€” a 1:1 Rust port of the mathematical half of
 //! Three.js **r188**'s TSL node library.
 //!
 //! # Upstream map
@@ -333,13 +333,17 @@ pub fn mat4(arena: &mut NodeArena, m: [f32; 16]) -> NodeId {
 /// Constructs a `mat3` from three column vectors.  Upstream: `mat3(c0, c1, c2)`.
 #[must_use]
 pub fn mat3_cols(arena: &mut NodeArena, c0: NodeId, c1: NodeId, c2: NodeId) -> NodeId {
-    arena.insert(Node::ConstructMat3 { columns: [c0, c1, c2] })
+    arena.insert(Node::ConstructMat3 {
+        columns: [c0, c1, c2],
+    })
 }
 
 /// Constructs a `mat4` from four column vectors.  Upstream: `mat4(c0, c1, c2, c3)`.
 #[must_use]
 pub fn mat4_cols(arena: &mut NodeArena, c0: NodeId, c1: NodeId, c2: NodeId, c3: NodeId) -> NodeId {
-    arena.insert(Node::ConstructMat4 { columns: [c0, c1, c2, c3] })
+    arena.insert(Node::ConstructMat4 {
+        columns: [c0, c1, c2, c3],
+    })
 }
 
 /// Allocates a [`Color`] literal.  Upstream: `color(r, g, b)`.
@@ -439,7 +443,12 @@ fn swz4(arena: &mut NodeArena, input: NodeId, c0: u8, c1: u8, c2: u8, c3: u8) ->
     let b = swz(arena, input, c1);
     let c = swz(arena, input, c2);
     let d = swz(arena, input, c3);
-    arena.insert(Node::ConstructVec4 { x: a, y: b, z: c, w: d })
+    arena.insert(Node::ConstructVec4 {
+        x: a,
+        y: b,
+        z: c,
+        w: d,
+    })
 }
 
 // ============================================================================
@@ -961,7 +970,11 @@ pub fn refract(arena: &mut NodeArena, i: NodeId, n: NodeId, eta: NodeId) -> Node
 /// Upstream: `select` in `ConditionalNode.js`.
 #[must_use]
 pub fn select(arena: &mut NodeArena, cond: NodeId, if_true: NodeId, if_false: NodeId) -> NodeId {
-    arena.insert(Node::Select { cond, if_true, if_false })
+    arena.insert(Node::Select {
+        cond,
+        if_true,
+        if_false,
+    })
 }
 
 /// `if (cond) { then } else { else_ }` â€” statement form.
@@ -1048,7 +1061,11 @@ pub fn transform_normal(arena: &mut NodeArena, normal: NodeId, m: NodeId) -> Nod
 /// matrix: `normalize((view * vec4(n, 0)).xyz)`.
 /// Upstream: `transformNormalByViewMatrix` in `MathNode.js`.
 #[must_use]
-pub fn transform_normal_by_view_matrix(arena: &mut NodeArena, normal: NodeId, view: NodeId) -> NodeId {
+pub fn transform_normal_by_view_matrix(
+    arena: &mut NodeArena,
+    normal: NodeId,
+    view: NodeId,
+) -> NodeId {
     let zero = float(arena, 0.0);
     let v = vec4_from_vec3(arena, normal, zero);
     let r = mat4_mul_vec4(arena, view, v);
@@ -1521,7 +1538,12 @@ fn perlin_gradient(arena: &mut NodeArena, cell: NodeId) -> NodeId {
 /// iterations; it is unrolled here because the frozen `Node` enum has no loop
 /// node.  `tri(x) = |fract(x) - 0.5|`.
 #[must_use]
-pub fn tri_noise_3d(arena: &mut NodeArena, position: NodeId, speed: NodeId, time: NodeId) -> NodeId {
+pub fn tri_noise_3d(
+    arena: &mut NodeArena,
+    position: NodeId,
+    speed: NodeId,
+    time: NodeId,
+) -> NodeId {
     let mut p = position;
     let mut z = float(arena, 1.4);
     let mut rz = float(arena, 0.0);
@@ -1732,62 +1754,83 @@ impl std::ops::Neg for NodeId {
     }
 }
 
+/// Internal helper for the mixed-type operator impls: converts a scalar
+/// literal to `f32` without a trivial cast for the `f32` case.
+trait AsF32 {
+    /// Converts `self` to `f32`.
+    fn into_f32(self) -> f32;
+}
+
+impl AsF32 for f32 {
+    #[inline]
+    fn into_f32(self) -> f32 {
+        self
+    }
+}
+
+impl AsF32 for f64 {
+    #[inline]
+    fn into_f32(self) -> f32 {
+        self as f32
+    }
+}
+
 macro_rules! impl_mixed_ops {
     ($($ty:ty => $variant:ident),* $(,)?) => {
         $(
             impl std::ops::Add<$ty> for NodeId {
                 type Output = NodeId;
                 fn add(self, rhs: $ty) -> NodeId {
-                    let rhs = mint_global(Node::$variant(rhs as f32));
+                    let rhs = mint_global(Node::$variant(rhs.into_f32()));
                     mint_global(Node::Add(self, rhs))
                 }
             }
             impl std::ops::Add<NodeId> for $ty {
                 type Output = NodeId;
                 fn add(self, rhs: NodeId) -> NodeId {
-                    let lhs = mint_global(Node::$variant(self as f32));
+                    let lhs = mint_global(Node::$variant(self.into_f32()));
                     mint_global(Node::Add(lhs, rhs))
                 }
             }
             impl std::ops::Sub<$ty> for NodeId {
                 type Output = NodeId;
                 fn sub(self, rhs: $ty) -> NodeId {
-                    let rhs = mint_global(Node::$variant(rhs as f32));
+                    let rhs = mint_global(Node::$variant(rhs.into_f32()));
                     mint_global(Node::Sub(self, rhs))
                 }
             }
             impl std::ops::Sub<NodeId> for $ty {
                 type Output = NodeId;
                 fn sub(self, rhs: NodeId) -> NodeId {
-                    let lhs = mint_global(Node::$variant(self as f32));
+                    let lhs = mint_global(Node::$variant(self.into_f32()));
                     mint_global(Node::Sub(lhs, rhs))
                 }
             }
             impl std::ops::Mul<$ty> for NodeId {
                 type Output = NodeId;
                 fn mul(self, rhs: $ty) -> NodeId {
-                    let rhs = mint_global(Node::$variant(rhs as f32));
+                    let rhs = mint_global(Node::$variant(rhs.into_f32()));
                     mint_global(Node::Mul(self, rhs))
                 }
             }
             impl std::ops::Mul<NodeId> for $ty {
                 type Output = NodeId;
                 fn mul(self, rhs: NodeId) -> NodeId {
-                    let lhs = mint_global(Node::$variant(self as f32));
+                    let lhs = mint_global(Node::$variant(self.into_f32()));
                     mint_global(Node::Mul(lhs, rhs))
                 }
             }
             impl std::ops::Div<$ty> for NodeId {
                 type Output = NodeId;
                 fn div(self, rhs: $ty) -> NodeId {
-                    let rhs = mint_global(Node::$variant(rhs as f32));
+                    let rhs = mint_global(Node::$variant(rhs.into_f32()));
                     mint_global(Node::Div(self, rhs))
                 }
             }
             impl std::ops::Div<NodeId> for $ty {
                 type Output = NodeId;
                 fn div(self, rhs: NodeId) -> NodeId {
-                    let lhs = mint_global(Node::$variant(self as f32));
+                    let lhs = mint_global(Node::$variant(self.into_f32()));
                     mint_global(Node::Div(lhs, rhs))
                 }
             }
@@ -2152,7 +2195,11 @@ impl NodeMath for NodeId {
     }
     #[inline]
     fn smoothstep(self, rhs: NodeId, x: NodeId) -> NodeId {
-        mint_global(Node::SmoothStep { edge0: self, edge1: rhs, x })
+        mint_global(Node::SmoothStep {
+            edge0: self,
+            edge1: rhs,
+            x,
+        })
     }
     #[inline]
     fn add(self, rhs: NodeId) -> NodeId {
@@ -2516,9 +2563,7 @@ mod tests {
     }
 
     fn m4_to_m3(m: &[f32; 16]) -> [f32; 9] {
-        [
-            m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10],
-        ]
+        [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
     }
 
     // ------------------------------------------------------------------------
@@ -2599,7 +2644,9 @@ mod tests {
                 let c0 = eval(arena, columns[0]).v3();
                 let c1 = eval(arena, columns[1]).v3();
                 let c2 = eval(arena, columns[2]).v3();
-                Val::M3([c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2]])
+                Val::M3([
+                    c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2],
+                ])
             }
             Node::ConstructMat4 { columns } => {
                 let c0 = eval(arena, columns[0]).v4();
@@ -2607,8 +2654,8 @@ mod tests {
                 let c2 = eval(arena, columns[2]).v4();
                 let c3 = eval(arena, columns[3]).v4();
                 Val::M4([
-                    c0[0], c0[1], c0[2], c0[3], c1[0], c1[1], c1[2], c1[3], c2[0], c2[1],
-                    c2[2], c2[3], c3[0], c3[1], c3[2], c3[3],
+                    c0[0], c0[1], c0[2], c0[3], c1[0], c1[1], c1[2], c1[3], c2[0], c2[1], c2[2],
+                    c2[3], c3[0], c3[1], c3[2], c3[3],
                 ])
             }
 
@@ -2634,11 +2681,7 @@ mod tests {
             Node::Min(a, b) => bin_min(eval(arena, a), eval(arena, b)),
             Node::Max(a, b) => bin_max(eval(arena, a), eval(arena, b)),
             Node::Step(edge, x) => bin_f(eval(arena, edge), eval(arena, x), |e, v| {
-                if v < e {
-                    0.0
-                } else {
-                    1.0
-                }
+                if v < e { 0.0 } else { 1.0 }
             }),
             Node::SmoothStep { edge0, edge1, x } => {
                 let e0 = eval(arena, edge0);
@@ -2865,7 +2908,11 @@ mod tests {
                 Val::V3([c[0], c[1], c[2]])
             }
 
-            Node::Select { cond, if_true, if_false } => {
+            Node::Select {
+                cond,
+                if_true,
+                if_false,
+            } => {
                 let c = eval(arena, cond);
                 let t = eval(arena, if_true);
                 let f = eval(arena, if_false);
@@ -2940,9 +2987,7 @@ mod tests {
             | Node::ViewMatrix => Val::M4([
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
             ]),
-            Node::NormalMatrix => Val::M3([
-                1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
-            ]),
+            Node::NormalMatrix => Val::M3([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
             Node::Time | Node::Timer => Val::F(0.0),
             Node::FrameId | Node::InstanceIndex | Node::DrawId => Val::U(0),
             Node::FrontFacing => Val::B(true),
@@ -2995,9 +3040,7 @@ mod tests {
     /// node graph.
     fn ref_snoise(v: [f32; 3]) -> f32 {
         let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let dot4 = |a: [f32; 4], b: [f32; 4]| {
-            a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
-        };
+        let dot4 = |a: [f32; 4], b: [f32; 4]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
         let c = [1.0f32 / 6.0, 1.0 / 3.0];
         let d = [0.0f32, 0.5, 1.0, 2.0];
         let cyyy = [c[1]; 3];
@@ -3018,18 +3061,18 @@ mod tests {
             if x0[2] >= x0[0] { 1.0 } else { 0.0 },
         ];
         let l = [1.0 - g[0], 1.0 - g[1], 1.0 - g[2]];
-        let i1 = [
-            g[0].min(l[2]),
-            g[1].min(l[0]),
-            g[2].min(l[1]),
+        let i1 = [g[0].min(l[2]), g[1].min(l[0]), g[2].min(l[1])];
+        let i2 = [g[0].max(l[2]), g[1].max(l[0]), g[2].max(l[1])];
+        let x1 = [
+            x0[0] - i1[0] + c[0],
+            x0[1] - i1[1] + c[0],
+            x0[2] - i1[2] + c[0],
         ];
-        let i2 = [
-            g[0].max(l[2]),
-            g[1].max(l[0]),
-            g[2].max(l[1]),
+        let x2 = [
+            x0[0] - i2[0] + c[1],
+            x0[1] - i2[1] + c[1],
+            x0[2] - i2[2] + c[1],
         ];
-        let x1 = [x0[0] - i1[0] + c[0], x0[1] - i1[1] + c[0], x0[2] - i1[2] + c[0]];
-        let x2 = [x0[0] - i2[0] + c[1], x0[1] - i2[1] + c[1], x0[2] - i2[2] + c[1]];
         let x3 = [x0[0] - d[1], x0[1] - d[1], x0[2] - d[1]];
         let i289 = [i[0] % 289.0, i[1] % 289.0, i[2] % 289.0];
         let permute = |x: [f32; 4]| {
@@ -3055,11 +3098,7 @@ mod tests {
         ];
         let p = permute(t2);
         let n_ = 1.0f32 / 7.0;
-        let ns = [
-            n_ * d[3] - d[0],
-            n_ * d[1] - d[2],
-            n_ * d[2] - d[0],
-        ];
+        let ns = [n_ * d[3] - d[0], n_ * d[1] - d[2], n_ * d[2] - d[0]];
         let j = p.map(|v| v - 49.0 * (v * ns[2] * ns[2]).floor());
         let x_ = j.map(|v| (v * ns[2]).floor());
         let x = x_.map(|v| v * ns[0] + ns[1]);
@@ -3113,12 +3152,7 @@ mod tests {
             (0.6 - dot3(x3, x3)).max(0.0),
         ];
         let m3 = m.map(|v| v * v * v);
-        let dots = [
-            dot3(p0n, x0),
-            dot3(p1n, x1),
-            dot3(p2n, x2),
-            dot3(p3n, x3),
-        ];
+        let dots = [dot3(p0n, x0), dot3(p1n, x1), dot3(p2n, x2), dot3(p3n, x3)];
         0.5 + 12.0 * dot4(m3, dots)
     }
 
@@ -3131,7 +3165,11 @@ mod tests {
             let c = cell.map(|v| v + offset[0]);
             let c = [c[0], c[1], c[2]];
             let _ = c;
-            let cell = [cell[0] + offset[0], cell[1] + offset[1], cell[2] + offset[2]];
+            let cell = [
+                cell[0] + offset[0],
+                cell[1] + offset[1],
+                cell[2] + offset[2],
+            ];
             let d = cell[0] * 127.1 + cell[1] * 311.7 + cell[2] * 74.7;
             let h = (d.sin() * 43_758.547_f32).fract();
             let theta = h * std::f32::consts::TAU;
@@ -3159,9 +3197,7 @@ mod tests {
     /// Exact PCG hash from `Hash.js`.
     fn ref_pcg_hash(seed: u32) -> f32 {
         let state = seed.wrapping_mul(747796405).wrapping_add(2891336453);
-        let word = state
-            .wrapping_shr((state >> 28) + 4)
-            ^ state;
+        let word = state.wrapping_shr((state >> 28) + 4) ^ state;
         let word = word.wrapping_mul(277803737);
         let result = (word >> 22) ^ word;
         (result as f32) * (1.0 / 4294967296.0)
@@ -3173,10 +3209,7 @@ mod tests {
 
     fn assert_v3_close(a: [f32; 3], b: [f32; 3], eps: f32) {
         for i in 0..3 {
-            assert!(
-                (a[i] - b[i]).abs() <= eps,
-                "component {i}: {a:?} != {b:?}"
-            );
+            assert!((a[i] - b[i]).abs() <= eps, "component {i}: {a:?} != {b:?}");
         }
     }
 
@@ -3221,7 +3254,10 @@ mod tests {
         let inv = inversesqrt(&mut arena, four_lit);
         assert!(close(eval_arena(&arena, four).f(), 4.0));
         assert!(close(eval_arena(&arena, two_r).f(), 2.0));
-        assert!(close(eval_arena(&arena, e2).f(), std::f32::consts::E.powi(2)));
+        assert!(close(
+            eval_arena(&arena, e2).f(),
+            std::f32::consts::E.powi(2)
+        ));
         assert!(close(eval_arena(&arena, l).f(), 1.0));
         assert!(close(eval_arena(&arena, e2b).f(), 8.0));
         assert!(close(eval_arena(&arena, l2).f(), 3.0));
@@ -3248,10 +3284,22 @@ mod tests {
         assert!(close(eval_arena(&arena, s).f(), 1.0));
         assert!(close(eval_arena(&arena, c).f(), 1.0));
         assert!(close(eval_arena(&arena, t).f(), 1.0));
-        assert!(close(eval_arena(&arena, asin).f(), std::f32::consts::FRAC_PI_2));
-        assert!(close(eval_arena(&arena, acos).f(), std::f32::consts::FRAC_PI_2));
-        assert!(close(eval_arena(&arena, atan).f(), std::f32::consts::FRAC_PI_4));
-        assert!(close(eval_arena(&arena, atan2).f(), std::f32::consts::FRAC_PI_4));
+        assert!(close(
+            eval_arena(&arena, asin).f(),
+            std::f32::consts::FRAC_PI_2
+        ));
+        assert!(close(
+            eval_arena(&arena, acos).f(),
+            std::f32::consts::FRAC_PI_2
+        ));
+        assert!(close(
+            eval_arena(&arena, atan).f(),
+            std::f32::consts::FRAC_PI_4
+        ));
+        assert!(close(
+            eval_arena(&arena, atan2).f(),
+            std::f32::consts::FRAC_PI_4
+        ));
         assert!(close(eval_arena(&arena, sinh).f(), 0.0));
         assert!(close(eval_arena(&arena, cosh).f(), 1.0));
         assert!(close(eval_arena(&arena, tanh).f(), 0.0));
@@ -3285,7 +3333,9 @@ mod tests {
         // Column-major mat4: columns (1,0,0,0),(0,2,0,0),(0,0,3,0),(0,0,0,1)
         let m = mat4(
             &mut arena,
-            [1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            [
+                1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
         );
         let v = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
         let r = mat4_mul_vec4(&mut arena, m, v);
@@ -3299,7 +3349,9 @@ mod tests {
         // mat4 * mat4
         let ident = mat4(
             &mut arena,
-            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
         );
         let mm = mat4_mul_mat4(&mut arena, m, ident);
         assert_eq!(eval_arena(&arena, mm).m4(), eval_arena(&arena, m).m4());
@@ -3315,7 +3367,9 @@ mod tests {
         // Non-singular column-major mat4.
         let m = mat4(
             &mut arena,
-            [2.0, 0.0, 1.0, 0.0, 0.0, 3.0, -1.0, 0.0, 1.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            [
+                2.0, 0.0, 1.0, 0.0, 0.0, 3.0, -1.0, 0.0, 1.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
         );
         let inv = inverse_mat4(&mut arena, m);
         let det = determinant_mat4(&mut arena, m);
@@ -3328,9 +3382,15 @@ mod tests {
         let mv = eval_arena(&arena, m).m4();
         // inverse * m == identity
         let prod = m4_mul_m4(&inv_v, &mv);
-        let ident = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let ident = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
         for i in 0..16 {
-            assert!((prod[i] - ident[i]).abs() < 1e-4, "inv*m[{i}] = {}", prod[i]);
+            assert!(
+                (prod[i] - ident[i]).abs() < 1e-4,
+                "inv*m[{i}] = {}",
+                prod[i]
+            );
         }
         assert!(close(det_v, m4_det(&mv)));
         assert_eq!(tr_v, m4_transpose(&mv));
@@ -3447,7 +3507,10 @@ mod tests {
             let got = eval_arena(&arena, node).f();
             let want = ref_pcg_hash(seed);
             assert!(close(got, want), "hash({seed}) = {got}, want {want}");
-            assert!((0.0..1.0).contains(&got), "hash({seed}) out of range: {got}");
+            assert!(
+                (0.0..1.0).contains(&got),
+                "hash({seed}) out of range: {got}"
+            );
         }
         // Distinct seeds produce distinct values (no trivial collisions).
         let s1 = uint(&mut arena, 1);
@@ -3598,7 +3661,10 @@ mod tests {
         assert_eq!(eval_arena(&arena, c), Val::V3([0.5, 0.25, 0.125]));
         // mat3 / mat4 literals
         let m3 = mat3(&mut arena, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(eval_arena(&arena, m3), Val::M3([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
+        assert_eq!(
+            eval_arena(&arena, m3),
+            Val::M3([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+        );
     }
 
     #[test]
@@ -3692,7 +3758,12 @@ mod tests {
         let bit = bitangent(&mut arena, up, tan);
         assert_v3_close(eval_arena(&arena, bit).v3(), [0.0, 0.0, -1.0], 1e-5);
         // transform_direction
-        let scale = mat4(&mut arena, [2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let scale = mat4(
+            &mut arena,
+            [
+                2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
+        );
         let dir = transform_direction(&mut arena, up, scale);
         assert_v3_close(eval_arena(&arena, dir).v3(), [0.0, 1.0, 0.0], 1e-5);
         // parabola / gain / pcurve / sinc

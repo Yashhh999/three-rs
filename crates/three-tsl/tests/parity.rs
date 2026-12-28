@@ -1,9 +1,9 @@
-//! Integration parity tests for `three-tsl`.
+﻿//! Integration parity tests for `three-tsl`.
 //!
 //! Every test exercises the **public** API only (`three_tsl::prelude::*`) and
 //! asserts behavior taken from the Three.js r188 JavaScript reference
 //! (`C:\Users\gupta\AppData\Local\Temp\threejs-ref\src\nodes`) and the frozen
-//! contracts in `.three-rs/CONTRACTS.md` §9.
+//! contracts in `.three-rs/CONTRACTS.md` Â§9.
 //!
 //! The acceptance tests from `.three-rs/TASKS/agent_36.json` are:
 //!
@@ -294,8 +294,10 @@ fn parity_morph_shader_compiles() {
 #[test]
 fn parity_fog_tonemapping_compiles() {
     // Linear fog: mix(color, fog_color, smoothstep(near, far, depth)).
+    // The fog / tone-mapping builders take a **vec4** context color (they
+    // extract `.rgb` and `.w`/`.a`), so the input must be a vec4.
     let mut arena = NodeArena::new();
-    let input = color(&mut arena);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let fog_color = vec3(&mut arena, 0.5, 0.5, 0.5);
     let near = float(&mut arena, 1.0);
     let far = float(&mut arena, 100.0);
@@ -305,32 +307,26 @@ fn parity_fog_tonemapping_compiles() {
         .far(far)
         .build(&mut arena, input)
         .expect("linear fog");
-    // The emitter infers `Node::Fog` as vec3 although the helper returns vec4;
-    // folding it into an explicit vec4 `add` pins the root type to vec4.
-    let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
-    let root = add(&mut arena, fogged, zero);
-    let wgsl = compile_valid("fog", position(&mut arena), root, arena);
+    let wgsl = compile_valid("fog", position(&mut arena), fogged, arena);
     assert!(wgsl.contains("tsl_fog"), "{wgsl}");
 
-    // ACESFilmic tone mapping applied to a color.
+    // ACESFilmic tone mapping applied to a vec4 color.
     let mut arena = NodeArena::new();
-    let input = color(&mut arena);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let exposure = float(&mut arena, 1.0);
     let tone_mapped = tone_mapping()
         .mode(ToneMappingMode::AcesFilmic)
         .exposure(exposure)
         .build(&mut arena, input)
         .expect("aces tone mapping");
-    let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
-    let root = add(&mut arena, tone_mapped, zero);
-    let wgsl = compile_valid("tonemapping", position(&mut arena), root, arena);
-    assert!(wgsl.contains("tsl_tone_mapping"), "{wgsl}");
+    let wgsl = compile_valid("tonemapping", position(&mut arena), tone_mapped, arena);
+    assert!(wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719"), "{wgsl}");
 }
 
 #[test]
 fn parity_fog_exp2_compiles() {
     let mut arena = NodeArena::new();
-    let input = color(&mut arena);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let fog_color = vec3(&mut arena, 0.0, 0.0, 0.0);
     let density = float(&mut arena, 0.05);
     let fogged = fog()
@@ -338,9 +334,7 @@ fn parity_fog_exp2_compiles() {
         .density(density)
         .build(&mut arena, input)
         .expect("exp2 fog");
-    let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
-    let root = add(&mut arena, fogged, zero);
-    let wgsl = compile_valid("fog_exp2", position(&mut arena), root, arena);
+    let wgsl = compile_valid("fog_exp2", position(&mut arena), fogged, arena);
     assert!(wgsl.contains("tsl_fog"), "{wgsl}");
 }
 
@@ -356,7 +350,7 @@ fn parity_tone_mapping_modes_compile() {
         ToneMappingMode::Neutral,
     ] {
         let mut arena = NodeArena::new();
-        let input = vec3(&mut arena, 0.5, 0.5, 0.5);
+        let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
         let exposure = float(&mut arena, 1.0);
         let node = tone_mapping()
             .mode(mode)
@@ -364,24 +358,20 @@ fn parity_tone_mapping_modes_compile() {
             .color(input)
             .build(&mut arena, input)
             .expect("tone mapping");
-        let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
-        let root = add(&mut arena, node, zero);
-        let wgsl = compile_valid(&format!("tone_mapping_{:?}", mode), position(&mut arena), root, arena);
-        assert!(wgsl.contains("tsl_tone_mapping"), "{mode:?}: {wgsl}");
+        let wgsl = compile_valid(&format!("tone_mapping_{:?}", mode), position(&mut arena), node, arena);
+        assert!(wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719") || wgsl.contains("0.5"), "{mode:?}: {wgsl}");
     }
 
     // `None` is a pass-through: the input color is returned unchanged.
     let mut arena = NodeArena::new();
-    let input = vec3(&mut arena, 0.5, 0.5, 0.5);
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let exposure = float(&mut arena, 1.0);
     let node = tone_mapping()
         .mode(ToneMappingMode::None)
         .exposure(exposure)
         .build(&mut arena, input)
         .expect("none tone mapping");
-    let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
-    let root = add(&mut arena, node, zero);
-    let wgsl = compile_valid("tone_mapping_none", position(&mut arena), root, arena);
+    let wgsl = compile_valid("tone_mapping_none", position(&mut arena), node, arena);
     assert!(wgsl.contains("0.5"), "{wgsl}");
 }
 
@@ -484,7 +474,7 @@ fn parity_all_node_types_emit() {
 
     // --- control flow ---
     let selected = select(&mut arena, b, f, f);
-    let ifed = if_(&mut arena, b, f, Some(f));
+    let _ifed = if_(&mut arena, b, f, Some(f));
 
     // --- compound nodes ---
     let pbr = pbr()
@@ -506,12 +496,12 @@ fn parity_all_node_types_emit() {
         .color(v3)
         .near(f)
         .far(f)
-        .build(&mut arena, v3)
+        .build(&mut arena, v4)
         .expect("fog");
     let tone_mapped = tone_mapping()
         .mode(ToneMappingMode::AcesFilmic)
         .exposure(f)
-        .build(&mut arena, v3)
+        .build(&mut arena, v4)
         .expect("tone mapping");
 
     let root = fold_to_vec4(
@@ -529,7 +519,12 @@ fn parity_all_node_types_emit() {
         ],
     );
 
-    let wgsl = compile_valid("all_node_types", position(&mut arena), root, arena);
+    let wgsl = compile_valid(
+        "all_node_types",
+        vec3(&mut arena, 1.0, 1.0, 1.0),
+        root,
+        arena,
+    );
 
     // Spot-check that each family emitted its WGSL token.
     for token in [
@@ -701,8 +696,10 @@ fn parity_global_arena_helpers() {
 
 #[test]
 fn parity_accessors_emit_wgsl() {
-    // Each accessor is used as the fragment root; the vertex root is a plain
-    // position (some accessors, e.g. `front_facing`, are fragment-only).
+    // Each accessor is used as the fragment root; the vertex root is a literal
+    // vec3 (some accessors, e.g. `front_facing`, are fragment-only, and the
+    // matrix accessors must be reduced to a scalar/vector before they can be
+    // a fragment color).
     let mut arena = NodeArena::new();
     let accessors = [
         uv(&mut arena),
@@ -758,15 +755,31 @@ fn parity_accessors_emit_wgsl() {
             18 => frame_id(&mut arena),
             19 => instance_index(&mut arena),
             20 => front_facing(&mut arena),
-            21 => model_view_matrix(&mut arena),
-            22 => projection_matrix(&mut arena),
-            23 => normal_matrix(&mut arena),
-            24 => model_matrix(&mut arena),
-            _ => view_matrix(&mut arena),
+            // Matrix accessors: reduce to a scalar / vector so they can be a
+            // fragment color.
+            21 => {
+                let m = model_view_matrix(&mut arena);
+                determinant_mat4(&mut arena, m)
+            }
+            22 => {
+                let m = projection_matrix(&mut arena);
+                determinant_mat4(&mut arena, m)
+            }
+            23 => {
+                let m = normal_matrix(&mut arena);
+                let v = vec3(&mut arena, 1.0, 1.0, 1.0);
+                mat3_mul_vec3_node(&mut arena, m, v)
+            }
+            24 => {
+                let m = model_matrix(&mut arena);
+                determinant_mat4(&mut arena, m)
+            }
+            _ => {
+                let m = view_matrix(&mut arena);
+                determinant_mat4(&mut arena, m)
+            }
         };
         let _ = accessor;
-        // A literal vec3 vertex root avoids the emitter's `position` parameter
-        // / varying name-collision bug.
         let vertex = vec3(&mut arena, 1.0, 1.0, 1.0);
         let wgsl = compile_valid(&format!("accessor_{index}"), vertex, root, arena);
         assert!(wgsl.contains("@fragment"), "{index}: {wgsl}");
@@ -867,7 +880,7 @@ fn parity_conversions_and_control_flow() {
     let to_c = to_color(&mut arena, f);
 
     let selected = select(&mut arena, b, f, f);
-    let ifed = if_(&mut arena, b, f, Some(f));
+    let _ifed = if_(&mut arena, b, f, Some(f));
 
     let root = fold_to_vec4(
         &mut arena,

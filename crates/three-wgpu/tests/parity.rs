@@ -573,13 +573,14 @@ fn prelude_reexports() {
     assert!(HEADLESS_BACKENDS.contains(wgpu::Backends::VULKAN));
 
     // A frame round-trips through the prelude types. Use two colors: a
-    // single-pixel frame is trivially blank.
-    let frame = Frame::new(
-        2,
-        2,
-        vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
-    )
-    .unwrap();
+    // single-pixel frame is trivially blank. Struct literal (not `Frame::new`)
+    // so the test compiles against either §10.6 Frame implementation.
+    let frame = Frame {
+        width: 2,
+        height: 2,
+        rgba: vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
+        timestamp_ns: 0,
+    };
     assert!(!frame.is_blank(0));
     assert!(frame.to_png().unwrap().len() > 8);
 }

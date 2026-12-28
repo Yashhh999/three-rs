@@ -114,9 +114,7 @@ mod tests {
         let frame = Frame {
             width: 2,
             height: 2,
-            rgba: vec![
-                255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-            ],
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
             timestamp_ns: 0,
         };
         assert!(!frame.is_blank(0));

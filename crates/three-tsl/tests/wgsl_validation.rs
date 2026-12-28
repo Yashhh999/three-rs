@@ -135,7 +135,8 @@ fn pbr_shader() -> String {
 /// A fog + tone-mapping shader.
 fn fog_tonemapping_shader() -> String {
     let mut arena = NodeArena::new();
-    let input = color(&mut arena);
+    // The fog / tone-mapping builders take a **vec4** context color.
+    let input = vec4(&mut arena, 0.5, 0.5, 0.5, 1.0);
     let fogged = fog()
         .color(vec3(&mut arena, 0.5, 0.5, 0.5))
         .near(float(&mut arena, 1.0))
@@ -147,10 +148,7 @@ fn fog_tonemapping_shader() -> String {
         .exposure(float(&mut arena, 1.0))
         .build(&mut arena, fogged)
         .expect("tone mapping");
-    // Pin the root type to vec4 (see parity.rs for the rationale).
-    let zero = vec4(&mut arena, 0.0, 0.0, 0.0, 0.0);
-    let root = add(&mut arena, tone_mapped, zero);
-    compile("fog_tonemapping", position(&mut arena), root, arena)
+    compile("fog_tonemapping", position(&mut arena), tone_mapped, arena)
 }
 
 /// A skinning shader (high-level builder).

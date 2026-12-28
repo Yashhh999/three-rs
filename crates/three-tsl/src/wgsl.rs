@@ -1998,6 +1998,7 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
 }
 
 /// Assembles the `VaryingsStruct`.
+#[allow(clippy::format_push_string)]
 fn assemble_varyings_struct(ctx: &Context<'_>, vertex: &StageOutput) -> String {
     let mut out = String::new();
     out.push_str("struct VaryingsStruct {\n");
@@ -2043,6 +2044,7 @@ fn varying_attribute(varying: &crate::context::VaryingEntry) -> String {
 }
 
 /// Assembles the vertex entry point.
+#[allow(clippy::format_push_string)]
 fn assemble_vertex(ctx: &Context<'_>, vertex: &StageOutput) -> String {
     let mut params = Vec::new();
     for (index, attribute) in ctx.attributes.iter().enumerate() {
@@ -2079,6 +2081,7 @@ fn assemble_vertex(ctx: &Context<'_>, vertex: &StageOutput) -> String {
 }
 
 /// Assembles the fragment entry point.
+#[allow(clippy::format_push_string)]
 fn assemble_fragment(ctx: &Context<'_>, fragment: &StageOutput) -> String {
     let mut params = Vec::new();
     for (index, varying) in ctx.varyings.iter().enumerate() {
@@ -2150,6 +2153,7 @@ mod tests {
         Ok(compile(nodes, root, setup)?.fragment)
     }
 
+    #[allow(clippy::unnecessary_wraps)]
     fn noop(_ctx: &mut Context<'_>) -> Result<()> {
         Ok(())
     }
@@ -2468,7 +2472,7 @@ mod tests {
             Ok(())
         };
         for index in 3..nodes.len() {
-            let source = compile_fragment(nodes.clone(), NodeId(index as u32), &setup).unwrap();
+            let source = compile_fragment(nodes.clone(), NodeId(index as u32), setup).unwrap();
             assert!(
                 source.contains("@binding( 0 ) @group( 0 ) var base_color : texture_2d<f32>;"),
                 "{source}"
@@ -2882,9 +2886,9 @@ mod tests {
         let shader = Shader::new("my_shader".to_string(), NodeId(0), NodeId(0), arena);
         let compiled = shader.compile().unwrap();
         assert_eq!(compiled.name, "my_shader");
-        assert!(!compiled.vertex.is_empty());
-        assert!(!compiled.fragment.is_empty());
-        assert!(!compiled.module.is_empty());
+        assert_ne!(compiled.vertex, "");
+        assert_ne!(compiled.fragment, "");
+        assert_ne!(compiled.module, "");
         assert!(compiled.module.contains("fn vertex_main"));
         assert!(compiled.module.contains("fn fragment_main"));
     }

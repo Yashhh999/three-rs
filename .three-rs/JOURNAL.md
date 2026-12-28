@@ -474,6 +474,19 @@ trailer to every future commit automatically. Verified via `gh api`.
     `src/renderers/webgl/WebGLShadowMap.js`, `src/nodes/lighting/{ShadowNode,
     PointShadowNode,ShadowBaseNode}.js`, `examples/jsm/csm/CSMShadowNode.js`.
 
+**WGPU (from agent 43)**
+45. **`HeadlessDevice`/`Frame` canonical home = `headless.rs`** (agent 43).
+    Delete the duplicates from `device.rs` (agent 37, lines 519/588) and change
+    `renderer.rs:64` to `use crate::headless::Frame;`.
+46. wgpu 31 API deltas: `Instance::new` returns `Self`; `request_adapter`
+    returns `Result`; `Device::poll(PollType)`; `create_shader_module` by value;
+    `ImageCopy*`→`TexelCopy*Info`; `wgpu::Color` is **f64**; bitflags `BitOr`
+    not `const`.
+47. MSAA {1,4} only (WebGPU guarantee); 2× needs
+    `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`.
+48. `Frame::is_blank` = every pixel within tolerance of the first pixel.
+49. Readback `bytes_per_row` must be a multiple of 256; `pack_rows` strips it.
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

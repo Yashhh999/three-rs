@@ -484,7 +484,6 @@ impl VertexLayout {
             .iter()
             .map(|attribute| {
                 attribute.offset
-                    .unwrap_or(0)
                     + attribute
                         .ty
                         .byte_size()

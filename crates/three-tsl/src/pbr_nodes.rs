@@ -4749,4 +4749,149 @@ mod tests {
             "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
         );
     }
+
+    // ========================================================================
+    // Acceptance-test aliases (exact names from .three-rs/TASKS/agent_33.json)
+    // ========================================================================
+
+    #[test]
+    fn pbr_brdf_standard() {
+        // BRDF_GGX = F_Schlick * V_GGX_SmithCorrelated * D_GGX, recomputed from
+        // the same dot products the node derives internally.
+        let normal = Vec3::Z;
+        let view = Vec3::Z;
+        let light = Vec3::new(0.6, 0.0, 0.8);
+        let roughness = 0.5f32;
+        let half = (light + view).normalize();
+        let dot_nl = normal.dot(light).clamp(0.0, 1.0);
+        let dot_nv = normal.dot(view).clamp(0.0, 1.0);
+        let dot_nh = normal.dot(half).clamp(0.0, 1.0);
+        let dot_vh = view.dot(half).clamp(0.0, 1.0);
+        let alpha = roughness.max(0.045).powi(2);
+        let expected = brdf::f_schlick(Vec3::splat(0.04), 1.0, dot_vh)
+            * brdf::v_ggx_smith_correlated(alpha, dot_nl, dot_nv)
+            * brdf::d_ggx(alpha, dot_nh);
+        let p = brdf::GgxParams {
+            light_direction: light,
+            f0: Vec3::splat(0.04),
+            f90: 1.0,
+            roughness,
+            normal_view: normal,
+            view_direction: view,
+            ..brdf::GgxParams::default()
+        };
+        assert_v3(brdf::brdf_ggx(&p), expected, 1e-6, "pbr_brdf_standard");
+    }
+
+    #[test]
+    fn pbr_environment() {
+        // PMREM roughness -> mip plus the radiance direction are the two halves
+        // of the environment lookup.
+        let cam = Mat4::IDENTITY;
+        let dir = environment::radiance_direction(Vec3::Y, Vec3::Z, 0.5, &cam);
+        assert_v3_finite(dir, "pbr_environment dir");
+        assert_f32(dir.length(), 1.0, 1e-5, "pbr_environment unit");
+        assert_f32(pmrem::roughness_to_mip(0.5, 10.0), 7.5, 1e-6, "pbr_environment mip");
+        let out = pmrem::ggx_convolution(
+            |_, _| Vec3::new(1.0, 2.0, 3.0),
+            Vec3::Z,
+            0.5,
+            0.0,
+            16,
+        );
+        assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-4, "pbr_environment pmrem");
+    }
+
+    #[test]
+    fn pbr_clearcoat() {
+        let cc = physical::PhysicalLightingModel::new(
+            true, false, false, false, false, false, false, false,
+        );
+        let m = physical::PhysicalMaterial {
+            clearcoat: 1.0,
+            clearcoat_roughness: 0.1,
+            ..physical::PhysicalMaterial::default()
+        };
+        let n = Vec3::Z;
+        let v = Vec3::Z;
+        let l = Vec3::Z;
+        let state = cc.start(&m, n, v);
+        let mut state = state;
+        let mut reflected = physical::ReflectedLight::default();
+        cc.direct(&m, &mut state, n, v, l, Vec3::ONE, &mut reflected);
+        assert!(state.clearcoat_specular_direct.x > 0.0, "clearcoat direct");
+        let base = reflected.direct_diffuse + reflected.direct_specular;
+        let out = cc.finish(&m, &state, n, v, base);
+        // finish: outgoing * (1 - clearcoat * Fcc) + (ccDirect + ccIndirect) * clearcoat
+        let fcc = brdf::f_schlick(CLEARCOAT_F0, CLEARCOAT_F90, 1.0);
+        let expected = base * (Vec3::ONE - fcc) + state.clearcoat_specular_direct;
+        assert_v3(out, expected, 1e-5, "clearcoat finish");
+    }
+
+    #[test]
+    fn pbr_transmission() {
+        // IOR 1.5 -> roughness scaling 1.0; volume attenuation follows Beer's law.
+        assert_f32(
+            lobes::apply_ior_to_roughness(0.5, 1.5),
+            0.5,
+            1e-7,
+            "transmission ior",
+        );
+        let ray = lobes::get_volume_transmission_ray(
+            Vec3::Z,
+            Vec3::Z,
+            1.0,
+            1.5,
+            &Mat4::IDENTITY,
+        );
+        assert_v3(ray, -Vec3::Z, 1e-6, "transmission ray");
+        let att = lobes::volume_attenuation(1.0, Vec3::splat(0.5), 2.0);
+        assert_v3(
+            att,
+            Vec3::splat(std::f32::consts::FRAC_1_SQRT_2),
+            1e-6,
+            "transmission attenuation",
+        );
+        let model = physical::PhysicalLightingModel::new(
+            false, false, false, false, true, false, false, false,
+        );
+        assert!(model.transmission, "transmission flag");
+    }
+
+    #[test]
+    fn pbr_anisotropy() {
+        // Anisotropic GGX reduces to isotropic GGX when alphaT == alphaB and H = N.
+        let d = brdf::d_ggx_anisotropic(0.5, 0.5, 1.0, 0.0, 0.0);
+        assert_f32(d, brdf::d_ggx(0.5, 1.0), 1e-6, "anisotropy D");
+        let v = brdf::v_ggx_smith_correlated_anisotropic(0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+        assert_f32(
+            v,
+            brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0),
+            1e-6,
+            "anisotropy V",
+        );
+        // The bent normal converges to the geometric normal as anisotropy -> 0.
+        let bent = environment::bent_normal_view(Vec3::Y, Vec3::X, Vec3::Z, 0.0, 0.5);
+        assert_v3(bent, Vec3::Z, 1e-6, "anisotropy bent normal");
+
+        // The node form inserts a DAG with the anisotropic lobe enabled.
+        let mut arena = NodeArena::new();
+        let p = node_math::GgxNodeParams {
+            light_direction: node_node(&mut arena),
+            f0: node_f32(&mut arena, 0.04),
+            f90: node_f32(&mut arena, 1.0),
+            roughness: node_f32(&mut arena, 0.5),
+            normal_view: node_node(&mut arena),
+            view_direction: node_view(&mut arena),
+            use_iridescence: false,
+            iridescence: node_f32(&mut arena, 0.0),
+            iridescence_fresnel: node_v3(&mut arena, Vec3::ZERO),
+            use_anisotropy: true,
+            alpha_t: node_f32(&mut arena, 1.0),
+            anisotropy_t: node_v3(&mut arena, Vec3::X),
+            anisotropy_b: node_v3(&mut arena, Vec3::Y),
+        };
+        let id = node_math::brdf_ggx_node(&mut arena, &p);
+        assert!(arena.get(id).is_some(), "anisotropy node");
+    }
 }
