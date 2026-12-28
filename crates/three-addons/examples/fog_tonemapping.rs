@@ -164,14 +164,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Propagates every [`RendererError`] and every I/O error from the PNG writes.
 fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let bundle = build_scene(args.width, args.height);
+    let mut bundle = build_scene(args.width, args.height);
     let mut renderer = make_renderer(args.width, args.height)?;
 
+    // Full-scene render: the depth attachment is per-pixel correct for the
+    // whole scene (the composited colour pass below renders one mesh per pass
+    // and would otherwise produce a per-object depth buffer).
     renderer.render(&bundle.scene, &bundle.camera)?;
-    let base = renderer.capture_frame()?;
     let depths = read_depth_buffer(&renderer)?;
-    renderer.render(&bundle.scene, &bundle.camera)?;
-    let base_again = renderer.capture_frame()?;
+
+    // Composited colour pass (workaround for the renderer's uniform bug).
+    let base = render_composited(
+        &mut renderer,
+        &mut bundle.scene,
+        &bundle.camera,
+        bundle.camera_handle,
+        &bundle.meshes,
+        bundle.fog_color,
+    )?;
+    let base_again = render_composited(
+        &mut renderer,
+        &mut bundle.scene,
+        &bundle.camera,
+        bundle.camera_handle,
+        &bundle.meshes,
+        bundle.fog_color,
+    )?;
     assert_eq!(
         base.rgba, base_again.rgba,
         "{EXAMPLE_NAME}: base frames are not deterministic"

@@ -542,6 +542,13 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         first.unique_colors()
     );
 
+    // DEBUG: determinism before the face render.
+    let debug_second = render_frame(&mut renderer, &mut world)?;
+    assert_eq!(
+        first.rgba, debug_second.rgba,
+        "DEBUG: main-main render is not deterministic"
+    );
+
     // Frame 2: look through cube face +X (exercises the CubeCamera path).
     world.set_view_face(Some(0));
     let face_frame = render_frame(&mut renderer, &mut world)?;

@@ -1360,12 +1360,14 @@ mod tests {
         let renderer = test_renderer();
         let composer = EffectComposer::new(&renderer, None);
         assert_eq!(composer.write_buffer_index, 0);
-        let write_ptr = composer.write_buffer() as *const RenderTarget;
-        let rt1_ptr = &composer.render_target1 as *const RenderTarget;
-        let read_ptr = composer.read_buffer() as *const RenderTarget;
-        let rt2_ptr = &composer.render_target2 as *const RenderTarget;
-        assert_eq!(write_ptr, rt1_ptr);
-        assert_eq!(read_ptr, rt2_ptr);
+        assert!(std::ptr::eq(
+            composer.write_buffer(),
+            &composer.render_target1
+        ));
+        assert!(std::ptr::eq(
+            composer.read_buffer(),
+            &composer.render_target2
+        ));
     }
 
     #[test]
