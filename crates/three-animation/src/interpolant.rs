@@ -163,7 +163,17 @@ mod tests {
         let times = [0.0, 1.0, 2.0, 3.0];
         let values = [0.0, 10.0, 20.0, 30.0];
         let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-        let expected = [[0.0], [0.0], [5.0], [10.0], [15.0], [20.0], [25.0], [30.0], [30.0]];
+        let expected = [
+            [0.0],
+            [0.0],
+            [5.0],
+            [10.0],
+            [15.0],
+            [20.0],
+            [25.0],
+            [30.0],
+            [30.0],
+        ];
 
         let mut interpolant = LinearInterpolant::new(times.to_vec(), values.to_vec(), 1);
         for (t, expected) in ts.into_iter().zip(expected) {
@@ -186,7 +196,17 @@ mod tests {
         let times = [0.0, 1.0, 2.0, 3.0];
         let values = [0.0, 10.0, 20.0, 30.0];
         let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-        let expected = [[0.0], [0.0], [5.0], [10.0], [15.0], [20.0], [25.0], [30.0], [30.0]];
+        let expected = [
+            [0.0],
+            [0.0],
+            [5.0],
+            [10.0],
+            [15.0],
+            [20.0],
+            [25.0],
+            [30.0],
+            [30.0],
+        ];
 
         let mut interpolant = CubicInterpolant::new(times.to_vec(), values.to_vec(), 1);
         for (t, expected) in ts.into_iter().zip(expected) {
@@ -234,7 +254,17 @@ mod tests {
         let times = [0.0, 1.0, 2.0, 3.0];
         let values = [0.0, 10.0, 20.0, 30.0];
         let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-        let expected = [[0.0], [0.0], [0.0], [10.0], [10.0], [20.0], [20.0], [30.0], [30.0]];
+        let expected = [
+            [0.0],
+            [0.0],
+            [0.0],
+            [10.0],
+            [10.0],
+            [20.0],
+            [20.0],
+            [30.0],
+            [30.0],
+        ];
 
         let mut interpolant = DiscreteInterpolant::new(times.to_vec(), values.to_vec(), 1);
         for (t, expected) in ts.into_iter().zip(expected) {
@@ -275,11 +305,7 @@ mod tests {
         // the slerp would divide by sin(pi) = 0).
         let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
-        assert_slice_near(
-            interpolant.evaluate(0.5),
-            &[0.0, 0.0, 0.0, 1.0],
-            1e-6,
-        );
+        assert_slice_near(interpolant.evaluate(0.5), &[0.0, 0.0, 0.0, 1.0], 1e-6);
 
         // Stride 8 (two quaternions per sample): upstream writes every group
         // to result offset 0, so the last group wins and the tail stays zero.
@@ -287,8 +313,7 @@ mod tests {
             0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0,
             0.0, 0.0,
         ];
-        let mut interpolant =
-            QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);
+        let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);
         assert_slice_near(
             interpolant.evaluate(0.0),
             &[0.0, 0.0, 0.70710677, 0.70710677, 0.0, 0.0, 0.0, 0.0],
@@ -309,10 +334,22 @@ mod tests {
         assert_eq!(InterpolationMode::Smooth.to_u32(), 2302);
         assert_eq!(InterpolationMode::Bezier.to_u32(), 2303);
 
-        assert_eq!(InterpolationMode::from_u32(2300), Some(InterpolationMode::Discrete));
-        assert_eq!(InterpolationMode::from_u32(2301), Some(InterpolationMode::Linear));
-        assert_eq!(InterpolationMode::from_u32(2302), Some(InterpolationMode::Smooth));
-        assert_eq!(InterpolationMode::from_u32(2303), Some(InterpolationMode::Bezier));
+        assert_eq!(
+            InterpolationMode::from_u32(2300),
+            Some(InterpolationMode::Discrete)
+        );
+        assert_eq!(
+            InterpolationMode::from_u32(2301),
+            Some(InterpolationMode::Linear)
+        );
+        assert_eq!(
+            InterpolationMode::from_u32(2302),
+            Some(InterpolationMode::Smooth)
+        );
+        assert_eq!(
+            InterpolationMode::from_u32(2303),
+            Some(InterpolationMode::Bezier)
+        );
         assert_eq!(InterpolationMode::from_u32(0), None);
 
         assert_eq!(InterpolationMode::Linear.as_str(), "InterpolateLinear");

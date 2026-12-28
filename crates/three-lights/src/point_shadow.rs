@@ -27,12 +27,17 @@
 
 // 1:1 Three.js parity requires exact float comparisons (upstream uses
 // `light.distance || camera.far` and `far !== camera.far`).
-#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 Three.js parity requires exact float comparisons"
+)]
 
 use three_core::{CoordinateSystem, PerspectiveCamera};
 use three_math::{Frustum, Matrix4, Vector3};
 
-use crate::shadow::{matrix_position, set_frustum_from_projection_matrix, LightShadow, ShadowCamera};
+use crate::shadow::{
+    LightShadow, ShadowCamera, matrix_position, set_frustum_from_projection_matrix,
+};
 
 /// The number of cube faces rendered for a point light shadow.
 pub const CUBE_FACE_COUNT: usize = 6;
@@ -180,7 +185,11 @@ impl PointLightShadow {
         let light_position = matrix_position(light_matrix_world);
 
         // far = light.distance || camera.far
-        let far = if distance == 0.0 { self.camera.far } else { distance };
+        let far = if distance == 0.0 {
+            self.camera.far
+        } else {
+            distance
+        };
         if far != self.camera.far {
             self.camera.far = far;
             self.camera.update_projection_matrix();

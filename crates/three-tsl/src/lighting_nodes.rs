@@ -525,11 +525,7 @@ pub fn direct_point_light(
     let light_direction = light_vector.normalize();
     let light_distance = light_vector.length();
 
-    let attenuation = get_distance_attenuation(
-        light_distance,
-        cutoff_distance,
-        decay_exponent,
-    );
+    let attenuation = get_distance_attenuation(light_distance, cutoff_distance, decay_exponent);
 
     let light_color = color_mul_scalar(color, attenuation);
 
@@ -661,11 +657,7 @@ pub fn ltc_evaluate(
 
         // compute transform
         let mut basis = Matrix3::new();
-        basis.set(
-            t1.x, t2.x, n.x,
-            t1.y, t2.y, n.y,
-            t1.z, t2.z, n.z,
-        );
+        basis.set(t1.x, t2.x, n.x, t1.y, t2.y, n.y, t1.z, t2.z, n.z);
         basis.transpose();
         let mut mat = Matrix3::new();
         mat.multiply_matrices(&m_inv, &basis);
@@ -678,14 +670,10 @@ pub fn ltc_evaluate(
 
         // calculate vector form factor
         let mut vector_form_factor = Vector3::ZERO;
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords0, coords1));
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords1, coords2));
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords2, coords3));
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords3, coords0));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords0, coords1));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords1, coords2));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords2, coords3));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords3, coords0));
 
         // adjust for horizon clipping
         result = Vector3::new_scalar(ltc_clipped_sphere_form_factor(vector_form_factor));
@@ -717,14 +705,10 @@ pub fn ltc_evaluate_volume(p: Vector3, corners: [Vector3; 4]) -> Vector3 {
 
         // calculate vector form factor
         let mut vector_form_factor = Vector3::ZERO;
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords0, coords1));
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords1, coords2));
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords2, coords3));
-        vector_form_factor = vector_form_factor
-            .add(&ltc_edge_vector_form_factor(coords3, coords0));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords0, coords1));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords1, coords2));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords2, coords3));
+        vector_form_factor = vector_form_factor.add(&ltc_edge_vector_form_factor(coords3, coords0));
 
         // adjust for horizon clipping
         result = Vector3::new_scalar(ltc_clipped_sphere_form_factor(vector_form_factor.abs()));
@@ -773,11 +757,7 @@ impl LtcMatrices {
     #[must_use]
     pub fn from_t1(t1: &Vector4) -> Self {
         let mut m_inv = Matrix3::new();
-        m_inv.set(
-            t1.x, 0.0, t1.z,
-            0.0, 1.0, 0.0,
-            t1.y, 0.0, t1.w,
-        );
+        m_inv.set(t1.x, 0.0, t1.z, 0.0, 1.0, 0.0, t1.y, 0.0, t1.w);
         Self { m_inv }
     }
 }
@@ -841,28 +821,26 @@ impl LtcSample {
 /// `normal` is assumed to be unit length. The result is scaled by
 /// `intensity` (upstream `LightProbe.intensity`).
 #[must_use]
-pub fn light_probe_irradiance(
-    sh: &SphericalHarmonics3,
-    normal: &Vector3,
-    intensity: f32,
-) -> Color {
+pub fn light_probe_irradiance(sh: &SphericalHarmonics3, normal: &Vector3, intensity: f32) -> Color {
     let mut irradiance = Vector3::ZERO;
     sh.get_irradiance_at(normal, &mut irradiance);
-    color_mul_scalar(Color::new_rgb(irradiance.x, irradiance.y, irradiance.z), intensity)
+    color_mul_scalar(
+        Color::new_rgb(irradiance.x, irradiance.y, irradiance.z),
+        intensity,
+    )
 }
 
 /// Spherical-harmonics radiance (upstream `SphericalHarmonics3.getAt`).
 ///
 /// `normal` is assumed to be unit length. The result is scaled by `intensity`.
 #[must_use]
-pub fn light_probe_radiance(
-    sh: &SphericalHarmonics3,
-    normal: &Vector3,
-    intensity: f32,
-) -> Color {
+pub fn light_probe_radiance(sh: &SphericalHarmonics3, normal: &Vector3, intensity: f32) -> Color {
     let mut radiance = Vector3::ZERO;
     sh.get_at(normal, &mut radiance);
-    color_mul_scalar(Color::new_rgb(radiance.x, radiance.y, radiance.z), intensity)
+    color_mul_scalar(
+        Color::new_rgb(radiance.x, radiance.y, radiance.z),
+        intensity,
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1212,7 +1190,10 @@ impl LightModel for LambertLightingModel {
         // diffuse layer; the reference model approximates the multi-bounce
         // occlusion with the plain ambient-occlusion factor.
         let diffuse_irradiance = color_mul_scalar(context.irradiance, context.ambient_occlusion);
-        let diffuse = color_mul(diffuse_irradiance, brdf_lambert(context.diffuse_contribution));
+        let diffuse = color_mul(
+            diffuse_irradiance,
+            brdf_lambert(context.diffuse_contribution),
+        );
         context.add_indirect_diffuse(diffuse);
 
         // Uniform-environment approximation: the radiance accumulated by the
@@ -1221,11 +1202,7 @@ impl LightModel for LambertLightingModel {
     }
 
     fn direct_rect_area(&self, data: DirectRectAreaLightData, context: &mut LightingContext) {
-        let corners = rect_area_corners(
-            &data.light_position,
-            &data.half_width,
-            &data.half_height,
-        );
+        let corners = rect_area_corners(&data.light_position, &data.half_width, &data.half_height);
         let m_inv = data.ltc.matrices().m_inv;
 
         // diffuse lobe: identity LTC matrix (exact)
@@ -1243,7 +1220,9 @@ impl LightModel for LambertLightingModel {
         context.add_direct_diffuse(diffuse);
 
         // specular lobe: LTC Fresnel approximation by Stephen Hill
-        let fresnel = data.ltc.fresnel(context.specular_color, context.specular_f90);
+        let fresnel = data
+            .ltc
+            .fresnel(context.specular_color, context.specular_f90);
         let specular_ltc = ltc_evaluate(
             context.normal_view,
             context.view_direction,
@@ -1294,7 +1273,10 @@ pub trait LightNode: Send + Sync {
     /// Produces the rect-area direct-light data (upstream `setupDirectRectArea`).
     ///
     /// Returns `None` for every node except [`RectAreaLightNode`].
-    fn setup_direct_rect_area(&self, _context: &mut LightingContext) -> Option<DirectRectAreaLightData> {
+    fn setup_direct_rect_area(
+        &self,
+        _context: &mut LightingContext,
+    ) -> Option<DirectRectAreaLightData> {
         None
     }
 
@@ -1398,9 +1380,7 @@ impl AnalyticLightNode {
     /// (upstream `lightViewPosition`).
     #[must_use]
     pub fn light_view_position(&self, view_matrix: &Matrix4) -> Vector3 {
-        self.light
-            .world_position()
-            .apply_matrix4(view_matrix)
+        self.light.world_position().apply_matrix4(view_matrix)
     }
 
     /// The light vector: from the shading point to the light, view space
@@ -1500,11 +1480,10 @@ impl LightNode for DirectionalLightNode {
     }
 
     fn setup_direct(&self, context: &mut LightingContext) -> Option<DirectLightData> {
-        let light_direction = self.analytic.light_target_direction(&context.camera_view_matrix);
-        let light_color = color_mul_scalar(
-            self.analytic.color,
-            self.analytic.shadow_factor,
-        );
+        let light_direction = self
+            .analytic
+            .light_target_direction(&context.camera_view_matrix);
+        let light_color = color_mul_scalar(self.analytic.color, self.analytic.shadow_factor);
 
         Some(DirectLightData {
             light_direction,
@@ -1567,10 +1546,7 @@ impl LightNode for PointLightNode {
 
     fn setup_direct(&self, context: &mut LightingContext) -> Option<DirectLightData> {
         let light_vector = self.analytic.light_vector(context);
-        let color = color_mul_scalar(
-            self.analytic.color,
-            self.analytic.shadow_factor,
-        );
+        let color = color_mul_scalar(self.analytic.color, self.analytic.shadow_factor);
         let (light_direction, light_color) = direct_point_light(
             color,
             light_vector,
@@ -1662,25 +1638,19 @@ impl LightNode for SpotLightNode {
         let light_vector = self.analytic.light_vector(context);
 
         let light_direction = light_vector.normalize();
-        let light_target_direction =
-            self.analytic
-                .light_target_direction(&context.camera_view_matrix);
+        let light_target_direction = self
+            .analytic
+            .light_target_direction(&context.camera_view_matrix);
         let angle_cos = light_direction.dot(&light_target_direction);
 
         let spot_attenuation = self.get_spot_attenuation(angle_cos);
 
         let light_distance = light_vector.length();
 
-        let light_attenuation = get_distance_attenuation(
-            light_distance,
-            self.cutoff_distance,
-            self.decay_exponent,
-        );
+        let light_attenuation =
+            get_distance_attenuation(light_distance, self.cutoff_distance, self.decay_exponent);
 
-        let mut light_color = color_mul_scalar(
-            self.analytic.color,
-            self.analytic.shadow_factor,
-        );
+        let mut light_color = color_mul_scalar(self.analytic.color, self.analytic.shadow_factor);
         light_color.multiply_scalar(spot_attenuation);
         light_color.multiply_scalar(light_attenuation);
 
@@ -1746,11 +1716,7 @@ impl HemisphereLightNode {
     pub fn irradiance(&self, normal_world: Vector3) -> Color {
         let dot_nl = normal_world.dot(&self.light_direction);
         let hemi_diffuse_weight = Self::diffuse_weight(dot_nl);
-        color_lerp(
-            self.ground_color,
-            self.analytic.color,
-            hemi_diffuse_weight,
-        )
+        color_lerp(self.ground_color, self.analytic.color, hemi_diffuse_weight)
     }
 
     /// GGX prefiltering of a sharp sky/ground horizon (upstream `radianceAt`).
@@ -1760,12 +1726,7 @@ impl HemisphereLightNode {
     /// (`vec2(dFdx(dotRL), dFdy(dotRL)).length() * 0.5` in WGSL); CPU
     /// evaluation passes `0.0` (point sample).
     #[must_use]
-    pub fn radiance_at(
-        &self,
-        direction: Vector3,
-        roughness: f32,
-        pixel_half_width: f32,
-    ) -> Color {
+    pub fn radiance_at(&self, direction: Vector3, roughness: f32, pixel_half_width: f32) -> Color {
         let alpha = pow2(roughness);
         let t = alpha * 2.0 / (alpha + 1.0);
         let dot_rl = direction.dot(&self.light_direction);
@@ -1776,15 +1737,10 @@ impl HemisphereLightNode {
         let lower = pow2(dot_rl - pixel_half_width) + lobe_width2;
         let upper = upper.sqrt();
         let lower = lower.sqrt();
-        let hemi_specular_weight =
-            saturate(dot_rl / js_max(upper + lower, 2e-4) + 0.5);
+        let hemi_specular_weight = saturate(dot_rl / js_max(upper + lower, 2e-4) + 0.5);
 
         color_div_scalar(
-            color_lerp(
-                self.ground_color,
-                self.analytic.color,
-                hemi_specular_weight,
-            ),
+            color_lerp(self.ground_color, self.analytic.color, hemi_specular_weight),
             PI,
         )
     }
@@ -1862,10 +1818,8 @@ impl RectAreaLightNode {
         if let LightKind::RectArea { width, height } = light.kind {
             let rotation = light.matrix_world.extract_rotation_matrix();
 
-            self.half_width =
-                Vector3::new(width * 0.5, 0.0, 0.0).apply_matrix4(&rotation);
-            self.half_height =
-                Vector3::new(0.0, height * 0.5, 0.0).apply_matrix4(&rotation);
+            self.half_width = Vector3::new(width * 0.5, 0.0, 0.0).apply_matrix4(&rotation);
+            self.half_height = Vector3::new(0.0, height * 0.5, 0.0).apply_matrix4(&rotation);
         }
     }
 
@@ -1900,24 +1854,15 @@ impl LightNode for RectAreaLightNode {
         &self,
         context: &mut LightingContext,
     ) -> Option<DirectRectAreaLightData> {
-        let light_position =
-            self.analytic
-                .light_view_position(&context.camera_view_matrix);
+        let light_position = self
+            .analytic
+            .light_view_position(&context.camera_view_matrix);
 
-        let half_width = transform_vector4_xyz(
-            &context.camera_view_matrix,
-            &self.half_width,
-        );
-        let half_height = transform_vector4_xyz(
-            &context.camera_view_matrix,
-            &self.half_height,
-        );
+        let half_width = transform_vector4_xyz(&context.camera_view_matrix, &self.half_width);
+        let half_height = transform_vector4_xyz(&context.camera_view_matrix, &self.half_height);
 
         Some(DirectRectAreaLightData {
-            light_color: color_mul_scalar(
-                self.analytic.color,
-                self.analytic.shadow_factor,
-            ),
+            light_color: color_mul_scalar(self.analytic.color, self.analytic.shadow_factor),
             light_position,
             half_width,
             half_height,
@@ -1966,11 +1911,8 @@ impl LightNode for LightProbeNode {
 
     fn setup(&self, context: &mut LightingContext, _model: &dyn LightModel) {
         if let LightKind::LightProbe { sh } = self.analytic.light.kind {
-            let irradiance = light_probe_irradiance(
-                &sh,
-                &context.normal_world,
-                self.analytic.light.intensity,
-            );
+            let irradiance =
+                light_probe_irradiance(&sh, &context.normal_world, self.analytic.light.intensity);
             context.add_irradiance(irradiance);
         }
     }
@@ -2097,9 +2039,7 @@ impl LightsNode {
         for light in &lights {
             let reused = previous
                 .iter()
-                .position(|node| {
-                    node.light_id() == light.id && node.is_analytic_light_node()
-                });
+                .position(|node| node.light_id() == light.id && node.is_analytic_light_node());
 
             let node = match reused {
                 Some(index) => {
@@ -2161,11 +2101,7 @@ impl LightsNode {
     /// indirect term), then computes
     /// `outgoingLight = totalDiffuse + totalSpecular` with the transmission
     /// backdrop mix, and finally `lightingModel.finish`.
-    pub fn setup(
-        &mut self,
-        context: &mut LightingContext,
-        model: &dyn LightModel,
-    ) -> Color {
+    pub fn setup(&mut self, context: &mut LightingContext, model: &dyn LightModel) -> Color {
         self.setup_lights_node();
 
         model.start(self, context);
@@ -2321,7 +2257,14 @@ mod tests {
             ))
     }
 
-    fn point(id: u32, color: Color, intensity: f32, position: Vector3, distance: f32, decay: f32) -> Light {
+    fn point(
+        id: u32,
+        color: Color,
+        intensity: f32,
+        position: Vector3,
+        distance: f32,
+        decay: f32,
+    ) -> Light {
         Light::new(LightKind::Point { distance, decay })
             .with_id(id)
             .with_color(color)
@@ -2356,13 +2299,7 @@ mod tests {
         ))
     }
 
-    fn rect_area(
-        id: u32,
-        color: Color,
-        intensity: f32,
-        width: f32,
-        height: f32,
-    ) -> Light {
+    fn rect_area(id: u32, color: Color, intensity: f32, width: f32, height: f32) -> Light {
         Light::new(LightKind::RectArea { width, height })
             .with_id(id)
             .with_color(color)
@@ -2432,7 +2369,9 @@ mod tests {
         ));
         let mut context = context_with(Vector3::UNIT_Y, Vector3::UNIT_Y);
 
-        let data = node.setup_direct(&mut context).expect("directional direct data");
+        let data = node
+            .setup_direct(&mut context)
+            .expect("directional direct data");
         assert!((data.light_direction - Vector3::UNIT_Y).length() < 1e-6);
         assert_eq!(data.light_color, Color::WHITE);
 
@@ -2460,12 +2399,7 @@ mod tests {
 
     #[test]
     fn lighting_directional_target_direction() {
-        let mut light = directional(
-            1,
-            Color::WHITE,
-            1.0,
-            Vector3::new(0.0, 0.0, 10.0),
-        );
+        let mut light = directional(1, Color::WHITE, 1.0, Vector3::new(0.0, 0.0, 10.0));
         light.target_position = Vector3::ZERO;
         let node = DirectionalLightNode::new(light);
         let direction = node.analytic.light_target_direction(&Matrix4::identity());
@@ -2513,14 +2447,7 @@ mod tests {
 
     #[test]
     fn lighting_point_at_light_position_is_bright() {
-        let node = PointLightNode::new(point(
-            1,
-            Color::WHITE,
-            1.0,
-            Vector3::ZERO,
-            0.0,
-            2.0,
-        ));
+        let node = PointLightNode::new(point(1, Color::WHITE, 1.0, Vector3::ZERO, 0.0, 2.0));
         let mut context = LightingContext::new();
         let data = node.setup_direct(&mut context).expect("point direct data");
         // 0^2 = 0 -> max(0, 0.01) -> 1/0.01 = 100
@@ -2723,11 +2650,7 @@ mod tests {
         node.setup(&mut context, &LambertLightingModel);
 
         // band 0 only: irradiance = c0 * 0.886227 * intensity
-        let expected = Color::new_rgb(
-            0.886227 * 2.0,
-            0.886227 * 4.0,
-            0.886227 * 6.0,
-        );
+        let expected = Color::new_rgb(0.886227 * 2.0, 0.886227 * 4.0, 0.886227 * 6.0);
         assert_color_approx(context.irradiance, expected, 1e-5);
     }
 
@@ -2749,12 +2672,7 @@ mod tests {
     fn lights_node_iterate() {
         let mut lights_node = lights(vec![
             ambient(2, Color::new_rgb(0.0, 0.0, 1.0), 2.0),
-            directional(
-                3,
-                Color::WHITE,
-                1.0,
-                Vector3::new(0.0, 10.0, 0.0),
-            ),
+            directional(3, Color::WHITE, 1.0, Vector3::new(0.0, 10.0, 0.0)),
             ambient(1, Color::new_rgb(1.0, 0.0, 0.0), 1.0),
         ]);
 
@@ -2833,11 +2751,7 @@ mod tests {
         lights_node.add_material_lighting(Box::new(TestLightNode));
         let mut context = LightingContext::new();
         lights_node.setup(&mut context, &LambertLightingModel);
-        assert_color_approx(
-            context.irradiance,
-            Color::new_rgb(1.0, 1.0, 0.0),
-            1e-6,
-        );
+        assert_color_approx(context.irradiance, Color::new_rgb(1.0, 1.0, 0.0), 1e-6);
     }
 
     #[test]
@@ -2846,11 +2760,7 @@ mod tests {
         let mut context = LightingContext::new();
         context.light_probe_irradiance = Some(Color::new_rgb(0.0, 0.0, 1.0));
         lights_node.setup(&mut context, &LambertLightingModel);
-        assert_color_approx(
-            context.irradiance,
-            Color::new_rgb(1.0, 0.0, 1.0),
-            1e-6,
-        );
+        assert_color_approx(context.irradiance, Color::new_rgb(1.0, 0.0, 1.0), 1e-6);
     }
 
     // ── acceptance: lighting_attenuation ─────────────────────────────────────
@@ -3186,8 +3096,16 @@ mod tests {
         context.direct_specular = Color::new_rgb(0.0, 0.0, 1.0);
 
         assert_color_approx(context.total_diffuse(), Color::new_rgb(1.0, 1.0, 0.0), 1e-6);
-        assert_color_approx(context.total_specular(), Color::new_rgb(0.0, 0.0, 1.0), 1e-6);
-        assert_color_approx(context.outgoing_light(), Color::new_rgb(1.0, 1.0, 1.0), 1e-6);
+        assert_color_approx(
+            context.total_specular(),
+            Color::new_rgb(0.0, 0.0, 1.0),
+            1e-6,
+        );
+        assert_color_approx(
+            context.outgoing_light(),
+            Color::new_rgb(1.0, 1.0, 1.0),
+            1e-6,
+        );
     }
 
     #[test]
@@ -3196,11 +3114,7 @@ mod tests {
         context.direct_diffuse = Color::new_rgb(1.0, 1.0, 0.0);
         context.backdrop = Some(Color::BLACK);
         context.backdrop_alpha = Some(0.5);
-        assert_color_approx(
-            context.total_diffuse(),
-            Color::new_rgb(0.5, 0.5, 0.0),
-            1e-6,
-        );
+        assert_color_approx(context.total_diffuse(), Color::new_rgb(0.5, 0.5, 0.0), 1e-6);
 
         context.backdrop_alpha = None;
         assert_eq!(context.total_diffuse(), Color::BLACK);
@@ -3266,10 +3180,24 @@ mod tests {
     fn light_kind_defaults() {
         assert_eq!(LightKind::default(), LightKind::Ambient);
         assert_eq!(
-            LightKind::Point { distance: 0.0, decay: 2.0 },
-            LightKind::Point { distance: 0.0, decay: 2.0 }
+            LightKind::Point {
+                distance: 0.0,
+                decay: 2.0
+            },
+            LightKind::Point {
+                distance: 0.0,
+                decay: 2.0
+            }
         );
-        assert!(matches!(LightKind::Spot { distance: 0.0, angle: PI / 3.0, penumbra: 0.0, decay: 2.0 }, LightKind::Spot { .. }));
+        assert!(matches!(
+            LightKind::Spot {
+                distance: 0.0,
+                angle: PI / 3.0,
+                penumbra: 0.0,
+                decay: 2.0
+            },
+            LightKind::Spot { .. }
+        ));
     }
 
     #[test]
@@ -3353,8 +3281,14 @@ mod tests {
         assert!(ambient_node.as_any().is::<AmbientLightNode>());
         assert_eq!(ambient_node.light_id(), 1);
 
-        let hemisphere = Light::new(LightKind::Hemisphere { ground_color: Color::BLACK });
-        assert!(light_node_for(&hemisphere).as_any().is::<HemisphereLightNode>());
+        let hemisphere = Light::new(LightKind::Hemisphere {
+            ground_color: Color::BLACK,
+        });
+        assert!(
+            light_node_for(&hemisphere)
+                .as_any()
+                .is::<HemisphereLightNode>()
+        );
 
         let point = point(1, Color::WHITE, 1.0, Vector3::ZERO, 0.0, 2.0);
         assert!(light_node_for(&point).as_any().is::<PointLightNode>());
@@ -3450,7 +3384,8 @@ mod tests {
 
     #[test]
     fn direct_point_light_normalizes() {
-        let (direction, color) = direct_point_light(Color::WHITE, Vector3::new(0.0, 0.0, 5.0), 0.0, 2.0);
+        let (direction, color) =
+            direct_point_light(Color::WHITE, Vector3::new(0.0, 0.0, 5.0), 0.0, 2.0);
         assert!((direction - Vector3::UNIT_Z).length() < 1e-6);
         assert!((color.r - 0.04).abs() < 1e-6);
     }
@@ -3487,7 +3422,10 @@ mod tests {
         // CONTRACTS.md §14.1 GPU uploads: the SH coefficient array is uploaded
         // to the GPU as a uniform; bytemuck byte length must match size_of.
         let sh = SphericalHarmonics3::new();
-        assert_eq!(bytemuck::bytes_of(&sh).len(), size_of::<SphericalHarmonics3>());
+        assert_eq!(
+            bytemuck::bytes_of(&sh).len(),
+            size_of::<SphericalHarmonics3>()
+        );
         assert_eq!(size_of::<SphericalHarmonics3>(), 108);
         assert_eq!(bytemuck::bytes_of(&sh).len(), 108);
     }
@@ -3509,20 +3447,8 @@ mod tests {
             .with_id(2)
             .with_color(Color::WHITE)
             .with_matrix_world(Matrix4::make_translation(0.0, 1.0, 0.0)),
-            directional(
-                3,
-                Color::WHITE,
-                1.0,
-                Vector3::new(0.0, 10.0, 0.0),
-            ),
-            point(
-                4,
-                Color::WHITE,
-                1.0,
-                Vector3::new(0.0, 0.0, 5.0),
-                0.0,
-                2.0,
-            ),
+            directional(3, Color::WHITE, 1.0, Vector3::new(0.0, 10.0, 0.0)),
+            point(4, Color::WHITE, 1.0, Vector3::new(0.0, 0.0, 5.0), 0.0, 2.0),
             spot(
                 5,
                 Color::WHITE,

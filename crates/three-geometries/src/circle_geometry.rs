@@ -1,4 +1,4 @@
-﻿//! `CircleGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/CircleGeometry.js`.
+//! `CircleGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/CircleGeometry.js`.
 //!
 //! A simple shape of Euclidean geometry, built from a number of triangular
 //! segments oriented around a central point and extending as far out as a given
@@ -16,8 +16,8 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use crate::box_geometry::{build_primitive_geometry, PrimitiveBuffers};
 use crate::BufferGeometry;
+use crate::box_geometry::{PrimitiveBuffers, build_primitive_geometry};
 
 /// Parameters for [`CircleGeometry`].
 ///
@@ -47,7 +47,12 @@ impl CircleGeometryParameters {
     /// arguments; Rust has no default arguments, so this constructor provides
     /// them explicitly.
     pub fn new() -> Self {
-        Self { radius: 1.0, segments: 32, theta_start: 0.0, theta_length: PI * 2.0 }
+        Self {
+            radius: 1.0,
+            segments: 32,
+            theta_start: 0.0,
+            theta_length: PI * 2.0,
+        }
     }
 }
 
@@ -94,7 +99,9 @@ impl CircleGeometry {
 
             // uvs
 
-            buffers.uvs.push([(x / radius + 1.0) / 2.0, (y / radius + 1.0) / 2.0]);
+            buffers
+                .uvs
+                .push([(x / radius + 1.0) / 2.0, (y / radius + 1.0) / 2.0]);
         }
 
         // indices
@@ -106,7 +113,10 @@ impl CircleGeometry {
         }
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -253,7 +263,8 @@ mod tests {
 
     #[test]
     fn circle_geometry_bounding_sphere() {
-        let mut geometry = CircleGeometry::new(CircleGeometryParameters::new()).into_buffer_geometry();
+        let mut geometry =
+            CircleGeometry::new(CircleGeometryParameters::new()).into_buffer_geometry();
         geometry.compute_bounding_sphere();
         let sphere = geometry
             .bounding_sphere

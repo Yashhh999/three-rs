@@ -28,7 +28,10 @@
 //! [`LightShadow`](crate::shadow::LightShadow).
 
 // 1:1 Three.js parity requires exact float comparisons (cascade split tests).
-#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 Three.js parity requires exact float comparisons"
+)]
 
 use std::ops::{Deref, DerefMut};
 
@@ -36,7 +39,7 @@ use three_core::OrthographicCamera;
 use three_math::Matrix4;
 
 use crate::shadow::{LightShadow, ShadowCamera};
-use crate::shadow_map::{CascadeConfig, CascadeSplitMode, CASCADE_COUNT};
+use crate::shadow_map::{CASCADE_COUNT, CascadeConfig, CascadeSplitMode};
 
 /// The shadow configuration of a directional light.
 ///
@@ -113,7 +116,12 @@ impl DirectionalLightShadow {
     /// `[near, near + (far - near) / 4, ..., far]`, which for `near = 0` is
     /// exactly the upstream note `[near, far / 4, far / 2, far * 3 / 4, far]`.
     #[must_use]
-    pub fn cascade_splits(&self, near: f32, far: f32, split_mode: CascadeSplitMode) -> [f32; CASCADE_COUNT + 1] {
+    pub fn cascade_splits(
+        &self,
+        near: f32,
+        far: f32,
+        split_mode: CascadeSplitMode,
+    ) -> [f32; CASCADE_COUNT + 1] {
         CascadeConfig::compute_splits(near, far, split_mode)
     }
 
@@ -304,10 +312,22 @@ mod tests {
         assert_eq!(shadow.viewports.len(), CASCADE_COUNT);
         assert_eq!(shadow.frame_extents, Vector2::new(2.0, 2.0));
         // 2×2 grid viewports in upstream viewport units (each 1×1).
-        assert_eq!(shadow.viewports[0], three_math::Vector4::new(0.0, 0.0, 1.0, 1.0));
-        assert_eq!(shadow.viewports[1], three_math::Vector4::new(1.0, 0.0, 1.0, 1.0));
-        assert_eq!(shadow.viewports[2], three_math::Vector4::new(0.0, 1.0, 1.0, 1.0));
-        assert_eq!(shadow.viewports[3], three_math::Vector4::new(1.0, 1.0, 1.0, 1.0));
+        assert_eq!(
+            shadow.viewports[0],
+            three_math::Vector4::new(0.0, 0.0, 1.0, 1.0)
+        );
+        assert_eq!(
+            shadow.viewports[1],
+            three_math::Vector4::new(1.0, 0.0, 1.0, 1.0)
+        );
+        assert_eq!(
+            shadow.viewports[2],
+            three_math::Vector4::new(0.0, 1.0, 1.0, 1.0)
+        );
+        assert_eq!(
+            shadow.viewports[3],
+            three_math::Vector4::new(1.0, 1.0, 1.0, 1.0)
+        );
         assert_eq!(config.splits.len(), 5);
     }
 
@@ -325,7 +345,9 @@ mod tests {
         assert_eq!(other.bias, -0.0005);
 
         // with_camera preserves the shared defaults.
-        let custom = DirectionalLightShadow::with_camera(OrthographicCamera::new(-10.0, 10.0, 10.0, -10.0, 0.1, 100.0));
+        let custom = DirectionalLightShadow::with_camera(OrthographicCamera::new(
+            -10.0, 10.0, 10.0, -10.0, 0.1, 100.0,
+        ));
         assert_eq!(custom.camera.left, -10.0);
         assert_eq!(custom.intensity, 1.0);
     }

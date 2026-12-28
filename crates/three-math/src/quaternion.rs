@@ -21,11 +21,11 @@
 // `#[derive(Pod, Zeroable)]`; see the SAFETY comment on each impl.
 #![allow(unsafe_code)]
 
-use bytemuck::{Pod, Zeroable};
 use crate::euler::Euler;
 use crate::euler::EulerOrder;
 use crate::matrix4::Matrix4;
 use crate::vector3::Vector3;
+use bytemuck::{Pod, Zeroable};
 
 /// A quaternion `(x, y, z, w)` representing a rotation.
 ///
@@ -56,7 +56,12 @@ unsafe impl Pod for Quaternion {}
 
 impl Quaternion {
     /// The identity quaternion `(0, 0, 0, 1)`.
-    pub const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    pub const IDENTITY: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        w: 1.0,
+    };
 
     /// Creates a new quaternion from its four components.
     ///
@@ -646,7 +651,12 @@ impl From<glam::Quat> for Quaternion {
     /// Converts a `glam::Quat` into a `Quaternion`.
     fn from(q: glam::Quat) -> Self {
         let a: [f32; 4] = q.into();
-        Self { x: a[0], y: a[1], z: a[2], w: a[3] }
+        Self {
+            x: a[0],
+            y: a[1],
+            z: a[2],
+            w: a[3],
+        }
     }
 }
 
@@ -682,10 +692,7 @@ mod tests {
 
     /// Asserts two quaternions are equal up to 1e-6.
     fn assert_close(a: &Quaternion, b: &Quaternion) {
-        assert!(
-            close_quat(a, b),
-            "quaternions differ: {a:?} vs {b:?}"
-        );
+        assert!(close_quat(a, b), "quaternions differ: {a:?} vs {b:?}");
     }
 
     /// Rotates `v` by `q` using the explicit formula `v' = q * v * q^-1`,
@@ -735,7 +742,8 @@ mod tests {
     #[test]
     fn quaternion_set_from_axis_angle() {
         // 90 degrees about Y
-        let q = Quaternion::from_axis_angle(&Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
+        let q =
+            Quaternion::from_axis_angle(&Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
         let s = sqrt_half();
         assert_close(&q, &Quaternion::new(0.0, s, 0.0, s));
 
@@ -753,7 +761,8 @@ mod tests {
         assert_close(&qd, &Quaternion::new(0.5, 0.5, 0.5, 0.5));
 
         // rotating X by 90deg about Z maps X -> Y
-        let qz = Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let qz =
+            Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
         let v = rotate_vector(&qz, &Vector3::new(1.0, 0.0, 0.0));
         assert!(close(v.x, 0.0) && close(v.y, 1.0) && close(v.z, 0.0));
     }
@@ -783,21 +792,27 @@ mod tests {
 
         // 180deg about X: diag(1,-1,-1), trace = -1 -> m11 branch
         let mut m = Matrix4::identity();
-        m.set(1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        m.set(
+            1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        );
         let mut q = Quaternion::default();
         q.set_from_rotation_matrix(&m);
         assert_close(&q, &Quaternion::new(1.0, 0.0, 0.0, 0.0));
 
         // 180deg about Y: diag(-1,1,-1) -> m22 branch
         let mut m = Matrix4::identity();
-        m.set(-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        m.set(
+            -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        );
         let mut q = Quaternion::default();
         q.set_from_rotation_matrix(&m);
         assert_close(&q, &Quaternion::new(0.0, 1.0, 0.0, 0.0));
 
         // 180deg about Z: diag(-1,-1,1) -> else branch
         let mut m = Matrix4::identity();
-        m.set(-1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        m.set(
+            -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        );
         let mut q = Quaternion::default();
         q.set_from_rotation_matrix(&m);
         assert_close(&q, &Quaternion::new(0.0, 0.0, 1.0, 0.0));
@@ -806,7 +821,8 @@ mod tests {
     #[test]
     fn quaternion_slerp() {
         let qa = Quaternion::IDENTITY;
-        let qb = Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let qb =
+            Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
 
         // t = 0 and t = 1 are the endpoints
         let mut q = qa;
@@ -819,7 +835,10 @@ mod tests {
         // t = 0.5 is the halfway rotation (45deg about Z, i.e. half-angle 22.5deg)
         let mut q = qa;
         q.slerp(&qb, 0.5);
-        let (s, c) = (std::f32::consts::FRAC_PI_8.sin(), std::f32::consts::FRAC_PI_8.cos());
+        let (s, c) = (
+            std::f32::consts::FRAC_PI_8.sin(),
+            std::f32::consts::FRAC_PI_8.cos(),
+        );
         assert_close(&q, &Quaternion::new(0.0, 0.0, s, c));
         // and it stays unit length
         assert!(close(q.length(), 1.0));
@@ -970,7 +989,10 @@ mod tests {
 
         let a = Quaternion::new(1.0, 2.0, 3.0, 4.0);
         let b = Quaternion::new(5.0, 6.0, 7.0, 8.0);
-        assert!(close(a.dot(&b), 1.0 * 5.0 + 2.0 * 6.0 + 3.0 * 7.0 + 4.0 * 8.0));
+        assert!(close(
+            a.dot(&b),
+            1.0 * 5.0 + 2.0 * 6.0 + 3.0 * 7.0 + 4.0 * 8.0
+        ));
     }
 
     #[test]
@@ -997,7 +1019,8 @@ mod tests {
     #[test]
     fn quaternion_angle_to_and_rotate_towards() {
         let qa = Quaternion::IDENTITY;
-        let qb = Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let qb =
+            Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
         assert!(close(qa.angle_to(&qb), std::f32::consts::FRAC_PI_2));
         assert!(close(qa.angle_to(&qa), 0.0));
         // antipodal quaternions represent the same rotation: angle 0
@@ -1024,17 +1047,26 @@ mod tests {
     fn quaternion_slerp_flat() {
         let qa = [0.0f32, 0.0, 0.0, 1.0];
         let qb = [0.0f32, 0.0, sqrt_half(), sqrt_half()];
-        let (s, c) = (std::f32::consts::FRAC_PI_8.sin(), std::f32::consts::FRAC_PI_8.cos());
+        let (s, c) = (
+            std::f32::consts::FRAC_PI_8.sin(),
+            std::f32::consts::FRAC_PI_8.cos(),
+        );
         let mut dst = [0.0f32; 4];
         Quaternion::slerp_flat(&mut dst, 0, &qa, 0, &qb, 0, 0.5);
-        assert_close(&Quaternion::from_array(&dst), &Quaternion::new(0.0, 0.0, s, c));
+        assert_close(
+            &Quaternion::from_array(&dst),
+            &Quaternion::new(0.0, 0.0, s, c),
+        );
 
         // with offsets
         let src0 = [9.0f32, 0.0, 0.0, 0.0, 1.0];
         let src1 = [9.0f32, 0.0, 0.0, sqrt_half(), sqrt_half()];
         let mut dst2 = [0.0f32; 6];
         Quaternion::slerp_flat(&mut dst2, 2, &src0, 1, &src1, 1, 0.5);
-        assert_close(&Quaternion::from_array(&dst2[2..]), &Quaternion::new(0.0, 0.0, s, c));
+        assert_close(
+            &Quaternion::from_array(&dst2[2..]),
+            &Quaternion::new(0.0, 0.0, s, c),
+        );
 
         // identical inputs are copied through unchanged
         let mut dst3 = [0.0f32; 4];
@@ -1049,14 +1081,20 @@ mod tests {
         let qy = [0.0f32, s, 0.0, s];
         let mut dst = [0.0f32; 4];
         Quaternion::multiply_quaternions_flat(&mut dst, 0, &qx, 0, &qy, 0);
-        assert_close(&Quaternion::from_array(&dst), &Quaternion::new(0.5, 0.5, 0.5, 0.5));
+        assert_close(
+            &Quaternion::from_array(&dst),
+            &Quaternion::new(0.5, 0.5, 0.5, 0.5),
+        );
 
         // with offsets
         let a = [9.0f32, s, 0.0, 0.0, s];
         let b = [9.0f32, 0.0f32, s, 0.0, s];
         let mut dst2 = [0.0f32; 6];
         Quaternion::multiply_quaternions_flat(&mut dst2, 2, &a, 1, &b, 1);
-        assert_close(&Quaternion::from_array(&dst2[2..]), &Quaternion::new(0.5, 0.5, 0.5, 0.5));
+        assert_close(
+            &Quaternion::from_array(&dst2[2..]),
+            &Quaternion::new(0.5, 0.5, 0.5, 0.5),
+        );
     }
 
     #[test]
@@ -1157,7 +1195,10 @@ mod tests {
         let expected = Quaternion::from(gmid);
         // glam slerp may take the opposite sign; accept either.
         let same = close_quat(&mid, &expected)
-            || close_quat(&mid, &Quaternion::new(-expected.x, -expected.y, -expected.z, -expected.w));
+            || close_quat(
+                &mid,
+                &Quaternion::new(-expected.x, -expected.y, -expected.z, -expected.w),
+            );
         assert!(same, "slerp mismatch: {mid:?} vs {expected:?}");
     }
 

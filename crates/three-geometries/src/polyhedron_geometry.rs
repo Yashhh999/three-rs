@@ -88,7 +88,10 @@ impl PolyhedronGeometry {
             parameters.radius,
             parameters.detail,
         );
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -286,13 +289,7 @@ fn correct_seam(uv_buffer: &mut [f32]) {
 }
 
 /// Applies the two upstream `correctUV` rules to `uv_buffer[stride]`.
-fn correct_uv(
-    uv_buffer: &mut [f32],
-    stride: usize,
-    uv: &Vector2,
-    vector: &Vector3,
-    azimuth: f32,
-) {
+fn correct_uv(uv_buffer: &mut [f32], stride: usize, uv: &Vector2, vector: &Vector3, azimuth: f32) {
     if azimuth < 0.0 && uv.x == 1.0 {
         uv_buffer[stride] = uv.x - 1.0;
     }
@@ -308,8 +305,16 @@ fn correct_uvs(vertex_buffer: &[f32], uv_buffer: &mut [f32]) {
     let mut j = 0;
     while i < vertex_buffer.len() {
         let a = Vector3::new(vertex_buffer[i], vertex_buffer[i + 1], vertex_buffer[i + 2]);
-        let b = Vector3::new(vertex_buffer[i + 3], vertex_buffer[i + 4], vertex_buffer[i + 5]);
-        let c = Vector3::new(vertex_buffer[i + 6], vertex_buffer[i + 7], vertex_buffer[i + 8]);
+        let b = Vector3::new(
+            vertex_buffer[i + 3],
+            vertex_buffer[i + 4],
+            vertex_buffer[i + 5],
+        );
+        let c = Vector3::new(
+            vertex_buffer[i + 6],
+            vertex_buffer[i + 7],
+            vertex_buffer[i + 8],
+        );
 
         let uv_a = Vector2::new(uv_buffer[j], uv_buffer[j + 1]);
         let uv_b = Vector2::new(uv_buffer[j + 2], uv_buffer[j + 3]);
@@ -417,7 +422,10 @@ mod tests {
         assert_eq!(p.radius, 1.0);
         assert_eq!(p.detail, 0);
         assert_eq!(format!("{:?}", p.clone()), format!("{:?}", p));
-        assert_eq!(format!("{:?}", p), format!("{:?}", PolyhedronParameters::default()));
+        assert_eq!(
+            format!("{:?}", p),
+            format!("{:?}", PolyhedronParameters::default())
+        );
     }
 
     #[test]
@@ -443,7 +451,11 @@ mod tests {
                 radius: 1.0,
                 detail,
             });
-            assert_eq!(geometry.vertex_count() as usize, expected, "detail={detail}");
+            assert_eq!(
+                geometry.vertex_count() as usize,
+                expected,
+                "detail={detail}"
+            );
             assert_eq!(geometry.index_count(), 0, "polyhedra are non-indexed");
         }
     }
@@ -493,7 +505,11 @@ mod tests {
             let positions = f32_array(&geometry, "position");
             for chunk in positions.chunks_exact(3) {
                 let v = Vector3::new(chunk[0], chunk[1], chunk[2]);
-                assert!(approx(v.length(), radius), "len={} radius={radius}", v.length());
+                assert!(
+                    approx(v.length(), radius),
+                    "len={} radius={radius}",
+                    v.length()
+                );
             }
         }
     }
@@ -568,8 +584,18 @@ mod tests {
             (1.0, 0.5),   // (1,0,0): azimuth = PI -> u = 1
         ];
         for (i, (u, v)) in expected.iter().enumerate() {
-            assert!(approx(uvs[2 * i], *u), "u[{}]={} expected={u}", i, uvs[2 * i]);
-            assert!(approx(uvs[2 * i + 1], *v), "v[{}]={} expected={v}", i, uvs[2 * i + 1]);
+            assert!(
+                approx(uvs[2 * i], *u),
+                "u[{}]={} expected={u}",
+                i,
+                uvs[2 * i]
+            );
+            assert!(
+                approx(uvs[2 * i + 1], *v),
+                "v[{}]={} expected={v}",
+                i,
+                uvs[2 * i + 1]
+            );
         }
     }
 
@@ -621,8 +647,14 @@ mod tests {
         assert!(approx(azimuth(&Vector3::new(-1.0, 0.0, 0.0)), 0.0));
         assert!(approx(azimuth(&Vector3::new(0.0, 0.0, 1.0)), FRAC_PI_2));
         assert!(approx(azimuth(&Vector3::new(0.0, 0.0, -1.0)), -FRAC_PI_2));
-        assert!(approx(inclination(&Vector3::new(0.0, 1.0, 0.0)), -FRAC_PI_2));
-        assert!(approx(inclination(&Vector3::new(0.0, -1.0, 0.0)), FRAC_PI_2));
+        assert!(approx(
+            inclination(&Vector3::new(0.0, 1.0, 0.0)),
+            -FRAC_PI_2
+        ));
+        assert!(approx(
+            inclination(&Vector3::new(0.0, -1.0, 0.0)),
+            FRAC_PI_2
+        ));
         assert!(approx(inclination(&Vector3::new(1.0, 0.0, 0.0)), 0.0));
         assert!(approx(inclination(&Vector3::new(0.0, 0.0, 1.0)), 0.0));
     }
@@ -651,17 +683,35 @@ mod tests {
     fn test_polyhedron_correct_uv() {
         // azimuth < 0 and uv.x == 1 -> uv.x - 1.
         let mut uvs = [1.0_f32, 0.5];
-        correct_uv(&mut uvs, 0, &Vector2::new(1.0, 0.5), &Vector3::new(1.0, 0.0, 0.0), -1.0);
+        correct_uv(
+            &mut uvs,
+            0,
+            &Vector2::new(1.0, 0.5),
+            &Vector3::new(1.0, 0.0, 0.0),
+            -1.0,
+        );
         assert!(approx(uvs[0], 0.0));
 
         // vector on the Y axis (x == 0 && z == 0) -> recompute from azimuth.
         let mut uvs = [0.3_f32, 0.5];
-        correct_uv(&mut uvs, 0, &Vector2::new(0.3, 0.5), &Vector3::new(0.0, 1.0, 0.0), 1.0);
+        correct_uv(
+            &mut uvs,
+            0,
+            &Vector2::new(0.3, 0.5),
+            &Vector3::new(0.0, 1.0, 0.0),
+            1.0,
+        );
         assert!(approx(uvs[0], 1.0 / 2.0 / PI + 0.5));
 
         // No correction.
         let mut uvs = [0.4_f32, 0.5];
-        correct_uv(&mut uvs, 0, &Vector2::new(0.4, 0.5), &Vector3::new(1.0, 0.0, 0.0), 1.0);
+        correct_uv(
+            &mut uvs,
+            0,
+            &Vector2::new(0.4, 0.5),
+            &Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        );
         assert!(approx(uvs[0], 0.4));
     }
 
@@ -677,7 +727,10 @@ mod tests {
         });
         let positions = f32_array(&geometry, "position");
         assert_eq!(positions.len(), 9);
-        assert!(positions.iter().all(|v| v.is_nan()), "positions={positions:?}");
+        assert!(
+            positions.iter().all(|v| v.is_nan()),
+            "positions={positions:?}"
+        );
     }
 
     #[test]
@@ -744,9 +797,21 @@ mod tests {
         let s = (3.0_f32).sqrt();
         let expected = [
             [(1.0 / s * 1e6).round() as i32; 3],
-            [(-1.0 / s * 1e6).round() as i32, (-1.0 / s * 1e6).round() as i32, (1.0 / s * 1e6).round() as i32],
-            [(-1.0 / s * 1e6).round() as i32, (1.0 / s * 1e6).round() as i32, (-1.0 / s * 1e6).round() as i32],
-            [(1.0 / s * 1e6).round() as i32, (-1.0 / s * 1e6).round() as i32, (-1.0 / s * 1e6).round() as i32],
+            [
+                (-1.0 / s * 1e6).round() as i32,
+                (-1.0 / s * 1e6).round() as i32,
+                (1.0 / s * 1e6).round() as i32,
+            ],
+            [
+                (-1.0 / s * 1e6).round() as i32,
+                (1.0 / s * 1e6).round() as i32,
+                (-1.0 / s * 1e6).round() as i32,
+            ],
+            [
+                (1.0 / s * 1e6).round() as i32,
+                (-1.0 / s * 1e6).round() as i32,
+                (-1.0 / s * 1e6).round() as i32,
+            ],
         ];
         for e in expected {
             assert!(unique.contains(&e), "missing {e:?} in {unique:?}");

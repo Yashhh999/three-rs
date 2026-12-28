@@ -39,9 +39,7 @@
 // (no float equality tests).
 #![allow(clippy::float_cmp)]
 
-use three_core::{
-    CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World,
-};
+use three_core::{CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World};
 use three_math::{Quaternion, Vector2, Vector3};
 
 use crate::orbit_controls::{DomElement, InputEvent, InputKind};
@@ -337,15 +335,13 @@ impl FlyControls {
     /// Upstream `_getContainerDimensions` — the element's offset metrics.
     fn container_dimensions(&self) -> (Vector2, Vector2) {
         // (size, offset)
-        self.dom_element.map_or(
-            (Vector2::new(1.0, 1.0), Vector2::ZERO),
-            |element| {
+        self.dom_element
+            .map_or((Vector2::new(1.0, 1.0), Vector2::ZERO), |element| {
                 (
                     Vector2::new(element.offset_width, element.offset_height),
                     Vector2::new(element.offset_left, element.offset_top),
                 )
-            },
-        )
+            })
     }
 
     // ------------------------------------------------------------------
@@ -431,10 +427,8 @@ impl FlyControls {
             let half_width = size.x / 2.0;
             let half_height = size.y / 2.0;
 
-            self.move_state.yaw_left =
-                -((event.page.x - offset.x) - half_width) / half_width;
-            self.move_state.pitch_down =
-                ((event.page.y - offset.y) - half_height) / half_height;
+            self.move_state.yaw_left = -((event.page.x - offset.x) - half_width) / half_width;
+            self.move_state.pitch_down = ((event.page.y - offset.y) - half_height) / half_height;
 
             self.update_rotation_vector();
         }
@@ -767,12 +761,8 @@ mod tests {
         controls.drag_to_look = true;
 
         // Without a drag, pointer motion is ignored.
-        let movement = InputEvent::pointer(
-            InputKind::PointerMove,
-            1,
-            false,
-            Vector2::new(100.0, 100.0),
-        );
+        let movement =
+            InputEvent::pointer(InputKind::PointerMove, 1, false, Vector2::new(100.0, 100.0));
         controls.handle_event(&movement);
         assert_eq!(controls.rotation_vector(), Vector3::ZERO);
 
@@ -781,22 +771,14 @@ mod tests {
         controls.handle_event(&down);
         assert_eq!(controls.status(), 1);
 
-        let centre = InputEvent::pointer(
-            InputKind::PointerMove,
-            1,
-            false,
-            Vector2::new(50.0, 50.0),
-        );
+        let centre =
+            InputEvent::pointer(InputKind::PointerMove, 1, false, Vector2::new(50.0, 50.0));
         controls.handle_event(&centre);
         assert_near(controls.rotation_vector().x, 0.0, EPS_TEST);
         assert_near(controls.rotation_vector().y, 0.0, EPS_TEST);
 
-        let corner = InputEvent::pointer(
-            InputKind::PointerMove,
-            1,
-            false,
-            Vector2::new(100.0, 100.0),
-        );
+        let corner =
+            InputEvent::pointer(InputKind::PointerMove, 1, false, Vector2::new(100.0, 100.0));
         controls.handle_event(&corner);
         // yawLeft = -((100 - 0) - 50)/50 = -1 ; pitchDown = ((100 - 0) - 50)/50 = 1
         assert_near(controls.rotation_vector().y, -1.0, EPS_TEST);
@@ -849,12 +831,8 @@ mod tests {
 
         let down = InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&down);
-        let movement = InputEvent::pointer(
-            InputKind::PointerMove,
-            1,
-            false,
-            Vector2::new(100.0, 100.0),
-        );
+        let movement =
+            InputEvent::pointer(InputKind::PointerMove, 1, false, Vector2::new(100.0, 100.0));
         controls.handle_event(&movement);
         assert_ne!(controls.rotation_vector(), Vector3::ZERO);
 

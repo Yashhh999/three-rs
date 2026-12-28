@@ -213,9 +213,7 @@ mod tests {
     use super::*;
 
     fn faces(width: u32, height: u32) -> Vec<Image> {
-        (0..6)
-            .map(|_| Image::new_rgba8(width, height))
-            .collect()
+        (0..6).map(|_| Image::new_rgba8(width, height)).collect()
     }
 
     #[test]
@@ -241,9 +239,18 @@ mod tests {
         assert_eq!(texture.texture.height(), 0.0);
         assert_eq!(texture.texture.depth(), 0.0);
         // Untouched Texture defaults.
-        assert_eq!(texture.texture.min_filter, crate::texture::TextureFilter::LinearMipmapLinear);
-        assert_eq!(texture.texture.mag_filter, crate::texture::TextureFilter::Linear);
-        assert_eq!(texture.texture.wrap_s, crate::texture::Wrapping::ClampToEdge);
+        assert_eq!(
+            texture.texture.min_filter,
+            crate::texture::TextureFilter::LinearMipmapLinear
+        );
+        assert_eq!(
+            texture.texture.mag_filter,
+            crate::texture::TextureFilter::Linear
+        );
+        assert_eq!(
+            texture.texture.wrap_s,
+            crate::texture::Wrapping::ClampToEdge
+        );
         assert_eq!(texture.texture.anisotropy, 1.0);
         assert_eq!(texture.texture, CubeTexture::default().texture);
         assert_eq!(texture, CubeTexture::default());
@@ -252,10 +259,7 @@ mod tests {
     #[test]
     fn cube_texture_with_images_and_mapping() {
         let images = faces(2, 2);
-        let texture = CubeTexture::with_images_and_mapping(
-            images,
-            TextureMapping::CubeRefraction,
-        );
+        let texture = CubeTexture::with_images_and_mapping(images, TextureMapping::CubeRefraction);
         assert_eq!(texture.images.len(), 6);
         assert_eq!(texture.texture.mapping, TextureMapping::CubeRefraction);
     }

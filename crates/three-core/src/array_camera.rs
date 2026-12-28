@@ -177,10 +177,7 @@ mod tests {
     fn assert_elements(actual: &[f32; 16], expected: &[f32; 16]) {
         for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
             let eps = 1e-5 * e.abs().max(1.0);
-            assert!(
-                (a - e).abs() <= eps,
-                "element[{i}] expected {e}, got {a}"
-            );
+            assert!((a - e).abs() <= eps, "element[{i}] expected {e}, got {a}");
         }
     }
 
@@ -197,8 +194,22 @@ mod tests {
         assert_eq!(camera.near, 0.1);
         assert_eq!(camera.far, 2000.0);
         let expected = [
-            2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-            -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
     }
@@ -241,7 +252,8 @@ mod tests {
         assert_eq!(camera.perspective.fov, 75.0);
         assert_eq!(camera.perspective.aspect, 2.0);
         // fov 75, aspect 2: x = 2 * near / (aspect * 2 * top).
-        let expected_x = 2.0 * 0.1 / (2.0 * (2.0 * 0.1 * (std::f32::consts::PI / 180.0 * 0.5 * 75.0).tan()));
+        let expected_x =
+            2.0 * 0.1 / (2.0 * (2.0 * 0.1 * (std::f32::consts::PI / 180.0 * 0.5 * 75.0).tan()));
         assert!((camera.projection_matrix.elements[0] - expected_x).abs() <= 1e-6);
     }
 
@@ -251,14 +263,26 @@ mod tests {
         camera.zoom = 2.0;
         camera.update_projection_matrix();
         let expected = [
-            4.289013841019117, 0.0, 0.0, 0.0, 0.0, 4.289013841019117, 0.0, 0.0, 0.0, 0.0,
-            -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            4.289013841019117,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            4.289013841019117,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
-        let product = multiply_matrices4(
-            &camera.projection_matrix,
-            &camera.projection_matrix_inverse,
-        );
+        let product =
+            multiply_matrices4(&camera.projection_matrix, &camera.projection_matrix_inverse);
         assert_elements(&product.elements, &Matrix4::identity().elements);
     }
 
@@ -298,9 +322,8 @@ mod tests {
         assert!(camera.per_camera_frustum_culled);
 
         // Clone preserves the flags and the sub-camera list.
-        let camera = ArrayCamera::with_cameras(vec![PerspectiveCamera::new(
-            50.0, 1.0, 0.1, 2000.0,
-        )]);
+        let camera =
+            ArrayCamera::with_cameras(vec![PerspectiveCamera::new(50.0, 1.0, 0.1, 2000.0)]);
         let cloned = camera.clone();
         assert_eq!(cloned, camera);
     }

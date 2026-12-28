@@ -197,19 +197,28 @@ impl Interpolation {
     /// Creates a `flat` interpolation.
     #[must_use]
     pub const fn flat() -> Self {
-        Self { kind: InterpolationKind::Flat, sampling: None }
+        Self {
+            kind: InterpolationKind::Flat,
+            sampling: None,
+        }
     }
 
     /// Creates a `perspective` interpolation.
     #[must_use]
     pub const fn perspective() -> Self {
-        Self { kind: InterpolationKind::Perspective, sampling: None }
+        Self {
+            kind: InterpolationKind::Perspective,
+            sampling: None,
+        }
     }
 
     /// Creates a `linear` interpolation.
     #[must_use]
     pub const fn linear() -> Self {
-        Self { kind: InterpolationKind::Linear, sampling: None }
+        Self {
+            kind: InterpolationKind::Linear,
+            sampling: None,
+        }
     }
 
     /// Returns the WGSL `@interpolate(...)` argument list.
@@ -286,7 +295,10 @@ impl UniformTypeExt for UniformType {
     }
 
     fn is_matrix(&self) -> bool {
-        matches!(self, UniformType::Mat2 | UniformType::Mat3 | UniformType::Mat4)
+        matches!(
+            self,
+            UniformType::Mat2 | UniformType::Mat3 | UniformType::Mat4
+        )
     }
 
     fn is_vector(&self) -> bool {
@@ -306,7 +318,10 @@ impl UniformTypeExt for UniformType {
     }
 
     fn is_scalar(&self) -> bool {
-        matches!(self, UniformType::F32 | UniformType::I32 | UniformType::U32 | UniformType::Bool)
+        matches!(
+            self,
+            UniformType::F32 | UniformType::I32 | UniformType::U32 | UniformType::Bool
+        )
     }
 
     fn is_integer(&self) -> bool {
@@ -348,7 +363,10 @@ impl UniformTypeExt for UniformType {
         match self {
             UniformType::F32 | UniformType::I32 | UniformType::U32 | UniformType::Bool => 1,
             UniformType::Vec2 | UniformType::Ivec2 | UniformType::Uvec2 | UniformType::Mat2 => 2,
-            UniformType::Vec3 | UniformType::Ivec3 | UniformType::Uvec3 | UniformType::Color
+            UniformType::Vec3
+            | UniformType::Ivec3
+            | UniformType::Uvec3
+            | UniformType::Color
             | UniformType::Mat3 => 3,
             UniformType::Vec4 | UniformType::Ivec4 | UniformType::Uvec4 | UniformType::Mat4 => 4,
             _ => 0,
@@ -387,7 +405,10 @@ impl UniformTypeExt for UniformType {
             UniformType::Vec3 | UniformType::Ivec3 | UniformType::Uvec3 | UniformType::Color => {
                 Some(4)
             }
-            UniformType::Vec4 | UniformType::Ivec4 | UniformType::Uvec4 | UniformType::Mat2
+            UniformType::Vec4
+            | UniformType::Ivec4
+            | UniformType::Uvec4
+            | UniformType::Mat2
             | UniformType::Mat4 => Some(16),
             UniformType::Mat3 => Some(4),
             _ => None,
@@ -399,9 +420,7 @@ impl UniformTypeExt for UniformType {
 /// `@binding(0) @group(0) var<uniform> camera : CameraUniform;`.
 #[must_use]
 pub fn uniform_wgsl_binding(decl: &UniformDecl) -> String {
-    let ty = decl
-        .ty
-        .wgsl_type();
+    let ty = decl.ty.wgsl_type();
     format!(
         "@binding( {} ) @group( 0 ) var<uniform> {} : {};",
         decl.binding, decl.name, ty
@@ -425,7 +444,12 @@ impl VertexAttribute {
     /// Creates a new vertex attribute.
     #[must_use]
     pub const fn new(name: String, location: u32, ty: UniformType, offset: u32) -> Self {
-        Self { name, location, ty, offset }
+        Self {
+            name,
+            location,
+            ty,
+            offset,
+        }
     }
 }
 
@@ -442,7 +466,9 @@ impl VertexLayout {
     /// Creates an empty vertex layout.
     #[must_use]
     pub const fn new() -> Self {
-        Self { attributes: Vec::new() }
+        Self {
+            attributes: Vec::new(),
+        }
     }
 
     /// Returns the number of attributes.
@@ -460,7 +486,9 @@ impl VertexLayout {
     /// Returns the attribute with the given location.
     #[must_use]
     pub fn get(&self, location: u32) -> Option<&VertexAttribute> {
-        self.attributes.iter().find(|attribute| attribute.location == location)
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.location == location)
     }
 
     /// Returns the location of the named attribute.
@@ -503,7 +531,8 @@ impl VertexLayout {
         let offset = self.stride();
         let alignment = u32::try_from(alignment).unwrap_or(4);
         let aligned = offset.div_ceil(alignment) * alignment;
-        self.attributes.push(VertexAttribute::new(name, location, ty, aligned));
+        self.attributes
+            .push(VertexAttribute::new(name, location, ty, aligned));
         location
     }
 
@@ -714,7 +743,11 @@ impl StructDecl {
     /// Creates a new struct declaration.
     #[must_use]
     pub const fn new(name: String, members: Vec<StructMember>, is_output: bool) -> Self {
-        Self { name, members, is_output }
+        Self {
+            name,
+            members,
+            is_output,
+        }
     }
 }
 
@@ -762,27 +795,180 @@ impl Default for ContextOptions {
 
 /// The WGSL reserved keywords (see <https://www.w3.org/TR/WGSL/#keyword-summary>).
 const WGSL_RESERVED_KEYWORDS: &[&str] = &[
-    "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default",
-    "diagnostic", "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop",
-    "override", "requires", "return", "struct", "switch", "true", "var", "while", "NULL", "Self",
-    "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute",
-    "auto", "await", "become", "binding_array", "cast", "catch", "class", "co_await", "co_return",
-    "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept",
-    "const_cast", "consteval", "constexpr", "constinit", "crate", "debugger", "decltype", "delete",
-    "demote", "demote_to_helper", "do", "dynamic_cast", "enum", "explicit", "export", "extends",
-    "extern", "external", "fallthrough", "filter", "final", "finally", "friend", "from", "fxgroup",
-    "get", "goto", "groupshared", "highp", "impl", "implements", "import", "inline", "instanceof",
-    "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta", "mod",
-    "module", "move", "mut", "mutable", "namespace", "new", "nil", "noexcept", "noinline",
-    "nointerpolation", "non_coherent", "noncoherent", "noperspective", "null", "nullptr", "of",
-    "operator", "package", "packoffset", "partition", "pass", "patch", "pixelfragment", "precise",
-    "precision", "premerge", "priv", "protected", "pub", "public", "readonly", "ref", "regardless",
-    "register", "reinterpret_cast", "require", "resource", "restrict", "self", "set", "shared",
-    "sizeof", "smooth", "snorm", "static", "static_assert", "static_cast", "std", "subroutine",
-    "super", "target", "template", "this", "thread_local", "throw", "trait", "try", "type",
-    "typedef", "typeid", "typename", "typeof", "union", "unless", "unorm", "unsafe", "unsized",
-    "use", "using", "varying", "virtual", "volatile", "wgsl", "where", "with", "writeonly",
-    "yield", "main",
+    "alias",
+    "break",
+    "case",
+    "const",
+    "const_assert",
+    "continue",
+    "continuing",
+    "default",
+    "diagnostic",
+    "discard",
+    "else",
+    "enable",
+    "false",
+    "fn",
+    "for",
+    "if",
+    "let",
+    "loop",
+    "override",
+    "requires",
+    "return",
+    "struct",
+    "switch",
+    "true",
+    "var",
+    "while",
+    "NULL",
+    "Self",
+    "abstract",
+    "active",
+    "alignas",
+    "alignof",
+    "as",
+    "asm",
+    "asm_fragment",
+    "async",
+    "attribute",
+    "auto",
+    "await",
+    "become",
+    "binding_array",
+    "cast",
+    "catch",
+    "class",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "coherent",
+    "column_major",
+    "common",
+    "compile",
+    "compile_fragment",
+    "concept",
+    "const_cast",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "crate",
+    "debugger",
+    "decltype",
+    "delete",
+    "demote",
+    "demote_to_helper",
+    "do",
+    "dynamic_cast",
+    "enum",
+    "explicit",
+    "export",
+    "extends",
+    "extern",
+    "external",
+    "fallthrough",
+    "filter",
+    "final",
+    "finally",
+    "friend",
+    "from",
+    "fxgroup",
+    "get",
+    "goto",
+    "groupshared",
+    "highp",
+    "impl",
+    "implements",
+    "import",
+    "inline",
+    "instanceof",
+    "interface",
+    "layout",
+    "lowp",
+    "macro",
+    "macro_rules",
+    "match",
+    "mediump",
+    "meta",
+    "mod",
+    "module",
+    "move",
+    "mut",
+    "mutable",
+    "namespace",
+    "new",
+    "nil",
+    "noexcept",
+    "noinline",
+    "nointerpolation",
+    "non_coherent",
+    "noncoherent",
+    "noperspective",
+    "null",
+    "nullptr",
+    "of",
+    "operator",
+    "package",
+    "packoffset",
+    "partition",
+    "pass",
+    "patch",
+    "pixelfragment",
+    "precise",
+    "precision",
+    "premerge",
+    "priv",
+    "protected",
+    "pub",
+    "public",
+    "readonly",
+    "ref",
+    "regardless",
+    "register",
+    "reinterpret_cast",
+    "require",
+    "resource",
+    "restrict",
+    "self",
+    "set",
+    "shared",
+    "sizeof",
+    "smooth",
+    "snorm",
+    "static",
+    "static_assert",
+    "static_cast",
+    "std",
+    "subroutine",
+    "super",
+    "target",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "trait",
+    "try",
+    "type",
+    "typedef",
+    "typeid",
+    "typename",
+    "typeof",
+    "union",
+    "unless",
+    "unorm",
+    "unsafe",
+    "unsized",
+    "use",
+    "using",
+    "varying",
+    "virtual",
+    "volatile",
+    "wgsl",
+    "where",
+    "with",
+    "writeonly",
+    "yield",
+    "main",
 ];
 
 /// A NodeBuilder code-generation context.
@@ -885,7 +1071,10 @@ impl<'a> Context<'a> {
     /// The node is cloned so the emitter can hold it across `&mut self` calls.
     /// Requires `Node: Clone`.
     pub fn node(&self, id: NodeId) -> Result<Node> {
-        self.arena.get(id).cloned().ok_or(TslError::NodeNotFound(id))
+        self.arena
+            .get(id)
+            .cloned()
+            .ok_or(TslError::NodeNotFound(id))
     }
 
     /// Sets the current shader stage.
@@ -915,7 +1104,8 @@ impl<'a> Context<'a> {
             candidate = format!("{name}_{index}");
             index += 1;
         }
-        self.declarations.insert(candidate.clone(), name.to_string());
+        self.declarations
+            .insert(candidate.clone(), name.to_string());
         Ok(candidate)
     }
 
@@ -1016,12 +1206,18 @@ impl<'a> Context<'a> {
     /// Used by the emitter for the built-in uniforms (`modelMatrix`, ...).
     #[must_use]
     pub fn auto_uniform(&mut self, name: &str, ty: UniformType) -> usize {
-        if let Some(index) = self.uniforms.iter().position(|uniform| uniform.decl.name == name) {
+        if let Some(index) = self
+            .uniforms
+            .iter()
+            .position(|uniform| uniform.decl.name == name)
+        {
             return index;
         }
         let binding = self.next_binding;
         self.next_binding = self.next_binding.saturating_add(1);
-        let name = self.register_declaration(name).unwrap_or_else(|_| name.to_string());
+        let name = self
+            .register_declaration(name)
+            .unwrap_or_else(|_| name.to_string());
         self.uniforms.push(UniformEntry {
             node: None,
             decl: UniformDecl::new(name, ty, binding),
@@ -1035,7 +1231,9 @@ impl<'a> Context<'a> {
     /// Returns the index of the named uniform.
     #[must_use]
     pub fn uniform_index(&self, name: &str) -> Option<usize> {
-        self.uniforms.iter().position(|uniform| uniform.decl.name == name)
+        self.uniforms
+            .iter()
+            .position(|uniform| uniform.decl.name == name)
     }
 
     /// Allocates (or reuses) a varying for `node`.
@@ -1054,8 +1252,7 @@ impl<'a> Context<'a> {
         }
         let location = self.next_varying_location;
         self.next_varying_location = self.next_varying_location.saturating_add(1);
-        let base_name =
-            name.map_or_else(|| format!("nodeVarying{location}"), str::to_string);
+        let base_name = name.map_or_else(|| format!("nodeVarying{location}"), str::to_string);
         let name = self.register_declaration(&base_name)?;
         let index = self.varyings.len();
         self.varyings.push(VaryingEntry {
@@ -1151,7 +1348,13 @@ impl<'a> Context<'a> {
         }
         let name = self.register_declaration(name)?;
         let index = self.functions.len();
-        self.functions.push(FunctionEntry { id, name, params, return_type, body });
+        self.functions.push(FunctionEntry {
+            id,
+            name,
+            params,
+            return_type,
+            body,
+        });
         self.function_by_id.insert(id, index);
         Ok(index)
     }
@@ -1173,7 +1376,8 @@ impl<'a> Context<'a> {
             return Ok(*index);
         }
         let index = self.structs.len();
-        self.structs.push(StructDecl::new(name.to_string(), members, is_output));
+        self.structs
+            .push(StructDecl::new(name.to_string(), members, is_output));
         self.struct_by_name.insert(name.to_string(), index);
         Ok(index)
     }
@@ -1188,7 +1392,12 @@ impl<'a> Context<'a> {
     ///
     /// Returns the assigned location.
     pub fn attribute(&mut self, name: &str, ty: UniformType) -> Result<u32> {
-        if let Some(location) = self.attributes.iter().find(|a| a.name == name).map(|a| a.location) {
+        if let Some(location) = self
+            .attributes
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.location)
+        {
             return Ok(location);
         }
         let location = self.next_attribute_location;
@@ -1210,7 +1419,8 @@ impl<'a> Context<'a> {
             .unwrap_or(0);
         let alignment = u32::try_from(alignment).unwrap_or(4);
         let aligned = offset.div_ceil(alignment) * alignment;
-        self.attributes.push(VertexAttribute::new(name, location, ty, aligned));
+        self.attributes
+            .push(VertexAttribute::new(name, location, ty, aligned));
         Ok(location)
     }
 
@@ -1321,7 +1531,10 @@ impl<'a> Context<'a> {
         }
         let mut attribute_locations = HashMap::new();
         for attribute in &self.attributes {
-            if attribute_locations.insert(attribute.location, &attribute.name).is_some() {
+            if attribute_locations
+                .insert(attribute.location, &attribute.name)
+                .is_some()
+            {
                 return Err(TslError::DuplicateLocation(attribute.location));
             }
         }
@@ -1362,13 +1575,17 @@ impl<'a> NodeBuilder<'a> {
     /// Creates a new builder borrowing `arena`.
     #[must_use]
     pub fn new(arena: &'a NodeArena) -> Self {
-        Self { context: Context::new(arena) }
+        Self {
+            context: Context::new(arena),
+        }
     }
 
     /// Creates a new builder borrowing `arena` with custom options.
     #[must_use]
     pub fn with_options(arena: &'a NodeArena, options: ContextOptions) -> Self {
-        Self { context: Context::with_options(arena, options) }
+        Self {
+            context: Context::with_options(arena, options),
+        }
     }
 
     /// Creates a builder from an existing context.
@@ -1527,7 +1744,12 @@ mod tests {
 
     #[test]
     fn test_shader_stage_name_roundtrip() {
-        for stage in [ShaderStage::Vertex, ShaderStage::Fragment, ShaderStage::Compute, ShaderStage::Any] {
+        for stage in [
+            ShaderStage::Vertex,
+            ShaderStage::Fragment,
+            ShaderStage::Compute,
+            ShaderStage::Any,
+        ] {
             assert_eq!(ShaderStage::from_name(stage.name()), Some(stage));
         }
         assert_eq!(ShaderStage::from_name("nope"), None);
@@ -1537,7 +1759,10 @@ mod tests {
 
     #[test]
     fn test_build_stage_order() {
-        assert_eq!(BuildStage::ALL, [BuildStage::Setup, BuildStage::Analyze, BuildStage::Generate]);
+        assert_eq!(
+            BuildStage::ALL,
+            [BuildStage::Setup, BuildStage::Analyze, BuildStage::Generate]
+        );
         for stage in BuildStage::ALL {
             assert_eq!(BuildStage::from_name(stage.name()), Some(stage));
         }
@@ -1548,8 +1773,11 @@ mod tests {
         assert_eq!(Interpolation::flat().wgsl_args(), "flat");
         assert_eq!(Interpolation::perspective().wgsl_args(), "perspective");
         assert_eq!(
-            Interpolation { kind: InterpolationKind::Flat, sampling: Some(InterpolationSampling::Centroid) }
-                .wgsl_args(),
+            Interpolation {
+                kind: InterpolationKind::Flat,
+                sampling: Some(InterpolationSampling::Centroid)
+            }
+            .wgsl_args(),
             "flat, centroid"
         );
     }
@@ -1615,26 +1843,52 @@ mod tests {
 
     #[test]
     fn test_tsl_error_display() {
-        assert!(TslError::NodeNotFound(NodeId(3)).to_string().contains("not found"));
-        assert!(TslError::UnsupportedNode("Pbr".to_string()).to_string().contains("Pbr"));
-        assert!(TslError::DuplicateBinding { binding: 1, group: 0 }.to_string().contains("binding 1"));
-        assert!(TslError::TypeMismatch { expected: "f32".into(), found: "i32".into() }
+        assert!(
+            TslError::NodeNotFound(NodeId(3))
+                .to_string()
+                .contains("not found")
+        );
+        assert!(
+            TslError::UnsupportedNode("Pbr".to_string())
+                .to_string()
+                .contains("Pbr")
+        );
+        assert!(
+            TslError::DuplicateBinding {
+                binding: 1,
+                group: 0
+            }
             .to_string()
-            .contains("f32"));
+            .contains("binding 1")
+        );
+        assert!(
+            TslError::TypeMismatch {
+                expected: "f32".into(),
+                found: "i32".into()
+            }
+            .to_string()
+            .contains("f32")
+        );
     }
 
     #[test]
     fn context_uniform_allocation() {
         let arena = arena_with(vec![Node::Float(1.0), Node::Float(2.0)]);
         let mut ctx = Context::new(&arena);
-        let a = ctx.uniform_from_node(NodeId(0), UniformType::F32, Some("a")).unwrap();
-        let b = ctx.uniform_from_node(NodeId(1), UniformType::Vec3, Some("b")).unwrap();
+        let a = ctx
+            .uniform_from_node(NodeId(0), UniformType::F32, Some("a"))
+            .unwrap();
+        let b = ctx
+            .uniform_from_node(NodeId(1), UniformType::Vec3, Some("b"))
+            .unwrap();
         assert_eq!(ctx.uniforms[a].decl.binding, 0);
         assert_eq!(ctx.uniforms[b].decl.binding, 1);
         assert_eq!(ctx.uniforms[a].decl.name, "a");
         assert_eq!(ctx.uniforms[a].group, 0);
         // Deduplication by node.
-        let a2 = ctx.uniform_from_node(NodeId(0), UniformType::F32, Some("a")).unwrap();
+        let a2 = ctx
+            .uniform_from_node(NodeId(0), UniformType::F32, Some("a"))
+            .unwrap();
         assert_eq!(a, a2);
         assert_eq!(ctx.uniforms.len(), 2);
         // Explicit binding.
@@ -1654,8 +1908,13 @@ mod tests {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let mut ctx = Context::new(&arena);
         ctx.add_struct("CameraUniform", vec![], false).unwrap();
-        let index = ctx.add_struct_uniform("camera", "CameraUniform", 0).unwrap();
-        assert_eq!(ctx.uniforms[index].wgsl_type.as_deref(), Some("CameraUniform"));
+        let index = ctx
+            .add_struct_uniform("camera", "CameraUniform", 0)
+            .unwrap();
+        assert_eq!(
+            ctx.uniforms[index].wgsl_type.as_deref(),
+            Some("CameraUniform")
+        );
         assert_eq!(ctx.uniforms[index].decl.binding, 0);
     }
 
@@ -1663,7 +1922,9 @@ mod tests {
     fn context_uniform_allocation_default_name() {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let mut ctx = Context::new(&arena);
-        let a = ctx.uniform_from_node(NodeId(0), UniformType::F32, None).unwrap();
+        let a = ctx
+            .uniform_from_node(NodeId(0), UniformType::F32, None)
+            .unwrap();
         assert_eq!(ctx.uniforms[a].decl.name, "nodeUniform0");
     }
 
@@ -1672,15 +1933,25 @@ mod tests {
         let arena = arena_with(vec![Node::Vec3([1.0, 2.0, 3.0])]);
         let mut ctx = Context::new(&arena);
         let v = ctx
-            .varying_from_node(NodeId(0), UniformType::Vec3, Some("v_color"), Some(Interpolation::flat()), None)
+            .varying_from_node(
+                NodeId(0),
+                UniformType::Vec3,
+                Some("v_color"),
+                Some(Interpolation::flat()),
+                None,
+            )
             .unwrap();
         assert_eq!(ctx.varyings[v].location, 0);
         assert_eq!(ctx.varyings[v].name, "v_color");
         assert!(ctx.varyings[v].needs_interpolation);
-        let v2 = ctx.varying_from_node(NodeId(0), UniformType::Vec3, Some("v_color"), None, None).unwrap();
+        let v2 = ctx
+            .varying_from_node(NodeId(0), UniformType::Vec3, Some("v_color"), None, None)
+            .unwrap();
         assert_eq!(v, v2);
         assert_eq!(ctx.varyings.len(), 1);
-        let explicit = ctx.add_varying("v_explicit", UniformType::F32, 9, None).unwrap();
+        let explicit = ctx
+            .add_varying("v_explicit", UniformType::F32, 9, None)
+            .unwrap();
         assert_eq!(ctx.varyings[explicit].location, 9);
     }
 
@@ -1690,21 +1961,44 @@ mod tests {
         let mut ctx = Context::new(&arena);
         let id = FunctionId(0);
         let var_id = VarId(0);
-        let params = vec![FunctionParam::new("x".to_string(), UniformType::F32, var_id)];
+        let params = vec![FunctionParam::new(
+            "x".to_string(),
+            UniformType::F32,
+            var_id,
+        )];
         let index = ctx
-            .function_definition(id, "my_fn", params.clone(), UniformType::F32, FunctionBody::Wgsl("return x;".to_string()))
+            .function_definition(
+                id,
+                "my_fn",
+                params.clone(),
+                UniformType::F32,
+                FunctionBody::Wgsl("return x;".to_string()),
+            )
             .unwrap();
         assert_eq!(ctx.functions[index].name, "my_fn");
         assert_eq!(ctx.functions[index].params, params);
         assert_eq!(ctx.function_index(id), Some(index));
         assert_eq!(ctx.function_index(FunctionId(99)), None);
         // Duplicate id is an error.
-        assert!(ctx
-            .function_definition(id, "other", vec![], UniformType::F32, FunctionBody::Wgsl(String::new()))
-            .is_err());
+        assert!(
+            ctx.function_definition(
+                id,
+                "other",
+                vec![],
+                UniformType::F32,
+                FunctionBody::Wgsl(String::new())
+            )
+            .is_err()
+        );
         // Duplicate name is renamed.
         let index2 = ctx
-            .function_definition(FunctionId(1), "my_fn", vec![], UniformType::F32, FunctionBody::Wgsl(String::new()))
+            .function_definition(
+                FunctionId(1),
+                "my_fn",
+                vec![],
+                UniformType::F32,
+                FunctionBody::Wgsl(String::new()),
+            )
             .unwrap();
         assert_eq!(ctx.functions[index2].name, "my_fn_1");
     }
@@ -1715,15 +2009,44 @@ mod tests {
         let mut ctx = Context::new(&arena);
         let id = VarId(0);
         let index = ctx
-            .var_from_node(id, Some("v"), UniformType::F32, Some(NodeId(0)), false, false, None, None)
+            .var_from_node(
+                id,
+                Some("v"),
+                UniformType::F32,
+                Some(NodeId(0)),
+                false,
+                false,
+                None,
+                None,
+            )
             .unwrap();
         assert_eq!(ctx.vars[index].name, "v");
         assert_eq!(ctx.vars[index].init, Some(NodeId(0)));
         assert_eq!(ctx.var_index(id), Some(index));
-        let again = ctx.var_from_node(id, Some("v"), UniformType::F32, None, false, false, None, None).unwrap();
+        let again = ctx
+            .var_from_node(
+                id,
+                Some("v"),
+                UniformType::F32,
+                None,
+                false,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
         assert_eq!(index, again);
         let read_only = ctx
-            .var_from_node(VarId(1), None, UniformType::F32, None, true, false, None, None)
+            .var_from_node(
+                VarId(1),
+                None,
+                UniformType::F32,
+                None,
+                true,
+                false,
+                None,
+                None,
+            )
             .unwrap();
         assert_eq!(ctx.vars[read_only].name, "nodeConst1");
         assert!(ctx.vars[read_only].read_only);
@@ -1744,16 +2067,26 @@ mod tests {
     fn context_property_names() {
         let arena = arena_with(vec![Node::Float(1.0), Node::Vec3([0.0; 3])]);
         let mut ctx = Context::new(&arena);
-        let u = ctx.uniform_from_node(NodeId(0), UniformType::F32, Some("u")).unwrap();
-        let v = ctx.varying_from_node(NodeId(1), UniformType::Vec3, Some("v"), None, None).unwrap();
+        let u = ctx
+            .uniform_from_node(NodeId(0), UniformType::F32, Some("u"))
+            .unwrap();
+        let v = ctx
+            .varying_from_node(NodeId(1), UniformType::Vec3, Some("v"), None, None)
+            .unwrap();
         ctx.set_stage(ShaderStage::Vertex);
         assert_eq!(ctx.get_property_name(NodeId(0)).unwrap(), "u");
         assert_eq!(ctx.get_property_name(NodeId(1)).unwrap(), "varyings.v");
         ctx.set_stage(ShaderStage::Fragment);
         assert_eq!(ctx.get_property_name(NodeId(1)).unwrap(), "v");
         assert!(ctx.get_property_name(NodeId(99)).is_err());
-        assert_eq!(ctx.get_declaration_name(NodeId(0)).unwrap(), ctx.uniforms[u].decl.name);
-        assert_eq!(ctx.get_declaration_name(NodeId(1)).unwrap(), ctx.varyings[v].name);
+        assert_eq!(
+            ctx.get_declaration_name(NodeId(0)).unwrap(),
+            ctx.uniforms[u].decl.name
+        );
+        assert_eq!(
+            ctx.get_declaration_name(NodeId(1)).unwrap(),
+            ctx.varyings[v].name
+        );
     }
 
     #[test]
@@ -1773,8 +2106,14 @@ mod tests {
     fn context_structs() {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let mut ctx = Context::new(&arena);
-        let members = vec![StructMember::new("view_proj".to_string(), UniformType::Mat4, None)];
-        let index = ctx.add_struct("CameraUniform", members.clone(), false).unwrap();
+        let members = vec![StructMember::new(
+            "view_proj".to_string(),
+            UniformType::Mat4,
+            None,
+        )];
+        let index = ctx
+            .add_struct("CameraUniform", members.clone(), false)
+            .unwrap();
         assert_eq!(ctx.structs[index].name, "CameraUniform");
         assert_eq!(ctx.structs[index].members, members);
         assert_eq!(ctx.struct_index("CameraUniform"), Some(index));
@@ -1786,13 +2125,28 @@ mod tests {
     fn context_builtins() {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let mut ctx = Context::new(&arena);
-        let p = ctx.get_builtin("position", "builtinClipSpace", UniformType::Vec4, ShaderStage::Vertex);
-        let p2 = ctx.get_builtin("position", "builtinClipSpace", UniformType::Vec4, ShaderStage::Vertex);
+        let p = ctx.get_builtin(
+            "position",
+            "builtinClipSpace",
+            UniformType::Vec4,
+            ShaderStage::Vertex,
+        );
+        let p2 = ctx.get_builtin(
+            "position",
+            "builtinClipSpace",
+            UniformType::Vec4,
+            ShaderStage::Vertex,
+        );
         assert_eq!(p, "builtinClipSpace");
         assert_eq!(p, p2);
         assert_eq!(ctx.builtins.len(), 1);
         assert!(ctx.builtins[0].in_varyings);
-        let f = ctx.get_builtin("front_facing", "isFront", UniformType::Bool, ShaderStage::Fragment);
+        let f = ctx.get_builtin(
+            "front_facing",
+            "isFront",
+            UniformType::Bool,
+            ShaderStage::Fragment,
+        );
         assert_eq!(f, "isFront");
         assert!(!ctx.builtins[1].in_varyings);
     }
@@ -1813,8 +2167,14 @@ mod tests {
         ctx.enable_directive("f16", ShaderStage::Fragment);
         ctx.enable_directive("f16", ShaderStage::Fragment);
         ctx.enable_directive("subgroups", ShaderStage::Compute);
-        assert_eq!(ctx.directives[&ShaderStage::Fragment], vec!["f16".to_string()]);
-        assert_eq!(ctx.directives[&ShaderStage::Compute], vec!["subgroups".to_string()]);
+        assert_eq!(
+            ctx.directives[&ShaderStage::Fragment],
+            vec!["f16".to_string()]
+        );
+        assert_eq!(
+            ctx.directives[&ShaderStage::Compute],
+            vec!["subgroups".to_string()]
+        );
     }
 
     #[test]
@@ -1823,7 +2183,10 @@ mod tests {
         let mut ctx = Context::new(&arena);
         ctx.add_flow_code(ShaderStage::Vertex, "let a = 1.0;\n");
         ctx.add_flow_code(ShaderStage::Vertex, "let b = 2.0;\n");
-        assert_eq!(ctx.flow_code[&ShaderStage::Vertex], "let a = 1.0;\nlet b = 2.0;\n");
+        assert_eq!(
+            ctx.flow_code[&ShaderStage::Vertex],
+            "let a = 1.0;\nlet b = 2.0;\n"
+        );
     }
 
     #[test]
@@ -1832,22 +2195,46 @@ mod tests {
         let mut ctx = Context::new(&arena);
         ctx.add_uniform("a", UniformType::F32, 0).unwrap();
         ctx.add_uniform("b", UniformType::F32, 0).unwrap();
-        assert!(matches!(ctx.validate(), Err(TslError::DuplicateBinding { .. })));
+        assert!(matches!(
+            ctx.validate(),
+            Err(TslError::DuplicateBinding { .. })
+        ));
 
         let mut ctx = Context::new(&arena);
         ctx.add_varying("a", UniformType::F32, 0, None).unwrap();
         ctx.add_varying("b", UniformType::F32, 0, None).unwrap();
-        assert!(matches!(ctx.validate(), Err(TslError::DuplicateLocation(0))));
+        assert!(matches!(
+            ctx.validate(),
+            Err(TslError::DuplicateLocation(0))
+        ));
 
         let mut ctx = Context::new(&arena);
-        ctx.attributes.push(VertexAttribute::new("a".to_string(), 0, UniformType::F32, 0));
-        ctx.attributes.push(VertexAttribute::new("b".to_string(), 0, UniformType::F32, 4));
-        assert!(matches!(ctx.validate(), Err(TslError::DuplicateLocation(0))));
+        ctx.attributes.push(VertexAttribute::new(
+            "a".to_string(),
+            0,
+            UniformType::F32,
+            0,
+        ));
+        ctx.attributes.push(VertexAttribute::new(
+            "b".to_string(),
+            0,
+            UniformType::F32,
+            4,
+        ));
+        assert!(matches!(
+            ctx.validate(),
+            Err(TslError::DuplicateLocation(0))
+        ));
 
         let mut ctx = Context::new(&arena);
         ctx.add_uniform("a", UniformType::F32, 0).unwrap();
         ctx.add_varying("v", UniformType::F32, 0, None).unwrap();
-        ctx.attributes.push(VertexAttribute::new("p".to_string(), 0, UniformType::F32, 0));
+        ctx.attributes.push(VertexAttribute::new(
+            "p".to_string(),
+            0,
+            UniformType::F32,
+            0,
+        ));
         assert!(ctx.validate().is_ok());
     }
 
@@ -1856,12 +2243,18 @@ mod tests {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let ctx = Context::new(&arena);
         assert!(matches!(ctx.node(NodeId(0)), Ok(Node::Float(1.0))));
-        assert!(matches!(ctx.node(NodeId(1)), Err(TslError::NodeNotFound(_))));
+        assert!(matches!(
+            ctx.node(NodeId(1)),
+            Err(TslError::NodeNotFound(_))
+        ));
     }
 
     #[test]
     fn context_node_is_cloned() {
-        let arena = arena_with(vec![Node::Call { function: FunctionId(0), args: vec![NodeId(0)] }]);
+        let arena = arena_with(vec![Node::Call {
+            function: FunctionId(0),
+            args: vec![NodeId(0)],
+        }]);
         let ctx = Context::new(&arena);
         let node = ctx.node(NodeId(0)).unwrap();
         assert!(matches!(node, Node::Call { args, .. } if args.len() == 1));
@@ -1871,9 +2264,12 @@ mod tests {
     fn context_clone_is_independent() {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let mut ctx = Context::new(&arena);
-        ctx.uniform_from_node(NodeId(0), UniformType::F32, Some("a")).unwrap();
+        ctx.uniform_from_node(NodeId(0), UniformType::F32, Some("a"))
+            .unwrap();
         let mut clone = ctx.clone();
-        clone.uniform_from_node(NodeId(0), UniformType::F32, Some("a")).unwrap();
+        clone
+            .uniform_from_node(NodeId(0), UniformType::F32, Some("a"))
+            .unwrap();
         clone.add_uniform("b", UniformType::F32, 1).unwrap();
         assert_eq!(ctx.uniforms.len(), 1);
         assert_eq!(clone.uniforms.len(), 2);
@@ -1894,7 +2290,13 @@ mod tests {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let builder = NodeBuilder::new(&arena);
         assert_eq!(builder.context.stage, ShaderStage::Vertex);
-        let builder = NodeBuilder::with_options(&arena, ContextOptions { diagnostics: false, ..ContextOptions::default() });
+        let builder = NodeBuilder::with_options(
+            &arena,
+            ContextOptions {
+                diagnostics: false,
+                ..ContextOptions::default()
+            },
+        );
         assert!(!builder.context.options.diagnostics);
         let builder = NodeBuilder::from_context(Context::new(&arena));
         assert_eq!(builder.context.uniforms.len(), 0);

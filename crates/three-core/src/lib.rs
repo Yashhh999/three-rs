@@ -34,6 +34,7 @@
 /// Crate version, mirroring the upstream package.json version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod array_camera;
 pub mod camera;
 pub mod clock;
 pub mod constants;
@@ -49,7 +50,6 @@ pub mod raycaster;
 pub mod scene;
 pub mod uuid;
 pub mod world;
-pub mod array_camera;
 
 #[allow(unused_imports)]
 pub use array_camera::*;

@@ -10,8 +10,8 @@
 //! Native `wgpu` has no browser: instead we enumerate the compiled-in
 //! backends (Vulkan, D3D12, Metal, OpenGL) and pick the first that can
 //! provide a device. Headless operation (no display) is supported by
-//! requesting a *fallback* adapter — D3D12 WARP, Vulkan `llvmpipe` /
-//! `lavapipe`, or the OpenGL software rasteriser — in that order.
+//! requesting a *fallback* adapter â€” D3D12 WARP, Vulkan `llvmpipe` /
+//! `lavapipe`, or the OpenGL software rasteriser â€” in that order.
 //!
 //! ## Device bundle
 //!
@@ -22,13 +22,12 @@
 //! [`wgpu::Device`] so all resource-creation methods are available
 //! directly.
 //!
-//! [`HeadlessDevice`] is the offscreen variant used by the visual-parity
-//! harness; [`Frame`] is a CPU-side RGBA readback that can be encoded as
-//! PNG.
+//! The offscreen [`HeadlessDevice`](crate::headless::HeadlessDevice) and
+//! the CPU-side [`Frame`](crate::headless::Frame) readback live in
+//! [`crate::headless`]; this module only owns device creation.
 
 use std::{
     fmt,
-    io::Cursor,
     ops::{Deref, DerefMut},
 };
 
@@ -36,14 +35,14 @@ use thiserror::Error;
 use wgpu::{
     Backends, CommandBuffer, Device as WgpuDevice, ErrorFilter, Features, Instance,
     InstanceDescriptor, Limits, PowerPreference, RequestAdapterOptions, ShaderModuleDescriptor,
-    TextureDescriptor, TextureUsages, TexelCopyBufferLayout, TexelCopyTextureInfo,
+    TexelCopyBufferLayout, TexelCopyTextureInfo, TextureDescriptor, TextureUsages,
 };
 
 use crate::renderer::RendererConfig;
 
 /// Errors produced by the renderer.
 ///
-/// The first five variants are the frozen contract (CONTRACTS.md §13);
+/// The first five variants are the frozen contract (CONTRACTS.md Â§13);
 /// the remaining variants are renderer-specific extensions needed to
 /// surface adapter, GPU, image, surface and state errors without losing
 /// the underlying message.
@@ -223,8 +222,7 @@ pub fn request_device(
         required_limits: limits,
         ..Default::default()
     };
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&descriptor))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))?;
     Ok((device, queue))
 }
 
@@ -250,7 +248,7 @@ pub async fn request_device_async(
 ///
 /// Implements [`Deref`] / [`DerefMut`] to [`wgpu::Device`] so all
 /// resource-creation methods (`create_buffer`, `create_texture`,
-/// `create_render_pipeline`, …) are available directly.
+/// `create_render_pipeline`, â€¦) are available directly.
 pub struct Device {
     /// The logical GPU device.
     pub inner: WgpuDevice,
@@ -268,6 +266,10 @@ pub struct Device {
     pub info: wgpu::AdapterInfo,
 }
 
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "concise adapter-focused debug output instead of dumping wgpu internals"
+)]
 impl fmt::Debug for Device {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Device")
@@ -282,11 +284,7 @@ impl fmt::Debug for Device {
 impl Device {
     /// Creates a device from a renderer configuration.
     pub fn new(config: &RendererConfig) -> Result<Self, RendererError> {
-        Self::new_with_backends(
-            config.backends,
-            config.power_preference,
-            default_limits(),
-        )
+        Self::new_with_backends(config.backends, config.power_preference, default_limits())
     }
 
     /// Creates a device with the given backends and power preference.
@@ -424,7 +422,11 @@ impl Device {
 
     /// Creates a shader module from WGSL source.
     #[must_use]
-    pub fn create_shader_module_from_wgsl(&self, label: &'static str, source: &str) -> wgpu::ShaderModule {
+    pub fn create_shader_module_from_wgsl(
+        &self,
+        label: &'static str,
+        source: &str,
+    ) -> wgpu::ShaderModule {
         self.inner.create_shader_module(ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(source)),
@@ -512,173 +514,10 @@ impl DerefMut for Device {
     }
 }
 
-/// An offscreen device created without a display.
-///
-/// Used by the visual-parity harness and headless CI. Tries Vulkan
-/// `llvmpipe` / `lavapipe`, then D3D12 WARP, then OpenGL.
-pub struct HeadlessDevice {
-    /// The device bundle.
-    pub device: Device,
-    /// The default queue.
-    pub queue: Queue,
-    /// The adapter.
-    pub adapter: Adapter,
-}
-
-impl fmt::Debug for HeadlessDevice {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HeadlessDevice")
-            .field("adapter", &self.adapter.get_info().name)
-            .finish()
-    }
-}
-
-impl HeadlessDevice {
-    /// Creates a headless device asynchronously.
-    pub async fn new(backends: Backends) -> Result<Self, RendererError> {
-        let instance = create_instance(backends);
-        let adapter = request_adapter_async(&instance, backends, PowerPreference::LowPower).await?;
-        let features = supported_features(&adapter);
-        let limits = default_limits();
-        let (inner, queue) = request_device_async(&adapter, features, limits.clone()).await?;
-        let info = adapter.get_info();
-        let device = Device::from_parts(inner, adapter.clone(), instance, queue.clone(), features, limits, info);
-        Ok(Self {
-            device,
-            queue,
-            adapter,
-        })
-    }
-
-    /// Creates a headless device synchronously (blocks on `pollster`).
-    pub fn new_sync(backends: Backends) -> Result<Self, RendererError> {
-        pollster::block_on(Self::new(backends))
-    }
-
-    /// Creates a headless device, trying Vulkan, D3D12 and OpenGL in order.
-    ///
-    /// This is the most robust entry point for headless CI: it tries each
-    /// compiled-in backend until one yields a device.
-    pub fn new_auto() -> Result<Self, RendererError> {
-        let mut last_error = None;
-        for backends in [
-            Backends::VULKAN,
-            Backends::DX12,
-            Backends::GL,
-            Backends::METAL,
-        ] {
-            match Self::new_sync(backends) {
-                Ok(device) => return Ok(device),
-                Err(error) => {
-                    log::debug!("headless backend {backends:?} failed: {error}");
-                    last_error = Some(error);
-                }
-            }
-        }
-        Err(last_error.unwrap_or_else(|| {
-            RendererError::NotSupported("no headless backend available".to_string())
-        }))
-    }
-}
-
-/// A captured RGBA frame.
-///
-/// Returned by [`crate::WebGpuRenderer::capture_frame`] and used by the
-/// visual-parity harness to compare renders across backends.
-pub struct Frame {
-    /// The frame width in pixels.
-    pub width: u32,
-    /// The frame height in pixels.
-    pub height: u32,
-    /// The RGBA8 pixel data, row-major, top-left origin.
-    pub rgba: Vec<u8>,
-    /// The capture timestamp in nanoseconds since the UNIX epoch.
-    pub timestamp_ns: u128,
-}
-
-impl fmt::Debug for Frame {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Frame")
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .field("rgba_len", &self.rgba.len())
-            .field("timestamp_ns", &self.timestamp_ns)
-            .finish()
-    }
-}
-
-impl Frame {
-    /// Encodes the frame as a PNG.
-    pub fn to_png(&self) -> Result<Vec<u8>, RendererError> {
-        let image = image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone())
-            .ok_or_else(|| {
-                RendererError::NotSupported(format!(
-                    "frame buffer size {} does not match {}x{} RGBA",
-                    self.rgba.len(),
-                    self.width,
-                    self.height
-                ))
-            })?;
-        let mut cursor = Cursor::new(Vec::new());
-        image
-            .write_to(&mut cursor, image::ImageFormat::Png)
-            .map_err(|error| RendererError::Image(error.to_string()))?;
-        Ok(cursor.into_inner())
-    }
-
-    /// Returns `true` if every pixel is within `tolerance` of the first pixel.
-    ///
-    /// A blank frame is one where nothing was rendered — every pixel is the
-    /// clear color. This is the heuristic used by the headless harness to
-    /// detect failed renders.
-    pub fn is_blank(&self, tolerance: u8) -> bool {
-        if self.rgba.is_empty() {
-            return true;
-        }
-        let first = &self.rgba[..4];
-        self.rgba.chunks_exact(4).all(|pixel| {
-            pixel
-                .iter()
-                .zip(first.iter())
-                .all(|(&channel, &reference)| {
-                    channel.abs_diff(reference) <= tolerance
-                })
-        })
-    }
-
-    /// Returns the mean luminance of the frame in `[0, 1]`.
-    #[must_use]
-    pub fn mean_luma(&self) -> f32 {
-        if self.rgba.is_empty() {
-            return 0.0;
-        }
-        let mut sum = 0.0f64;
-        let mut count = 0usize;
-        for pixel in self.rgba.chunks_exact(4) {
-            // ITU-R BT.601 luma.
-            let luma = 0.299 * f64::from(pixel[0])
-                + 0.587 * f64::from(pixel[1])
-                + 0.114 * f64::from(pixel[2]);
-            sum += luma;
-            count += 1;
-        }
-        ((sum / count as f64) / 255.0) as f32
-    }
-
-    /// Returns the number of unique RGBA colors in the frame.
-    #[must_use]
-    pub fn unique_colors(&self) -> usize {
-        let mut set = std::collections::HashSet::new();
-        for pixel in self.rgba.chunks_exact(4) {
-            let _ = set.insert([pixel[0], pixel[1], pixel[2], pixel[3]]);
-        }
-        set.len()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::headless::{Frame, HeadlessDevice};
     use wgpu::Backends;
 
     fn test_config() -> RendererConfig {
@@ -737,7 +576,9 @@ mod tests {
 
     #[test]
     fn test_frame_to_png_roundtrip() {
-        let rgba = vec![255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
+        let rgba = vec![
+            255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ];
         let frame = Frame {
             width: 2,
             height: 2,
@@ -774,7 +615,9 @@ mod tests {
         let non_blank = Frame {
             width: 2,
             height: 2,
-            rgba: vec![10u8, 10, 10, 255, 10, 10, 10, 255, 10, 10, 10, 255, 200, 10, 10, 255],
+            rgba: vec![
+                10u8, 10, 10, 255, 10, 10, 10, 255, 10, 10, 10, 255, 200, 10, 10, 255,
+            ],
             timestamp_ns: 0,
         };
         assert!(!non_blank.is_blank(0));
@@ -828,10 +671,7 @@ mod tests {
             width: 2,
             height: 2,
             rgba: vec![
-                255, 0, 0, 255,
-                255, 0, 0, 255,
-                0, 255, 0, 255,
-                0, 0, 255, 255,
+                255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
             ],
             timestamp_ns: 0,
         };
@@ -856,10 +696,10 @@ mod tests {
     #[test]
     fn test_headless_device_auto() {
         // Headless auto-detection must either succeed or return a
-        // `NotSupported` error — never panic.
+        // `NotSupported` error â€” never panic.
         match HeadlessDevice::new_auto() {
             Ok(device) => {
-                assert!(!device.adapter.get_info().name.is_empty());
+                assert_ne!(device.adapter.get_info().name, "");
             }
             Err(RendererError::NotSupported(_)) => {}
             Err(error) => {
@@ -875,7 +715,7 @@ mod tests {
         if let Ok(device) = Device::new(&config) {
             let adapter_features = device.adapter.features();
             let requested = device.features;
-            assert!((requested & adapter_features) == requested);
+            assert_eq!((requested & adapter_features), requested);
         }
     }
 }

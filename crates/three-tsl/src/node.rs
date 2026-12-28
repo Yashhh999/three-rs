@@ -40,8 +40,8 @@ use hashbrown::{HashMap, HashSet};
 use smallvec::SmallVec;
 use three_math::Color;
 
-use crate::types::{NodeType, SwizzleMask};
 pub use crate::types::{FunctionId, VarId};
+use crate::types::{NodeType, SwizzleMask};
 
 /// A handle to a node in a [`NodeArena`].
 ///
@@ -661,11 +661,7 @@ impl Node {
                 children.push(*if_true);
                 children.push(*if_false);
             }
-            Node::If {
-                cond,
-                then,
-                else_,
-            } => {
+            Node::If { cond, then, else_ } => {
                 children.push(*cond);
                 children.push(*then);
                 if let Some(else_) = else_ {
@@ -683,11 +679,7 @@ impl Node {
                     children.push(*sampler);
                 }
             }
-            Node::TextureSampleLevel {
-                texture,
-                uv,
-                level,
-            } => {
+            Node::TextureSampleLevel { texture, uv, level } => {
                 children.push(*texture);
                 children.push(*uv);
                 children.push(*level);
@@ -752,7 +744,9 @@ impl Node {
                 }
                 children.push(*depth);
             }
-            Node::ToneMapping { color, exposure, .. } => {
+            Node::ToneMapping {
+                color, exposure, ..
+            } => {
                 children.push(*color);
                 children.push(*exposure);
             }
@@ -1414,8 +1408,7 @@ impl std::ops::Index<NodeId> for NodeArena {
     ///
     /// Panics if the ID is out of bounds.
     fn index(&self, id: NodeId) -> &Self::Output {
-        self.get(id)
-            .expect("NodeId out of bounds in NodeArena")
+        self.get(id).expect("NodeId out of bounds in NodeArena")
     }
 }
 
@@ -1456,10 +1449,7 @@ mod tests {
         let arena = NodeArena::new();
         assert_eq!(arena.get(NodeId(0)), None);
         assert_eq!(arena.get(NodeId(999)), None);
-        assert_eq!(
-            arena.children(NodeId(0)),
-            Err(NodeError::OutOfBounds(0, 0))
-        );
+        assert_eq!(arena.children(NodeId(0)), Err(NodeError::OutOfBounds(0, 0)));
         assert_eq!(
             arena.node_type(NodeId(0)),
             Err(NodeError::OutOfBounds(0, 0))
@@ -1590,7 +1580,10 @@ mod tests {
         assert_eq!(Node::Bool(false), Node::Bool(false));
         assert_eq!(Node::Vec2([1.0, 2.0]), Node::Vec2([1.0, 2.0]));
         assert_eq!(Node::Vec3([1.0, 2.0, 3.0]), Node::Vec3([1.0, 2.0, 3.0]));
-        assert_eq!(Node::Vec4([1.0, 2.0, 3.0, 4.0]), Node::Vec4([1.0, 2.0, 3.0, 4.0]));
+        assert_eq!(
+            Node::Vec4([1.0, 2.0, 3.0, 4.0]),
+            Node::Vec4([1.0, 2.0, 3.0, 4.0])
+        );
     }
 
     // === Accessors ===
@@ -1848,8 +1841,14 @@ mod tests {
 
         // Children
         assert_eq!(arena.children(sum), Ok(SmallVec::<NodeId, 8>::from([a, b])));
-        assert_eq!(arena.children(mul), Ok(SmallVec::<NodeId, 8>::from([sum, sum])));
-        assert_eq!(arena.children(add), Ok(SmallVec::<NodeId, 8>::from([mul, sum])));
+        assert_eq!(
+            arena.children(mul),
+            Ok(SmallVec::<NodeId, 8>::from([sum, sum]))
+        );
+        assert_eq!(
+            arena.children(add),
+            Ok(SmallVec::<NodeId, 8>::from([mul, sum]))
+        );
 
         // Topological sort: children before parents
         let order = arena.topo_sort().unwrap();
@@ -1930,7 +1929,10 @@ mod tests {
         let d = NodeId(3);
 
         assert!(Node::Float(1.0).children().is_empty());
-        assert_eq!(Node::Add(a, b).children(), SmallVec::<NodeId, 8>::from([a, b]));
+        assert_eq!(
+            Node::Add(a, b).children(),
+            SmallVec::<NodeId, 8>::from([a, b])
+        );
         assert_eq!(
             Node::ConstructVec3 { x: a, y: b, z: c }.children(),
             SmallVec::<NodeId, 8>::from([a, b, c])
@@ -1950,7 +1952,10 @@ mod tests {
             SmallVec::<NodeId, 8>::from([a, b, c])
         );
         assert_eq!(
-            Node::ConstructMat4 { columns: [a, b, c, d] }.children(),
+            Node::ConstructMat4 {
+                columns: [a, b, c, d]
+            }
+            .children(),
             SmallVec::<NodeId, 8>::from([a, b, c, d])
         );
         assert_eq!(
@@ -2038,7 +2043,10 @@ mod tests {
             environment: Some(a),
             occlusion: None,
         };
-        assert_eq!(pbr.children(), SmallVec::<NodeId, 8>::from([a, b, c, d, e, f, a]));
+        assert_eq!(
+            pbr.children(),
+            SmallVec::<NodeId, 8>::from([a, b, c, d, e, f, a])
+        );
 
         // Skinning: 6 named
         let skinning = Node::Skinning {
@@ -2298,7 +2306,10 @@ mod tests {
             uv,
             bias: sampler,
         });
-        let load = arena.insert(Node::TextureLoad { texture: tex, coord: uv });
+        let load = arena.insert(Node::TextureLoad {
+            texture: tex,
+            coord: uv,
+        });
 
         for id in [sample, sample_none, level, bias, load] {
             assert_eq!(arena.node_type(id), Ok(NodeType::Vec4));

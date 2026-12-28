@@ -36,7 +36,7 @@
     clippy::unreadable_literal,
     clippy::excessive_precision,
     clippy::float_cmp,
-    unused_results,
+    unused_results
 )]
 
 use crate::color::Color;
@@ -79,9 +79,7 @@ const D65: [f32; 2] = [0.3127, 0.3290];
 /// | [`LinearSrgb`](Self::LinearSrgb) | `'srgb-linear'` | linear sRGB (default working space) |
 /// | [`SrgbLinear`](Self::SrgbLinear) | `'srgb-linear'` | alias of [`LinearSrgb`](Self::LinearSrgb) |
 /// | [`NoColorSpace`](Self::NoColorSpace) | `''` | no color space (falsy in JS) |
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum ColorSpace {
     /// Linear sRGB, the default working color space (`'srgb-linear'`).
@@ -450,7 +448,11 @@ impl ColorManagement {
 
     /// Functional variant of [`convert_color_space`](Self::convert_color_space).
     #[must_use]
-    pub fn convert(color: Color, source_color_space: ColorSpace, target_color_space: ColorSpace) -> Color {
+    pub fn convert(
+        color: Color,
+        source_color_space: ColorSpace,
+        target_color_space: ColorSpace,
+    ) -> Color {
         let mut color = color;
         Self::convert_color_space(&mut color, source_color_space, target_color_space);
         color
@@ -459,10 +461,7 @@ impl ColorManagement {
     /// Converts `color` from `source_color_space` to the working color space.
     ///
     /// Upstream `colorSpaceToWorking`.
-    pub fn to_working_color_space(
-        color: &mut Color,
-        source_color_space: ColorSpace,
-    ) -> &mut Color {
+    pub fn to_working_color_space(color: &mut Color, source_color_space: ColorSpace) -> &mut Color {
         let working = Self::working_color_space();
         Self::convert_color_space(color, source_color_space, working)
     }
@@ -479,18 +478,12 @@ impl ColorManagement {
     }
 
     /// Alias of [`to_working_color_space`](Self::to_working_color_space).
-    pub fn color_space_to_working(
-        color: &mut Color,
-        source_color_space: ColorSpace,
-    ) -> &mut Color {
+    pub fn color_space_to_working(color: &mut Color, source_color_space: ColorSpace) -> &mut Color {
         Self::to_working_color_space(color, source_color_space)
     }
 
     /// Alias of [`from_working_color_space`](Self::from_working_color_space).
-    pub fn working_to_color_space(
-        color: &mut Color,
-        target_color_space: ColorSpace,
-    ) -> &mut Color {
+    pub fn working_to_color_space(color: &mut Color, target_color_space: ColorSpace) -> &mut Color {
         Self::from_working_color_space(color, target_color_space)
     }
 
@@ -694,7 +687,9 @@ mod tests {
     use super::*;
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
-        TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn near(a: f32, b: f32, eps: f32) -> bool {
@@ -706,7 +701,10 @@ mod tests {
         let _g = lock();
         ColorManagement::reset_for_tests();
         assert!(ColorManagement::enabled());
-        assert_eq!(ColorManagement::working_color_space(), ColorSpace::LinearSrgb);
+        assert_eq!(
+            ColorManagement::working_color_space(),
+            ColorSpace::LinearSrgb
+        );
         assert_eq!(ColorSpace::LinearSrgb.as_str(), "srgb-linear");
         assert_eq!(ColorSpace::Srgb.as_str(), "srgb");
         assert_eq!(ColorSpace::NoColorSpace.as_str(), "");
@@ -714,7 +712,10 @@ mod tests {
         ColorManagement::set_working_color_space(ColorSpace::Srgb);
         assert_eq!(ColorManagement::working_color_space(), ColorSpace::Srgb);
         ColorManagement::set_working_color_space(ColorSpace::LinearSrgb);
-        assert_eq!(ColorManagement::working_color_space(), ColorSpace::LinearSrgb);
+        assert_eq!(
+            ColorManagement::working_color_space(),
+            ColorSpace::LinearSrgb
+        );
 
         ColorManagement::set_enabled(false);
         assert!(!ColorManagement::enabled());
@@ -760,7 +761,11 @@ mod tests {
         ColorManagement::set_enabled(true);
 
         // functional variant
-        let c = ColorManagement::convert(Color::new_rgb(0.2, 0.4, 0.6), ColorSpace::Srgb, ColorSpace::LinearSrgb);
+        let c = ColorManagement::convert(
+            Color::new_rgb(0.2, 0.4, 0.6),
+            ColorSpace::Srgb,
+            ColorSpace::LinearSrgb,
+        );
         assert!(near(c.r, 0.033104766, 1e-6));
 
         // working-space helpers. The sRGB round-trip uses the truncated
@@ -794,26 +799,62 @@ mod tests {
             ColorManagement::get_luminance_coefficients(ColorSpace::Srgb),
             Some([0.2126, 0.7152, 0.0722])
         );
-        assert_eq!(ColorManagement::get_transfer(ColorSpace::Srgb), TransferFunction::Srgb);
-        assert_eq!(ColorManagement::get_transfer(ColorSpace::LinearSrgb), TransferFunction::Linear);
-        assert_eq!(ColorManagement::get_transfer(ColorSpace::NoColorSpace), TransferFunction::Linear);
+        assert_eq!(
+            ColorManagement::get_transfer(ColorSpace::Srgb),
+            TransferFunction::Srgb
+        );
+        assert_eq!(
+            ColorManagement::get_transfer(ColorSpace::LinearSrgb),
+            TransferFunction::Linear
+        );
+        assert_eq!(
+            ColorManagement::get_transfer(ColorSpace::NoColorSpace),
+            TransferFunction::Linear
+        );
 
         assert!(ColorManagement::equals(ColorSpace::Srgb, ColorSpace::Srgb));
-        assert!(!ColorManagement::equals(ColorSpace::Srgb, ColorSpace::LinearSrgb));
-        assert!(ColorManagement::equals_gamut(ColorSpace::Srgb, ColorSpace::LinearSrgb));
-        assert!(!ColorManagement::equals_gamut(ColorSpace::Srgb, ColorSpace::NoColorSpace));
+        assert!(!ColorManagement::equals(
+            ColorSpace::Srgb,
+            ColorSpace::LinearSrgb
+        ));
+        assert!(ColorManagement::equals_gamut(
+            ColorSpace::Srgb,
+            ColorSpace::LinearSrgb
+        ));
+        assert!(!ColorManagement::equals_gamut(
+            ColorSpace::Srgb,
+            ColorSpace::NoColorSpace
+        ));
 
-        assert_eq!(ColorManagement::get_drawing_buffer_color_space(ColorSpace::Srgb), Some(ColorSpace::Srgb));
-        assert_eq!(ColorManagement::get_drawing_buffer_color_space(ColorSpace::LinearSrgb), Some(ColorSpace::Srgb));
-        assert_eq!(ColorManagement::get_unpack_color_space(ColorSpace::LinearSrgb), Some(ColorSpace::Srgb));
-        assert_eq!(ColorManagement::get_unpack_color_space(ColorSpace::Srgb), None);
+        assert_eq!(
+            ColorManagement::get_drawing_buffer_color_space(ColorSpace::Srgb),
+            Some(ColorSpace::Srgb)
+        );
+        assert_eq!(
+            ColorManagement::get_drawing_buffer_color_space(ColorSpace::LinearSrgb),
+            Some(ColorSpace::Srgb)
+        );
+        assert_eq!(
+            ColorManagement::get_unpack_color_space(ColorSpace::LinearSrgb),
+            Some(ColorSpace::Srgb)
+        );
+        assert_eq!(
+            ColorManagement::get_unpack_color_space(ColorSpace::Srgb),
+            None
+        );
 
-        assert_eq!(ColorManagement::get_tone_mapping_mode(ColorSpace::Srgb), "standard");
+        assert_eq!(
+            ColorManagement::get_tone_mapping_mode(ColorSpace::Srgb),
+            "standard"
+        );
 
         // The composite matrix between two spaces with identical gamuts is the
         // identity (up to floating point noise).
         let m = ColorManagement::get_matrix(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
-        for (i, expected) in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0].into_iter().enumerate() {
+        for (i, expected) in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+            .into_iter()
+            .enumerate()
+        {
             assert!(near(m[i], expected, 1e-5), "m[{i}] = {}", m[i]);
         }
 
@@ -829,9 +870,19 @@ mod tests {
             drawing_buffer_color_space: ColorSpace::NoColorSpace,
         };
         ColorManagement::set_color_space(ColorSpace::SrgbLinear, custom);
-        assert_eq!(ColorManagement::get_color_space(ColorSpace::SrgbLinear).unwrap().transfer, TransferFunction::Srgb);
+        assert_eq!(
+            ColorManagement::get_color_space(ColorSpace::SrgbLinear)
+                .unwrap()
+                .transfer,
+            TransferFunction::Srgb
+        );
         ColorManagement::define(&[(ColorSpace::SrgbLinear, ColorSpaceDefinition::linear_srgb())]);
-        assert_eq!(ColorManagement::get_color_space(ColorSpace::SrgbLinear).unwrap().transfer, TransferFunction::Linear);
+        assert_eq!(
+            ColorManagement::get_color_space(ColorSpace::SrgbLinear)
+                .unwrap()
+                .transfer,
+            TransferFunction::Linear
+        );
 
         ColorManagement::reset_for_tests();
     }
@@ -840,13 +891,16 @@ mod tests {
     fn color_management_conversion_struct() {
         let _g = lock();
         ColorManagement::reset_for_tests();
-        let conv = ColorManagement::get_conversion(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
+        let conv =
+            ColorManagement::get_conversion(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
         assert_eq!(conv.source_transfer, TransferFunction::Srgb);
         assert_eq!(conv.target_transfer, TransferFunction::Linear);
         assert!(conv.same_gamut);
         assert_eq!(conv.to_xyz, LINEAR_REC709_TO_XYZ);
         assert_eq!(conv.from_xyz, XYZ_TO_LINEAR_REC709);
-        assert!(ColorManagement::get_conversion(ColorSpace::NoColorSpace, ColorSpace::Srgb).is_none());
+        assert!(
+            ColorManagement::get_conversion(ColorSpace::NoColorSpace, ColorSpace::Srgb).is_none()
+        );
         ColorManagement::reset_for_tests();
     }
 
@@ -872,8 +926,14 @@ mod tests {
     #[test]
     fn color_space_parsing() {
         assert_eq!("srgb".parse::<ColorSpace>(), Ok(ColorSpace::Srgb));
-        assert_eq!("srgb-linear".parse::<ColorSpace>(), Ok(ColorSpace::LinearSrgb));
-        assert_eq!("linear-srgb".parse::<ColorSpace>(), Ok(ColorSpace::LinearSrgb));
+        assert_eq!(
+            "srgb-linear".parse::<ColorSpace>(),
+            Ok(ColorSpace::LinearSrgb)
+        );
+        assert_eq!(
+            "linear-srgb".parse::<ColorSpace>(),
+            Ok(ColorSpace::LinearSrgb)
+        );
         assert_eq!("".parse::<ColorSpace>(), Ok(ColorSpace::NoColorSpace));
         assert!("nope".parse::<ColorSpace>().is_err());
         assert_eq!(ColorSpace::Srgb.to_string(), "srgb");

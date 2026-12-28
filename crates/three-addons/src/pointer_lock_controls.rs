@@ -44,7 +44,7 @@
 use std::f32::consts::PI;
 
 use three_core::{CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World};
-use three_math::{clamp, Euler, EulerOrder, Vector3};
+use three_math::{Euler, EulerOrder, Vector3, clamp};
 
 use crate::orbit_controls::{DomElement, InputEvent, InputKind};
 
@@ -148,9 +148,9 @@ impl PointerLockControls {
     #[must_use]
     pub fn get_direction(&self, world: &World) -> Option<Vector3> {
         let object_handle: ObjectHandle = self.camera.into();
-        world.object(object_handle).map(|object| {
-            Vector3::new(0.0, 0.0, -1.0).apply_quaternion(&object.quaternion)
-        })
+        world
+            .object(object_handle)
+            .map(|object| Vector3::new(0.0, 0.0, -1.0).apply_quaternion(&object.quaternion))
     }
 
     /// Moves the camera forward parallel to the xz-plane (upstream
@@ -581,7 +581,9 @@ mod tests {
     fn pointer_lock_get_direction() {
         let (scene, camera) = scene_with_camera(Vector3::new(0.0, 0.0, 10.0));
         let controls = PointerLockControls::new(camera, None);
-        let direction = controls.get_direction(&scene.world).unwrap_or(Vector3::ZERO);
+        let direction = controls
+            .get_direction(&scene.world)
+            .unwrap_or(Vector3::ZERO);
         assert_vec3(direction, Vector3::new(0.0, 0.0, -1.0), EPS_TEST);
 
         // Missing camera.

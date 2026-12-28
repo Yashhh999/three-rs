@@ -40,10 +40,10 @@ use image::Luma;
 use image::Rgba;
 use three_core::Handle;
 use three_core::TextureHandle;
+use three_materials::prelude::*;
 use three_math::Color;
 use three_math::ColorSpace;
 use three_math::Vector2;
-use three_materials::prelude::*;
 
 /// Epsilon for all floating-point comparisons (Three.js uses `1e-6` in places;
 /// f32 accumulation needs a little more headroom).
@@ -92,7 +92,11 @@ fn assert_common_material_defaults<M: Material>(material: &M) {
         BlendingFactor::OneMinusSrcAlpha,
         "blend_dst"
     );
-    assert_eq!(material.blend_equation(), BlendingEquation::Add, "blend_equation");
+    assert_eq!(
+        material.blend_equation(),
+        BlendingEquation::Add,
+        "blend_equation"
+    );
     assert_near(material.alpha_test(), 0.0);
     assert!(material.depth_test(), "depth_test");
     assert!(material.depth_write(), "depth_write");
@@ -212,7 +216,10 @@ fn prelude_reexports_are_the_module_items() {
         None::<&TextureData>,
         None::<&three_materials::texture_source::TextureData>,
     );
-    same_type(None::<&DataTexture>, None::<&three_materials::data_texture::DataTexture>);
+    same_type(
+        None::<&DataTexture>,
+        None::<&three_materials::data_texture::DataTexture>,
+    );
     same_type(
         None::<&CubeTexture>,
         None::<&three_materials::cube_texture::CubeTexture>,
@@ -431,8 +438,7 @@ fn parity_texture_user_data_json() {
     assert_eq!(value["tags"][0], "pbr");
     assert_eq!(value["tags"][1], "metal");
 
-    let restored: serde_json::Value =
-        serde_json::from_value(value).expect("deserialize user_data");
+    let restored: serde_json::Value = serde_json::from_value(value).expect("deserialize user_data");
     assert_eq!(restored, texture.user_data);
 }
 
@@ -626,10 +632,7 @@ fn parity_data_texture_from_image() {
     assert_eq!(texture.data.len(), 16);
     assert!(!texture.texture.flip_y);
     assert!(!texture.texture.generate_mipmaps);
-    assert!(matches!(
-        &texture.texture.source.data,
-        TextureData::Data(_)
-    ));
+    assert!(matches!(&texture.texture.source.data, TextureData::Data(_)));
 }
 
 // ============================================================================
@@ -669,7 +672,10 @@ fn data_texture_half_float() {
     assert_eq!(texture.texture.type_, PixelType::HalfFloat);
     assert!(!texture.texture.flip_y);
     assert!(!texture.texture.generate_mipmaps);
-    assert_eq!(texture.data.len(), usize::try_from(width * height * 4 * 2).expect("len"));
+    assert_eq!(
+        texture.data.len(),
+        usize::try_from(width * height * 4 * 2).expect("len")
+    );
 
     for (index, chunk) in texture.data.chunks_exact(2).enumerate() {
         let bits = u16::from_le_bytes([chunk[0], chunk[1]]);
@@ -755,10 +761,7 @@ fn parity_video_texture_play() {
     assert_eq!(video.video_height, 0);
     assert_eq!(video.texture.version, 0);
     assert!(!video.texture.generate_mipmaps);
-    assert!(matches!(
-        &video.texture.source.data,
-        TextureData::Video(_)
-    ));
+    assert!(matches!(&video.texture.source.data, TextureData::Video(_)));
 
     // `update` only flags the upload once current data is available.
     video.update();
@@ -828,9 +831,7 @@ fn parity_all_materials_construct() {
     assert_common_material_defaults(&MeshPhysicalMaterial::new(
         MeshPhysicalMaterialParameters::default(),
     ));
-    assert_common_material_defaults(&MeshToonMaterial::new(
-        MeshToonMaterialParameters::default(),
-    ));
+    assert_common_material_defaults(&MeshToonMaterial::new(MeshToonMaterialParameters::default()));
     assert_common_material_defaults(&MeshMatcapMaterial::new(
         MeshMatcapMaterialParameters::default(),
     ));
@@ -843,27 +844,19 @@ fn parity_all_materials_construct() {
     assert_common_material_defaults(&MeshDistanceMaterial::new(
         MeshDistanceMaterialParameters::default(),
     ));
-    assert_common_material_defaults(&PointsMaterial::new(
-        PointsMaterialParameters::default(),
-    ));
+    assert_common_material_defaults(&PointsMaterial::new(PointsMaterialParameters::default()));
     assert_common_material_defaults(&LineBasicMaterial::new(
         LineBasicMaterialParameters::default(),
     ));
     assert_common_material_defaults(&LineDashedMaterial::new(
         LineDashedMaterialParameters::default(),
     ));
-    assert_common_material_defaults(&ShaderMaterial::new(
-        ShaderMaterialParameters::default(),
-    ));
+    assert_common_material_defaults(&ShaderMaterial::new(ShaderMaterialParameters::default()));
     assert_common_material_defaults(&RawShaderMaterial::new(
         RawShaderMaterialParameters::default(),
     ));
-    assert_common_material_defaults(&SpriteMaterial::new(
-        SpriteMaterialParameters::default(),
-    ));
-    assert_common_material_defaults(&ShadowMaterial::new(
-        ShadowMaterialParameters::default(),
-    ));
+    assert_common_material_defaults(&SpriteMaterial::new(SpriteMaterialParameters::default()));
+    assert_common_material_defaults(&ShadowMaterial::new(ShadowMaterialParameters::default()));
 }
 
 /// `Material.js` `uuid` / `version` / `needsUpdate`.
@@ -1027,10 +1020,7 @@ fn parity_phong_shininess_specular() {
     let material = MeshPhongMaterial::new(MeshPhongMaterialParameters::default());
 
     assert_near(material.parameters.shininess, 30.0);
-    assert_eq!(
-        material.parameters.specular,
-        Color::new_hex(0x11_1111)
-    );
+    assert_eq!(material.parameters.specular, Color::new_hex(0x11_1111));
     assert_eq!(material.parameters.color, Color::WHITE);
     assert_eq!(material.parameters.emissive, Color::BLACK);
 }
@@ -1475,7 +1465,6 @@ fn material_parameter_serialization() {
     let value = serde_json::to_value(&texture.user_data).expect("serialize user_data");
     assert_eq!(value["name"], "albedo");
     assert_eq!(value["tags"][0], "pbr");
-    let restored: serde_json::Value =
-        serde_json::from_value(value).expect("deserialize user_data");
+    let restored: serde_json::Value = serde_json::from_value(value).expect("deserialize user_data");
     assert_eq!(restored, texture.user_data);
 }

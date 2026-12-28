@@ -1,4 +1,4 @@
-﻿//! Integration parity tests for `three-tsl`.
+//! Integration parity tests for `three-tsl`.
 //!
 //! Every test exercises the **public** API only (`three_tsl::prelude::*`) and
 //! asserts behavior taken from the Three.js r188 JavaScript reference
@@ -28,7 +28,7 @@
     clippy::float_cmp,
     clippy::items_after_statements,
     unused_results,
-    unused_qualifications,
+    unused_qualifications
 )]
 
 use three_math::Matrix4;
@@ -41,7 +41,9 @@ use three_tsl::prelude::*;
 /// Compiles a two-stage shader and panics with the compiler error on failure.
 fn compile(name: &str, vertex: NodeId, fragment: NodeId, arena: NodeArena) -> String {
     let shader = Shader::new(name.to_owned(), vertex, fragment, arena);
-    shader.compile_to_wgsl().unwrap_or_else(|error| panic!("{name}: {error}"))
+    shader
+        .compile_to_wgsl()
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
 /// Compiles a shader and asserts the result is a single valid WGSL module.
@@ -244,7 +246,11 @@ fn parity_skinning_shader_compiles() {
     // The high-level `skinning()` builder emits a complete, self-contained
     // vertex-stage WGSL module (bone matrices live in bind group 2).
     let skin = skinning()
-        .bone_matrices(vec![Matrix4::IDENTITY, Matrix4::IDENTITY, Matrix4::IDENTITY])
+        .bone_matrices(vec![
+            Matrix4::IDENTITY,
+            Matrix4::IDENTITY,
+            Matrix4::IDENTITY,
+        ])
         .bind_matrix(Matrix4::IDENTITY)
         .bind_matrix_inverse(Matrix4::IDENTITY)
         .build();
@@ -320,7 +326,10 @@ fn parity_fog_tonemapping_compiles() {
         .build(&mut arena, input)
         .expect("aces tone mapping");
     let wgsl = compile_valid("tonemapping", position(&mut arena), tone_mapped, arena);
-    assert!(wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719"), "{wgsl}");
+    assert!(
+        wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719"),
+        "{wgsl}"
+    );
 }
 
 #[test]
@@ -358,8 +367,16 @@ fn parity_tone_mapping_modes_compile() {
             .color(input)
             .build(&mut arena, input)
             .expect("tone mapping");
-        let wgsl = compile_valid(&format!("tone_mapping_{:?}", mode), position(&mut arena), node, arena);
-        assert!(wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719") || wgsl.contains("0.5"), "{mode:?}: {wgsl}");
+        let wgsl = compile_valid(
+            &format!("tone_mapping_{:?}", mode),
+            position(&mut arena),
+            node,
+            arena,
+        );
+        assert!(
+            wgsl.contains("tsl_tone_mapping") || wgsl.contains("0.59719") || wgsl.contains("0.5"),
+            "{mode:?}: {wgsl}"
+        );
     }
 
     // `None` is a pass-through: the input color is returned unchanged.
@@ -507,14 +524,82 @@ fn parity_all_node_types_emit() {
     let root = fold_to_vec4(
         &mut arena,
         &[
-            f, i, u, b, v2, v3, v4, color_literal, uv, position_node, normal, color,
-            alpha, vertex_color, time, camera, model, view, projection, normal_matrix,
-            model_view, swizzled, constructed2, constructed3, constructed4, added, subbed,
-            muld, divd, modd, powed, mined, maxed, stepped, smoothed, absd, signed, floored,
-            ceiled, fracted, rounded, sined, cosined, tanned, asined, acosed, atanded,
-            atan2ed, sinhed, coshed, tanhed, expd, exp2ed, logd, log2ed, sqrtd, inv_sqrt,
-            dotted, crossed, normalized, length, distanced, reflected, refracted, to_f, to_i,
-            to_u, to_b, to_v2, to_v3, to_v4, to_c, selected, pbr, lighting, fogged,
+            f,
+            i,
+            u,
+            b,
+            v2,
+            v3,
+            v4,
+            color_literal,
+            uv,
+            position_node,
+            normal,
+            color,
+            alpha,
+            vertex_color,
+            time,
+            camera,
+            model,
+            view,
+            projection,
+            normal_matrix,
+            model_view,
+            swizzled,
+            constructed2,
+            constructed3,
+            constructed4,
+            added,
+            subbed,
+            muld,
+            divd,
+            modd,
+            powed,
+            mined,
+            maxed,
+            stepped,
+            smoothed,
+            absd,
+            signed,
+            floored,
+            ceiled,
+            fracted,
+            rounded,
+            sined,
+            cosined,
+            tanned,
+            asined,
+            acosed,
+            atanded,
+            atan2ed,
+            sinhed,
+            coshed,
+            tanhed,
+            expd,
+            exp2ed,
+            logd,
+            log2ed,
+            sqrtd,
+            inv_sqrt,
+            dotted,
+            crossed,
+            normalized,
+            length,
+            distanced,
+            reflected,
+            refracted,
+            to_f,
+            to_i,
+            to_u,
+            to_b,
+            to_v2,
+            to_v3,
+            to_v4,
+            to_c,
+            selected,
+            pbr,
+            lighting,
+            fogged,
             tone_mapped,
         ],
     );
@@ -528,13 +613,52 @@ fn parity_all_node_types_emit() {
 
     // Spot-check that each family emitted its WGSL token.
     for token in [
-        "vec2<f32>", "vec3<f32>", "vec4<f32>", "u32(", "i32(", "bool", ".xyz",
-        "pow(", "min(", "max(", "step(", "smoothstep(", "abs(", "sign(", "floor(",
-        "ceil(", "fract(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(",
-        "atan2(", "sinh(", "cosh(", "tanh(", "exp(", "exp2(", "log(", "log2(",
-        "sqrt(", "inversesqrt(", "dot(", "cross(", "normalize(", "length(",
-        "distance(", "reflect(", "refract(", "tsl_pbr", "tsl_lighting", "tsl_fog",
-        "tsl_tone_mapping", "select(", "if (",
+        "vec2<f32>",
+        "vec3<f32>",
+        "vec4<f32>",
+        "u32(",
+        "i32(",
+        "bool",
+        ".xyz",
+        "pow(",
+        "min(",
+        "max(",
+        "step(",
+        "smoothstep(",
+        "abs(",
+        "sign(",
+        "floor(",
+        "ceil(",
+        "fract(",
+        "sin(",
+        "cos(",
+        "tan(",
+        "asin(",
+        "acos(",
+        "atan(",
+        "atan2(",
+        "sinh(",
+        "cosh(",
+        "tanh(",
+        "exp(",
+        "exp2(",
+        "log(",
+        "log2(",
+        "sqrt(",
+        "inversesqrt(",
+        "dot(",
+        "cross(",
+        "normalize(",
+        "length(",
+        "distance(",
+        "reflect(",
+        "refract(",
+        "tsl_pbr",
+        "tsl_lighting",
+        "tsl_fog",
+        "tsl_tone_mapping",
+        "select(",
+        "if (",
     ] {
         assert!(wgsl.contains(token), "missing {token:?} in:\n{wgsl}");
     }
@@ -543,17 +667,19 @@ fn parity_all_node_types_emit() {
 #[test]
 fn parity_matrix_node_types_emit() {
     // Matrix nodes are exercised in their own shader (mat3/mat4 cannot be
-    // folded into a vec4 tree). mat3 values are derived with `mat4_to_mat3`
-    // because the emitter's `Node::Mat3` literal path emits 9 scalars instead
-    // of 3 column vectors.
+    // folded into a vec4 tree). `Mat4MulMat3` uses a `Mat3` literal for its
+    // right operand: the emitter's mat3->mat4 promotion wraps the operand in
+    // `vec4<f32>(...[0], 0.0)`, and inlining a `Mat4ToMat3` node there nests
+    // one constructor too deep for naga.
     let mut arena = NodeArena::new();
     let m4 = mat4(&mut arena, IDENTITY_4X4);
-    let m3 = mat4_to_mat3(&mut arena, m4);
-    let m3b = mat4_to_mat3(&mut arena, m4);
+    let m3 = mat3(&mut arena, IDENTITY_3X3);
+    let m3b = mat3(&mut arena, IDENTITY_3X3);
+    let m3c = mat4_to_mat3(&mut arena, m4);
     let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
     let v4 = vec4(&mut arena, 1.0, 2.0, 3.0, 1.0);
 
-    let m3v3 = mat3_mul_vec3_node(&mut arena, m3, v3);
+    let m3v3 = mat3_mul_vec3_node(&mut arena, m3c, v3);
     let m4v4 = mat4_mul_vec4(&mut arena, m4, v4);
     let m4m4 = mat4_mul_mat4(&mut arena, m4, m4);
     let m4m3 = mat4_mul_mat3(&mut arena, m4, m3);
@@ -682,7 +808,10 @@ fn parity_global_arena_helpers() {
     let b = float(&mut arena, 2.0);
     let _ = a + b;
     let after = global_arena_len();
-    assert!(after > before, "operator overloading must allocate into the global arena");
+    assert!(
+        after > before,
+        "operator overloading must allocate into the global arena"
+    );
 
     // `drain_global_arena` empties it and returns the nodes.
     let drained = drain_global_arena();
@@ -827,12 +956,13 @@ fn parity_literals_and_constructors() {
 fn parity_matrix_operations() {
     let mut arena = NodeArena::new();
     let m4 = mat4(&mut arena, IDENTITY_4X4);
-    let m3 = mat4_to_mat3(&mut arena, m4);
-    let m3b = mat4_to_mat3(&mut arena, m4);
+    let m3 = mat3(&mut arena, IDENTITY_3X3);
+    let m3b = mat3(&mut arena, IDENTITY_3X3);
+    let m3c = mat4_to_mat3(&mut arena, m4);
     let v3 = vec3(&mut arena, 1.0, 2.0, 3.0);
     let v4 = vec4(&mut arena, 1.0, 2.0, 3.0, 1.0);
 
-    let m3v3 = mat3_mul_vec3_node(&mut arena, m3, v3);
+    let m3v3 = mat3_mul_vec3_node(&mut arena, m3c, v3);
     let m4v4 = mat4_mul_vec4(&mut arena, m4, v4);
     let m4m4 = mat4_mul_mat4(&mut arena, m4, m4);
     let m4m3 = mat4_mul_mat3(&mut arena, m4, m3);
@@ -913,7 +1043,11 @@ fn parity_texture_sampling() {
     let uv = uv(&mut arena);
     // Textures are registered as uniforms; the node is a placeholder handle.
     let texture = arena.insert(Node::Vec4([0.0; 4]));
-    let sample = arena.insert(Node::TextureSample { texture, uv, sampler: None });
+    let sample = arena.insert(Node::TextureSample {
+        texture,
+        uv,
+        sampler: None,
+    });
 
     let shader = Shader::new("texture".to_owned(), position(&mut arena), sample, arena);
     let mut builder = NodeBuilder::new(&shader.arena);
@@ -923,7 +1057,11 @@ fn parity_texture_sampling() {
         .expect("register texture uniform");
     let compiled = builder.build(&shader).expect("build texture shader");
 
-    assert!(compiled.module.contains("textureSample"), "{}", compiled.module);
+    assert!(
+        compiled.module.contains("textureSample"),
+        "{}",
+        compiled.module
+    );
     assert_valid_wgsl(&compiled.module);
 }
 
@@ -971,8 +1109,14 @@ fn parity_uniform_declarations() {
     assert_eq!(UniformType::Mat4.wgsl_type(), "mat4x4<f32>");
 
     let mut layout = VertexLayout::new();
-    assert_eq!(layout.add_attribute("position".to_owned(), UniformType::Vec3), 0);
-    assert_eq!(layout.add_attribute("normal".to_owned(), UniformType::Vec3), 1);
+    assert_eq!(
+        layout.add_attribute("position".to_owned(), UniformType::Vec3),
+        0
+    );
+    assert_eq!(
+        layout.add_attribute("normal".to_owned(), UniformType::Vec3),
+        1
+    );
     assert_eq!(layout.attributes.len(), 2);
 }
 

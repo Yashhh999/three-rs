@@ -311,7 +311,10 @@ fn parity_spot_perspective_frustum() {
 fn parity_shadow_map_allocate_slot() {
     let mut atlas = ShadowMap::new(2048, 2048);
     let slot = atlas.allocate(ShadowLightType::Directional, 1024);
-    assert_eq!((slot.x, slot.y, slot.width, slot.height), (0, 0, 1024, 1024));
+    assert_eq!(
+        (slot.x, slot.y, slot.width, slot.height),
+        (0, 0, 1024, 1024)
+    );
     assert_eq!(slot.face_count, 1);
     assert!(slot.is_valid());
     assert_eq!(slot.light_type, ShadowLightType::Directional);

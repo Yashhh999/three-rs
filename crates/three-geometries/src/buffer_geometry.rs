@@ -48,14 +48,10 @@ use std::collections::{HashMap, HashSet};
 
 use bytemuck::Pod;
 use thiserror::Error;
-use three_math::{
-    Box3, Matrix4, Quaternion, Sphere, Vector3, generate_uuid,
-};
+use three_math::{Box3, Matrix4, Quaternion, Sphere, Vector3, generate_uuid};
 
 use crate::attributes::Attribute;
-use crate::buffer_attribute::{
-    BufferAttribute, Usage, normal_matrix_from_matrix4, normalize_vec,
-};
+use crate::buffer_attribute::{BufferAttribute, Usage, normal_matrix_from_matrix4, normalize_vec};
 
 /// Errors produced by [`BufferGeometry`] operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -341,10 +337,7 @@ impl IndexArray {
                 }
             }
             Self::U32(a) => Self::U32(BufferAttribute::new(
-                a.array
-                    .iter()
-                    .map(|&v| v.wrapping_add(offset))
-                    .collect(),
+                a.array.iter().map(|&v| v.wrapping_add(offset)).collect(),
                 1,
             )),
         }
@@ -814,10 +807,7 @@ impl BufferGeometry {
                 return Err(GeoError::MissingAttribute(name.to_owned()));
             }
         }
-        let position_count = self
-            .attributes
-            .get("position")
-            .map_or(0, Attribute::count);
+        let position_count = self.attributes.get("position").map_or(0, Attribute::count);
         let tangent_ok = self
             .attributes
             .get("tangent")
@@ -916,11 +906,7 @@ impl BufferGeometry {
             // n.multiplyScalar(n.dot(t)) mutates n in the JS source; n2 keeps
             // the original normal for the fallback and handedness tests.
             let n_scaled = [n_x * n_dot_t, n_y * n_dot_t, n_z * n_dot_t];
-            let mut tmp = [
-                t[0] - n_scaled[0],
-                t[1] - n_scaled[1],
-                t[2] - n_scaled[2],
-            ];
+            let mut tmp = [t[0] - n_scaled[0], t[1] - n_scaled[1], t[2] - n_scaled[2]];
             normalize_vec3(&mut tmp);
             if tmp[0] * tmp[0] + tmp[1] * tmp[1] + tmp[2] * tmp[2] == 0.0 {
                 let fallback = if n2[0].abs() < 0.9 {
@@ -983,10 +969,10 @@ impl BufferGeometry {
 
         let index_offset = if self.index.is_some() && other.index.is_some() {
             let before = self.index.as_ref().map_or(0, IndexArray::count);
-            let shifted = other
-                .index
-                .as_ref()
-                .map_or_else(|| IndexArray::U16(BufferAttribute::new(Vec::new(), 1)), |i| i.shifted(offset));
+            let shifted = other.index.as_ref().map_or_else(
+                || IndexArray::U16(BufferAttribute::new(Vec::new(), 1)),
+                |i| i.shifted(offset),
+            );
             if let Some(self_index) = &mut self.index {
                 append_index(self_index, shifted);
             }
@@ -1500,63 +1486,42 @@ pub(crate) fn variant_name(attribute: &Attribute) -> &'static str {
 /// Converts a (possibly interleaved) attribute into a flat, non-indexed copy.
 fn convert_attribute(attribute: &Attribute, indices: &[u32]) -> Attribute {
     match attribute {
-        Attribute::F32(a) => Attribute::F32(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::V2(a) => Attribute::V2(convert_vector(&a.array, a.item_size, a.normalized, indices)),
-        Attribute::V3(a) => Attribute::V3(convert_vector(&a.array, a.item_size, a.normalized, indices)),
-        Attribute::V4(a) => Attribute::V4(convert_vector(&a.array, a.item_size, a.normalized, indices)),
-        Attribute::U8(a) => Attribute::U8(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::U16(a) => Attribute::U16(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::U32(a) => Attribute::U32(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::I8(a) => Attribute::I8(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::I16(a) => Attribute::I16(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::I32(a) => Attribute::I32(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::NormU8(a) => Attribute::NormU8(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
-        Attribute::NormU16(a) => Attribute::NormU16(convert_scalar(
-            &a.array,
-            a.item_size,
-            a.normalized,
-            indices,
-        )),
+        Attribute::F32(a) => {
+            Attribute::F32(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::V2(a) => {
+            Attribute::V2(convert_vector(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::V3(a) => {
+            Attribute::V3(convert_vector(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::V4(a) => {
+            Attribute::V4(convert_vector(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::U8(a) => {
+            Attribute::U8(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::U16(a) => {
+            Attribute::U16(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::U32(a) => {
+            Attribute::U32(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::I8(a) => {
+            Attribute::I8(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::I16(a) => {
+            Attribute::I16(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::I32(a) => {
+            Attribute::I32(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::NormU8(a) => {
+            Attribute::NormU8(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
+        Attribute::NormU16(a) => {
+            Attribute::NormU16(convert_scalar(&a.array, a.item_size, a.normalized, indices))
+        }
         Attribute::Interleaved(a) => {
             let item_size = a.item_size as usize;
             let mut array = Vec::with_capacity(indices.len() * item_size);
@@ -1670,7 +1635,10 @@ mod tests {
         );
         geometry.set_attribute(
             "normal",
-            Attribute::f32(vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], 3),
+            Attribute::f32(
+                vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                3,
+            ),
         );
         geometry.set_attribute(
             "uv",
@@ -1817,7 +1785,10 @@ mod tests {
         );
         geometry.morph_attributes.insert(
             "position".to_owned(),
-            vec![Attribute::f32(vec![2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0], 3)],
+            vec![Attribute::f32(
+                vec![2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+                3,
+            )],
         );
         geometry.compute_bounding_box();
         let box_ = geometry.bounding_box.as_ref().unwrap();
@@ -1936,7 +1907,10 @@ mod tests {
     fn buffer_geometry_compute_tangents_degenerate_uv() {
         let mut geometry = quad();
         // All UVs coincide -> r is infinite -> tangents stay zero.
-        geometry.set_attribute("uv", Attribute::f32(vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 2));
+        geometry.set_attribute(
+            "uv",
+            Attribute::f32(vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 2),
+        );
         geometry.compute_tangents().unwrap();
         let tangent = geometry.get_attribute("tangent").unwrap();
         // Degenerate UVs fall back to a direction perpendicular to the normal.
@@ -2032,7 +2006,10 @@ mod tests {
         let mut geometry = BufferGeometry::new();
         geometry.set_attribute(
             "position",
-            Attribute::f32(vec![1.0, 1.0, 0.0, 3.0, 1.0, 0.0, 3.0, 3.0, 0.0, 1.0, 3.0, 0.0], 3),
+            Attribute::f32(
+                vec![1.0, 1.0, 0.0, 3.0, 1.0, 0.0, 3.0, 3.0, 0.0, 1.0, 3.0, 0.0],
+                3,
+            ),
         );
         geometry.set_index_from_slice(&[0, 1, 2, 0, 2, 3]);
         geometry.center();
@@ -2075,10 +2052,7 @@ mod tests {
     fn buffer_geometry_to_non_indexed_interleaved() {
         let data = InterleavedBuffer::new(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0], 3);
         let mut geometry = BufferGeometry::new();
-        geometry.set_attribute(
-            "position",
-            Attribute::interleaved(data, 3, 0),
-        );
+        geometry.set_attribute("position", Attribute::interleaved(data, 3, 0));
         geometry.set_index_from_slice(&[0, 1, 2]);
         let non_indexed = geometry.to_non_indexed();
         let position = non_indexed.get_attribute("position").unwrap();
@@ -2132,7 +2106,10 @@ mod tests {
         b.add_group(0, 3, 1);
         merged.merge(&a, 0).unwrap();
         merged.merge(&b, 4).unwrap();
-        assert_eq!(merged.groups, vec![Group::new(0, 3, 0), Group::new(6, 3, 1)]);
+        assert_eq!(
+            merged.groups,
+            vec![Group::new(0, 3, 0), Group::new(6, 3, 1)]
+        );
 
         // Indexed + non-indexed is an error.
         let mut merged = quad();
@@ -2147,7 +2124,10 @@ mod tests {
         let mut b = quad();
         b.set_attribute("position", Attribute::v3(vec![[0.0f32; 3]; 4]));
         let err = a.merge(&b, 0).unwrap_err();
-        assert!(matches!(err, GeoError::ItemSizeMismatch { .. } | GeoError::AttributeTypeMismatch { .. }));
+        assert!(matches!(
+            err,
+            GeoError::ItemSizeMismatch { .. } | GeoError::AttributeTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -2172,8 +2152,14 @@ mod tests {
         let mut copy = BufferGeometry::new();
         copy.copy(&geometry);
         assert_eq!(copy.vertex_count(), 4);
-        assert_eq!(copy.index().unwrap().to_vec(), geometry.index().unwrap().to_vec());
-        assert_eq!(copy.get_attribute("position").unwrap(), geometry.get_attribute("position").unwrap());
+        assert_eq!(
+            copy.index().unwrap().to_vec(),
+            geometry.index().unwrap().to_vec()
+        );
+        assert_eq!(
+            copy.get_attribute("position").unwrap(),
+            geometry.get_attribute("position").unwrap()
+        );
 
         let cloned = geometry.clone();
         assert_eq!(cloned.vertex_count(), 4);
@@ -2183,10 +2169,7 @@ mod tests {
     #[test]
     fn buffer_geometry_set_from_points() {
         let mut geometry = BufferGeometry::new();
-        let points = [
-            Vector3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 2.0, 3.0),
-        ];
+        let points = [Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 2.0, 3.0)];
         geometry.set_from_points(&points);
         let position = geometry.get_attribute("position").unwrap();
         assert_eq!(position.count(), 2);
@@ -2214,7 +2197,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .insert("key".to_owned(), Value::number(1.5));
-        assert_eq!(value.as_object().unwrap().get("key"), Some(&Value::number(1.5)));
+        assert_eq!(
+            value.as_object().unwrap().get("key"),
+            Some(&Value::number(1.5))
+        );
         assert_eq!(Value::string("hi"), Value::String("hi".to_owned()));
         assert_eq!(Value::boolean(true), Value::Bool(true));
         assert!(Value::Null.is_null());

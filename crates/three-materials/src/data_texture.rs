@@ -83,7 +83,13 @@ impl DataTexture {
     /// `unpack_alignment = 1`, `mag_filter = min_filter = Nearest`.
     #[must_use]
     pub fn new(data: Vec<u8>, width: u32, height: u32) -> Self {
-        Self::with_format(data, width, height, PixelFormat::Rgba, PixelType::UnsignedByte)
+        Self::with_format(
+            data,
+            width,
+            height,
+            PixelFormat::Rgba,
+            PixelType::UnsignedByte,
+        )
     }
 
     /// Creates a new data texture with an explicit pixel format and type.
@@ -295,10 +301,7 @@ mod tests {
         assert_eq!(texture.texture.anisotropy, 1.0);
         assert_eq!(texture.texture.mapping, crate::texture::TextureMapping::Uv);
         // The inner source carries a snapshot of the bytes.
-        assert_eq!(
-            texture.texture.source.data,
-            TextureData::Data(vec![0u8; 4])
-        );
+        assert_eq!(texture.texture.source.data, TextureData::Data(vec![0u8; 4]));
     }
 
     #[test]
@@ -313,13 +316,8 @@ mod tests {
 
     #[test]
     fn data_texture_with_format() {
-        let texture = DataTexture::with_format(
-            vec![0u8; 8],
-            2,
-            2,
-            PixelFormat::Rg,
-            PixelType::HalfFloat,
-        );
+        let texture =
+            DataTexture::with_format(vec![0u8; 8], 2, 2, PixelFormat::Rg, PixelType::HalfFloat);
         assert_eq!(texture.format, PixelFormat::Rg);
         assert_eq!(texture.type_, PixelType::HalfFloat);
         assert_eq!(texture.texture.format, PixelFormat::Rg);
@@ -386,7 +384,13 @@ mod tests {
     #[test]
     fn data_texture_copy() {
         let mut target = DataTexture::new(vec![0u8; 4], 1, 1);
-        let source = DataTexture::with_format(vec![7u8; 32], 4, 2, PixelFormat::Rgba, PixelType::UnsignedByte);
+        let source = DataTexture::with_format(
+            vec![7u8; 32],
+            4,
+            2,
+            PixelFormat::Rgba,
+            PixelType::UnsignedByte,
+        );
 
         target.copy(&source);
         assert_eq!(target.data, vec![7u8; 32]);

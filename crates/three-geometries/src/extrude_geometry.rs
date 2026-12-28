@@ -251,7 +251,10 @@ impl ExtrudeGeometry {
     /// Constructs a new extrude geometry from `parameters`.
     pub fn new(parameters: ExtrudeGeometryParameters) -> Self {
         let geometry = build_extrude_geometry(&parameters);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Constructs a new extrude geometry from a single shape.
@@ -779,12 +782,7 @@ impl ShapeExtruder {
             // Bottom faces
             for i in 0..flen {
                 let face = self.faces[i];
-                self.f3(
-                    face[2] + offset,
-                    face[1] + offset,
-                    face[0] + offset,
-                    uvgen,
-                );
+                self.f3(face[2] + offset, face[1] + offset, face[0] + offset, uvgen);
             }
 
             layer = steps + bevel_segments * 2;
@@ -793,12 +791,7 @@ impl ShapeExtruder {
             // Top faces
             for i in 0..flen {
                 let face = self.faces[i];
-                self.f3(
-                    face[0] + offset,
-                    face[1] + offset,
-                    face[2] + offset,
-                    uvgen,
-                );
+                self.f3(face[0] + offset, face[1] + offset, face[2] + offset, uvgen);
             }
         } else {
             // Bottom faces
@@ -988,7 +981,10 @@ mod tests {
         assert_eq!(positions.len(), 36);
         // z ranges from 0 to depth
         let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-        let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+        let z_max = positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::NEG_INFINITY, f32::max);
         assert_close(z_min, 0.0, "z min");
         assert_close(z_max, 5.0, "z max");
         // ExtrudeGeometry is non-indexed (vertices are duplicated per face).
@@ -1015,18 +1011,25 @@ mod tests {
         let positions = positions(&geometry.geometry);
         // The bevel extends below z=0 and above z=depth.
         let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-        let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+        let z_max = positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::NEG_INFINITY, f32::max);
         assert_close(z_min, -1.0, "bevel z min");
         assert_close(z_max, 6.0, "bevel z max");
         // The bevel contracts the contour: the minimum x/y is bevel_size away
         // from the original outline.
         let x_min = positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-        let x_max = positions.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+        let x_max = positions
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max);
         assert_close(x_min, -1.0, "bevel x min");
         assert_close(x_max, 11.0, "bevel x max");
         // Normals must be unit length.
         for normal in normals(&geometry.geometry) {
-            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
             assert_close(length, 1.0, "unit normal");
         }
     }
@@ -1155,8 +1158,14 @@ mod tests {
         assert!(!positions.is_empty());
         // The extrusion follows the path: z spans roughly 0..10.
         let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-        let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
-        assert!(z_max - z_min > 5.0, "path extrusion spans z: {z_min}..{z_max}");
+        let z_max = positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            z_max - z_min > 5.0,
+            "path extrusion spans z: {z_min}..{z_max}"
+        );
     }
 
     #[test]
@@ -1198,14 +1207,24 @@ mod tests {
     #[test]
     fn world_uv_generator_side_wall() {
         let generator = WorldUVGenerator;
-        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+        let vertices = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+        ];
         let empty = BufferGeometry::new();
         // |a_y - b_y| < |a_x - b_x| -> use x
         let uvs = generator.generate_side_wall_uv(&empty, &vertices, 0, 1, 2, 3);
         assert_close(uvs[0].x, 0.0, "x branch a.x");
         assert_close(uvs[0].y, 1.0, "x branch a 1-z");
         // |a_y - b_y| >= |a_x - b_x| -> use y
-        let vertices = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]];
+        let vertices = [
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0],
+            [0.0, 0.0, 1.0],
+        ];
         let uvs = generator.generate_side_wall_uv(&empty, &vertices, 0, 1, 2, 3);
         assert_close(uvs[0].x, 0.0, "y branch a.y");
         assert_close(uvs[0].y, 1.0, "y branch a 1-z");

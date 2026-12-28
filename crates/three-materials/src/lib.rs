@@ -24,6 +24,9 @@
 /// Crate version, mirroring the upstream package.json version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod canvas_texture;
+pub mod cube_texture;
+pub mod data_texture;
 pub mod line_dashed_material;
 pub mod line_material;
 pub mod material;
@@ -43,9 +46,6 @@ pub mod raw_shader_material;
 pub mod shader_material;
 pub mod shadow_material;
 pub mod sprite_material;
-pub mod canvas_texture;
-pub mod cube_texture;
-pub mod data_texture;
 pub mod texture;
 pub mod texture_source;
 pub mod video_texture;

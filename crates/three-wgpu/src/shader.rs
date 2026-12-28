@@ -40,8 +40,8 @@
 //! | [`hash_string`] | `NodeUtils.hashString` | cyrb53, seed 0 |
 
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -743,13 +743,12 @@ fn validate_wgsl_source(source: &ShaderSource) -> Result<ValidatedShader, Shader
             found: "missing".to_owned(),
         })?;
 
-    let stage = ShaderStage::from_naga(entry_point.stage).ok_or_else(|| {
-        ShaderError::EntryPointStage {
+    let stage =
+        ShaderStage::from_naga(entry_point.stage).ok_or_else(|| ShaderError::EntryPointStage {
             entry_point: source.entry_point.clone(),
             expected: "vertex, fragment or compute",
             found: format!("{:?}", entry_point.stage),
-        }
-    })?;
+        })?;
 
     Ok(ValidatedShader {
         source_hash: source.hash(),
@@ -891,12 +890,19 @@ fn main() -> @builtin(position) vec4<f32> {
 
     #[test]
     fn shader_stage_naga_roundtrip() {
-        for stage in [ShaderStage::Vertex, ShaderStage::Fragment, ShaderStage::Compute] {
+        for stage in [
+            ShaderStage::Vertex,
+            ShaderStage::Fragment,
+            ShaderStage::Compute,
+        ] {
             assert_eq!(ShaderStage::from_naga(stage.to_naga()), Some(stage));
         }
         assert_eq!(ShaderStage::from_naga(naga::ShaderStage::Mesh), None);
         assert_eq!(ShaderStage::from_naga(naga::ShaderStage::Task), None);
-        assert_eq!(ShaderStage::from_naga(naga::ShaderStage::RayGeneration), None);
+        assert_eq!(
+            ShaderStage::from_naga(naga::ShaderStage::RayGeneration),
+            None
+        );
     }
 
     // ------------------------------------------------------------------
@@ -952,7 +958,9 @@ fn main() -> @builtin(position) vec4<f32> {
 
     #[test]
     fn shader_source_validate_vertex_fragment_compute() {
-        let vertex = ShaderSource::wgsl(VERTEX).validate().expect("vertex must validate");
+        let vertex = ShaderSource::wgsl(VERTEX)
+            .validate()
+            .expect("vertex must validate");
         assert_eq!(vertex.stage, ShaderStage::Vertex);
         assert_eq!(vertex.entry_point, "main");
         assert_eq!(vertex.entry_point_count(), 1);
@@ -961,10 +969,14 @@ fn main() -> @builtin(position) vec4<f32> {
         assert!(!vertex.has_entry_point("main", ShaderStage::Fragment));
         assert_eq!(vertex.source_hash, ShaderSource::wgsl(VERTEX).hash());
 
-        let fragment = ShaderSource::wgsl(FRAGMENT).validate().expect("fragment must validate");
+        let fragment = ShaderSource::wgsl(FRAGMENT)
+            .validate()
+            .expect("fragment must validate");
         assert_eq!(fragment.stage, ShaderStage::Fragment);
 
-        let compute = ShaderSource::wgsl(COMPUTE).validate().expect("compute must validate");
+        let compute = ShaderSource::wgsl(COMPUTE)
+            .validate()
+            .expect("compute must validate");
         assert_eq!(compute.stage, ShaderStage::Compute);
         assert_eq!(compute.workgroup_size(), [8, 4, 1]);
     }
@@ -1004,7 +1016,9 @@ fn main() -> @builtin(position) vec4<f32> {
     #[test]
     fn shader_source_validate_rejects_missing_entry_point() {
         let source = ShaderSource::with_entry_point(VERTEX, "does_not_exist");
-        let error = source.validate().expect_err("missing entry point must fail");
+        let error = source
+            .validate()
+            .expect_err("missing entry point must fail");
         assert!(matches!(
             error,
             ShaderError::EntryPointStage {
@@ -1017,7 +1031,10 @@ fn main() -> @builtin(position) vec4<f32> {
     fn validated_shader_metadata() {
         let validated = ShaderSource::wgsl(VERTEX).validate().expect("validate");
         assert_eq!(validated.entry_point_count(), 1);
-        assert_eq!(validated.entry_point_names().collect::<Vec<_>>(), vec!["main"]);
+        assert_eq!(
+            validated.entry_point_names().collect::<Vec<_>>(),
+            vec!["main"]
+        );
         assert_eq!(validated.workgroup_size(), [0, 0, 0]);
         // Cloning is supported (naga Module + ModuleInfo are Clone).
         let cloned = validated.clone();
@@ -1133,22 +1150,19 @@ fn main() -> @builtin(position) vec4<f32> {
             backends: wgpu::Backends::all(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                force_fallback_adapter: true,
-                compatible_surface: None,
-                apply_limit_buckets: false,
-            },
-        ))
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: true,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
         .ok()?;
-        let (device, _queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("three-wgpu shader test"),
                 ..Default::default()
-            },
-        ))
-        .ok()?;
+            }))
+            .ok()?;
         Some(device)
     }
 
@@ -1271,8 +1285,8 @@ fn main() -> @builtin(position) vec4<f32> {
         };
 
         let source = ShaderSource::wgsl(VERTEX);
-        let module = ShaderCache::compile(&device, &source, ShaderStage::Vertex, "test")
-            .expect("compile");
+        let module =
+            ShaderCache::compile(&device, &source, ShaderStage::Vertex, "test").expect("compile");
 
         let vertex = module.vertex_state(&[]);
         assert!(vertex.entry_point.is_some());
@@ -1300,8 +1314,8 @@ fn main() -> @builtin(position) vec4<f32> {
         };
 
         let source = ShaderSource::wgsl(VERTEX);
-        let mut module = ShaderCache::compile(&device, &source, ShaderStage::Vertex, "test")
-            .expect("compile");
+        let mut module =
+            ShaderCache::compile(&device, &source, ShaderStage::Vertex, "test").expect("compile");
         assert_eq!(module.inc_used_times(), 1);
         assert_eq!(module.inc_used_times(), 2);
         assert!(module.is_used());

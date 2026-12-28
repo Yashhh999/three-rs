@@ -426,11 +426,17 @@ mod tests {
 
     #[test]
     fn test_extract_url_base() {
-        assert_eq!(LoaderUtils::extract_url_base("models/duck/duck.gltf"), "models/duck/");
+        assert_eq!(
+            LoaderUtils::extract_url_base("models/duck/duck.gltf"),
+            "models/duck/"
+        );
         assert_eq!(LoaderUtils::extract_url_base("duck.gltf"), "./");
         assert_eq!(LoaderUtils::extract_url_base(""), "./");
         assert_eq!(LoaderUtils::extract_url_base("/"), "/");
-        assert_eq!(LoaderUtils::extract_url_base("https://a/b/c.gltf"), "https://a/b/");
+        assert_eq!(
+            LoaderUtils::extract_url_base("https://a/b/c.gltf"),
+            "https://a/b/"
+        );
         assert_eq!(LoaderUtils::extract_url_base("a/b/"), "a/b/");
     }
 
@@ -484,7 +490,10 @@ mod tests {
     #[test]
     fn test_resolve_url_relative() {
         assert_eq!(LoaderUtils::resolve_url("a.bin", "models/"), "models/a.bin");
-        assert_eq!(LoaderUtils::resolve_url("../a.bin", "models/"), "models/../a.bin");
+        assert_eq!(
+            LoaderUtils::resolve_url("../a.bin", "models/"),
+            "models/../a.bin"
+        );
         assert_eq!(LoaderUtils::resolve_url("a.bin", ""), "a.bin");
     }
 
@@ -516,10 +525,7 @@ mod tests {
     fn test_base64_decode_invalid() {
         assert!(base64_decode("!!!").is_err());
         assert!(base64_decode("A").is_err());
-        assert!(matches!(
-            base64_decode("!!!"),
-            Err(LoaderError::Base64(_))
-        ));
+        assert!(matches!(base64_decode("!!!"), Err(LoaderError::Base64(_))));
     }
 
     #[test]
@@ -530,7 +536,10 @@ mod tests {
         assert_eq!(percent_decode("%41%42%43"), "ABC");
         assert_eq!(percent_decode("%zz"), "%zz");
         assert_eq!(percent_decode("%"), "%");
-        assert_eq!(percent_decode("C:%5Cmodels%5Cduck.gltf"), "C:\\models\\duck.gltf");
+        assert_eq!(
+            percent_decode("C:%5Cmodels%5Cduck.gltf"),
+            "C:\\models\\duck.gltf"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -623,7 +632,10 @@ mod tests {
             Ok(url.as_bytes().to_vec())
         }
 
-        fn load_async(&self, url: &str) -> impl Future<Output = std::result::Result<Vec<u8>, Self::Error>> {
+        fn load_async(
+            &self,
+            url: &str,
+        ) -> impl Future<Output = std::result::Result<Vec<u8>, Self::Error>> {
             async move { self.load(url) }
         }
 

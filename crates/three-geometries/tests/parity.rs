@@ -9,7 +9,7 @@
 
 use three_geometries::{
     Attribute, BufferGeometry, CatmullRomCurve3, CatmullRomCurveType, CubicBezierCurve3, Curve,
-    EdgesGeometry, EdgesGeometryParameters, Earcut, ExtrudeGeometry, ExtrudeGeometryOptions,
+    Earcut, EdgesGeometry, EdgesGeometryParameters, ExtrudeGeometry, ExtrudeGeometryOptions,
     ExtrudeGeometryParameters, LineCurve, Path, Shape, ShapeGeometry, ShapeGeometryParameters,
     ShapeUtils, WireframeGeometry, WireframeGeometryParameters,
 };
@@ -188,16 +188,8 @@ fn parity_catmull_rom_curve3() {
         Vector3::new(5.0, -5.0, 5.0),
         Vector3::new(10.0, 0.0, 10.0),
     ]);
-    assert_vec3(
-        curve.get_point(0.0),
-        Vector3::new(-10.0, 0.0, 10.0),
-        "t=0",
-    );
-    assert_vec3(
-        curve.get_point(1.0),
-        Vector3::new(10.0, 0.0, 10.0),
-        "t=1",
-    );
+    assert_vec3(curve.get_point(0.0), Vector3::new(-10.0, 0.0, 10.0), "t=0");
+    assert_vec3(curve.get_point(1.0), Vector3::new(10.0, 0.0, 10.0), "t=1");
 
     // Collinear points: the centripetal Catmull-Rom passes through (1.5, 0, 0).
     let collinear = CatmullRomCurve3::new(vec![
@@ -206,7 +198,11 @@ fn parity_catmull_rom_curve3() {
         Vector3::new(2.0, 0.0, 0.0),
         Vector3::new(3.0, 0.0, 0.0),
     ]);
-    assert_vec3(collinear.get_point(0.5), Vector3::new(1.5, 0.0, 0.0), "midpoint");
+    assert_vec3(
+        collinear.get_point(0.5),
+        Vector3::new(1.5, 0.0, 0.0),
+        "midpoint",
+    );
 
     // Closed curves wrap around.
     let closed = CatmullRomCurve3::with_options(
@@ -220,7 +216,11 @@ fn parity_catmull_rom_curve3() {
         CatmullRomCurveType::Centripetal,
         0.5,
     );
-    assert_vec3(closed.get_point(1.0), Vector3::new(1.0, 0.0, 0.0), "closed t=1");
+    assert_vec3(
+        closed.get_point(1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        "closed t=1",
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -236,17 +236,9 @@ fn parity_cubic_bezier_curve3() {
         Vector3::new(10.0, 20.0, 30.0),
     );
     assert_vec3(curve.get_point(0.0), Vector3::new(0.0, 0.0, 0.0), "t=0");
-    assert_vec3(
-        curve.get_point(1.0),
-        Vector3::new(10.0, 20.0, 30.0),
-        "t=1",
-    );
+    assert_vec3(curve.get_point(1.0), Vector3::new(10.0, 20.0, 30.0), "t=1");
     // B(0.5) = 0.125 * p3 when p0 = p1 = p2 = 0.
-    assert_vec3(
-        curve.get_point(0.5),
-        Vector3::new(1.25, 2.5, 3.75),
-        "t=0.5",
-    );
+    assert_vec3(curve.get_point(0.5), Vector3::new(1.25, 2.5, 3.75), "t=0.5");
 }
 
 // ---------------------------------------------------------------------------
@@ -298,7 +290,10 @@ fn parity_extrude_geometry_depth_bevel() {
     let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
     let positions = position_list(&geometry);
     let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-    let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+    let z_max = positions
+        .iter()
+        .map(|p| p[2])
+        .fold(f32::NEG_INFINITY, f32::max);
     assert_close(z_min, 0.0, "z min");
     assert_close(z_max, 5.0, "z max");
     assert_eq!(geometry.groups.len(), 2);
@@ -318,9 +313,15 @@ fn parity_extrude_geometry_depth_bevel() {
     let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
     let positions = position_list(&geometry);
     let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
-    let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+    let z_max = positions
+        .iter()
+        .map(|p| p[2])
+        .fold(f32::NEG_INFINITY, f32::max);
     let x_min = positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-    let x_max = positions.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+    let x_max = positions
+        .iter()
+        .map(|p| p[0])
+        .fold(f32::NEG_INFINITY, f32::max);
     assert_close(z_min, -1.0, "bevel z min");
     assert_close(z_max, 6.0, "bevel z max");
     assert_close(x_min, -1.0, "bevel x min");
@@ -390,7 +391,11 @@ fn parity_earcut_triangulate_polygon() {
     let data = [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0];
     let triangles = Earcut::triangulate(&data, &[]);
     assert_eq!(triangles.len(), 6);
-    assert_close(Earcut::deviation(&data, &[], 2, &triangles), 0.0, "square deviation");
+    assert_close(
+        Earcut::deviation(&data, &[], 2, &triangles),
+        0.0,
+        "square deviation",
+    );
 
     // Square with a hole.
     let data = [

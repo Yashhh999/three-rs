@@ -67,7 +67,10 @@ impl NormalsGeometry {
     /// Constructs a new normals geometry from `parameters`.
     pub fn new(parameters: NormalsGeometryParameters) -> Self {
         let geometry = build_normals_geometry(&parameters.geometry, parameters.size);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Constructs a new normals geometry from a source geometry and size.
@@ -130,10 +133,9 @@ fn build_normals_geometry(source: &BufferGeometry, size: f32) -> BufferGeometry 
     let mut vertices: Vec<[f32; 3]> = Vec::with_capacity(count as usize * 2);
 
     for i in 0..count {
-        let (Some(position), Some(normal)) = (
-            position_at(position_attr, i),
-            position_at(normal_attr, i),
-        ) else {
+        let (Some(position), Some(normal)) =
+            (position_at(position_attr, i), position_at(normal_attr, i))
+        else {
             continue;
         };
         let end = position + normal * size;

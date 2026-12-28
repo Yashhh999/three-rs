@@ -320,7 +320,10 @@ impl AnimationClip {
         let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
         for (index, name) in morph_target_names.iter().enumerate() {
             if let Some((prefix, _digits)) = split_morph_target_name(name.as_ref()) {
-                if let Some(group) = groups.iter_mut().find(|(group_name, _)| *group_name == prefix) {
+                if let Some(group) = groups
+                    .iter_mut()
+                    .find(|(group_name, _)| *group_name == prefix)
+                {
                     group.1.push(index);
                 } else {
                     groups.push((prefix, vec![index]));
@@ -437,11 +440,7 @@ impl From<ColorKeyframeTrack> for KeyframeTrack {
 /// `times` ascending (stable, like ES2019 `Array.prototype.sort`).
 fn get_keyframe_order(times: &[f32]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..times.len()).collect();
-    order.sort_by(|&i, &j| {
-        times[i]
-            .partial_cmp(&times[j])
-            .unwrap_or(Ordering::Equal)
-    });
+    order.sort_by(|&i, &j| times[i].partial_cmp(&times[j]).unwrap_or(Ordering::Equal));
     order
 }
 
@@ -502,9 +501,11 @@ mod tests {
     }
 
     fn number_track(times: &[f32], values: &[f32]) -> KeyframeTrack {
-        KeyframeTrack::Number(
-            NumberKeyframeTrack::new("test", times.to_vec(), values.to_vec()),
-        )
+        KeyframeTrack::Number(NumberKeyframeTrack::new(
+            "test",
+            times.to_vec(),
+            values.to_vec(),
+        ))
     }
 
     // ------------------------------------------------------------------
@@ -544,7 +545,9 @@ mod tests {
         assert_eq!(clip.blend_mode, AnimationBlendMode::Additive);
 
         // A negative duration recomputes from the tracks.
-        let clip = AnimationClip::new("c").with_duration(-1.0).with_track(number_track(&[0.0, 3.0], &[0.0, 1.0]));
+        let clip = AnimationClip::new("c")
+            .with_duration(-1.0)
+            .with_track(number_track(&[0.0, 3.0], &[0.0, 1.0]));
         assert_eq!(clip.duration, 3.0);
     }
 
@@ -612,10 +615,18 @@ mod tests {
         assert_eq!(parts[2].len(), 4);
         assert_eq!(parts[3].len(), 4);
         assert_eq!(parts[4].len(), 12);
-        assert!(clip_a.uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+        assert!(
+            clip_a
+                .uuid
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == '-')
+        );
         // Version 4 and variant 10xx.
         assert_eq!(parts[2].chars().next(), Some('4'));
-        assert!(matches!(parts[3].chars().next(), Some('8' | '9' | 'a' | 'b')));
+        assert!(matches!(
+            parts[3].chars().next(),
+            Some('8' | '9' | 'a' | 'b')
+        ));
     }
 
     #[test]
@@ -637,12 +648,17 @@ mod tests {
     fn clip_optimize_trim() {
         // Redundant sequential keys are removed by optimize().
         let times: Vec<f32> = (0..14).map(|i| i as f32 * 0.1).collect();
-        let values: Vec<f32> = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let values: Vec<f32> = vec![
+            0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
         let mut clip = AnimationClip::new("c").with_track(number_track(&times, &values));
         clip.optimize();
         assert_eq!(clip.tracks.len(), 1);
         assert_eq!(clip.tracks[0].len(), 6);
-        assert_eq!(clip.tracks[0].values_f32(), Some(&[0.0, 0.0, 1.0, 1.0, 0.0, 0.0][..]));
+        assert_eq!(
+            clip.tracks[0].values_f32(),
+            Some(&[0.0, 0.0, 1.0, 1.0, 0.0, 0.0][..])
+        );
 
         // Unused (empty) tracks are removed.
         let mut clip = AnimationClip::new("c").with_track(number_track(&[0.0, 1.0], &[0.0, 1.0]));
@@ -657,7 +673,8 @@ mod tests {
         assert_eq!(clip.tracks.len(), 1);
 
         // optimize() sorts unsorted keyframes.
-        let mut clip = AnimationClip::new("c").with_track(number_track(&[2.0, 0.0, 1.0], &[20.0, 0.0, 10.0]));
+        let mut clip =
+            AnimationClip::new("c").with_track(number_track(&[2.0, 0.0, 1.0], &[20.0, 0.0, 10.0]));
         clip.optimize();
         assert_eq!(clip.tracks[0].times(), &[0.0, 1.0, 2.0]);
         assert_eq!(clip.tracks[0].values_f32(), Some(&[0.0, 10.0, 20.0][..]));
@@ -666,7 +683,10 @@ mod tests {
     #[test]
     fn clip_trim() {
         let mut clip = AnimationClip::new("c")
-            .with_track(number_track(&[-1.0, 0.0, 1.0, 2.0, 3.0], &[-1.0, 0.0, 1.0, 2.0, 3.0]))
+            .with_track(number_track(
+                &[-1.0, 0.0, 1.0, 2.0, 3.0],
+                &[-1.0, 0.0, 1.0, 2.0, 3.0],
+            ))
             .with_duration(2.0);
         clip.trim();
         assert_eq!(clip.tracks[0].times(), &[0.0, 1.0, 2.0]);
@@ -693,7 +713,10 @@ mod tests {
             AnimationClip::new("walk"),
             AnimationClip::new("run"),
         ];
-        assert_eq!(AnimationClip::find_by_name(&clips, "walk").map(|c| c.name.as_str()), Some("walk"));
+        assert_eq!(
+            AnimationClip::find_by_name(&clips, "walk").map(|c| c.name.as_str()),
+            Some("walk")
+        );
         assert_eq!(AnimationClip::find_by_name(&clips, "missing"), None);
         assert_eq!(AnimationClip::find_by_name(&[], "walk"), None);
     }
@@ -710,7 +733,10 @@ mod tests {
         assert_eq!(clip.tracks.len(), 3);
         assert!(approx(clip.duration, 3.0 / 30.0));
         for (i, track) in clip.tracks.iter().enumerate() {
-            assert_eq!(track.name(), format!(".morphTargetInfluences[{}]", names[i]));
+            assert_eq!(
+                track.name(),
+                format!(".morphTargetInfluences[{}]", names[i])
+            );
             // times [0, 1, 2, 3] scaled by 1/30.
             assert_eq!(track.len(), 4);
             assert!(approx(track.times()[0], 0.0));
@@ -811,8 +837,14 @@ mod tests {
         assert_eq!(AnimationBlendMode::default(), AnimationBlendMode::Normal);
         assert_eq!(AnimationBlendMode::Normal.as_upstream(), 2500);
         assert_eq!(AnimationBlendMode::Additive.as_upstream(), 2501);
-        assert_eq!(AnimationBlendMode::from_upstream(2500), Some(AnimationBlendMode::Normal));
-        assert_eq!(AnimationBlendMode::from_upstream(2501), Some(AnimationBlendMode::Additive));
+        assert_eq!(
+            AnimationBlendMode::from_upstream(2500),
+            Some(AnimationBlendMode::Normal)
+        );
+        assert_eq!(
+            AnimationBlendMode::from_upstream(2501),
+            Some(AnimationBlendMode::Additive)
+        );
         assert_eq!(AnimationBlendMode::from_upstream(0), None);
     }
 
@@ -824,30 +856,39 @@ mod tests {
     fn clip_all_track_types() {
         let clip = AnimationClip::new("all")
             .with_track(number_track(&[0.0, 1.0], &[0.0, 1.0]))
-            .with_track(KeyframeTrack::Quaternion(
-                QuaternionKeyframeTrack::new(
-                    "q",
-                    vec![0.0, 1.0],
-                    vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-                ),
-            ))
-            .with_track(KeyframeTrack::Vector(
-                VectorKeyframeTrack::new("v", vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
-            ))
-            .with_track(KeyframeTrack::Color(
-                ColorKeyframeTrack::new("c", vec![0.0, 1.0], vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-            ))
-            .with_track(KeyframeTrack::Boolean(
-                BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]),
-            ))
-            .with_track(KeyframeTrack::String(
-                StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]),
-            ));
+            .with_track(KeyframeTrack::Quaternion(QuaternionKeyframeTrack::new(
+                "q",
+                vec![0.0, 1.0],
+                vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            )))
+            .with_track(KeyframeTrack::Vector(VectorKeyframeTrack::new(
+                "v",
+                vec![0.0, 1.0],
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            )))
+            .with_track(KeyframeTrack::Color(ColorKeyframeTrack::new(
+                "c",
+                vec![0.0, 1.0],
+                vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            )))
+            .with_track(KeyframeTrack::Boolean(BooleanKeyframeTrack::new(
+                "b",
+                vec![0.0, 1.0],
+                vec![true, false],
+            )))
+            .with_track(KeyframeTrack::String(StringKeyframeTrack::new(
+                "s",
+                vec![0.0, 1.0],
+                vec!["a".to_string(), "b".to_string()],
+            )));
         assert_eq!(clip.tracks.len(), 6);
         assert!(clip.validate());
         assert_eq!(clip.duration, 1.0);
         assert_eq!(
-            clip.tracks.iter().map(KeyframeTrack::value_type_name).collect::<Vec<_>>(),
+            clip.tracks
+                .iter()
+                .map(KeyframeTrack::value_type_name)
+                .collect::<Vec<_>>(),
             vec!["number", "quaternion", "vector", "color", "bool", "string"]
         );
     }

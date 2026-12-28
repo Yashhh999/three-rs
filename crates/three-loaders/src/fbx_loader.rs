@@ -37,27 +37,29 @@
 //! ```
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
+
+use crate::loader::Loader;
 use three_animation::{
     AnimationClip, Bone, KeyframeTrack, NumberKeyframeTrack, QuaternionKeyframeTrack, Skeleton,
     SkeletonStore, VectorKeyframeTrack,
 };
 use three_core::{
-    Camera, CameraHandle, CameraKind, GeometryHandle, Light, LightHandle, LightKind, MaterialHandle,
-    Mesh, MeshHandle, Object3D, ObjectHandle, ObjectKind, Scene, TextureHandle, World,
+    CameraHandle, CameraKind, GeometryHandle, LightHandle, LightKind, MaterialHandle, MeshHandle,
+    ObjectHandle, ObjectKind, Scene, TextureHandle,
 };
 use three_geometries::{Attribute, BufferAttribute, BufferGeometry};
-use three_lights::{AmbientLight, DirectionalLight, PointLight, SpotLight};
 use three_materials::{
     DataTexture, LineBasicMaterial, LineBasicMaterialParameters, MeshLambertMaterial,
-    MeshLambertMaterialParameters, MeshPhongMaterial, MeshPhongMaterialParameters, PixelFormat,
-    PixelType, Texture, TextureData, TextureFilter, TextureMapping, Wrapping,
+    MeshLambertMaterialParameters, MeshPhongMaterial, MeshPhongMaterialParameters, Texture,
+    TextureMapping, Wrapping,
 };
 use three_math::{
-    from_half_float, deg_to_rad, Color, ColorManagement, ColorSpace, Euler, EulerOrder, Matrix3,
-    Matrix4, Quaternion, Vector2, Vector3, Vector4,
+    Color, ColorManagement, ColorSpace, Euler, EulerOrder, Matrix3, Matrix4, Quaternion, Vector2,
+    Vector3, Vector4, deg_to_rad,
 };
 
 /// Error type for [`FbxLoader`].
@@ -152,8 +154,7 @@ mod zlib {
         let adler_start = reader.pos.saturating_sub(buffered);
         let trailer = &input[2 + adler_start..];
         if trailer.len() >= 4 {
-            let expected =
-                u32::from_be_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
+            let expected = u32::from_be_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
             let actual = adler32(&out);
             if expected != actual {
                 return Err("zlib: Adler-32 mismatch".to_string());
@@ -189,7 +190,12 @@ mod zlib {
 
     impl<'a> BitReader<'a> {
         fn new(data: &'a [u8]) -> Self {
-            Self { data, pos: 0, bit_buf: 0, bit_count: 0 }
+            Self {
+                data,
+                pos: 0,
+                bit_buf: 0,
+                bit_count: 0,
+            }
         }
 
         fn ensure(&mut self, n: u32) -> Result<(), String> {
@@ -242,7 +248,10 @@ mod zlib {
                 max_len = max_len.max(len);
             }
             if max_len == 0 {
-                return Ok(Self { table: Vec::new(), max_len: 0 });
+                return Ok(Self {
+                    table: Vec::new(),
+                    max_len: 0,
+                });
             }
             bl_count[0] = 0;
             let mut next_code = [0u32; 16];
@@ -272,9 +281,9 @@ mod zlib {
                 return Err("zlib: empty Huffman table".to_string());
             }
             let mut code = 0usize;
-            for len in 1..=self.max_len {
+            for table in self.table.iter().skip(1) {
                 code = (code << 1) | reader.bits(1)? as usize;
-                let sym = self.table[len][code];
+                let sym = table[code];
                 if sym != u16::MAX {
                     return Ok(sym);
                 }
@@ -299,16 +308,13 @@ mod zlib {
         }
         let lit = Huffman::from_lengths(&lit_lengths)
             .expect("fixed literal/length Huffman table is valid");
-        let dist = Huffman::from_lengths(&[5u8; 30])
-            .expect("fixed distance Huffman table is valid");
+        let dist =
+            Huffman::from_lengths(&[5u8; 30]).expect("fixed distance Huffman table is valid");
         (lit, dist)
     }
 
     /// Reads a stored (uncompressed) block.
-    fn inflate_stored(
-        reader: &mut BitReader<'_>,
-        out: &mut Vec<u8>,
-    ) -> Result<(), String> {
+    fn inflate_stored(reader: &mut BitReader<'_>, out: &mut Vec<u8>) -> Result<(), String> {
         reader.align_byte();
         let len = reader.bits(16)?;
         let nlen = reader.bits(16)?;
@@ -389,30 +395,30 @@ mod zlib {
     ) -> Result<(), String> {
         loop {
             let sym = lit.decode(reader)?;
-            if sym < 256 {
-                out.push(sym as u8);
-            } else if sym == 256 {
-                return Ok(());
-            } else {
-                let index = usize::from(sym) - 257;
-                if index >= LENGTH_BASE.len() {
-                    return Err("zlib: invalid length symbol".to_string());
-                }
-                let len = usize::from(LENGTH_BASE[index])
-                    + reader.bits(u32::from(LENGTH_EXTRA[index]))? as usize;
-                let dsym = usize::from(dist.decode(reader)?);
-                if dsym >= DIST_BASE.len() {
-                    return Err("zlib: invalid distance symbol".to_string());
-                }
-                let distance = usize::from(DIST_BASE[dsym])
-                    + reader.bits(u32::from(DIST_EXTRA[dsym]))? as usize;
-                if distance > out.len() {
-                    return Err("zlib: distance too far back".to_string());
-                }
-                let start = out.len() - distance;
-                for i in 0..len {
-                    let byte = out[start + i];
-                    out.push(byte);
+            match sym.cmp(&256) {
+                std::cmp::Ordering::Less => out.push(sym as u8),
+                std::cmp::Ordering::Equal => return Ok(()),
+                std::cmp::Ordering::Greater => {
+                    let index = usize::from(sym) - 257;
+                    if index >= LENGTH_BASE.len() {
+                        return Err("zlib: invalid length symbol".to_string());
+                    }
+                    let len = usize::from(LENGTH_BASE[index])
+                        + reader.bits(u32::from(LENGTH_EXTRA[index]))? as usize;
+                    let dsym = usize::from(dist.decode(reader)?);
+                    if dsym >= DIST_BASE.len() {
+                        return Err("zlib: invalid distance symbol".to_string());
+                    }
+                    let distance = usize::from(DIST_BASE[dsym])
+                        + reader.bits(u32::from(DIST_EXTRA[dsym]))? as usize;
+                    if distance > out.len() {
+                        return Err("zlib: distance too far back".to_string());
+                    }
+                    let start = out.len() - distance;
+                    for i in 0..len {
+                        let byte = out[start + i];
+                        out.push(byte);
+                    }
                 }
             }
         }
@@ -578,7 +584,7 @@ impl FbxValue {
     #[must_use]
     pub fn as_f64_array(&self) -> Option<Vec<f64>> {
         match self {
-            Self::F64Array(v) => Some(v.iter().copied().collect()),
+            Self::F64Array(v) => Some(v.clone()),
             Self::F32Array(v) => Some(v.iter().map(|&x| f64::from(x)).collect()),
             Self::I64Array(v) => Some(v.iter().map(|&x| x as f64).collect()),
             Self::I32Array(v) => Some(v.iter().map(|&x| f64::from(x)).collect()),
@@ -669,7 +675,10 @@ impl FbxNode {
     /// same-named children rather than the children of the first one.
     #[must_use]
     pub fn children_vec(&self, name: &str) -> Vec<&FbxNode> {
-        self.children.iter().filter(|child| child.name == name).collect()
+        self.children
+            .iter()
+            .filter(|child| child.name == name)
+            .collect()
     }
 
     /// Returns the first direct child named `name` with the given id.
@@ -753,7 +762,10 @@ impl FbxNode {
         self.value(name).and_then(|value| {
             value.as_bool().or_else(|| {
                 value.as_str().map(|s| {
-                    matches!(s.trim().to_lowercase().as_str(), "1" | "true" | "t" | "y" | "yes")
+                    matches!(
+                        s.trim().to_lowercase().as_str(),
+                        "1" | "true" | "t" | "y" | "yes"
+                    )
                 })
             })
         })
@@ -834,7 +846,11 @@ struct BinaryReader<'a> {
 impl<'a> BinaryReader<'a> {
     /// Creates a little-endian reader at offset 0.
     fn new(data: &'a [u8]) -> Self {
-        Self { data, offset: 0, little_endian: true }
+        Self {
+            data,
+            offset: 0,
+            little_endian: true,
+        }
     }
 
     /// Returns the current byte offset.
@@ -873,43 +889,71 @@ impl<'a> BinaryReader<'a> {
     /// Reads an `i16`.
     fn read_i16(&mut self) -> FbxResult<i16> {
         let bytes = self.read_exact::<2>()?;
-        Ok(if self.little_endian { i16::from_le_bytes(bytes) } else { i16::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            i16::from_le_bytes(bytes)
+        } else {
+            i16::from_be_bytes(bytes)
+        })
     }
 
     /// Reads an `i32`.
     fn read_i32(&mut self) -> FbxResult<i32> {
         let bytes = self.read_exact::<4>()?;
-        Ok(if self.little_endian { i32::from_le_bytes(bytes) } else { i32::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            i32::from_le_bytes(bytes)
+        } else {
+            i32::from_be_bytes(bytes)
+        })
     }
 
     /// Reads a `u32`.
     fn read_u32(&mut self) -> FbxResult<u32> {
         let bytes = self.read_exact::<4>()?;
-        Ok(if self.little_endian { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        })
     }
 
     /// Reads an `i64`.
     fn read_i64(&mut self) -> FbxResult<i64> {
         let bytes = self.read_exact::<8>()?;
-        Ok(if self.little_endian { i64::from_le_bytes(bytes) } else { i64::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            i64::from_le_bytes(bytes)
+        } else {
+            i64::from_be_bytes(bytes)
+        })
     }
 
     /// Reads a `u64`.
     fn read_u64(&mut self) -> FbxResult<u64> {
         let bytes = self.read_exact::<8>()?;
-        Ok(if self.little_endian { u64::from_le_bytes(bytes) } else { u64::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            u64::from_le_bytes(bytes)
+        } else {
+            u64::from_be_bytes(bytes)
+        })
     }
 
     /// Reads an `f32`.
     fn read_f32(&mut self) -> FbxResult<f32> {
         let bytes = self.read_exact::<4>()?;
-        Ok(if self.little_endian { f32::from_le_bytes(bytes) } else { f32::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            f32::from_le_bytes(bytes)
+        } else {
+            f32::from_be_bytes(bytes)
+        })
     }
 
     /// Reads an `f64`.
     fn read_f64(&mut self) -> FbxResult<f64> {
         let bytes = self.read_exact::<8>()?;
-        Ok(if self.little_endian { f64::from_le_bytes(bytes) } else { f64::from_be_bytes(bytes) })
+        Ok(if self.little_endian {
+            f64::from_le_bytes(bytes)
+        } else {
+            f64::from_be_bytes(bytes)
+        })
     }
 
     /// Reads a length-prefixed string (upstream `getString` truncates at NUL).
@@ -952,7 +996,10 @@ pub fn parse_binary(buffer: &[u8]) -> FbxResult<FbxNode> {
         )));
     }
 
-    let mut root = FbxNode { name: String::new(), ..Default::default() };
+    let mut root = FbxNode {
+        name: String::new(),
+        ..Default::default()
+    };
     while !binary_end_of_content(&reader) {
         if let Some(node) = parse_binary_node(&mut reader, version)? {
             root.children.push(node);
@@ -998,10 +1045,17 @@ fn parse_binary_node(reader: &mut BinaryReader<'_>, version: u32) -> FbxResult<O
     }
 
     let id = property_list.first().and_then(FbxValue::as_i64);
-    let attr_name = property_list.get(1).and_then(FbxValue::as_str).map(str::to_string);
-    let attr_type = property_list.get(2).and_then(FbxValue::as_str).map(str::to_string);
+    let attr_name = property_list
+        .get(1)
+        .and_then(FbxValue::as_str)
+        .map(str::to_string);
+    let attr_type = property_list
+        .get(2)
+        .and_then(FbxValue::as_str)
+        .map(str::to_string);
 
-    let single_property = num_properties == 1 && usize::try_from(end_offset).ok() == Some(reader.offset());
+    let single_property =
+        num_properties == 1 && usize::try_from(end_offset).ok() == Some(reader.offset());
 
     let mut node = FbxNode {
         name: name.clone(),
@@ -1031,9 +1085,7 @@ fn parse_binary_sub_node(parent: &mut FbxNode, sub_node: FbxNode) {
                 parent.children.push(sub_node);
             } else {
                 // `node[name] = value;`
-                parent
-                    .named
-                    .push((sub_node.name.clone(), value.clone()));
+                parent.named.push((sub_node.name.clone(), value.clone()));
             }
         }
         return;
@@ -1048,8 +1100,8 @@ fn parse_binary_sub_node(parent: &mut FbxNode, sub_node: FbxNode) {
 
     if sub_node.name == "Properties70" {
         // Copy the flattened P properties into the parent.
-        parent.properties.extend(sub_node.properties.into_iter());
-        parent.named.extend(sub_node.named.into_iter());
+        parent.properties.extend(sub_node.properties);
+        parent.named.extend(sub_node.named);
         return;
     }
 
@@ -1098,7 +1150,9 @@ fn parse_binary_sub_node(parent: &mut FbxNode, sub_node: FbxNode) {
             }
             FbxValue::F64Array(values)
         } else {
-            list.get(4).cloned().unwrap_or(FbxValue::String(String::new()))
+            list.get(4)
+                .cloned()
+                .unwrap_or(FbxValue::String(String::new()))
         };
 
         parent.properties.push((
@@ -1149,8 +1203,7 @@ fn parse_property(reader: &mut BinaryReader<'_>) -> FbxResult<FbxValue> {
                 _ => 8,
             };
             let compressed = reader.read_bytes(compressed_length)?.to_vec();
-            let out = zlib::decompress(&compressed)
-                .map_err(FbxError::Parse)?;
+            let out = zlib::decompress(&compressed).map_err(FbxError::Parse)?;
             let expected = array_length.saturating_mul(element_size);
             if out.len() < expected {
                 return Err(FbxError::Parse(format!(
@@ -1167,7 +1220,11 @@ fn parse_property(reader: &mut BinaryReader<'_>) -> FbxResult<FbxValue> {
 }
 
 /// Reads a typed array from `reader`.
-fn read_typed_array(reader: &mut BinaryReader<'_>, type_char: char, length: usize) -> FbxResult<FbxValue> {
+fn read_typed_array(
+    reader: &mut BinaryReader<'_>,
+    type_char: char,
+    length: usize,
+) -> FbxResult<FbxValue> {
     match type_char {
         'b' | 'c' => {
             let mut values = Vec::with_capacity(length);
@@ -1219,8 +1276,8 @@ fn read_typed_array(reader: &mut BinaryReader<'_>, type_char: char, length: usiz
 #[must_use]
 pub fn is_fbx_format_ascii(text: &str) -> bool {
     const CORRECT: [char; 20] = [
-        'K', 'a', 'y', 'd', 'a', 'r', 'a', '\\', 'F', 'B', 'X', '\\', 'B', 'i', 'n', 'a', 'r',
-        'y', '\\', '\\',
+        'K', 'a', 'y', 'd', 'a', 'r', 'a', '\\', 'F', 'B', 'X', '\\', 'B', 'i', 'n', 'a', 'r', 'y',
+        '\\', '\\',
     ];
     let mut chars = text.chars();
     for expected in CORRECT {
@@ -1238,7 +1295,11 @@ pub fn is_fbx_format_ascii(text: &str) -> bool {
 pub fn get_fbx_version(text: &str) -> FbxResult<u32> {
     if let Some(pos) = text.find("FBXVersion:") {
         let rest = &text[pos + "FBXVersion:".len()..];
-        let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
+        let digits: String = rest
+            .trim_start()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         if let Ok(version) = digits.parse::<u32>() {
             return Ok(version);
         }
@@ -1351,9 +1412,12 @@ struct TextParser {
 
 impl TextParser {
     /// Parses an ASCII FBX document into a root node.
-    fn parse(text: &str) -> FbxResult<FbxNode> {
+    fn parse(text: &str) -> FbxNode {
         let mut parser = Self {
-            root: FbxNode { name: String::new(), ..Default::default() },
+            root: FbxNode {
+                name: String::new(),
+                ..Default::default()
+            },
             node_stack: Vec::new(),
             current_indent: 0,
             pending_a: None,
@@ -1399,7 +1463,12 @@ impl TextParser {
                         i += 1;
                         let content = lines
                             .get(i)
-                            .map(|line| line.replace('"', "").trim_end_matches(',').trim().to_string())
+                            .map(|line| {
+                                line.replace('"', "")
+                                    .trim_end_matches(',')
+                                    .trim()
+                                    .to_string()
+                            })
                             .unwrap_or_default();
                         parser.handle_property("Content".to_string(), content);
                     } else {
@@ -1417,12 +1486,12 @@ impl TextParser {
             i += 1;
         }
 
-        Ok(parser.root)
+        parser.root
     }
 
     /// Creates a node from its name and constructor attributes.
     fn make_node(&self, name: String, attrs: Vec<String>) -> FbxNode {
-        let id_str = attrs.first().map(String::as_str).unwrap_or("");
+        let id_str = attrs.first().map_or("", String::as_str);
         let id = if id_str.is_empty() {
             None
         } else {
@@ -1476,7 +1545,10 @@ impl TextParser {
         }
 
         // Properties70 P entries attach to the grandparent node.
-        if self.node_stack.last().map(FbxNode::name_is_properties70).unwrap_or(false)
+        if self
+            .node_stack
+            .last()
+            .is_some_and(FbxNode::name_is_properties70)
             && prop_name == "P"
         {
             let parent_index = self.node_stack.len().saturating_sub(2);
@@ -1586,7 +1658,7 @@ fn parse_special_property(node: &mut FbxNode, prop_value: &str) {
     let inner_prop_type1 = props.get(1).cloned().unwrap_or_default();
     let inner_prop_type2 = props.get(2).cloned().unwrap_or_default();
     let inner_prop_flag = props.get(3).cloned().unwrap_or_default();
-    let mut inner_prop_value = props.get(4).cloned().unwrap_or_default();
+    let inner_prop_value = props.get(4).cloned().unwrap_or_default();
 
     match inner_prop_type1.as_str() {
         "int" | "enum" | "bool" | "ULongLong" | "double" | "Number" | "FieldOfView" => {
@@ -1602,8 +1674,7 @@ fn parse_special_property(node: &mut FbxNode, prop_value: &str) {
             ));
             return;
         }
-        "Color" | "ColorRGB" | "Vector3D" | "Lcl_Translation" | "Lcl_Rotation"
-        | "Lcl_Scaling" => {
+        "Color" | "ColorRGB" | "Vector3D" | "Lcl_Translation" | "Lcl_Rotation" | "Lcl_Scaling" => {
             let array = parse_number_array(&inner_prop_value);
             node.properties.push((
                 inner_prop_name,
@@ -1616,9 +1687,7 @@ fn parse_special_property(node: &mut FbxNode, prop_value: &str) {
             ));
             return;
         }
-        _ => {
-            inner_prop_value = inner_prop_value.to_string();
-        }
+        _ => {}
     }
 
     node.properties.push((
@@ -1663,14 +1732,14 @@ fn parse_connections(tree: &FbxNode) -> HashMap<i64, Connections> {
             let to = raw.get(1).and_then(FbxValue::as_i64).unwrap_or(0);
             let relationship = raw.get(2).and_then(FbxValue::as_str).map(str::to_string);
 
-            map.entry(from)
-                .or_default()
-                .parents
-                .push(Connection { id: to, relationship: relationship.clone() });
-            map.entry(to)
-                .or_default()
-                .children
-                .push(Connection { id: from, relationship });
+            map.entry(from).or_default().parents.push(Connection {
+                id: to,
+                relationship: relationship.clone(),
+            });
+            map.entry(to).or_default().children.push(Connection {
+                id: from,
+                relationship,
+            });
         }
     }
     map
@@ -1890,7 +1959,10 @@ impl FbxLoader {
     /// Creates a loader with the upstream defaults.
     #[must_use]
     pub fn new() -> Self {
-        Self { trim_animation_clips: false, path: PathBuf::new() }
+        Self {
+            trim_animation_clips: false,
+            path: PathBuf::new(),
+        }
     }
 
     /// Parses an FBX buffer (binary or ASCII) into an [`FbxDocument`].
@@ -1912,7 +1984,7 @@ impl FbxLoader {
                     "FBX version not supported, FileVersion: {version}"
                 )));
             }
-            TextParser::parse(&text)?
+            TextParser::parse(&text)
         };
 
         let mut scene = Scene::new();
@@ -1944,6 +2016,36 @@ impl FbxLoader {
     pub fn load(&self, url: &str) -> FbxResult<FbxDocument> {
         let data = std::fs::read(Path::new(url))?;
         self.parse(&data)
+    }
+
+    /// Asynchronously loads and parses an FBX file from `url`.
+    pub fn load_async(&self, url: &str) -> impl Future<Output = FbxResult<FbxDocument>> {
+        std::future::ready(self.load(url))
+    }
+}
+
+impl Loader<FbxDocument> for FbxLoader {
+    /// The error type returned by every method.
+    type Error = FbxError;
+
+    /// Constructs a new FBX loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses an FBX file from `url`.
+    fn load(&self, url: &str) -> FbxResult<FbxDocument> {
+        FbxLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses an FBX file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = FbxResult<FbxDocument>> {
+        FbxLoader::load_async(self, url)
+    }
+
+    /// Parses FBX `data` into an [`FbxDocument`].
+    fn parse(&self, data: &[u8]) -> FbxResult<FbxDocument> {
+        FbxLoader::parse(self, data)
     }
 }
 
@@ -1994,7 +2096,11 @@ impl<'a> FbxTreeParser<'a> {
     /// Creates a parser for `tree`.
     fn new(tree: &'a FbxNode, trim_animation_clips: bool) -> Self {
         let connections = parse_connections(tree);
-        Self { tree, connections, trim_animation_clips }
+        Self {
+            tree,
+            connections,
+            trim_animation_clips,
+        }
     }
 
     /// Runs the full tree parse (upstream `FBXTreeParser.parse`).
@@ -2003,12 +2109,12 @@ impl<'a> FbxTreeParser<'a> {
         scene: &mut Scene,
         skeletons: &mut SkeletonStore,
     ) -> FbxResult<Vec<AnimationClip>> {
-        let images = self.parse_images()?;
-        let textures = self.parse_textures(scene, &images)?;
-        let materials = self.parse_materials(scene, &textures)?;
+        let images = self.parse_images();
+        let textures = self.parse_textures(scene, &images);
+        let materials = self.parse_materials(scene, &textures);
         let mut deformers = self.parse_deformers();
         let geometry_map = self.parse_geometries(scene, &deformers)?;
-        self.parse_scene(scene, skeletons, &mut deformers, &geometry_map, &materials)
+        Ok(self.parse_scene(scene, skeletons, &mut deformers, &geometry_map, &materials))
     }
 
     /// Returns the `Objects` node, if present.
@@ -2017,14 +2123,14 @@ impl<'a> FbxTreeParser<'a> {
     }
 
     /// Parses `FBXTree.Objects.Video` (upstream `parseImages`).
-    fn parse_images(&self) -> FbxResult<Images> {
+    fn parse_images(&self) -> Images {
         let mut images = Images::default();
         let Some(objects) = self.objects() else {
-            return Ok(images);
+            return images;
         };
         let video_nodes = objects.children_vec("Video");
         if video_nodes.is_empty() {
-            return Ok(images);
+            return images;
         }
 
         for video_node in video_nodes {
@@ -2045,30 +2151,26 @@ impl<'a> FbxTreeParser<'a> {
             }
         }
 
-        Ok(images)
+        images
     }
 
     /// Parses `FBXTree.Objects.Texture` (upstream `parseTextures`).
-    fn parse_textures(
-        &self,
-        scene: &mut Scene,
-        images: &Images,
-    ) -> FbxResult<HashMap<i64, TextureHandle>> {
+    fn parse_textures(&self, scene: &mut Scene, images: &Images) -> HashMap<i64, TextureHandle> {
         let mut texture_map = HashMap::new();
         let Some(objects) = self.objects() else {
-            return Ok(texture_map);
+            return texture_map;
         };
         let texture_nodes = objects.children_vec("Texture");
         if texture_nodes.is_empty() {
-            return Ok(texture_map);
+            return texture_map;
         }
 
         for texture_node in texture_nodes {
             let id = texture_node.id.unwrap_or(0);
-            let texture = self.parse_texture(scene, texture_node, images)?;
+            let texture = self.parse_texture(scene, texture_node, images);
             texture_map.insert(id, texture);
         }
-        Ok(texture_map)
+        texture_map
     }
 
     /// Parses one texture node (upstream `parseTexture`).
@@ -2077,7 +2179,7 @@ impl<'a> FbxTreeParser<'a> {
         scene: &mut Scene,
         texture_node: &FbxNode,
         images: &Images,
-    ) -> FbxResult<TextureHandle> {
+    ) -> TextureHandle {
         let id = texture_node.id.unwrap_or(0);
         let mut texture = if let Some(connections) = self.connections.get(&id) {
             let image_filename = connections
@@ -2086,15 +2188,11 @@ impl<'a> FbxTreeParser<'a> {
                 .and_then(|child| images.by_id.get(&child.id))
                 .cloned();
             match image_filename {
-                Some(filename) => images
-                    .embedded
-                    .get(&filename)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let mut placeholder = Texture::new();
-                        placeholder.name = filename;
-                        placeholder
-                    }),
+                Some(filename) => images.embedded.get(&filename).cloned().unwrap_or_else(|| {
+                    let mut placeholder = Texture::new();
+                    placeholder.name = filename;
+                    placeholder
+                }),
                 None => Texture::new(),
             }
         } else {
@@ -2105,8 +2203,16 @@ impl<'a> FbxTreeParser<'a> {
 
         let value_u = texture_node.number("WrapModeU").unwrap_or(0.0);
         let value_v = texture_node.number("WrapModeV").unwrap_or(0.0);
-        texture.wrap_s = if value_u == 0.0 { Wrapping::Repeat } else { Wrapping::ClampToEdge };
-        texture.wrap_t = if value_v == 0.0 { Wrapping::Repeat } else { Wrapping::ClampToEdge };
+        texture.wrap_s = if value_u == 0.0 {
+            Wrapping::Repeat
+        } else {
+            Wrapping::ClampToEdge
+        };
+        texture.wrap_t = if value_v == 0.0 {
+            Wrapping::Repeat
+        } else {
+            Wrapping::ClampToEdge
+        };
 
         if let Some(scaling) = texture_node.array("Scaling") {
             if scaling.len() >= 2 {
@@ -2119,7 +2225,7 @@ impl<'a> FbxTreeParser<'a> {
             }
         }
 
-        Ok(scene.world.insert_texture(texture))
+        scene.world.insert_texture(texture)
     }
 
     /// Parses `FBXTree.Objects.Material` (upstream `parseMaterials`).
@@ -2127,23 +2233,23 @@ impl<'a> FbxTreeParser<'a> {
         &self,
         scene: &mut Scene,
         texture_map: &HashMap<i64, TextureHandle>,
-    ) -> FbxResult<HashMap<i64, MaterialHandle>> {
+    ) -> HashMap<i64, MaterialHandle> {
         let mut material_map = HashMap::new();
         let Some(objects) = self.objects() else {
-            return Ok(material_map);
+            return material_map;
         };
         let material_nodes = objects.children_vec("Material");
         if material_nodes.is_empty() {
-            return Ok(material_map);
+            return material_map;
         }
 
         for material_node in material_nodes {
             let id = material_node.id.unwrap_or(0);
-            if let Some(material) = self.parse_material(scene, material_node, texture_map)? {
+            if let Some(material) = self.parse_material(scene, material_node, texture_map) {
                 material_map.insert(id, material);
             }
         }
-        Ok(material_map)
+        material_map
     }
 
     /// Parses one material node (upstream `parseMaterial`).
@@ -2152,7 +2258,7 @@ impl<'a> FbxTreeParser<'a> {
         scene: &mut Scene,
         material_node: &FbxNode,
         texture_map: &HashMap<i64, TextureHandle>,
-    ) -> FbxResult<Option<MaterialHandle>> {
+    ) -> Option<MaterialHandle> {
         let id = material_node.id.unwrap_or(0);
         let name = material_node.attr_name.clone().unwrap_or_default();
         let mut type_ = material_node
@@ -2167,7 +2273,7 @@ impl<'a> FbxTreeParser<'a> {
 
         // Ignore unused materials which don't have any connections.
         if !self.connections.contains_key(&id) {
-            return Ok(None);
+            return None;
         }
 
         let params = self.parse_parameters(scene, material_node, texture_map, id);
@@ -2243,10 +2349,11 @@ impl<'a> FbxTreeParser<'a> {
             }
         }
 
-        Ok(Some(handle))
+        Some(handle)
     }
 
     /// Parses material parameters (upstream `parseParameters`).
+    #[allow(clippy::float_cmp)] // JS parity: `opacity === 1 || opacity === 0`
     fn parse_parameters(
         &self,
         _scene: &mut Scene,
@@ -2283,7 +2390,9 @@ impl<'a> FbxTreeParser<'a> {
             params.emissive = Some(color_from_prop(value));
         } else if let Some(value) = material_node.prop_value("EmissiveColor") {
             if matches!(
-                material_node.prop("EmissiveColor").map(|p| p.type_.as_str()),
+                material_node
+                    .prop("EmissiveColor")
+                    .map(|p| p.type_.as_str()),
                 Some("Color") | Some("ColorRGB")
             ) {
                 params.emissive = Some(color_from_prop(value));
@@ -2306,8 +2415,7 @@ impl<'a> FbxTreeParser<'a> {
             params.opacity = material_node
                 .prop_value("Opacity")
                 .and_then(FbxValue::as_f64)
-                .map(|v| v as f32)
-                .unwrap_or(1.0);
+                .map_or(1.0, |v| v as f32);
         }
         params.transparent = params.opacity < 1.0;
 
@@ -2324,7 +2432,11 @@ impl<'a> FbxTreeParser<'a> {
         if let Some(value) = material_node.prop_value("Specular") {
             params.specular = Some(color_from_prop(value));
         } else if let Some(value) = material_node.prop_value("SpecularColor") {
-            if material_node.prop("SpecularColor").map(|p| p.type_.as_str()) == Some("Color") {
+            if material_node
+                .prop("SpecularColor")
+                .map(|p| p.type_.as_str())
+                == Some("Color")
+            {
                 params.specular = Some(color_from_prop(value));
             }
         }
@@ -2374,7 +2486,10 @@ impl<'a> FbxTreeParser<'a> {
         mut id: i64,
     ) -> Option<TextureHandle> {
         if let Some(objects) = self.objects() {
-            if objects.children_named("LayeredTexture").any(|node| node.id == Some(id)) {
+            if objects
+                .children_named("LayeredTexture")
+                .any(|node| node.id == Some(id))
+            {
                 if let Some(connections) = self.connections.get(&id) {
                     if let Some(child) = connections.children.first() {
                         id = child.id;
@@ -2403,7 +2518,7 @@ impl<'a> FbxTreeParser<'a> {
             if deformer_node.attr_type.as_deref() == Some("Skin") {
                 let mut skeleton = SkeletonData {
                     id,
-                    geometry_id: relationships.parents.first().map(|p| p.id).unwrap_or(0),
+                    geometry_id: relationships.parents.first().map_or(0, |p| p.id),
                     raw_bones: Vec::new(),
                     bones: Vec::new(),
                 };
@@ -2418,7 +2533,9 @@ impl<'a> FbxTreeParser<'a> {
                         id: child.id,
                         indices: Vec::new(),
                         weights: Vec::new(),
-                        transform_link: matrix4_from_f64(&bone_node.array("TransformLink").unwrap_or_default()),
+                        transform_link: matrix4_from_f64(
+                            &bone_node.array("TransformLink").unwrap_or_default(),
+                        ),
                     };
                     if let Some(indices) = bone_node.int_array("Indexes") {
                         raw_bone.indices = indices;
@@ -2429,7 +2546,10 @@ impl<'a> FbxTreeParser<'a> {
                 skeleton.bones = vec![None; skeleton.raw_bones.len()];
                 deformers.skeletons.insert(id, skeleton);
             } else if deformer_node.attr_type.as_deref() == Some("BlendShape") {
-                let mut morph_target = MorphTargetData { id, raw_targets: Vec::new() };
+                let mut morph_target = MorphTargetData {
+                    id,
+                    raw_targets: Vec::new(),
+                };
                 for child in &relationships.children {
                     let Some(channel_node) = objects.child_with_id("Deformer", child.id) else {
                         continue;
@@ -2437,17 +2557,12 @@ impl<'a> FbxTreeParser<'a> {
                     if channel_node.attr_type.as_deref() != Some("BlendShapeChannel") {
                         continue;
                     }
-                    let geo_id = self
-                        .connections
-                        .get(&child.id)
-                        .map(|c| {
-                            c.children
-                                .iter()
-                                .find(|gc| gc.relationship.is_none())
-                                .map(|gc| gc.id)
-                                .unwrap_or(0)
-                        })
-                        .unwrap_or(0);
+                    let geo_id = self.connections.get(&child.id).map_or(0, |c| {
+                        c.children
+                            .iter()
+                            .find(|gc| gc.relationship.is_none())
+                            .map_or(0, |gc| gc.id)
+                    });
                     morph_target.raw_targets.push(RawMorphTarget {
                         name: channel_node.attr_name.clone().unwrap_or_default(),
                         initial_weight: channel_node
@@ -2489,7 +2604,9 @@ impl<'a> FbxTreeParser<'a> {
         for geometry_node in geometry_nodes {
             let id = geometry_node.id.unwrap_or(0);
             let relationships = self.connections.get(&id).cloned().unwrap_or_default();
-            if let Some(geometry) = parser.parse_geometry(&relationships, geometry_node, deformers)? {
+            if let Some(geometry) =
+                parser.parse_geometry(&relationships, geometry_node, deformers)?
+            {
                 geometry_map.insert(id, scene.world.insert_geometry(geometry));
             }
         }
@@ -2510,7 +2627,7 @@ impl<'a> FbxTreeParser<'a> {
         deformers: &mut Deformers,
         geometry_map: &HashMap<i64, GeometryHandle>,
         material_map: &HashMap<i64, MaterialHandle>,
-    ) -> FbxResult<Vec<AnimationClip>> {
+    ) -> Vec<AnimationClip> {
         let mut transform_data: HashMap<ObjectHandle, TransformData> = HashMap::new();
         let model_map = self.parse_models(
             scene,
@@ -2519,7 +2636,7 @@ impl<'a> FbxTreeParser<'a> {
             geometry_map,
             material_map,
             &mut transform_data,
-        )?;
+        );
 
         // Attach models to their parents.
         for (id, handle) in &model_map {
@@ -2569,11 +2686,9 @@ impl<'a> FbxTreeParser<'a> {
         let bind_pose_matrices = self.parse_pose_nodes();
         let mut cluster_bone_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
         for skeleton in deformers.skeletons.values() {
-            for bone in &skeleton.bones {
-                if let Some(bone) = bone {
-                    if let Some((id, _)) = model_map.iter().find(|(_, h)| **h == *bone) {
-                        cluster_bone_ids.insert(*id);
-                    }
+            for bone in skeleton.bones.iter().flatten() {
+                if let Some((id, _)) = model_map.iter().find(|(_, h)| **h == *bone) {
+                    cluster_bone_ids.insert(*id);
                 }
             }
         }
@@ -2624,16 +2739,14 @@ impl<'a> FbxTreeParser<'a> {
                      The vertex data are not converted."
                 );
                 if let Some(root) = scene.world.object_mut(scene.root()) {
-                    root.quaternion = Quaternion::from_axis_angle(
-                        &Vector3::UNIT_X,
-                        -std::f32::consts::FRAC_PI_2,
-                    );
+                    root.quaternion =
+                        Quaternion::from_axis_angle(&Vector3::UNIT_X, -std::f32::consts::FRAC_PI_2);
                     root.update_matrix();
                 }
             }
         }
 
-        Ok(animations)
+        animations
     }
 
     /// Parses `FBXTree.Objects.Model` (upstream `parseModels`).
@@ -2646,14 +2759,14 @@ impl<'a> FbxTreeParser<'a> {
         geometry_map: &HashMap<i64, GeometryHandle>,
         material_map: &HashMap<i64, MaterialHandle>,
         transform_data: &mut HashMap<ObjectHandle, TransformData>,
-    ) -> FbxResult<HashMap<i64, ObjectHandle>> {
+    ) -> HashMap<i64, ObjectHandle> {
         let mut model_map = HashMap::new();
         let Some(objects) = self.objects() else {
-            return Ok(model_map);
+            return model_map;
         };
         let model_nodes = objects.children_vec("Model");
         if model_nodes.is_empty() {
-            return Ok(model_map);
+            return model_map;
         }
 
         for model_node in model_nodes {
@@ -2675,9 +2788,7 @@ impl<'a> FbxTreeParser<'a> {
                     Some("Mesh") => self
                         .create_mesh(scene, &relationships, geometry_map, material_map)
                         .into(),
-                    Some("NurbsCurve") => self
-                        .create_curve(scene, &relationships, geometry_map)
-                        .into(),
+                    Some("NurbsCurve") => self.create_curve(scene, &relationships, geometry_map),
                     Some("LimbNode") | Some("Root") => Bone::new().insert(&mut scene.world),
                     _ => scene.create_group(),
                 };
@@ -2698,7 +2809,7 @@ impl<'a> FbxTreeParser<'a> {
             model_map.insert(id, handle);
         }
 
-        Ok(model_map)
+        model_map
     }
 
     /// Builds a bone for a model that is a skin cluster (upstream `buildSkeleton`).
@@ -2723,10 +2834,12 @@ impl<'a> FbxTreeParser<'a> {
                 let Some(raw_bone_index) = raw_bone_index else {
                     continue;
                 };
-                let transform_link = deformers.skeletons.get(&skeleton_id)
+                let transform_link = deformers
+                    .skeletons
+                    .get(&skeleton_id)
                     .and_then(|skeleton| skeleton.raw_bones.get(raw_bone_index))
                     .map(|raw_bone| raw_bone.transform_link)
-                    .unwrap_or_else(Matrix4::new);
+                    .unwrap_or_default();
 
                 let sub_bone = bone;
                 let mut bone_object = Bone::new();
@@ -2769,20 +2882,14 @@ impl<'a> FbxTreeParser<'a> {
             return scene.create_camera();
         };
 
-        let type_ = if camera_attribute.number("CameraProjectionType") == Some(1.0) {
-            1
-        } else {
-            0
-        };
+        let type_ = i32::from(camera_attribute.number("CameraProjectionType") == Some(1.0));
 
         let near_clipping_plane = camera_attribute
             .number("NearPlane")
-            .map(|v| v as f32 / 1000.0)
-            .unwrap_or(1.0);
+            .map_or(1.0, |v| v as f32 / 1000.0);
         let far_clipping_plane = camera_attribute
             .number("FarPlane")
-            .map(|v| v as f32 / 1000.0)
-            .unwrap_or(1000.0);
+            .map_or(1000.0, |v| v as f32 / 1000.0);
 
         let mut width = 1920.0f32;
         let mut height = 1080.0f32;
@@ -2797,8 +2904,7 @@ impl<'a> FbxTreeParser<'a> {
 
         let fov = camera_attribute
             .number("FieldOfView")
-            .map(|v| v as f32)
-            .unwrap_or(45.0);
+            .map_or(45.0, |v| v as f32);
 
         let camera_handle = scene.create_camera();
         if let Some(camera) = scene.world.camera_mut(camera_handle) {
@@ -2834,10 +2940,7 @@ impl<'a> FbxTreeParser<'a> {
             return scene.create_light();
         };
 
-        let type_ = light_attribute
-            .number("LightType")
-            .map(|v| v as i32)
-            .unwrap_or(0);
+        let type_ = light_attribute.number("LightType").map_or(0, |v| v as i32);
 
         let mut color = Color::new_hex(0xff_ffff);
         if let Some(value) = light_attribute.prop_value("Color") {
@@ -2846,8 +2949,7 @@ impl<'a> FbxTreeParser<'a> {
 
         let mut intensity = light_attribute
             .number("Intensity")
-            .map(|v| v as f32 / 100.0)
-            .unwrap_or(1.0);
+            .map_or(1.0, |v| v as f32 / 100.0);
         if light_attribute.number("CastLightOnObject") == Some(0.0) {
             intensity = 0.0;
         }
@@ -2908,8 +3010,7 @@ impl<'a> FbxTreeParser<'a> {
         let has_colors = scene
             .world
             .geometry::<BufferGeometry>(geometry)
-            .map(|geo| geo.attributes.contains_key("color"))
-            .unwrap_or(false);
+            .is_some_and(|geo| geo.attributes.contains_key("color"));
         if has_colors {
             if let Some(material) = scene.world.material_mut::<MeshPhongMaterial>(material) {
                 material.parameters.vertex_colors = true;
@@ -2920,29 +3021,31 @@ impl<'a> FbxTreeParser<'a> {
         }
 
         // Morph target dictionary (names are stored in geometry.user_data).
-        let morph_names = scene
-            .world
-            .geometry::<BufferGeometry>(geometry)
-            .and_then(|geo| match &geo.user_data {
-                three_geometries::Value::Object(map) => match map.get("morphTargets") {
-                    Some(three_geometries::Value::Array(names)) => Some(
-                        names
-                            .iter()
-                            .filter_map(|name| match name {
-                                three_geometries::Value::String(s) => Some(s.clone()),
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>(),
-                    ),
+        let morph_names =
+            scene
+                .world
+                .geometry::<BufferGeometry>(geometry)
+                .and_then(|geo| match &geo.user_data {
+                    three_geometries::Value::Object(map) => match map.get("morphTargets") {
+                        Some(three_geometries::Value::Array(names)) => Some(
+                            names
+                                .iter()
+                                .filter_map(|name| match name {
+                                    three_geometries::Value::String(s) => Some(s.clone()),
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            });
+                });
         if let Some(names) = morph_names {
             if let Some(mesh) = scene.world.mesh_mut(mesh_handle) {
                 mesh.morph_target_influences = vec![0.0; names.len()];
                 for (index, name) in names.iter().enumerate() {
-                    mesh.morph_target_dictionary.insert(name.clone(), index as u32);
+                    mesh.morph_target_dictionary
+                        .insert(name.clone(), index as u32);
                 }
             }
         }
@@ -3102,24 +3205,21 @@ impl<'a> FbxTreeParser<'a> {
                     let Some(model) = model_map.get(&geo_parent.id).copied() else {
                         continue;
                     };
-                    let mesh_handle = scene
-                        .world
-                        .object(model)
-                        .and_then(|object| match object.kind {
-                            ObjectKind::Mesh(handle) => Some(handle),
-                            _ => None,
-                        });
+                    let mesh_handle =
+                        scene
+                            .world
+                            .object(model)
+                            .and_then(|object| match object.kind {
+                                ObjectKind::Mesh(handle) => Some(handle),
+                                _ => None,
+                            });
                     let Some(mesh_handle) = mesh_handle else {
                         continue;
                     };
 
-                    let bones: Vec<ObjectHandle> = skeleton
-                        .bones
-                        .iter()
-                        .filter_map(|bone| *bone)
-                        .collect();
-                    let skeleton_data =
-                        Skeleton::with_bone_inverses(bones, bone_inverses.clone());
+                    let bones: Vec<ObjectHandle> =
+                        skeleton.bones.iter().filter_map(|bone| *bone).collect();
+                    let skeleton_data = Skeleton::with_bone_inverses(bones, bone_inverses.clone());
                     let skeleton_handle = skeletons.insert(skeleton_data);
 
                     scene.update_matrix_world(true);
@@ -3127,7 +3227,7 @@ impl<'a> FbxTreeParser<'a> {
                         .world
                         .object(model)
                         .map(|object| object.matrix_world)
-                        .unwrap_or_else(Matrix4::new);
+                        .unwrap_or_default();
 
                     if let Some(mesh) = scene.world.mesh_mut(mesh_handle) {
                         mesh.skeleton = Some(skeleton_handle);
@@ -3240,7 +3340,7 @@ struct GeometryParser<'a> {
     negative_material_indices: bool,
 }
 
-impl<'a> GeometryParser<'a> {
+impl GeometryParser<'_> {
     /// Parses one geometry node (upstream `GeometryParser.parseGeometry`).
     fn parse_geometry(
         &mut self,
@@ -3249,7 +3349,11 @@ impl<'a> GeometryParser<'a> {
         deformers: &Deformers,
     ) -> FbxResult<Option<BufferGeometry>> {
         match geo_node.attr_type.as_deref() {
-            Some("Mesh") => Ok(Some(self.parse_mesh_geometry(relationships, geo_node, deformers)?)),
+            Some("Mesh") => Ok(Some(self.parse_mesh_geometry(
+                relationships,
+                geo_node,
+                deformers,
+            )?)),
             Some("NurbsCurve") => Ok(Some(self.parse_nurbs_geometry(geo_node))),
             _ => Ok(None),
         }
@@ -3308,7 +3412,7 @@ impl<'a> GeometryParser<'a> {
         transform_data.scale = model_node.array("GeometricScaling");
         let transform = generate_transform(&transform_data);
 
-        Ok(self.gen_geometry(geo_node, skeleton, &morph_targets, &transform)?)
+        Ok(self.gen_geometry(geo_node, skeleton, &morph_targets, &transform))
     }
 
     /// Generates a `BufferGeometry` from a geometry node (upstream `genGeometry`).
@@ -3318,17 +3422,15 @@ impl<'a> GeometryParser<'a> {
         skeleton: Option<&SkeletonData>,
         morph_targets: &[&MorphTargetData],
         pre_transform: &Matrix4,
-    ) -> FbxResult<BufferGeometry> {
+    ) -> BufferGeometry {
         let mut geo = BufferGeometry::new();
         geo.name = geo_node.attr_name.clone().unwrap_or_default();
 
         let geo_info = self.parse_geo_node(geo_node, skeleton);
         let buffers = self.gen_buffers(&geo_info);
 
-        let mut position_attr = BufferAttribute::new(
-            buffers.vertex.iter().map(|&v| v as f32).collect(),
-            3,
-        );
+        let mut position_attr =
+            BufferAttribute::new(buffers.vertex.iter().map(|&v| v as f32).collect(), 3);
         position_attr.apply_matrix4(pre_transform);
         geo.set_attribute("position", Attribute::F32(position_attr));
 
@@ -3351,16 +3453,18 @@ impl<'a> GeometryParser<'a> {
         if !buffers.normal.is_empty() {
             let mut normal_matrix = Matrix3::new();
             normal_matrix.get_normal_matrix(pre_transform);
-            let mut normal_attr = BufferAttribute::new(
-                buffers.normal.iter().map(|&v| v as f32).collect(),
-                3,
-            );
+            let mut normal_attr =
+                BufferAttribute::new(buffers.normal.iter().map(|&v| v as f32).collect(), 3);
             normal_attr.apply_normal_matrix(&normal_matrix);
             geo.set_attribute("normal", Attribute::F32(normal_attr));
         }
 
         for (i, uv) in buffers.uvs.iter().enumerate() {
-            let name = if i == 0 { "uv".to_string() } else { format!("uv{i}") };
+            let name = if i == 0 {
+                "uv".to_string()
+            } else {
+                format!("uv{i}")
+            };
             let attr = BufferAttribute::new(uv.iter().map(|&v| v as f32).collect(), 2);
             geo.set_attribute(&name, Attribute::F32(attr));
         }
@@ -3400,17 +3504,13 @@ impl<'a> GeometryParser<'a> {
             }
         }
 
-        self.add_morph_targets(&mut geo, geo_node, morph_targets, pre_transform)?;
+        self.add_morph_targets(&mut geo, geo_node, morph_targets, pre_transform);
 
-        Ok(geo)
+        geo
     }
 
     /// Parses a geometry node into `GeoInfo` (upstream `parseGeoNode`).
-    fn parse_geo_node(
-        &self,
-        geo_node: &FbxNode,
-        skeleton: Option<&SkeletonData>,
-    ) -> GeoInfo {
+    fn parse_geo_node(&self, geo_node: &FbxNode, skeleton: Option<&SkeletonData>) -> GeoInfo {
         let mut geo_info = GeoInfo {
             vertex_positions: geo_node.array("Vertices").unwrap_or_default(),
             vertex_indices: geo_node.array("PolygonVertexIndex").unwrap_or_default(),
@@ -3487,8 +3587,7 @@ impl<'a> GeometryParser<'a> {
         let mut face_weights: Vec<f64> = Vec::new();
         let mut face_weight_indices: Vec<u16> = Vec::new();
 
-        for (polygon_vertex_index, &raw_vertex_index) in
-            geo_info.vertex_indices.iter().enumerate()
+        for (polygon_vertex_index, &raw_vertex_index) in geo_info.vertex_indices.iter().enumerate()
         {
             let mut vertex_index = raw_vertex_index as i64;
             let mut end_of_face = false;
@@ -3570,7 +3669,9 @@ impl<'a> GeometryParser<'a> {
             let mut material_index = 0i64;
             if let Some(material) = &geo_info.material {
                 if material.mapping_type != "AllSame" {
-                    material_index = get_data(polygon_vertex_index, polygon_index, vertex_index, material)[0] as i64;
+                    material_index =
+                        get_data(polygon_vertex_index, polygon_index, vertex_index, material)[0]
+                            as i64;
                     if material_index < 0 {
                         self.negative_material_indices = true;
                         material_index = 0;
@@ -3662,9 +3763,15 @@ impl<'a> GeometryParser<'a> {
         for [i0, i1, i2] in triangles {
             for &i in &[i0, i1, i2] {
                 let i = i as usize;
-                buffers.vertex.push(geo_info.vertex_positions[face_position_indexes[i * 3]]);
-                buffers.vertex.push(geo_info.vertex_positions[face_position_indexes[i * 3 + 1]]);
-                buffers.vertex.push(geo_info.vertex_positions[face_position_indexes[i * 3 + 2]]);
+                buffers
+                    .vertex
+                    .push(geo_info.vertex_positions[face_position_indexes[i * 3]]);
+                buffers
+                    .vertex
+                    .push(geo_info.vertex_positions[face_position_indexes[i * 3 + 1]]);
+                buffers
+                    .vertex
+                    .push(geo_info.vertex_positions[face_position_indexes[i * 3 + 2]]);
             }
 
             if geo_info.skeleton.is_some() {
@@ -3730,9 +3837,9 @@ impl<'a> GeometryParser<'a> {
         parent_geo_node: &FbxNode,
         morph_targets: &[&MorphTargetData],
         pre_transform: &Matrix4,
-    ) -> FbxResult<()> {
+    ) {
         if morph_targets.is_empty() {
-            return Ok(());
+            return;
         }
 
         parent_geo.morph_targets_relative = true;
@@ -3773,11 +3880,10 @@ impl<'a> GeometryParser<'a> {
                         parent_geo_node,
                         morph_geo_node,
                         &morph_pre_transform,
-                    )?;
+                    );
                 }
             }
         }
-        Ok(())
     }
 
     /// Generates one morph target geometry (upstream `genMorphGeometry`).
@@ -3787,7 +3893,7 @@ impl<'a> GeometryParser<'a> {
         parent_geo_node: &FbxNode,
         morph_geo_node: &FbxNode,
         pre_transform: &Matrix4,
-    ) -> FbxResult<()> {
+    ) {
         let base_positions = parent_geo_node.array("Vertices").unwrap_or_default();
         let base_indices = parent_geo_node
             .array("PolygonVertexIndex")
@@ -3798,8 +3904,7 @@ impl<'a> GeometryParser<'a> {
         let length = parent_geo
             .attributes
             .get("position")
-            .map(|attr| attr.count() as usize * 3)
-            .unwrap_or(0);
+            .map_or(0, |attr| attr.count() as usize * 3);
         let mut morph_positions = vec![0.0f64; length];
 
         for (i, &morph_index) in morph_indices.iter().enumerate() {
@@ -3819,10 +3924,8 @@ impl<'a> GeometryParser<'a> {
         };
         let morph_buffers = self.gen_buffers(&morph_geo_info);
 
-        let mut position_attr = BufferAttribute::new(
-            morph_buffers.vertex.iter().map(|&v| v as f32).collect(),
-            3,
-        );
+        let mut position_attr =
+            BufferAttribute::new(morph_buffers.vertex.iter().map(|&v| v as f32).collect(), 3);
         position_attr.apply_matrix4(pre_transform);
 
         parent_geo
@@ -3830,7 +3933,6 @@ impl<'a> GeometryParser<'a> {
             .entry("position".to_string())
             .or_default()
             .push(Attribute::F32(position_attr));
-        Ok(())
     }
 
     /// Parses normals (upstream `parseNormals`).
@@ -3948,8 +4050,7 @@ impl<'a> GeometryParser<'a> {
         }
 
         let material_index_buffer = material_node.array("Materials").unwrap_or_default();
-        let material_indices: Vec<usize> =
-            (0..material_index_buffer.len()).collect();
+        let material_indices: Vec<usize> = (0..material_index_buffer.len()).collect();
 
         LayerInfo {
             data_size: 1,
@@ -4027,7 +4128,10 @@ fn get_data(
         "ByVertice" => vertex_index,
         "AllSame" => info.indices.first().copied().unwrap_or(0),
         _ => {
-            log::warn!("THREE.FBXLoader: unknown attribute mapping type {}", info.mapping_type);
+            log::warn!(
+                "THREE.FBXLoader: unknown attribute mapping type {}",
+                info.mapping_type
+            );
             0
         }
     };
@@ -4073,7 +4177,11 @@ fn get_normal_tangent_and_bitangent(vertices: &[Vector3]) -> (Vector3, Vector3) 
 }
 
 /// Flattens a vertex into the tangent/bitangent plane (upstream `flattenVertex`).
-fn flatten_vertex(vertex: &Vector3, normal_tangent: &Vector3, normal_bitangent: &Vector3) -> Vector2 {
+fn flatten_vertex(
+    vertex: &Vector3,
+    normal_tangent: &Vector3,
+    normal_bitangent: &Vector3,
+) -> Vector2 {
     Vector2::new(vertex.dot(normal_tangent), vertex.dot(normal_bitangent))
 }
 
@@ -4093,9 +4201,7 @@ fn nurbs_points(
         return Vec::new();
     }
     let start = start_knot.unwrap_or(degree) as f64;
-    let end = end_knot
-        .unwrap_or(knots.len() - control_points.len() - 1)
-        as f64;
+    let end = end_knot.unwrap_or(knots.len() - control_points.len() - 1) as f64;
     let mut points = Vec::with_capacity(divisions + 1);
     for i in 0..=divisions {
         let t = if divisions == 0 {
@@ -4111,10 +4217,7 @@ fn nurbs_points(
 /// Evaluates one NURBS point.
 fn nurbs_point(degree: usize, knots: &[f64], control_points: &[Vector4], t: f64) -> Vector3 {
     let n = control_points.len();
-    let mut weights = vec![0.0f64; n];
-    for i in 0..n {
-        weights[i] = nurbs_basis(i, degree, t, knots);
-    }
+    let weights: Vec<f64> = (0..n).map(|i| nurbs_basis(i, degree, t, knots)).collect();
     let mut x = 0.0;
     let mut y = 0.0;
     let mut z = 0.0;
@@ -4126,10 +4229,10 @@ fn nurbs_point(degree: usize, knots: &[f64], control_points: &[Vector4], t: f64)
         z += f64::from(point.z) * weight;
         w += weight;
     }
-    if w != 0.0 {
-        Vector3::new((x / w) as f32, (y / w) as f32, (z / w) as f32)
-    } else {
+    if w == 0.0 {
         Vector3::new(x as f32, y as f32, z as f32)
+    } else {
+        Vector3::new((x / w) as f32, (y / w) as f32, (z / w) as f32)
     }
 }
 
@@ -4138,15 +4241,11 @@ fn nurbs_basis(i: usize, degree: usize, t: f64, knots: &[f64]) -> f64 {
     if degree == 0 {
         let left = knots.get(i).copied().unwrap_or(0.0);
         let right = knots.get(i + 1).copied().unwrap_or(0.0);
-        if left <= t && t < right {
-            1.0
-        } else {
-            0.0
-        }
+        if left <= t && t < right { 1.0 } else { 0.0 }
     } else {
         let mut result = 0.0;
-        let denom1 = knots.get(i + degree).copied().unwrap_or(0.0)
-            - knots.get(i).copied().unwrap_or(0.0);
+        let denom1 =
+            knots.get(i + degree).copied().unwrap_or(0.0) - knots.get(i).copied().unwrap_or(0.0);
         if denom1 != 0.0 {
             result += (t - knots.get(i).copied().unwrap_or(0.0)) / denom1
                 * nurbs_basis(i, degree - 1, t, knots);
@@ -4205,13 +4304,12 @@ impl<'a> AnimationParser<'a> {
         // Since the actual transformation data is stored in
         // FBXTree.Objects.AnimationCurve, if this is undefined we can safely
         // assume there are no animations.
-        if objects.children_named("AnimationCurve").next().is_none() {
-            return None;
-        }
+        objects.children_named("AnimationCurve").next()?;
 
         let mut curve_nodes_map = self.parse_animation_curve_nodes();
         self.parse_animation_curves(&mut curve_nodes_map);
-        let layers_map = self.parse_animation_layers(&curve_nodes_map, scene, model_map, transform_data);
+        let layers_map =
+            self.parse_animation_layers(&curve_nodes_map, scene, model_map, transform_data);
         Some(self.parse_anim_stacks(&layers_map))
     }
 
@@ -4281,9 +4379,9 @@ impl<'a> AnimationParser<'a> {
                 if !curve_nodes_map.contains_key(&animation_curve_id) {
                     continue;
                 }
-                let curve_node = curve_nodes_map.get_mut(&animation_curve_id).unwrap_or_else(|| {
-                    unreachable!("checked above")
-                });
+                let curve_node = curve_nodes_map
+                    .get_mut(&animation_curve_id)
+                    .unwrap_or_else(|| unreachable!("checked above"));
                 if animation_curve_relationship.contains('X') {
                     curve_node.curves.insert("x".to_string(), animation_curve);
                 } else if animation_curve_relationship.contains('Y') {
@@ -4291,7 +4389,9 @@ impl<'a> AnimationParser<'a> {
                 } else if animation_curve_relationship.contains('Z') {
                     curve_node.curves.insert("z".to_string(), animation_curve);
                 } else if animation_curve_relationship.contains("DeformPercent") {
-                    curve_node.curves.insert("morph".to_string(), animation_curve);
+                    curve_node
+                        .curves
+                        .insert("morph".to_string(), animation_curve);
                 }
             }
         }
@@ -4393,7 +4493,8 @@ impl<'a> AnimationParser<'a> {
                             layer_curve_nodes[i] = Some(node);
                         }
                         if let Some(node) = layer_curve_nodes[i].as_mut() {
-                            node.curves.insert(curve_node.attr.clone(), curve_node.clone());
+                            node.curves
+                                .insert(curve_node.attr.clone(), curve_node.clone());
                         }
                     } else if curve_node.curves.contains_key("morph") {
                         if layer_curve_nodes.len() <= i {
@@ -4419,20 +4520,17 @@ impl<'a> AnimationParser<'a> {
                                 .connections
                                 .get(&deformer_id)
                                 .and_then(|c| c.parents.first())
-                                .map(|p| p.id)
-                                .unwrap_or(0);
+                                .map_or(0, |p| p.id);
                             let geo_id = self
                                 .connections
                                 .get(&morpher_id)
                                 .and_then(|c| c.parents.first())
-                                .map(|p| p.id)
-                                .unwrap_or(0);
+                                .map_or(0, |p| p.id);
                             let model_id = self
                                 .connections
                                 .get(&geo_id)
                                 .and_then(|c| c.parents.first())
-                                .map(|p| p.id)
-                                .unwrap_or(0);
+                                .map_or(0, |p| p.id);
                             if let Some(raw_model) = self.model_node(model_id) {
                                 let model_name = raw_model
                                     .attr_name
@@ -4451,16 +4549,14 @@ impl<'a> AnimationParser<'a> {
                             }
                         }
                         if let Some(node) = layer_curve_nodes[i].as_mut() {
-                            node.curves.insert(curve_node.attr.clone(), curve_node.clone());
+                            node.curves
+                                .insert(curve_node.attr.clone(), curve_node.clone());
                         }
                     }
                 }
             }
 
-            layers_map.insert(
-                layer_id,
-                layer_curve_nodes.into_iter().flatten().collect(),
-            );
+            layers_map.insert(layer_id, layer_curve_nodes.into_iter().flatten().collect());
         }
 
         layers_map
@@ -4506,13 +4602,11 @@ impl<'a> AnimationParser<'a> {
                     local_start: raw_stack
                         .prop_value("LocalStart")
                         .and_then(FbxValue::as_f64)
-                        .map(|v| convert_fbx_time_to_seconds(v) as f32)
-                        .unwrap_or(0.0),
+                        .map_or(0.0, |v| convert_fbx_time_to_seconds(v) as f32),
                     local_stop: raw_stack
                         .prop_value("LocalStop")
                         .and_then(FbxValue::as_f64)
-                        .map(|v| convert_fbx_time_to_seconds(v) as f32)
-                        .unwrap_or(0.0),
+                        .map_or(0.0, |v| convert_fbx_time_to_seconds(v) as f32),
                 },
             );
         }
@@ -4597,9 +4691,12 @@ impl<'a> AnimationParser<'a> {
 
         if let Some(t) = raw_tracks.curves.get("T") {
             if !t.curves.is_empty() {
-                if let Some(position_track) =
-                    self.generate_vector_track(&raw_tracks.model_name, t, &initial_position, "position")
-                {
+                if let Some(position_track) = self.generate_vector_track(
+                    &raw_tracks.model_name,
+                    t,
+                    &initial_position,
+                    "position",
+                ) {
                     tracks.push(position_track);
                 }
             }
@@ -4624,7 +4721,8 @@ impl<'a> AnimationParser<'a> {
         }
 
         if let Some(deform_percent) = raw_tracks.curves.get("DeformPercent") {
-            if let Some(morph_track) = self.generate_morph_track(raw_tracks, deform_percent, scene) {
+            if let Some(morph_track) = self.generate_morph_track(raw_tracks, deform_percent, scene)
+            {
                 tracks.push(morph_track);
             }
         }
@@ -4668,21 +4766,12 @@ impl<'a> AnimationParser<'a> {
             let merged_times = get_times_for_all_axes(&curves.curves);
             if !merged_times.is_empty() {
                 let initial_rot = raw_tracks.initial_rotation;
-                let sync_x = synchronize_curve(
-                    curves.curves.get("x"),
-                    &merged_times,
-                    initial_rot[0],
-                );
-                let sync_y = synchronize_curve(
-                    curves.curves.get("y"),
-                    &merged_times,
-                    initial_rot[1],
-                );
-                let sync_z = synchronize_curve(
-                    curves.curves.get("z"),
-                    &merged_times,
-                    initial_rot[2],
-                );
+                let sync_x =
+                    synchronize_curve(curves.curves.get("x"), &merged_times, initial_rot[0]);
+                let sync_y =
+                    synchronize_curve(curves.curves.get("y"), &merged_times, initial_rot[1]);
+                let sync_z =
+                    synchronize_curve(curves.curves.get("z"), &merged_times, initial_rot[2]);
                 let euler_order = raw_tracks.euler_order.unwrap_or_else(|| get_euler_order(0));
                 let result = interpolate_rotations(&sync_x, &sync_y, &sync_z, euler_order);
                 times = Some(result.0);
@@ -4699,7 +4788,8 @@ impl<'a> AnimationParser<'a> {
             euler.to_quaternion()
         });
         let post_rotation = raw_tracks.post_rotation.as_ref().map(|post_rotation| {
-            let mut quaternion = euler_from_degrees(post_rotation, default_euler_order).to_quaternion();
+            let mut quaternion =
+                euler_from_degrees(post_rotation, default_euler_order).to_quaternion();
             quaternion.invert();
             quaternion
         });
@@ -4726,12 +4816,7 @@ impl<'a> AnimationParser<'a> {
             if i > 0 {
                 let prev_quat = Quaternion::from_array(&quaternion_values[(i - 1) * 4..i * 4]);
                 if prev_quat.dot(&quaternion) < 0.0 {
-                    quaternion.set(
-                        -quaternion.x,
-                        -quaternion.y,
-                        -quaternion.z,
-                        -quaternion.w,
-                    );
+                    quaternion.set(-quaternion.x, -quaternion.y, -quaternion.z, -quaternion.w);
                 }
             }
             quaternion_values.extend_from_slice(&quaternion.to_array());
@@ -4892,8 +4977,10 @@ fn generate_transform(transform_data: &TransformData) -> Matrix4 {
         l_rotation_m = Matrix4::make_rotation_from_euler(&euler_from_degrees(rotation, order));
     }
     if let Some(post_rotation) = &transform_data.post_rotation {
-        l_post_rotation_m =
-            Matrix4::make_rotation_from_euler(&euler_from_degrees(post_rotation, default_euler_order));
+        l_post_rotation_m = Matrix4::make_rotation_from_euler(&euler_from_degrees(
+            post_rotation,
+            default_euler_order,
+        ));
         l_post_rotation_m.invert();
     }
     if let Some(scale) = &transform_data.scale {
@@ -5043,6 +5130,7 @@ fn get_times_for_all_axes(curves: &HashMap<String, AnimationCurve>) -> Vec<f32> 
 
 /// Builds the keyframe values for the merged times (upstream
 /// `getKeyframeTrackValues`).
+#[allow(clippy::float_cmp)] // JS parity: exact f32 time matching
 fn get_keyframe_track_values(
     times: &[f32],
     curves: &HashMap<String, AnimationCurve>,
@@ -5056,12 +5144,18 @@ fn get_keyframe_track_values(
     let mut values = Vec::with_capacity(times.len() * 3);
 
     for &time in times {
-        let x_index = curves.get("x").and_then(|c| c.times.iter().position(|&t| t == time));
-        let y_index = curves.get("y").and_then(|c| c.times.iter().position(|&t| t == time));
-        let z_index = curves.get("z").and_then(|c| c.times.iter().position(|&t| t == time));
+        let x_index = curves
+            .get("x")
+            .and_then(|c| c.times.iter().position(|&t| t == time));
+        let y_index = curves
+            .get("y")
+            .and_then(|c| c.times.iter().position(|&t| t == time));
+        let z_index = curves
+            .get("z")
+            .and_then(|c| c.times.iter().position(|&t| t == time));
 
         if let Some(x_index) = x_index {
-            let x_value = curves.get("x").map(|c| c.values[x_index]).unwrap_or(0.0);
+            let x_value = curves.get("x").map_or(0.0, |c| c.values[x_index]);
             values.push(x_value);
             prev_value[0] = x_value;
         } else {
@@ -5069,7 +5163,7 @@ fn get_keyframe_track_values(
         }
 
         if let Some(y_index) = y_index {
-            let y_value = curves.get("y").map(|c| c.values[y_index]).unwrap_or(0.0);
+            let y_value = curves.get("y").map_or(0.0, |c| c.values[y_index]);
             values.push(y_value);
             prev_value[1] = y_value;
         } else {
@@ -5077,7 +5171,7 @@ fn get_keyframe_track_values(
         }
 
         if let Some(z_index) = z_index {
-            let z_value = curves.get("z").map(|c| c.values[z_index]).unwrap_or(0.0);
+            let z_value = curves.get("z").map_or(0.0, |c| c.values[z_index]);
             values.push(z_value);
             prev_value[2] = z_value;
         } else {
@@ -5127,6 +5221,7 @@ fn synchronize_curve(
 
 /// Samples a curve at a given time using linear interpolation (upstream
 /// `sampleCurveValue`).
+#[allow(clippy::float_cmp)] // JS parity: exact f32 time matching
 fn sample_curve_value(curve: &AnimationCurve, time: f32, initial_value: f32) -> f32 {
     let times = &curve.times;
     let values = &curve.values;
@@ -5191,11 +5286,7 @@ fn interpolate_rotations(
             deg_to_rad(initial_value[2]),
         ];
 
-        let current_value = [
-            curvex.values[i],
-            curvey.values[i],
-            curvez.values[i],
-        ];
+        let current_value = [curvex.values[i], curvey.values[i], curvez.values[i]];
         if current_value.iter().any(|v| v.is_nan()) {
             continue;
         }
@@ -5289,7 +5380,11 @@ mod tests {
 
     impl TestNode {
         fn new(name: &'static str) -> Self {
-            Self { name, properties: Vec::new(), children: Vec::new() }
+            Self {
+                name,
+                properties: Vec::new(),
+                children: Vec::new(),
+            }
         }
 
         fn with_properties(mut self, properties: Vec<FbxValue>) -> Self {
@@ -5446,7 +5541,7 @@ mod tests {
          }\n\
          Objects:  {\n\
          }\n"
-            .to_string()
+        .to_string()
     }
 
     // -----------------------------------------------------------------
@@ -5483,7 +5578,8 @@ mod tests {
             "Vertices",
             &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
         ));
-        node.children.push(array_node("PolygonVertexIndex", &[0.0, 1.0, 2.0, -4.0]));
+        node.children
+            .push(array_node("PolygonVertexIndex", &[0.0, 1.0, 2.0, -4.0]));
         node
     }
 
@@ -5499,7 +5595,10 @@ mod tests {
 
     fn tree_with(objects_children: Vec<FbxNode>) -> FbxNode {
         let mut tree = FbxNode::default();
-        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
         objects.children = objects_children;
         tree.children.push(objects);
         tree
@@ -5514,8 +5613,11 @@ mod tests {
         let loader = FbxLoader::new();
         assert!(!loader.trim_animation_clips);
         assert!(loader.path.as_os_str().is_empty());
-        assert_eq!(FbxLoader::default().trim_animation_clips, false);
-        let loader = FbxLoader { trim_animation_clips: true, path: PathBuf::from("assets") };
+        assert!(!FbxLoader::default().trim_animation_clips);
+        let loader = FbxLoader {
+            trim_animation_clips: true,
+            path: PathBuf::from("assets"),
+        };
         assert!(loader.trim_animation_clips);
         assert_eq!(loader.path, PathBuf::from("assets"));
     }
@@ -5557,7 +5659,10 @@ mod tests {
     #[test]
     fn test_fbx_get_version() {
         assert_eq!(get_fbx_version("FBXVersion: 7400").unwrap(), 7400);
-        assert_eq!(get_fbx_version("; FBX 7.4\nFBXVersion: 7500\n").unwrap(), 7500);
+        assert_eq!(
+            get_fbx_version("; FBX 7.4\nFBXVersion: 7500\n").unwrap(),
+            7500
+        );
         assert!(get_fbx_version("no version here").is_err());
     }
 
@@ -5571,17 +5676,15 @@ mod tests {
             TestNode::new("FBXHeaderExtension").with_child(
                 TestNode::new("FBXHeaderVersion").with_properties(vec![FbxValue::I32(1003)]),
             ),
-            TestNode::new("GlobalSettings").with_child(
-                TestNode::new("Properties70").with_child(
-                    TestNode::new("P").with_properties(vec![
-                        FbxValue::String("UpAxis".to_string()),
-                        FbxValue::String("int".to_string()),
-                        FbxValue::String("Integer".to_string()),
-                        FbxValue::String(String::new()),
-                        FbxValue::I32(1),
-                    ]),
-                ),
-            ),
+            TestNode::new("GlobalSettings").with_child(TestNode::new("Properties70").with_child(
+                TestNode::new("P").with_properties(vec![
+                    FbxValue::String("UpAxis".to_string()),
+                    FbxValue::String("int".to_string()),
+                    FbxValue::String("Integer".to_string()),
+                    FbxValue::String(String::new()),
+                    FbxValue::I32(1),
+                ]),
+            )),
         ];
         let buffer = build_binary_fbx(&nodes);
         let tree = parse_binary(&buffer).unwrap();
@@ -5624,9 +5727,12 @@ mod tests {
 
     #[test]
     fn test_fbx_binary_array_properties() {
-        let nodes = vec![TestNode::new("Geometry").with_child(
-            TestNode::new("Vertices").with_properties(vec![FbxValue::F64Array(vec![1.0, 2.0, 3.0])]),
-        )];
+        let nodes = vec![
+            TestNode::new("Geometry").with_child(
+                TestNode::new("Vertices")
+                    .with_properties(vec![FbxValue::F64Array(vec![1.0, 2.0, 3.0])]),
+            ),
+        ];
         let buffer = build_binary_fbx(&nodes);
         let tree = parse_binary(&buffer).unwrap();
         let geo = &tree.children[0];
@@ -5650,7 +5756,10 @@ mod tests {
         let from = connections.get(&100).unwrap();
         assert_eq!(from.parents.len(), 1);
         assert_eq!(from.parents[0].id, 200);
-        assert_eq!(from.parents[0].relationship.as_deref(), Some("DiffuseColor"));
+        assert_eq!(
+            from.parents[0].relationship.as_deref(),
+            Some("DiffuseColor")
+        );
         let to = connections.get(&200).unwrap();
         assert_eq!(to.children.len(), 1);
         assert_eq!(to.children[0].id, 100);
@@ -5659,9 +5768,12 @@ mod tests {
     #[test]
     fn test_fbx_binary_single_property_child() {
         // A single-property child with a non-array value becomes a named prop.
-        let nodes = vec![TestNode::new("Material").with_child(
-            TestNode::new("ShadingModel").with_properties(vec![FbxValue::String("phong".to_string())]),
-        )];
+        let nodes = vec![
+            TestNode::new("Material").with_child(
+                TestNode::new("ShadingModel")
+                    .with_properties(vec![FbxValue::String("phong".to_string())]),
+            ),
+        ];
         let buffer = build_binary_fbx(&nodes);
         let tree = parse_binary(&buffer).unwrap();
         let material = &tree.children[0];
@@ -5676,7 +5788,7 @@ mod tests {
     #[test]
     fn test_fbx_ascii_parse() {
         let ascii = minimal_ascii();
-        let tree = TextParser::parse(&ascii).unwrap();
+        let tree = TextParser::parse(&ascii);
         assert_eq!(tree.children.len(), 3);
         assert_eq!(tree.children[0].name, "FBXHeaderExtension");
         assert_eq!(tree.children[1].name, "GlobalSettings");
@@ -5684,9 +5796,14 @@ mod tests {
 
         let global = &tree.children[1];
         assert_eq!(global.integer("Version"), Some(1000));
-        assert_eq!(global.prop_value("UpAxis").and_then(FbxValue::as_i64), Some(1));
         assert_eq!(
-            global.prop_value("UnitScaleFactor").and_then(FbxValue::as_f64),
+            global.prop_value("UpAxis").and_then(FbxValue::as_i64),
+            Some(1)
+        );
+        assert_eq!(
+            global
+                .prop_value("UnitScaleFactor")
+                .and_then(FbxValue::as_f64),
             Some(1.0)
         );
     }
@@ -5705,14 +5822,20 @@ mod tests {
                      \t\t}\n\
                      \t}\n\
                      }\n";
-        let tree = TextParser::parse(ascii).unwrap();
+        let tree = TextParser::parse(ascii);
         let objects = tree.child("Objects").unwrap();
         let geo = objects.child("Geometry").unwrap();
         assert_eq!(geo.id, Some(100));
         assert_eq!(geo.attr_name.as_deref(), Some("Cube"));
         assert_eq!(geo.attr_type.as_deref(), Some("Mesh"));
-        assert_eq!(geo.array("Vertices").unwrap(), vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]);
-        assert_eq!(geo.array("PolygonVertexIndex").unwrap(), vec![0.0, 1.0, 2.0, -4.0]);
+        assert_eq!(
+            geo.array("Vertices").unwrap(),
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+        );
+        assert_eq!(
+            geo.array("PolygonVertexIndex").unwrap(),
+            vec![0.0, 1.0, 2.0, -4.0]
+        );
     }
 
     #[test]
@@ -5725,9 +5848,12 @@ mod tests {
                      \t\t}\n\
                      \t}\n\
                      }\n";
-        let tree = TextParser::parse(ascii).unwrap();
+        let tree = TextParser::parse(ascii);
         let geo = tree.child("Objects").unwrap().child("Geometry").unwrap();
-        assert_eq!(geo.array("Vertices").unwrap(), vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(
+            geo.array("Vertices").unwrap(),
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        );
     }
 
     #[test]
@@ -5742,13 +5868,19 @@ mod tests {
                      \t\t}\n\
                      \t}\n\
                      }\n";
-        let tree = TextParser::parse(ascii).unwrap();
+        let tree = TextParser::parse(ascii);
         let model = tree.child("Objects").unwrap().child("Model").unwrap();
-        let translation = model.prop_value("Lcl_Translation").and_then(FbxValue::as_f64_array);
+        let translation = model
+            .prop_value("Lcl_Translation")
+            .and_then(FbxValue::as_f64_array);
         assert_eq!(translation, Some(vec![1.0, 2.0, 3.0]));
-        let rotation = model.prop_value("Lcl_Rotation").and_then(FbxValue::as_f64_array);
+        let rotation = model
+            .prop_value("Lcl_Rotation")
+            .and_then(FbxValue::as_f64_array);
         assert_eq!(rotation, Some(vec![0.0, 0.0, 0.0]));
-        let scaling = model.prop_value("Lcl_Scaling").and_then(FbxValue::as_f64_array);
+        let scaling = model
+            .prop_value("Lcl_Scaling")
+            .and_then(FbxValue::as_f64_array);
         assert_eq!(scaling, Some(vec![1.0, 1.0, 1.0]));
         let shininess = model.prop_value("Shininess").and_then(FbxValue::as_f64);
         assert_eq!(shininess, Some(30.0));
@@ -5760,7 +5892,7 @@ mod tests {
                      \tC: \"OO\",100,200\n\
                      \tC: \"OO\",101,200\n\
                      }\n";
-        let tree = TextParser::parse(ascii).unwrap();
+        let tree = TextParser::parse(ascii);
         let connections = parse_connections(&tree);
         let to = connections.get(&200).unwrap();
         assert_eq!(to.children.len(), 2);
@@ -5771,7 +5903,7 @@ mod tests {
     #[test]
     fn test_fbx_ascii_comments_and_blanks() {
         let ascii = "; comment\n\n\t\n; another\nFBXVersion: 7400\n";
-        let tree = TextParser::parse(ascii).unwrap();
+        let tree = TextParser::parse(ascii);
         assert!(tree.children.is_empty());
     }
 
@@ -5781,7 +5913,10 @@ mod tests {
 
     #[test]
     fn test_fbx_node_accessors() {
-        let mut node = FbxNode { name: "Test".to_string(), ..Default::default() };
+        let mut node = FbxNode {
+            name: "Test".to_string(),
+            ..Default::default()
+        };
         node.id = Some(42);
         node.attr_name = Some("Name".to_string());
         node.attr_type = Some("Mesh".to_string());
@@ -5800,9 +5935,13 @@ mod tests {
         assert_eq!(node.id_or_zero(), 42);
         assert_eq!(node.integer("Version"), Some(232));
         assert_eq!(node.number("Version"), Some(232.0));
-        assert_eq!(node.prop("Lcl_Translation").unwrap().type_, "Lcl_Translation");
         assert_eq!(
-            node.prop_value("Lcl_Translation").and_then(FbxValue::as_f64_array),
+            node.prop("Lcl_Translation").unwrap().type_,
+            "Lcl_Translation"
+        );
+        assert_eq!(
+            node.prop_value("Lcl_Translation")
+                .and_then(FbxValue::as_f64_array),
             Some(vec![1.0, 2.0, 3.0])
         );
         assert_eq!(node.array("Vertices"), Some(vec![1.0, 2.0, 3.0]));
@@ -5844,10 +5983,16 @@ mod tests {
         let geo_node = cube_geometry_node();
         let tree = tree_with(vec![cube_model_node(), geo_node.clone()]);
         let relationships = Connections {
-            parents: vec![Connection { id: 200, relationship: Some("OO".to_string()) }],
+            parents: vec![Connection {
+                id: 200,
+                relationship: Some("OO".to_string()),
+            }],
             children: vec![],
         };
-        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let mut parser = GeometryParser {
+            tree: &tree,
+            negative_material_indices: false,
+        };
         let geo = parser
             .parse_geometry(&relationships, &geo_node, &Deformers::default())
             .unwrap()
@@ -5867,7 +6012,10 @@ mod tests {
             (1.0, 1.0, 0.0),
             (0.0, 1.0, 0.0),
         ] {
-            assert!(corners.contains(&corner), "missing corner {corner:?} in {corners:?}");
+            assert!(
+                corners.contains(&corner),
+                "missing corner {corner:?} in {corners:?}"
+            );
         }
     }
 
@@ -5880,31 +6028,61 @@ mod tests {
             attr_type: Some("Mesh".to_string()),
             ..Default::default()
         };
-        geo_node.children.push(array_node("Vertices", &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
-        geo_node.children.push(array_node("PolygonVertexIndex", &[0.0, 1.0, -2.0]));
+        geo_node.children.push(array_node(
+            "Vertices",
+            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        ));
+        geo_node
+            .children
+            .push(array_node("PolygonVertexIndex", &[0.0, 1.0, -2.0]));
         // Normals
         geo_node.children.push({
-            let mut layer = FbxNode { name: "LayerElementNormal".to_string(), ..Default::default() };
-            layer.children.push(string_node("MappingInformationType", "ByPolygonVertex"));
-            layer.children.push(string_node("ReferenceInformationType", "Direct"));
-            layer.children.push(array_node("Normals", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
+            let mut layer = FbxNode {
+                name: "LayerElementNormal".to_string(),
+                ..Default::default()
+            };
+            layer
+                .children
+                .push(string_node("MappingInformationType", "ByPolygonVertex"));
+            layer
+                .children
+                .push(string_node("ReferenceInformationType", "Direct"));
+            layer.children.push(array_node(
+                "Normals",
+                &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+            ));
             layer
         });
         // UVs
         geo_node.children.push({
-            let mut layer = FbxNode { name: "LayerElementUV".to_string(), ..Default::default() };
-            layer.children.push(string_node("MappingInformationType", "ByPolygonVertex"));
-            layer.children.push(string_node("ReferenceInformationType", "Direct"));
-            layer.children.push(array_node("UV", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
+            let mut layer = FbxNode {
+                name: "LayerElementUV".to_string(),
+                ..Default::default()
+            };
+            layer
+                .children
+                .push(string_node("MappingInformationType", "ByPolygonVertex"));
+            layer
+                .children
+                .push(string_node("ReferenceInformationType", "Direct"));
+            layer
+                .children
+                .push(array_node("UV", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
             layer
         });
 
         let tree = tree_with(vec![cube_model_node(), geo_node.clone()]);
         let relationships = Connections {
-            parents: vec![Connection { id: 200, relationship: Some("OO".to_string()) }],
+            parents: vec![Connection {
+                id: 200,
+                relationship: Some("OO".to_string()),
+            }],
             children: vec![],
         };
-        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let mut parser = GeometryParser {
+            tree: &tree,
+            negative_material_indices: false,
+        };
         let geo = parser
             .parse_geometry(&relationships, &geo_node, &Deformers::default())
             .unwrap()
@@ -5932,26 +6110,42 @@ mod tests {
         // Two triangles, different material indices.
         geo_node.children.push(array_node(
             "Vertices",
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0, 1.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0,
+                1.0, 0.0,
+            ],
         ));
         geo_node.children.push(array_node(
             "PolygonVertexIndex",
             &[0.0, 1.0, -2.0, 3.0, 4.0, -5.0],
         ));
         geo_node.children.push({
-            let mut layer = FbxNode { name: "LayerElementMaterial".to_string(), ..Default::default() };
-            layer.children.push(string_node("MappingInformationType", "ByPolygon"));
-            layer.children.push(string_node("ReferenceInformationType", "IndexToDirect"));
+            let mut layer = FbxNode {
+                name: "LayerElementMaterial".to_string(),
+                ..Default::default()
+            };
+            layer
+                .children
+                .push(string_node("MappingInformationType", "ByPolygon"));
+            layer
+                .children
+                .push(string_node("ReferenceInformationType", "IndexToDirect"));
             layer.children.push(array_node("Materials", &[0.0, 1.0]));
             layer
         });
 
         let tree = tree_with(vec![cube_model_node(), geo_node.clone()]);
         let relationships = Connections {
-            parents: vec![Connection { id: 200, relationship: Some("OO".to_string()) }],
+            parents: vec![Connection {
+                id: 200,
+                relationship: Some("OO".to_string()),
+            }],
             children: vec![],
         };
-        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let mut parser = GeometryParser {
+            tree: &tree,
+            negative_material_indices: false,
+        };
         let geo = parser
             .parse_geometry(&relationships, &geo_node, &Deformers::default())
             .unwrap()
@@ -5971,7 +6165,10 @@ mod tests {
         let geo_node = cube_geometry_node();
         let tree = tree_with(vec![geo_node.clone()]);
         let relationships = Connections::default();
-        let mut parser = GeometryParser { tree: &tree, negative_material_indices: false };
+        let mut parser = GeometryParser {
+            tree: &tree,
+            negative_material_indices: false,
+        };
         let result = parser.parse_geometry(&relationships, &geo_node, &Deformers::default());
         assert!(result.is_err());
     }
@@ -5986,14 +6183,21 @@ mod tests {
             ..Default::default()
         };
         geo_node.named.push(("Order".to_string(), FbxValue::I64(3)));
-        geo_node.named.push(("Form".to_string(), FbxValue::String("Open".to_string())));
-        geo_node.children.push(array_node("KnotVector", &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
+        geo_node
+            .named
+            .push(("Form".to_string(), FbxValue::String("Open".to_string())));
+        geo_node
+            .children
+            .push(array_node("KnotVector", &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
         geo_node.children.push(array_node(
             "Points",
             &[0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 1.0],
         ));
 
-        let parser = GeometryParser { tree: &FbxNode::default(), negative_material_indices: false };
+        let parser = GeometryParser {
+            tree: &FbxNode::default(),
+            negative_material_indices: false,
+        };
         let geo = parser.parse_nurbs_geometry(&geo_node);
         let position = geo.get_attribute("position").unwrap();
         assert!(position.count() > 0);
@@ -6087,11 +6291,14 @@ mod tests {
         let doc = loader.parse(ascii.as_bytes()).unwrap();
         assert_eq!(doc.unit_scale_factor, 1.0);
         assert_eq!(doc.up_axis, 1);
-        assert!(doc.animations.is_empty());
+        assert_eq!(doc.animations.len(), 0);
         // root + model = 2 objects
         assert_eq!(doc.object_count(), 2);
         let model = doc.scene.get_object_by_name("Cube").unwrap();
-        assert!(matches!(doc.scene.world.object(model).unwrap().kind, ObjectKind::Mesh(_)));
+        assert!(matches!(
+            doc.scene.world.object(model).unwrap().kind,
+            ObjectKind::Mesh(_)
+        ));
     }
 
     #[test]
@@ -6106,7 +6313,9 @@ mod tests {
             FbxValue::String("Model::Cube".to_string()),
             FbxValue::String("Mesh".to_string()),
         ]);
-        let objects = TestNode::new("Objects").with_child(geometry).with_child(model);
+        let objects = TestNode::new("Objects")
+            .with_child(geometry)
+            .with_child(model);
         let connection = TestNode::new("C").with_properties(vec![
             FbxValue::String("OO".to_string()),
             FbxValue::I64(100),
@@ -6118,7 +6327,7 @@ mod tests {
         let loader = FbxLoader::new();
         let doc = loader.parse(&buffer).unwrap();
         assert_eq!(doc.object_count(), 2);
-        assert!(doc.animations.is_empty());
+        assert_eq!(doc.animations.len(), 0);
     }
 
     #[test]
@@ -6171,7 +6380,10 @@ mod tests {
             attr_type: Some("Material".to_string()),
             ..Default::default()
         };
-        material_node.named.push(("ShadingModel".to_string(), FbxValue::String("phong".to_string())));
+        material_node.named.push((
+            "ShadingModel".to_string(),
+            FbxValue::String("phong".to_string()),
+        ));
         material_node.properties.push((
             "Diffuse".to_string(),
             FbxProp {
@@ -6201,7 +6413,10 @@ mod tests {
         ));
 
         let mut tree = FbxNode::default();
-        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
         objects.children.push(material_node);
         tree.children.push(objects);
 
@@ -6212,11 +6427,18 @@ mod tests {
                 children: vec![],
             },
         )]);
-        let parser = FbxTreeParser { tree: &tree, connections, trim_animation_clips: false };
+        let parser = FbxTreeParser {
+            tree: &tree,
+            connections,
+            trim_animation_clips: false,
+        };
         let mut scene = Scene::new();
         let material = parser
-            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
-            .unwrap()
+            .parse_material(
+                &mut scene,
+                tree.child("Objects").unwrap().child("Material").unwrap(),
+                &HashMap::new(),
+            )
             .unwrap();
         let phong = scene.world.material::<MeshPhongMaterial>(material).unwrap();
         assert_eq!(phong.name, "MyMaterial");
@@ -6237,7 +6459,10 @@ mod tests {
             attr_type: Some("Material".to_string()),
             ..Default::default()
         };
-        material_node.named.push(("ShadingModel".to_string(), FbxValue::String("lambert".to_string())));
+        material_node.named.push((
+            "ShadingModel".to_string(),
+            FbxValue::String("lambert".to_string()),
+        ));
         material_node.properties.push((
             "DiffuseColor".to_string(),
             FbxProp {
@@ -6249,21 +6474,37 @@ mod tests {
         ));
 
         let mut tree = FbxNode::default();
-        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
         objects.children.push(material_node);
         tree.children.push(objects);
 
         let connections = HashMap::from([(
             300i64,
-            Connections { parents: vec![], children: vec![] },
+            Connections {
+                parents: vec![],
+                children: vec![],
+            },
         )]);
-        let parser = FbxTreeParser { tree: &tree, connections, trim_animation_clips: false };
+        let parser = FbxTreeParser {
+            tree: &tree,
+            connections,
+            trim_animation_clips: false,
+        };
         let mut scene = Scene::new();
         let material = parser
-            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
-            .unwrap()
+            .parse_material(
+                &mut scene,
+                tree.child("Objects").unwrap().child("Material").unwrap(),
+                &HashMap::new(),
+            )
             .unwrap();
-        let lambert = scene.world.material::<MeshLambertMaterial>(material).unwrap();
+        let lambert = scene
+            .world
+            .material::<MeshLambertMaterial>(material)
+            .unwrap();
         assert_eq!(lambert.name, "Lambert");
         assert_approx(lambert.parameters.color.g, 1.0);
     }
@@ -6278,15 +6519,24 @@ mod tests {
             ..Default::default()
         };
         let mut tree = FbxNode::default();
-        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
         objects.children.push(material_node);
         tree.children.push(objects);
 
-        let parser = FbxTreeParser { tree: &tree, connections: HashMap::new(), trim_animation_clips: false };
+        let parser = FbxTreeParser {
+            tree: &tree,
+            connections: HashMap::new(),
+            trim_animation_clips: false,
+        };
         let mut scene = Scene::new();
-        let material = parser
-            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
-            .unwrap();
+        let material = parser.parse_material(
+            &mut scene,
+            tree.child("Objects").unwrap().child("Material").unwrap(),
+            &HashMap::new(),
+        );
         assert!(material.is_none());
     }
 
@@ -6299,7 +6549,10 @@ mod tests {
             attr_type: Some("Material".to_string()),
             ..Default::default()
         };
-        material_node.named.push(("ShadingModel".to_string(), FbxValue::String("phong".to_string())));
+        material_node.named.push((
+            "ShadingModel".to_string(),
+            FbxValue::String("phong".to_string()),
+        ));
         material_node.properties.push((
             "TransparencyFactor".to_string(),
             FbxProp {
@@ -6311,19 +6564,32 @@ mod tests {
         ));
 
         let mut tree = FbxNode::default();
-        let mut objects = FbxNode { name: "Objects".to_string(), ..Default::default() };
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
         objects.children.push(material_node);
         tree.children.push(objects);
 
         let connections = HashMap::from([(
             300i64,
-            Connections { parents: vec![], children: vec![] },
+            Connections {
+                parents: vec![],
+                children: vec![],
+            },
         )]);
-        let parser = FbxTreeParser { tree: &tree, connections, trim_animation_clips: false };
+        let parser = FbxTreeParser {
+            tree: &tree,
+            connections,
+            trim_animation_clips: false,
+        };
         let mut scene = Scene::new();
         let material = parser
-            .parse_material(&mut scene, &tree.child("Objects").unwrap().child("Material").unwrap(), &HashMap::new())
-            .unwrap()
+            .parse_material(
+                &mut scene,
+                tree.child("Objects").unwrap().child("Material").unwrap(),
+                &HashMap::new(),
+            )
             .unwrap();
         let phong = scene.world.material::<MeshPhongMaterial>(material).unwrap();
         assert_approx(phong.parameters.opacity, 0.5);
@@ -6339,24 +6605,44 @@ mod tests {
         let mut curves = HashMap::new();
         curves.insert(
             "x".to_string(),
-            AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![0.0, 10.0] },
+            AnimationCurve {
+                id: 1,
+                times: vec![0.0, 1.0],
+                values: vec![0.0, 10.0],
+            },
         );
         curves.insert(
             "y".to_string(),
-            AnimationCurve { id: 2, times: vec![0.0, 1.0], values: vec![0.0, 20.0] },
+            AnimationCurve {
+                id: 2,
+                times: vec![0.0, 1.0],
+                values: vec![0.0, 20.0],
+            },
         );
         curves.insert(
             "z".to_string(),
-            AnimationCurve { id: 3, times: vec![0.0, 1.0], values: vec![0.0, 30.0] },
+            AnimationCurve {
+                id: 3,
+                times: vec![0.0, 1.0],
+                values: vec![0.0, 30.0],
+            },
         );
-        let curve_node = CurveNode { id: 10, attr: "T".to_string(), curves };
+        let curve_node = CurveNode {
+            id: 10,
+            attr: "T".to_string(),
+            curves,
+        };
         let raw_tracks = LayerCurveNode {
             model_name: "Cube".to_string(),
             ..Default::default()
         };
-        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: false };
+        let parser = AnimationParser {
+            tree: &FbxNode::default(),
+            connections: &HashMap::new(),
+            trim_animation_clips: false,
+        };
         let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
-        assert!(tracks.is_empty());
+        assert_eq!(tracks.len(), 0);
 
         let mut raw_tracks = raw_tracks;
         raw_tracks.curves.insert("T".to_string(), curve_node);
@@ -6373,15 +6659,27 @@ mod tests {
         let mut curves = HashMap::new();
         curves.insert(
             "x".to_string(),
-            AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![0.0, 90.0] },
+            AnimationCurve {
+                id: 1,
+                times: vec![0.0, 1.0],
+                values: vec![0.0, 90.0],
+            },
         );
-        let curve_node = CurveNode { id: 10, attr: "R".to_string(), curves };
+        let curve_node = CurveNode {
+            id: 10,
+            attr: "R".to_string(),
+            curves,
+        };
         let mut raw_tracks = LayerCurveNode {
             model_name: "Cube".to_string(),
             ..Default::default()
         };
         raw_tracks.curves.insert("R".to_string(), curve_node);
-        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: false };
+        let parser = AnimationParser {
+            tree: &FbxNode::default(),
+            connections: &HashMap::new(),
+            trim_animation_clips: false,
+        };
         let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
         assert_eq!(tracks.len(), 1);
         let track = tracks[0].as_quaternion().unwrap();
@@ -6400,15 +6698,27 @@ mod tests {
         let mut curves = HashMap::new();
         curves.insert(
             "x".to_string(),
-            AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![0.0, 360.0] },
+            AnimationCurve {
+                id: 1,
+                times: vec![0.0, 1.0],
+                values: vec![0.0, 360.0],
+            },
         );
-        let curve_node = CurveNode { id: 10, attr: "R".to_string(), curves };
+        let curve_node = CurveNode {
+            id: 10,
+            attr: "R".to_string(),
+            curves,
+        };
         let mut raw_tracks = LayerCurveNode {
             model_name: "Cube".to_string(),
             ..Default::default()
         };
         raw_tracks.curves.insert("R".to_string(), curve_node);
-        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: false };
+        let parser = AnimationParser {
+            tree: &FbxNode::default(),
+            connections: &HashMap::new(),
+            trim_animation_clips: false,
+        };
         let tracks = parser.generate_tracks(&raw_tracks, &Scene::new());
         assert_eq!(tracks.len(), 1);
         let track = tracks[0].as_quaternion().unwrap();
@@ -6418,7 +6728,11 @@ mod tests {
 
     #[test]
     fn test_fbx_animations_trim() {
-        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: true };
+        let parser = AnimationParser {
+            tree: &FbxNode::default(),
+            connections: &HashMap::new(),
+            trim_animation_clips: true,
+        };
         let tracks = vec![KeyframeTrack::Vector(VectorKeyframeTrack::new(
             "Cube.position",
             vec![0.0, 1.0, 2.0, 3.0],
@@ -6433,14 +6747,18 @@ mod tests {
 
     #[test]
     fn test_fbx_animations_trim_discards() {
-        let parser = AnimationParser { tree: &FbxNode::default(), connections: &HashMap::new(), trim_animation_clips: true };
+        let parser = AnimationParser {
+            tree: &FbxNode::default(),
+            connections: &HashMap::new(),
+            trim_animation_clips: true,
+        };
         let tracks = vec![KeyframeTrack::Vector(VectorKeyframeTrack::new(
             "Cube.position",
             vec![0.0, 1.0],
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         ))];
         let trimmed = parser.trim_tracks(tracks, 5.0, 10.0);
-        assert!(trimmed.is_empty());
+        assert_eq!(trimmed.len(), 0);
     }
 
     #[test]
@@ -6489,7 +6807,7 @@ mod tests {
         let ascii = minimal_ascii();
         let loader = FbxLoader::new();
         let doc = loader.parse(ascii.as_bytes()).unwrap();
-        assert!(doc.animations.is_empty());
+        assert_eq!(doc.animations.len(), 0);
     }
 
     // -----------------------------------------------------------------
@@ -6535,8 +6853,10 @@ mod tests {
 
     #[test]
     fn test_fbx_generate_transform_translation() {
-        let mut data = TransformData::default();
-        data.translation = Some(vec![1.0, 2.0, 3.0]);
+        let data = TransformData {
+            translation: Some(vec![1.0, 2.0, 3.0]),
+            ..Default::default()
+        };
         let transform = generate_transform(&data);
         assert_approx(transform.elements[12], 1.0);
         assert_approx(transform.elements[13], 2.0);
@@ -6545,8 +6865,10 @@ mod tests {
 
     #[test]
     fn test_fbx_generate_transform_scale() {
-        let mut data = TransformData::default();
-        data.scale = Some(vec![2.0, 3.0, 4.0]);
+        let data = TransformData {
+            scale: Some(vec![2.0, 3.0, 4.0]),
+            ..Default::default()
+        };
         let transform = generate_transform(&data);
         assert_approx(transform.elements[0], 2.0);
         assert_approx(transform.elements[5], 3.0);
@@ -6555,8 +6877,10 @@ mod tests {
 
     #[test]
     fn test_fbx_generate_transform_rotation() {
-        let mut data = TransformData::default();
-        data.rotation = Some(vec![0.0, 0.0, 90.0]);
+        let data = TransformData {
+            rotation: Some(vec![0.0, 0.0, 90.0]),
+            ..Default::default()
+        };
         let transform = generate_transform(&data);
         // 90 degrees around Z: x axis -> y axis.
         assert_approx(transform.elements[0], 0.0);
@@ -6568,9 +6892,11 @@ mod tests {
     #[test]
     fn test_fbx_generate_transform_inherit_types() {
         for inherit_type in [0i64, 1, 2] {
-            let mut data = TransformData::default();
-            data.inherit_type = Some(inherit_type);
-            data.translation = Some(vec![1.0, 0.0, 0.0]);
+            let data = TransformData {
+                inherit_type: Some(inherit_type),
+                translation: Some(vec![1.0, 0.0, 0.0]),
+                ..Default::default()
+            };
             let transform = generate_transform(&data);
             assert_approx(transform.elements[12], 1.0);
         }
@@ -6578,7 +6904,9 @@ mod tests {
 
     #[test]
     fn test_fbx_matrix4_from_f64() {
-        let values = vec![1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let values = vec![
+            1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
         let matrix = matrix4_from_f64(&values);
         assert_eq!(matrix, Matrix4::identity());
         let short = matrix4_from_f64(&[1.0, 2.0]);
@@ -6599,14 +6927,23 @@ mod tests {
     #[test]
     fn test_fbx_nurbs_points_empty() {
         let points = nurbs_points(3, &[0.0], &[], None, None, 10);
-        assert!(points.is_empty());
+        assert_eq!(points.len(), 0);
     }
 
     #[test]
     fn test_fbx_interpolate_rotations_small() {
-        let x = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 90.0] };
-        let y = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
-        let z = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
+        let x = SyncCurve {
+            times: vec![0.0, 1.0],
+            values: vec![0.0, 90.0],
+        };
+        let y = SyncCurve {
+            times: vec![0.0, 1.0],
+            values: vec![0.0, 0.0],
+        };
+        let z = SyncCurve {
+            times: vec![0.0, 1.0],
+            values: vec![0.0, 0.0],
+        };
         let (times, values) = interpolate_rotations(&x, &y, &z, EulerOrder::XYZ);
         assert_eq!(times, vec![0.0, 1.0]);
         assert_eq!(values.len(), 6);
@@ -6616,16 +6953,29 @@ mod tests {
 
     #[test]
     fn test_fbx_interpolate_rotations_nan() {
-        let x = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, f32::NAN] };
-        let y = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
-        let z = SyncCurve { times: vec![0.0, 1.0], values: vec![0.0, 0.0] };
+        let x = SyncCurve {
+            times: vec![0.0, 1.0],
+            values: vec![0.0, f32::NAN],
+        };
+        let y = SyncCurve {
+            times: vec![0.0, 1.0],
+            values: vec![0.0, 0.0],
+        };
+        let z = SyncCurve {
+            times: vec![0.0, 1.0],
+            values: vec![0.0, 0.0],
+        };
         let (times, _) = interpolate_rotations(&x, &y, &z, EulerOrder::XYZ);
         assert_eq!(times, vec![0.0]);
     }
 
     #[test]
     fn test_fbx_sample_curve_value() {
-        let curve = AnimationCurve { id: 1, times: vec![0.0, 1.0, 2.0], values: vec![0.0, 10.0, 20.0] };
+        let curve = AnimationCurve {
+            id: 1,
+            times: vec![0.0, 1.0, 2.0],
+            values: vec![0.0, 10.0, 20.0],
+        };
         assert_approx(sample_curve_value(&curve, -1.0, 99.0), 0.0);
         assert_approx(sample_curve_value(&curve, 3.0, 99.0), 20.0);
         assert_approx(sample_curve_value(&curve, 0.5, 99.0), 5.0);
@@ -6636,7 +6986,11 @@ mod tests {
 
     #[test]
     fn test_fbx_synchronize_curve() {
-        let curve = AnimationCurve { id: 1, times: vec![0.0, 2.0], values: vec![0.0, 20.0] };
+        let curve = AnimationCurve {
+            id: 1,
+            times: vec![0.0, 2.0],
+            values: vec![0.0, 20.0],
+        };
         let sync = synchronize_curve(Some(&curve), &[0.0, 1.0, 2.0], 5.0);
         assert_eq!(sync.times, vec![0.0, 1.0, 2.0]);
         assert_approx(sync.values[0], 0.0);
@@ -6650,21 +7004,56 @@ mod tests {
     #[test]
     fn test_fbx_get_times_for_all_axes() {
         let mut curves = HashMap::new();
-        curves.insert("x".to_string(), AnimationCurve { id: 1, times: vec![1.0, 0.0], values: vec![] });
-        curves.insert("y".to_string(), AnimationCurve { id: 2, times: vec![0.0, 2.0], values: vec![] });
-        curves.insert("z".to_string(), AnimationCurve { id: 3, times: vec![1.0], values: vec![] });
+        curves.insert(
+            "x".to_string(),
+            AnimationCurve {
+                id: 1,
+                times: vec![1.0, 0.0],
+                values: vec![],
+            },
+        );
+        curves.insert(
+            "y".to_string(),
+            AnimationCurve {
+                id: 2,
+                times: vec![0.0, 2.0],
+                values: vec![],
+            },
+        );
+        curves.insert(
+            "z".to_string(),
+            AnimationCurve {
+                id: 3,
+                times: vec![1.0],
+                values: vec![],
+            },
+        );
         let times = get_times_for_all_axes(&curves);
         assert_eq!(times, vec![0.0, 1.0, 2.0]);
 
         let empty = get_times_for_all_axes(&HashMap::new());
-        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
     }
 
     #[test]
     fn test_fbx_get_keyframe_track_values() {
         let mut curves = HashMap::new();
-        curves.insert("x".to_string(), AnimationCurve { id: 1, times: vec![0.0, 1.0], values: vec![1.0, 2.0] });
-        curves.insert("y".to_string(), AnimationCurve { id: 2, times: vec![1.0], values: vec![10.0] });
+        curves.insert(
+            "x".to_string(),
+            AnimationCurve {
+                id: 1,
+                times: vec![0.0, 1.0],
+                values: vec![1.0, 2.0],
+            },
+        );
+        curves.insert(
+            "y".to_string(),
+            AnimationCurve {
+                id: 2,
+                times: vec![1.0],
+                values: vec![10.0],
+            },
+        );
         let times = vec![0.0, 1.0];
         let values = get_keyframe_track_values(&times, &curves, &[0.0, 0.0, 0.0]);
         assert_eq!(values, vec![1.0, 0.0, 0.0, 2.0, 10.0, 0.0]);
@@ -6730,17 +7119,28 @@ mod tests {
     #[test]
     fn test_fbx_special_property() {
         let mut node = FbxNode::default();
-        parse_special_property(&mut node, "\"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3");
-        let translation = node.prop_value("Lcl_Translation").and_then(FbxValue::as_f64_array);
+        parse_special_property(
+            &mut node,
+            "\"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3",
+        );
+        let translation = node
+            .prop_value("Lcl_Translation")
+            .and_then(FbxValue::as_f64_array);
         assert_eq!(translation, Some(vec![1.0, 2.0, 3.0]));
 
         let mut node = FbxNode::default();
         parse_special_property(&mut node, "\"Shininess\", \"double\", \"Number\", \"\",30");
-        assert_eq!(node.prop_value("Shininess").and_then(FbxValue::as_f64), Some(30.0));
+        assert_eq!(
+            node.prop_value("Shininess").and_then(FbxValue::as_f64),
+            Some(30.0)
+        );
 
         let mut node = FbxNode::default();
         parse_special_property(&mut node, "\"Name\", \"string\", \"\", \"\",hello");
-        assert_eq!(node.prop_value("Name").and_then(FbxValue::as_str), Some("hello"));
+        assert_eq!(
+            node.prop_value("Name").and_then(FbxValue::as_str),
+            Some("hello")
+        );
     }
 
     #[test]

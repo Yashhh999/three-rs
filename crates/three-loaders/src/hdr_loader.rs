@@ -24,10 +24,13 @@
 //! assert_eq!(loader.data_type, HdrDataType::Float);
 //! ```
 
+use std::future::Future;
 use std::path::Path;
 
 use thiserror::Error;
 use three_math::{from_half_float, to_half_float};
+
+use crate::loader::Loader;
 
 /// Flags indicating which fields in an RGBE header are valid.
 const RGBE_VALID_PROGRAMTYPE: u8 = 1;
@@ -108,7 +111,9 @@ impl HdrLoader {
     /// Creates a loader with the upstream default (`HalfFloatType`).
     #[must_use]
     pub fn new() -> Self {
-        Self { data_type: HdrDataType::HalfFloat }
+        Self {
+            data_type: HdrDataType::HalfFloat,
+        }
     }
 
     /// Sets the texture type (upstream `setDataType`).
@@ -158,6 +163,36 @@ impl HdrLoader {
     pub fn load(&self, url: &str) -> Result<HdrDocument, HdrError> {
         let buffer = std::fs::read(Path::new(url))?;
         self.parse(&buffer)
+    }
+
+    /// Asynchronously loads and parses an RGBE file from `url`.
+    pub fn load_async(&self, url: &str) -> impl Future<Output = Result<HdrDocument, HdrError>> {
+        std::future::ready(self.load(url))
+    }
+}
+
+impl Loader<HdrDocument> for HdrLoader {
+    /// The error type returned by every method.
+    type Error = HdrError;
+
+    /// Constructs a new HDR loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses an RGBE file from `url`.
+    fn load(&self, url: &str) -> Result<HdrDocument, Self::Error> {
+        HdrLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses an RGBE file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = Result<HdrDocument, Self::Error>> {
+        HdrLoader::load_async(self, url)
+    }
+
+    /// Parses RGBE `data` into an [`HdrDocument`].
+    fn parse(&self, data: &[u8]) -> Result<HdrDocument, Self::Error> {
+        HdrLoader::parse(self, data)
     }
 }
 
@@ -353,18 +388,14 @@ fn read_header(reader: &mut LineReader<'_>) -> Result<HdrHeader, HdrError> {
         .read_line()
         .ok_or_else(|| HdrError::Read("no header found".to_string()))?;
 
-    let programtype =
-        parse_magic_token(&first).ok_or_else(|| HdrError::Format("bad initial token".to_string()))?;
+    let programtype = parse_magic_token(&first)
+        .ok_or_else(|| HdrError::Format("bad initial token".to_string()))?;
     header.valid |= RGBE_VALID_PROGRAMTYPE;
     header.programtype = programtype.to_string();
     header.string.push_str(&first);
     header.string.push('\n');
 
-    loop {
-        let line = match reader.read_line() {
-            Some(line) => line,
-            None => break,
-        };
+    while let Some(line) = reader.read_line() {
         header.string.push_str(&line);
         header.string.push('\n');
 
@@ -475,10 +506,10 @@ fn parse_dimensions(line: &str) -> Option<(u32, u32)> {
 /// Strips at least one leading whitespace character (upstream `\s+`).
 fn strip_ws1(s: &str) -> Option<&str> {
     let trimmed = s.trim_start();
-    if trimmed.len() != s.len() {
-        Some(trimmed)
-    } else {
+    if trimmed.len() == s.len() {
         None
+    } else {
+        Some(trimmed)
     }
 }
 
@@ -529,8 +560,7 @@ fn read_pixels_rle(buffer: &[u8], width: usize, height: usize) -> Result<Vec<u8>
 
     // Run length encoding is not allowed for narrow/wide scanlines, and the
     // file is not RLE encoded when the marker bytes are absent.
-    if scanline_width < 8
-        || scanline_width > 0x7fff
+    if !(8..=0x7fff).contains(&scanline_width)
         || buffer.len() < 4
         || buffer[0] != 2
         || buffer[1] != 2
@@ -546,7 +576,9 @@ fn read_pixels_rle(buffer: &[u8], width: usize, height: usize) -> Result<Vec<u8>
 
     let mut data_rgba = vec![0u8; 4 * scanline_width * height];
     if data_rgba.is_empty() {
-        return Err(HdrError::Memory("unable to allocate buffer space".to_string()));
+        return Err(HdrError::Memory(
+            "unable to allocate buffer space".to_string(),
+        ));
     }
 
     let mut offset = 0usize;
@@ -560,7 +592,12 @@ fn read_pixels_rle(buffer: &[u8], width: usize, height: usize) -> Result<Vec<u8>
             return Err(HdrError::Read(String::new()));
         }
 
-        let rgbe_start = [buffer[pos], buffer[pos + 1], buffer[pos + 2], buffer[pos + 3]];
+        let rgbe_start = [
+            buffer[pos],
+            buffer[pos + 1],
+            buffer[pos + 2],
+            buffer[pos + 3],
+        ];
         pos += 4;
 
         if rgbe_start[0] != 2
@@ -747,8 +784,14 @@ mod tests {
         assert_eq!(parse_gamma("GAMMA=1.0 extra"), None);
         assert_approx(parse_exposure("EXPOSURE=0.25").unwrap(), 0.25);
         assert_eq!(parse_exposure("EXPOSURE"), None);
-        assert_eq!(parse_format("FORMAT=32-bit_rle_rgbe"), Some("32-bit_rle_rgbe"));
-        assert_eq!(parse_format("  FORMAT=32-bit_rle_rgbe  "), Some("32-bit_rle_rgbe"));
+        assert_eq!(
+            parse_format("FORMAT=32-bit_rle_rgbe"),
+            Some("32-bit_rle_rgbe")
+        );
+        assert_eq!(
+            parse_format("  FORMAT=32-bit_rle_rgbe  "),
+            Some("32-bit_rle_rgbe")
+        );
         assert_eq!(parse_format("FORMAT="), None);
         assert_eq!(parse_format("FORMAT=a b"), None);
     }
@@ -824,7 +867,10 @@ mod tests {
         // exponent 129 -> scale 2/255
         let data: [u8; 4] = [255, 0, 0, 129];
         let buffer = with_data(&header(1, 1), &data);
-        let doc = HdrLoader::new().set_data_type(HdrDataType::Float).parse(&buffer).unwrap();
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
         assert_approx(doc.to_rgba_f32()[0], 2.0);
     }
 
@@ -833,7 +879,10 @@ mod tests {
         // Flat path: numElements = data.len() / 4, not width * height.
         let data = [255u8, 0, 0, 128, 255, 0, 0, 128];
         let buffer = with_data(&header(1, 1), &data);
-        let doc = HdrLoader::new().set_data_type(HdrDataType::Float).parse(&buffer).unwrap();
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
         assert_eq!(doc.width, 1);
         assert_eq!(doc.height, 1);
         assert_eq!(doc.pixel_count(), 2);
@@ -846,12 +895,15 @@ mod tests {
         let data: [u8; 12] = [
             2, 2, 0, 8, // scanline marker
             136, 255, // 8 x 255 (red)
-            136, 0,   // 8 x 0   (green)
-            136, 0,   // 8 x 0   (blue)
+            136, 0, // 8 x 0   (green)
+            136, 0, // 8 x 0   (blue)
             136, 128, // 8 x 128 (exponent)
         ];
         let buffer = with_data(&header(8, 1), &data);
-        let doc = HdrLoader::new().set_data_type(HdrDataType::Float).parse(&buffer).unwrap();
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
         let rgba = doc.to_rgba_f32();
         assert_eq!(rgba.len(), 32);
         for pixel in 0..8 {
@@ -868,12 +920,15 @@ mod tests {
         let data: [u8; 19] = [
             2, 2, 0, 8, // marker
             8, 1, 2, 3, 4, 5, 6, 7, 8, // literal run of 8
-            136, 0,   // green
-            136, 0,   // blue
+            136, 0, // green
+            136, 0, // blue
             136, 128, // exponent
         ];
         let buffer = with_data(&header(8, 1), &data);
-        let doc = HdrLoader::new().set_data_type(HdrDataType::Float).parse(&buffer).unwrap();
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
         let rgba = doc.to_rgba_f32();
         let scale = 1.0 / 255.0;
         for i in 0..8 {
@@ -913,7 +968,10 @@ mod tests {
         // Only one scanline of a 8x2 image: second scanline stays zero.
         let data: [u8; 12] = [2, 2, 0, 8, 136, 255, 136, 0, 136, 0, 136, 128];
         let buffer = with_data(&header(8, 2), &data);
-        let doc = HdrLoader::new().set_data_type(HdrDataType::Float).parse(&buffer).unwrap();
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
         let rgba = doc.to_rgba_f32();
         assert_eq!(rgba.len(), 64);
         assert_approx(rgba[0], 1.0);
@@ -926,7 +984,10 @@ mod tests {
         let mut data = vec![2u8, 2, 0, 8, 136, 255, 136, 0, 136, 0, 136, 128];
         data.extend_from_slice(&[2, 2, 0, 8, 136, 0, 136, 255, 136, 0, 136, 128]);
         let buffer = with_data(&header(8, 2), &data);
-        let doc = HdrLoader::new().set_data_type(HdrDataType::Float).parse(&buffer).unwrap();
+        let doc = HdrLoader::new()
+            .set_data_type(HdrDataType::Float)
+            .parse(&buffer)
+            .unwrap();
         let rgba = doc.to_rgba_f32();
         assert_approx(rgba[0], 1.0);
         assert_approx(rgba[32], 0.0);
@@ -966,7 +1027,9 @@ mod tests {
 
     #[test]
     fn test_hdr_load_missing_file() {
-        let err = HdrLoader::new().load("C:\\definitely\\not\\here.hdr").unwrap_err();
+        let err = HdrLoader::new()
+            .load("C:\\definitely\\not\\here.hdr")
+            .unwrap_err();
         assert!(matches!(err, HdrError::Io(_)));
     }
 

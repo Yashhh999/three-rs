@@ -51,7 +51,10 @@
 
 // 1:1 JS parity: upstream `Math.abs(Math.floor(uv.x) % 2) === 1` compares
 // exact integer-valued floats; a margin would change the behaviour.
-#![allow(clippy::float_cmp, reason = "1:1 JS parity: Math.abs(Math.floor(uv.x) % 2) === 1")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 JS parity: Math.abs(Math.floor(uv.x) % 2) === 1"
+)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -649,8 +652,9 @@ impl Texture {
         let repeat = self.repeat;
         let center = self.center;
         let rotation = self.rotation;
-        self.matrix
-            .set_uv_transform(offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y);
+        self.matrix.set_uv_transform(
+            offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y,
+        );
     }
 
     /// Adds a range of data in the data texture to be updated on the GPU.
@@ -995,7 +999,10 @@ impl PartialEq for Texture {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "the private `events` dispatcher is intentionally omitted")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "the private `events` dispatcher is intentionally omitted"
+)]
 impl std::fmt::Debug for Texture {
     /// Formats the texture without the private event dispatcher.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1318,8 +1325,20 @@ mod tests {
         texture.add_update_range(0, 16);
         texture.add_update_range(16, 32);
         assert_eq!(texture.update_ranges.len(), 2);
-        assert_eq!(texture.update_ranges[0], UpdateRange { start: 0, count: 16 });
-        assert_eq!(texture.update_ranges[1], UpdateRange { start: 16, count: 32 });
+        assert_eq!(
+            texture.update_ranges[0],
+            UpdateRange {
+                start: 0,
+                count: 16
+            }
+        );
+        assert_eq!(
+            texture.update_ranges[1],
+            UpdateRange {
+                start: 16,
+                count: 32
+            }
+        );
 
         texture.clear_update_ranges();
         assert_eq!(texture.update_ranges.len(), 0);
@@ -1594,15 +1613,17 @@ mod tests {
         // The enums must stay in lock-step with three-core's numeric constants.
         use three_core::{
             AlphaFormat, ClampToEdgeWrapping, CubeReflectionMapping, DepthFormat,
-            DepthStencilFormat, EquirectangularReflectionMapping,
-            EquirectangularRefractionMapping, HalfFloatType, LinearFilter,
-            LinearMipmapLinearFilter, MirroredRepeatWrapping, NearestFilter,
-            RedFormat, RepeatWrapping, RGBAFormat, RGFormat, UnsignedByteType,
-            UVMapping,
+            DepthStencilFormat, EquirectangularReflectionMapping, EquirectangularRefractionMapping,
+            HalfFloatType, LinearFilter, LinearMipmapLinearFilter, MirroredRepeatWrapping,
+            NearestFilter, RGBAFormat, RGFormat, RedFormat, RepeatWrapping, UVMapping,
+            UnsignedByteType,
         };
 
         assert_eq!(TextureMapping::Uv.as_u32(), UVMapping);
-        assert_eq!(TextureMapping::CubeReflection.as_u32(), CubeReflectionMapping);
+        assert_eq!(
+            TextureMapping::CubeReflection.as_u32(),
+            CubeReflectionMapping
+        );
         assert_eq!(
             TextureMapping::EquirectangularReflection.as_u32(),
             EquirectangularReflectionMapping

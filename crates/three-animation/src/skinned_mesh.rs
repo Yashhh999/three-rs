@@ -66,9 +66,7 @@ use three_core::{
     Arena, GeometryHandle, MaterialHandle, Mesh, Object3D, ObjectHandle, SkeletonHandle, World,
     object3d,
 };
-use three_math::{
-    Box3, Color, Matrix4, Sphere, Vector2, Vector3, Vector4,
-};
+use three_math::{Box3, Color, Matrix4, Sphere, Vector2, Vector3, Vector4};
 
 use crate::{Skeleton, SkeletonStore};
 
@@ -201,9 +199,7 @@ impl SkinnedMesh {
     /// Returns the bound skeleton, if any.
     #[must_use]
     pub fn skeleton<'a>(&'a self, store: &'a SkeletonStore) -> Option<&'a Skeleton> {
-        self.mesh
-            .skeleton
-            .and_then(|handle| store.get(handle))
+        self.mesh.skeleton.and_then(|handle| store.get(handle))
     }
 
     /// Binds `skeleton` to the mesh, setting `bind_matrix` and
@@ -269,12 +265,7 @@ impl SkinnedMesh {
     ///    (and descendants).
     /// 2. `Attached` — `bindMatrixInverse = matrixWorld.invert()`.
     /// 3. `Detached` — `bindMatrixInverse = bindMatrix.invert()`.
-    pub fn update_matrix_world(
-        &mut self,
-        object: ObjectHandle,
-        force: bool,
-        world: &mut World,
-    ) {
+    pub fn update_matrix_world(&mut self, object: ObjectHandle, force: bool, world: &mut World) {
         object3d::update_matrix_world(&mut world.objects, object, force);
         match self.bind_mode {
             BindMode::Attached => {
@@ -713,10 +704,7 @@ impl Points {
 
     /// Constructs a point cloud with the given geometry / material handles.
     #[must_use]
-    pub fn with_geometry_and_material(
-        geometry: GeometryHandle,
-        material: MaterialHandle,
-    ) -> Self {
+    pub fn with_geometry_and_material(geometry: GeometryHandle, material: MaterialHandle) -> Self {
         Self {
             is_points: true,
             geometry,
@@ -786,10 +774,7 @@ impl Line {
 
     /// Constructs a line with the given geometry / material handles.
     #[must_use]
-    pub fn with_geometry_and_material(
-        geometry: GeometryHandle,
-        material: MaterialHandle,
-    ) -> Self {
+    pub fn with_geometry_and_material(geometry: GeometryHandle, material: MaterialHandle) -> Self {
         Self {
             is_line: true,
             is_line_segments: false,
@@ -907,10 +892,7 @@ impl Sprite {
 
     /// Constructs a sprite with the given geometry / material handles.
     #[must_use]
-    pub fn with_geometry_and_material(
-        geometry: GeometryHandle,
-        material: MaterialHandle,
-    ) -> Self {
+    pub fn with_geometry_and_material(geometry: GeometryHandle, material: MaterialHandle) -> Self {
         Self {
             geometry,
             material,
@@ -1431,7 +1413,13 @@ mod tests {
     /// One bone at the origin with an identity inverse; the skinned mesh has a
     /// single vertex fully weighted to bone 0 and is bound with identity bind
     /// matrices.
-    fn skinning_fixture() -> (World, SkeletonStore, SkeletonHandle, ObjectHandle, SkinnedMesh) {
+    fn skinning_fixture() -> (
+        World,
+        SkeletonStore,
+        SkeletonHandle,
+        ObjectHandle,
+        SkinnedMesh,
+    ) {
         let mut world = World::new();
         let mut bone = Object3D::with_kind(ObjectKind::Bone);
         bone.position = Vector3::new(0.0, 0.0, 0.0);
@@ -1484,7 +1472,10 @@ mod tests {
         assert!(matrix_approx(mesh.mesh.bind_matrix, bind));
         let mut expected_inverse = bind;
         expected_inverse.invert();
-        assert!(matrix_approx(mesh.mesh.bind_matrix_inverse, expected_inverse));
+        assert!(matrix_approx(
+            mesh.mesh.bind_matrix_inverse,
+            expected_inverse
+        ));
     }
 
     #[test]
@@ -1503,7 +1494,10 @@ mod tests {
         assert!(matrix_approx(mesh.mesh.bind_matrix, expected));
         let mut expected_inverse = expected;
         expected_inverse.invert();
-        assert!(matrix_approx(mesh.mesh.bind_matrix_inverse, expected_inverse));
+        assert!(matrix_approx(
+            mesh.mesh.bind_matrix_inverse,
+            expected_inverse
+        ));
     }
 
     #[test]
@@ -1533,10 +1527,7 @@ mod tests {
         let (world, store, _skeleton_handle, _object, mesh) = skinning_fixture();
         let mut vertex = Vector3::new(1.0, 2.0, 3.0);
         mesh.apply_bone_transform(0, &mut vertex, &world, &store);
-        assert!(matrix_approx(
-            Matrix4::identity(),
-            Matrix4::identity()
-        ));
+        assert!(matrix_approx(Matrix4::identity(), Matrix4::identity()));
         assert!(approx(vertex.x, 1.0) && approx(vertex.y, 2.0) && approx(vertex.z, 3.0));
     }
 
@@ -1764,7 +1755,8 @@ mod tests {
         let mut mesh = InstancedMesh::new(3);
         let translation = Matrix4::make_translation(1.0, 2.0, 3.0);
         // Chaining: set_matrix_at returns &mut Self.
-        mesh.set_matrix_at(1, &translation).set_matrix_at(2, &translation);
+        mesh.set_matrix_at(1, &translation)
+            .set_matrix_at(2, &translation);
 
         let offset = 16;
         assert_eq!(
@@ -1772,10 +1764,7 @@ mod tests {
             &translation.elements
         );
         // Instance 0 is untouched (identity).
-        assert_eq!(
-            &mesh.instance_matrix[0..16],
-            &Matrix4::identity().elements
-        );
+        assert_eq!(&mesh.instance_matrix[0..16], &Matrix4::identity().elements);
 
         // get_matrix_at round-trips.
         let mut out = Matrix4::identity();
@@ -1959,9 +1948,18 @@ mod tests {
         lod.add_level(&mut world.objects, lod_node, near, 0.0, 0.0);
         lod.add_level(&mut world.objects, lod_node, far, 100.0, 0.0);
 
-        assert_eq!(lod.get_object_for_distance(&world.objects, 50.0), Some(near));
-        assert_eq!(lod.get_object_for_distance(&world.objects, 100.0), Some(far));
-        assert_eq!(lod.get_object_for_distance(&world.objects, 150.0), Some(far));
+        assert_eq!(
+            lod.get_object_for_distance(&world.objects, 50.0),
+            Some(near)
+        );
+        assert_eq!(
+            lod.get_object_for_distance(&world.objects, 100.0),
+            Some(far)
+        );
+        assert_eq!(
+            lod.get_object_for_distance(&world.objects, 150.0),
+            Some(far)
+        );
     }
 
     #[test]

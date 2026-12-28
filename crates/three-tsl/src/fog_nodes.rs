@@ -1,4 +1,4 @@
-﻿//! Fog nodes â€” 1:1 port of Three.js r188 [`src/nodes/fog/Fog.js`](https://github.com/mrdoob/three.js/blob/dev/src/nodes/fog/Fog.js).
+//! Fog nodes â€” 1:1 port of Three.js r188 [`src/nodes/fog/Fog.js`](https://github.com/mrdoob/three.js/blob/dev/src/nodes/fog/Fog.js).
 //!
 //! Three.js exposes three fog *factor* functions and a `fog` compositor:
 //!
@@ -287,7 +287,12 @@ pub fn exponential_height_fog_factor_node(
 ) -> NodeId {
     let view_z = view_z_node(arena);
     let world_y = n_swizzle!(arena, arena.insert(Node::PositionWorld), SwizzleMask::Y);
-    let distance = n_binary!(arena, Max, n_binary!(arena, Sub, height, world_y), n_float(arena, 0.0));
+    let distance = n_binary!(
+        arena,
+        Max,
+        n_binary!(arena, Sub, height, world_y),
+        n_float(arena, 0.0)
+    );
     let m = n_binary!(arena, Mul, distance, view_z);
     let product = n_binary!(
         arena,
@@ -303,7 +308,12 @@ pub fn exponential_height_fog_factor_node(
 ///
 /// This is the RGB-only core of the upstream `fog(color, factor)` function.
 #[must_use]
-pub fn fog_mix_node(arena: &mut NodeArena, input: NodeId, fog_color: NodeId, factor: NodeId) -> NodeId {
+pub fn fog_mix_node(
+    arena: &mut NodeArena,
+    input: NodeId,
+    fog_color: NodeId,
+    factor: NodeId,
+) -> NodeId {
     let rgb = n_swizzle!(arena, input, SwizzleMask::RGB);
     n_mix!(arena, rgb, fog_color, factor)
 }
@@ -313,7 +323,12 @@ pub fn fog_mix_node(arena: &mut NodeArena, input: NodeId, fog_color: NodeId, fac
 /// This is the upstream `fog(color, factor)` function: the alpha channel of
 /// `input` is preserved. `input` **must** be a vec4 node.
 #[must_use]
-pub fn fog_rgba_node(arena: &mut NodeArena, input: NodeId, fog_color: NodeId, factor: NodeId) -> NodeId {
+pub fn fog_rgba_node(
+    arena: &mut NodeArena,
+    input: NodeId,
+    fog_color: NodeId,
+    factor: NodeId,
+) -> NodeId {
     let rgb = n_swizzle!(arena, input, SwizzleMask::RGB);
     let mixed = n_mix!(arena, rgb, fog_color, factor);
     let alpha = n_swizzle!(arena, input, SwizzleMask::W);
@@ -542,7 +557,12 @@ pub fn fog_linear(
 ///
 /// Equivalent to `FogExp2Node::new(fog_color, density).build(arena, input)`.
 #[must_use]
-pub fn fog_exp2(arena: &mut NodeArena, input: NodeId, fog_color: NodeId, density: NodeId) -> NodeId {
+pub fn fog_exp2(
+    arena: &mut NodeArena,
+    input: NodeId,
+    fog_color: NodeId,
+    density: NodeId,
+) -> NodeId {
     FogExp2Node::new(fog_color, density).build(arena, input)
 }
 
@@ -669,7 +689,10 @@ mod tests {
 
     #[test]
     fn fog_mix_midpoint() {
-        assert_eq!(fog_mix([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.5), [0.5, 0.0, 0.5]);
+        assert_eq!(
+            fog_mix([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.5),
+            [0.5, 0.0, 0.5]
+        );
     }
 
     #[test]
@@ -708,7 +731,10 @@ mod tests {
             panic!("view_z_node operand must be Swizzle");
         };
         assert_eq!(mask, SwizzleMask::Z);
-        assert!(matches!(*a.get(input).expect("view position"), Node::ViewPosition));
+        assert!(matches!(
+            *a.get(input).expect("view position"),
+            Node::ViewPosition
+        ));
     }
 
     #[test]
@@ -747,7 +773,10 @@ mod tests {
         let near = f(&mut a, 1.0);
         let far = f(&mut a, 10.0);
         let id = FogNode::new(color, near, far).build(&mut a, input);
-        assert!(matches!(*a.get(id).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(id).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -769,7 +798,10 @@ mod tests {
         let color = v3(&mut a, [0.0, 0.0, 1.0]);
         let density = f(&mut a, 0.5);
         let id = FogExp2Node::new(color, density).build(&mut a, input);
-        assert!(matches!(*a.get(id).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(id).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -792,8 +824,16 @@ mod tests {
         let color = v3(&mut a, [0.5, 0.5, 0.5]);
         let near = f(&mut a, 1.0);
         let far = f(&mut a, 10.0);
-        let id = fog().color(color).near(near).far(far).build(&mut a, input).expect("linear fog");
-        assert!(matches!(*a.get(id).expect("root"), Node::ConstructVec4 { .. }));
+        let id = fog()
+            .color(color)
+            .near(near)
+            .far(far)
+            .build(&mut a, input)
+            .expect("linear fog");
+        assert!(matches!(
+            *a.get(id).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -802,8 +842,15 @@ mod tests {
         let input = v4(&mut a, [1.0, 1.0, 1.0, 1.0]);
         let color = v3(&mut a, [0.5, 0.5, 0.5]);
         let density = f(&mut a, 0.5);
-        let id = fog().color(color).density(density).build(&mut a, input).expect("exp2 fog");
-        assert!(matches!(*a.get(id).expect("root"), Node::ConstructVec4 { .. }));
+        let id = fog()
+            .color(color)
+            .density(density)
+            .build(&mut a, input)
+            .expect("exp2 fog");
+        assert!(matches!(
+            *a.get(id).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -844,7 +891,12 @@ mod tests {
         let far = f(&mut a, 10.0);
         let density = f(&mut a, 0.5);
         assert_eq!(
-            fog().color(color).near(near).far(far).density(density).build(&mut a, input),
+            fog()
+                .color(color)
+                .near(near)
+                .far(far)
+                .density(density)
+                .build(&mut a, input),
             Err(FogError::AmbiguousParameters)
         );
     }
@@ -859,7 +911,13 @@ mod tests {
         let density = f(&mut a, 0.5);
         let linear = fog_linear(&mut a, input, color, near, far);
         let exp2 = fog_exp2(&mut a, input, color, density);
-        assert!(matches!(*a.get(linear).expect("linear"), Node::ConstructVec4 { .. }));
-        assert!(matches!(*a.get(exp2).expect("exp2"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(linear).expect("linear"),
+            Node::ConstructVec4 { .. }
+        ));
+        assert!(matches!(
+            *a.get(exp2).expect("exp2"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 }

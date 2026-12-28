@@ -1,4 +1,4 @@
-﻿//! `BoxGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/BoxGeometry.js`.
+//! `BoxGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/BoxGeometry.js`.
 //!
 //! A rectangular cuboid centred on the origin, with each edge parallel to one
 //! of the axes. Six `buildPlane` passes (one per face) produce the vertex
@@ -106,15 +106,108 @@ impl BoxGeometry {
         let mut group_start = 0_u32;
 
         // buildPlane( u, v, w, udir, vdir, width, height, depth, gridX, gridY, materialIndex )
-        build_plane(2, 1, 0, -1.0, -1.0, depth, height, width, depth_segments, height_segments, 0, &mut number_of_vertices, &mut group_start, &mut buffers); // px
-        build_plane(2, 1, 0, 1.0, -1.0, depth, height, -width, depth_segments, height_segments, 1, &mut number_of_vertices, &mut group_start, &mut buffers); // nx
-        build_plane(0, 2, 1, 1.0, 1.0, width, depth, height, width_segments, depth_segments, 2, &mut number_of_vertices, &mut group_start, &mut buffers); // py
-        build_plane(0, 2, 1, 1.0, -1.0, width, depth, -height, width_segments, depth_segments, 3, &mut number_of_vertices, &mut group_start, &mut buffers); // ny
-        build_plane(0, 1, 2, 1.0, -1.0, width, height, depth, width_segments, height_segments, 4, &mut number_of_vertices, &mut group_start, &mut buffers); // pz
-        build_plane(0, 1, 2, -1.0, -1.0, width, height, -depth, width_segments, height_segments, 5, &mut number_of_vertices, &mut group_start, &mut buffers); // nz
+        build_plane(
+            2,
+            1,
+            0,
+            -1.0,
+            -1.0,
+            depth,
+            height,
+            width,
+            depth_segments,
+            height_segments,
+            0,
+            &mut number_of_vertices,
+            &mut group_start,
+            &mut buffers,
+        ); // px
+        build_plane(
+            2,
+            1,
+            0,
+            1.0,
+            -1.0,
+            depth,
+            height,
+            -width,
+            depth_segments,
+            height_segments,
+            1,
+            &mut number_of_vertices,
+            &mut group_start,
+            &mut buffers,
+        ); // nx
+        build_plane(
+            0,
+            2,
+            1,
+            1.0,
+            1.0,
+            width,
+            depth,
+            height,
+            width_segments,
+            depth_segments,
+            2,
+            &mut number_of_vertices,
+            &mut group_start,
+            &mut buffers,
+        ); // py
+        build_plane(
+            0,
+            2,
+            1,
+            1.0,
+            -1.0,
+            width,
+            depth,
+            -height,
+            width_segments,
+            depth_segments,
+            3,
+            &mut number_of_vertices,
+            &mut group_start,
+            &mut buffers,
+        ); // ny
+        build_plane(
+            0,
+            1,
+            2,
+            1.0,
+            -1.0,
+            width,
+            height,
+            depth,
+            width_segments,
+            height_segments,
+            4,
+            &mut number_of_vertices,
+            &mut group_start,
+            &mut buffers,
+        ); // pz
+        build_plane(
+            0,
+            1,
+            2,
+            -1.0,
+            -1.0,
+            width,
+            height,
+            -depth,
+            width_segments,
+            height_segments,
+            5,
+            &mut number_of_vertices,
+            &mut group_start,
+            &mut buffers,
+        ); // nz
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -208,10 +301,9 @@ fn build_plane(
 
             // uvs
 
-            buffers.uvs.push([
-                ix as f32 / grid_x as f32,
-                1.0 - iy as f32 / grid_y as f32,
-            ]);
+            buffers
+                .uvs
+                .push([ix as f32 / grid_x as f32, 1.0 - iy as f32 / grid_y as f32]);
 
             // counters
 
@@ -249,7 +341,9 @@ fn build_plane(
 
     // add a group to the geometry. this will ensure multi material support
 
-    buffers.groups.push((*group_start, group_count, material_index));
+    buffers
+        .groups
+        .push((*group_start, group_count, material_index));
 
     // calculate new start value for groups
 
@@ -290,7 +384,13 @@ pub(crate) struct PrimitiveBuffers {
 /// representation. This is also the layout every consumer (`compute_bounding_sphere`,
 /// `compute_vertex_normals`, `to_non_indexed`, the renderer) expects.
 pub(crate) fn build_primitive_geometry(buffers: PrimitiveBuffers) -> BufferGeometry {
-    let PrimitiveBuffers { indices, positions, normals, uvs, groups } = buffers;
+    let PrimitiveBuffers {
+        indices,
+        positions,
+        normals,
+        uvs,
+        groups,
+    } = buffers;
 
     let flat_positions: Vec<f32> = positions.into_iter().flatten().collect();
     let flat_normals: Vec<f32> = normals.into_iter().flatten().collect();
@@ -298,8 +398,14 @@ pub(crate) fn build_primitive_geometry(buffers: PrimitiveBuffers) -> BufferGeome
 
     let mut geometry = BufferGeometry::new();
     geometry.set_index(make_index_array(indices));
-    geometry.set_attribute("position", Attribute::F32(BufferAttribute::new(flat_positions, 3)));
-    geometry.set_attribute("normal", Attribute::F32(BufferAttribute::new(flat_normals, 3)));
+    geometry.set_attribute(
+        "position",
+        Attribute::F32(BufferAttribute::new(flat_positions, 3)),
+    );
+    geometry.set_attribute(
+        "normal",
+        Attribute::F32(BufferAttribute::new(flat_normals, 3)),
+    );
     geometry.set_attribute("uv", Attribute::F32(BufferAttribute::new(flat_uvs, 2)));
 
     for (start, count, material_index) in groups {
@@ -333,8 +439,16 @@ fn make_index_array(indices: Vec<u32>) -> IndexArray {
 /// returned unchanged instead of producing `NaN` from a `0 / 0` division.
 pub(crate) fn normalize_vec3(vector: [f32; 3]) -> [f32; 3] {
     let length = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
-    let divisor = if length == 0.0 || length.is_nan() { 1.0 } else { length };
-    [vector[0] / divisor, vector[1] / divisor, vector[2] / divisor]
+    let divisor = if length == 0.0 || length.is_nan() {
+        1.0
+    } else {
+        length
+    };
+    [
+        vector[0] / divisor,
+        vector[1] / divisor,
+        vector[2] / divisor,
+    ]
 }
 
 /// Test-only helpers shared by the primitive generator unit tests.
@@ -476,7 +590,14 @@ mod tests {
         let geometry = BoxGeometry::new(BoxGeometryParameters::new());
         assert_eq!(
             groups(&geometry),
-            vec![(0, 6, 0), (6, 6, 1), (12, 6, 2), (18, 6, 3), (24, 6, 4), (30, 6, 5)]
+            vec![
+                (0, 6, 0),
+                (6, 6, 1),
+                (12, 6, 2),
+                (18, 6, 3),
+                (24, 6, 4),
+                (30, 6, 5)
+            ]
         );
     }
 

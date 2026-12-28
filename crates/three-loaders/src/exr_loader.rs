@@ -33,7 +33,7 @@
 //! assert_eq!(loader.output_format, three_loaders::exr_loader::ExrOutputFormat::Rgba);
 //! ```
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -44,6 +44,8 @@ use exr::image::{Blocks, FlatImage, FlatSamples};
 use exr::meta::attribute::{Compression, IntegerBounds, LineOrder, SampleType};
 use thiserror::Error;
 use three_math::{from_half_float, to_half_float};
+
+use crate::loader::Loader;
 
 /// Error type for [`ExrLoader`].
 ///
@@ -269,7 +271,9 @@ impl ExrBlocks {
     pub fn from_exr(blocks: Blocks) -> Self {
         match blocks {
             Blocks::ScanLines => Self::ScanLines,
-            Blocks::Tiles(tile_size) => Self::Tiles { tile_size: (tile_size.0, tile_size.1) },
+            Blocks::Tiles(tile_size) => Self::Tiles {
+                tile_size: (tile_size.0, tile_size.1),
+            },
         }
     }
 
@@ -333,7 +337,11 @@ impl ExrLoader {
     /// Creates a loader with the upstream defaults.
     #[must_use]
     pub fn new() -> Self {
-        Self { data_type: ExrDataType::HalfFloat, output_format: ExrOutputFormat::Rgba, part: 0 }
+        Self {
+            data_type: ExrDataType::HalfFloat,
+            output_format: ExrOutputFormat::Rgba,
+            part: 0,
+        }
     }
 
     /// Sets the texture type (upstream `setDataType`).
@@ -383,7 +391,9 @@ impl ExrLoader {
         let width = layer.size.0;
         let height = layer.size.1;
         if width == 0 || height == 0 {
-            return Err(ExrError::Parse("EXR layer has zero resolution.".to_string()));
+            return Err(ExrError::Parse(
+                "EXR layer has zero resolution.".to_string(),
+            ));
         }
 
         let display_window = image.attributes.display_window;
@@ -400,6 +410,11 @@ impl ExrLoader {
         self.parse(&buffer)
     }
 
+    /// Asynchronously loads and parses an OpenEXR file from `url`.
+    pub fn load_async(&self, url: &str) -> impl Future<Output = Result<ExrDocument, ExrError>> {
+        std::future::ready(self.load(url))
+    }
+
     /// Decodes one layer into the upstream output layout.
     fn decode_layer(
         &self,
@@ -410,16 +425,16 @@ impl ExrLoader {
         pixel_aspect: f32,
     ) -> Result<ExrDocument, ExrError> {
         // --- channel recognition (upstream setupDecoder) -------------------
-        let mut recognized: HashMap<String, ()> = HashMap::new();
+        let mut recognized: HashSet<String> = HashSet::new();
         let mut last_sample_type = None;
         for channel in &layer.channel_data.list {
             let name = channel.name.to_string();
             if matches!(name.as_str(), "BY" | "RY" | "Y" | "R" | "G" | "B" | "A") {
-                recognized.insert(name, ());
+                recognized.insert(name);
                 last_sample_type = Some(samples_sample_type(&channel.sample_data));
             }
         }
-        let has = |name: &str| recognized.contains_key(name);
+        let has = |name: &str| recognized.contains(name);
 
         let (input_channels, y_cb_cr) = if has("Y") && has("RY") && has("BY") {
             (4usize, true)
@@ -428,7 +443,9 @@ impl ExrLoader {
         } else if has("Y") {
             (1, false)
         } else {
-            return Err(ExrError::Parse("file contains unsupported data channels.".to_string()));
+            return Err(ExrError::Parse(
+                "file contains unsupported data channels.".to_string(),
+            ));
         };
 
         let sample_type = last_sample_type
@@ -582,8 +599,10 @@ impl ExrLoader {
         let data_window = (
             display_window.position.0,
             display_window.position.1,
-            display_window.position.0 + i32::try_from(display_window.size.0).unwrap_or(i32::MAX) - 1,
-            display_window.position.1 + i32::try_from(display_window.size.1).unwrap_or(i32::MAX) - 1,
+            display_window.position.0 + i32::try_from(display_window.size.0).unwrap_or(i32::MAX)
+                - 1,
+            display_window.position.1 + i32::try_from(display_window.size.1).unwrap_or(i32::MAX)
+                - 1,
         );
 
         let channels = layer
@@ -604,7 +623,11 @@ impl ExrLoader {
             line_order: ExrLineOrder::from_exr(layer.encoding.line_order),
             blocks: ExrBlocks::from_exr(layer.encoding.blocks),
             data_window,
-            layer_name: layer.attributes.layer_name.as_ref().map(ToString::to_string),
+            layer_name: layer
+                .attributes
+                .layer_name
+                .as_ref()
+                .map(ToString::to_string),
             pixel_aspect,
         };
 
@@ -622,6 +645,31 @@ impl Default for ExrLoader {
     /// Returns [`ExrLoader::new`].
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Loader<ExrDocument> for ExrLoader {
+    /// The error type returned by every method.
+    type Error = ExrError;
+
+    /// Constructs a new EXR loader.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads and parses an OpenEXR file from `url`.
+    fn load(&self, url: &str) -> Result<ExrDocument, Self::Error> {
+        ExrLoader::load(self, url)
+    }
+
+    /// Asynchronously loads and parses an OpenEXR file from `url`.
+    fn load_async(&self, url: &str) -> impl Future<Output = Result<ExrDocument, Self::Error>> {
+        ExrLoader::load_async(self, url)
+    }
+
+    /// Parses OpenEXR `data` into an [`ExrDocument`].
+    fn parse(&self, data: &[u8]) -> Result<ExrDocument, Self::Error> {
+        ExrLoader::parse(self, data)
     }
 }
 
@@ -877,7 +925,12 @@ mod tests {
         assert_eq!(ExrLineOrder::Decreasing.as_str(), "DECREASING_Y");
         assert_eq!(ExrLineOrder::Unspecified.as_str(), "RANDOM_Y");
         assert!(!ExrBlocks::ScanLines.is_tiled());
-        assert!(ExrBlocks::Tiles { tile_size: (64, 64) }.is_tiled());
+        assert!(
+            ExrBlocks::Tiles {
+                tile_size: (64, 64)
+            }
+            .is_tiled()
+        );
         let loader = loader
             .set_data_type(ExrDataType::Float)
             .set_output_format(ExrOutputFormat::Rg)
@@ -892,25 +945,72 @@ mod tests {
         assert_eq!(ExrSampleType::from_exr(SampleType::U32), ExrSampleType::U32);
         assert_eq!(ExrSampleType::from_exr(SampleType::F16), ExrSampleType::F16);
         assert_eq!(ExrSampleType::from_exr(SampleType::F32), ExrSampleType::F32);
-        assert_eq!(ExrCompression::from_exr(Compression::Uncompressed), ExrCompression::Uncompressed);
-        assert_eq!(ExrCompression::from_exr(Compression::RLE), ExrCompression::Rle);
-        assert_eq!(ExrCompression::from_exr(Compression::ZIP1), ExrCompression::Zip1);
-        assert_eq!(ExrCompression::from_exr(Compression::ZIP16), ExrCompression::Zip16);
-        assert_eq!(ExrCompression::from_exr(Compression::PIZ), ExrCompression::Piz);
-        assert_eq!(ExrCompression::from_exr(Compression::PXR24), ExrCompression::Pxr24);
-        assert_eq!(ExrCompression::from_exr(Compression::B44), ExrCompression::B44);
-        assert_eq!(ExrCompression::from_exr(Compression::B44A), ExrCompression::B44a);
-        assert_eq!(ExrCompression::from_exr(Compression::DWAA(None)), ExrCompression::Dwaa);
-        assert_eq!(ExrCompression::from_exr(Compression::DWAB(None)), ExrCompression::Dwab);
-        assert_eq!(ExrCompression::from_exr(Compression::HTJ2K32), ExrCompression::Htj2k32);
-        assert_eq!(ExrCompression::from_exr(Compression::HTJ2K256), ExrCompression::Htj2k256);
-        assert_eq!(ExrLineOrder::from_exr(LineOrder::Increasing), ExrLineOrder::Increasing);
-        assert_eq!(ExrLineOrder::from_exr(LineOrder::Decreasing), ExrLineOrder::Decreasing);
-        assert_eq!(ExrLineOrder::from_exr(LineOrder::Unspecified), ExrLineOrder::Unspecified);
+        assert_eq!(
+            ExrCompression::from_exr(Compression::Uncompressed),
+            ExrCompression::Uncompressed
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::RLE),
+            ExrCompression::Rle
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::ZIP1),
+            ExrCompression::Zip1
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::ZIP16),
+            ExrCompression::Zip16
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::PIZ),
+            ExrCompression::Piz
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::PXR24),
+            ExrCompression::Pxr24
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::B44),
+            ExrCompression::B44
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::B44A),
+            ExrCompression::B44a
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::DWAA(None)),
+            ExrCompression::Dwaa
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::DWAB(None)),
+            ExrCompression::Dwab
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::HTJ2K32),
+            ExrCompression::Htj2k32
+        );
+        assert_eq!(
+            ExrCompression::from_exr(Compression::HTJ2K256),
+            ExrCompression::Htj2k256
+        );
+        assert_eq!(
+            ExrLineOrder::from_exr(LineOrder::Increasing),
+            ExrLineOrder::Increasing
+        );
+        assert_eq!(
+            ExrLineOrder::from_exr(LineOrder::Decreasing),
+            ExrLineOrder::Decreasing
+        );
+        assert_eq!(
+            ExrLineOrder::from_exr(LineOrder::Unspecified),
+            ExrLineOrder::Unspecified
+        );
         assert_eq!(ExrBlocks::from_exr(Blocks::ScanLines), ExrBlocks::ScanLines);
         assert_eq!(
             ExrBlocks::from_exr(Blocks::Tiles(Vec2(32, 16))),
-            ExrBlocks::Tiles { tile_size: (32, 16) }
+            ExrBlocks::Tiles {
+                tile_size: (32, 16)
+            }
         );
     }
 
@@ -938,7 +1038,12 @@ mod tests {
         // `write_rgba_file` uses `Encoding::default()` == `FAST_LOSSLESS`
         // (RLE compression, 64x64 tiles).
         assert_eq!(doc.header.compression, ExrCompression::Rle);
-        assert_eq!(doc.header.blocks, ExrBlocks::Tiles { tile_size: (64, 64) });
+        assert_eq!(
+            doc.header.blocks,
+            ExrBlocks::Tiles {
+                tile_size: (64, 64)
+            }
+        );
         assert_eq!(doc.header.data_window, (0, 0, 1, 1));
         assert!(!doc.flip_y());
         assert!(!doc.generate_mipmaps());
@@ -1141,8 +1246,8 @@ mod tests {
             .parse(&bytes)
             .unwrap();
         let rgba = doc.to_rgba_f32();
-        let r = (1.0 + 0.5) * 0.5;
-        let b = (1.0 - 0.5) * 0.5;
+        let r = 0.75;
+        let b = 0.25;
         let g = (0.5 - r * 0.2126 - b * 0.0722) / 0.7152;
         assert_approx(rgba[0], r);
         assert_approx(rgba[1], g);
@@ -1175,7 +1280,12 @@ mod tests {
         assert_eq!(doc.width, 2);
         assert_eq!(doc.height, 2);
         assert!(doc.header.blocks.is_tiled());
-        assert_eq!(doc.header.blocks, ExrBlocks::Tiles { tile_size: (64, 64) });
+        assert_eq!(
+            doc.header.blocks,
+            ExrBlocks::Tiles {
+                tile_size: (64, 64)
+            }
+        );
         assert_eq!(doc.header.layer_name.as_deref(), Some("tiled"));
         let rgba = doc.to_rgba_f32();
         assert_approx(rgba[0], 1.0);
@@ -1249,7 +1359,9 @@ mod tests {
             SpecificChannels::rgba(|_pos| (0.0f32, 1.0f32, 0.0f32, 1.0f32)),
         );
         let attributes = ImageAttributes::new(IntegerBounds::from_dimensions(Vec2(2, 2)));
-        let image = Image::empty(attributes).with_layer(layer1).with_layer(layer2);
+        let image = Image::empty(attributes)
+            .with_layer(layer1)
+            .with_layer(layer2);
         image.write().to_file(&path).unwrap();
         let bytes = read_exr(&path);
 
@@ -1301,7 +1413,9 @@ mod tests {
             .unwrap();
         assert_eq!(doc.width, 1);
         assert_approx(doc.to_rgba_f32()[0], 1.0);
-        let err = ExrLoader::new().load("C:\\definitely\\not\\here.exr").unwrap_err();
+        let err = ExrLoader::new()
+            .load("C:\\definitely\\not\\here.exr")
+            .unwrap_err();
         assert!(matches!(err, ExrError::Io(_)));
         cleanup(&dir);
     }
@@ -1337,7 +1451,7 @@ mod tests {
     #[test]
     fn test_exr_header_info_default() {
         let info = ExrHeaderInfo::default();
-        assert!(info.channels.is_empty());
+        assert_eq!(info.channels.len(), 0);
         assert_eq!(info.compression, ExrCompression::Uncompressed);
         assert_eq!(info.line_order, ExrLineOrder::Increasing);
         assert_eq!(info.blocks, ExrBlocks::ScanLines);
@@ -1346,4 +1460,3 @@ mod tests {
         assert_eq!(info.pixel_aspect, 0.0);
     }
 }
-

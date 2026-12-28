@@ -1,4 +1,4 @@
-﻿//! `SphereGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/SphereGeometry.js`.
+//! `SphereGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/SphereGeometry.js`.
 //!
 //! A sphere centred on the origin. The vertex grid is `widthSegments + 1` by
 //! `heightSegments + 1`, swept by `phi` (horizontal) and `theta` (vertical).
@@ -16,8 +16,8 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use crate::box_geometry::{build_primitive_geometry, normalize_vec3, PrimitiveBuffers};
 use crate::BufferGeometry;
+use crate::box_geometry::{PrimitiveBuffers, build_primitive_geometry, normalize_vec3};
 
 /// Parameters for [`SphereGeometry`].
 ///
@@ -120,11 +120,7 @@ impl SphereGeometry {
 
                 // vertex
 
-                let vertex = [
-                    -ring_radius * phi.cos(),
-                    y,
-                    ring_radius * phi.sin(),
-                ];
+                let vertex = [-ring_radius * phi.cos(), y, ring_radius * phi.sin()];
                 buffers.positions.push(vertex);
 
                 // normal
@@ -165,7 +161,10 @@ impl SphereGeometry {
         }
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -322,8 +321,8 @@ mod tests {
     fn sphere_geometry_normals_are_unit() {
         let geometry = SphereGeometry::new(SphereGeometryParameters::new());
         for normal in normals(&geometry) {
-            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
-                .sqrt();
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
             assert_close(length, 1.0, "sphere normal length");
         }
     }
@@ -351,7 +350,8 @@ mod tests {
 
     #[test]
     fn sphere_geometry_bounding_sphere() {
-        let mut geometry = SphereGeometry::new(SphereGeometryParameters::new()).into_buffer_geometry();
+        let mut geometry =
+            SphereGeometry::new(SphereGeometryParameters::new()).into_buffer_geometry();
         geometry.compute_bounding_sphere();
         let sphere = geometry
             .bounding_sphere

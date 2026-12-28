@@ -186,11 +186,7 @@ pub fn map_linear(x: f32, a1: f32, a2: f32, b1: f32, b2: f32) -> f32 {
 /// The result is not clamped. Returns `0.0` when `x == y`.
 #[allow(clippy::float_cmp)]
 pub fn inverse_lerp(x: f32, y: f32, value: f32) -> f32 {
-    if x != y {
-        (value - x) / (y - x)
-    } else {
-        0.0
-    }
+    if x != y { (value - x) / (y - x) } else { 0.0 }
 }
 
 /// Returns a value linearly interpolated from `x` to `y` by `t`.
@@ -438,13 +434,7 @@ pub fn normalize(value: f32, component_type: ComponentType) -> f32 {
 /// `c` and `order` (`"XYX"`, `"XZX"`, `"YXY"`, `"YZY"`, `"ZXZ"`, `"ZYZ"`).
 ///
 /// Unknown orders are ignored (the JavaScript source calls `warn`).
-pub fn set_quaternion_from_proper_euler(
-    q: &mut Quaternion,
-    a: f32,
-    b: f32,
-    c: f32,
-    order: &str,
-) {
+pub fn set_quaternion_from_proper_euler(q: &mut Quaternion, a: f32, b: f32, c: f32, order: &str) {
     let c2 = (b / 2.0).cos();
     let s2 = (b / 2.0).sin();
     let c13 = ((a + c) / 2.0).cos();
@@ -501,8 +491,7 @@ pub fn from_half_float(val: u16) -> f32 {
 
 /// Generates the half-float lookup tables used by [`to_half_float`] and
 /// [`from_half_float`] at compile time.
-const fn generate_half_tables(
-) -> ([u16; 512], [u8; 512], [u32; 2048], [u32; 64], [u32; 64]) {
+const fn generate_half_tables() -> ([u16; 512], [u8; 512], [u32; 2048], [u32; 64], [u32; 64]) {
     let mut base_table = [0u16; 512];
     let mut shift_table = [0u8; 512];
     let mut i = 0usize;
@@ -587,16 +576,17 @@ const fn generate_half_tables(
         o += 1;
     }
 
-    (base_table, shift_table, mantissa_table, exponent_table, offset_table)
+    (
+        base_table,
+        shift_table,
+        mantissa_table,
+        exponent_table,
+        offset_table,
+    )
 }
 
-static HALF_TABLES: (
-    [u16; 512],
-    [u8; 512],
-    [u32; 2048],
-    [u32; 64],
-    [u32; 64],
-) = generate_half_tables();
+static HALF_TABLES: ([u16; 512], [u8; 512], [u32; 2048], [u32; 64], [u32; 64]) =
+    generate_half_tables();
 
 /// Global state of the unseeded random generator (Mulberry32).
 static RANDOM_STATE: AtomicU32 = AtomicU32::new(0);
@@ -759,7 +749,10 @@ mod tests {
         assert!(approx(lerp(0.0, 10.0, 0.5), 5.0));
         assert!(approx(lerp(0.0, 10.0, 0.0), 0.0));
         assert!(approx(lerp(0.0, 10.0, 1.0), 10.0));
-        assert!(approx(damp(0.0, 10.0, 1.0, 1.0), 10.0 * (1.0 - (-1.0f32).exp())));
+        assert!(approx(
+            damp(0.0, 10.0, 1.0, 1.0),
+            10.0 * (1.0 - (-1.0f32).exp())
+        ));
         assert!(approx(pingpong(0.25, 1.0), 0.25));
         assert!(approx(pingpong(0.75, 1.0), 0.75));
         assert!(approx(pingpong(1.25, 1.0), 0.75));
@@ -852,7 +845,9 @@ mod tests {
         assert_eq!(to_half_float(1e10), 0x7bff);
         assert_eq!(to_half_float(-1e10), 0xfbff);
         // Round-trip through from_half_float.
-        for bits in [0x0000u16, 0x8000, 0x3c00, 0xbc00, 0x7bff, 0xfbff, 0x0400, 0x3800] {
+        for bits in [
+            0x0000u16, 0x8000, 0x3c00, 0xbc00, 0x7bff, 0xfbff, 0x0400, 0x3800,
+        ] {
             let f = from_half_float(bits);
             assert_eq!(to_half_float(f), bits, "bits={bits:#06x}");
         }
@@ -872,11 +867,20 @@ mod tests {
     fn mathutils_normalization() {
         assert_eq!(get_normalization_scale(ComponentType::F32), None);
         assert_eq!(get_normalization_scale(ComponentType::F16), None);
-        assert_eq!(get_normalization_scale(ComponentType::U32), Some(4_294_967_295.0));
+        assert_eq!(
+            get_normalization_scale(ComponentType::U32),
+            Some(4_294_967_295.0)
+        );
         assert_eq!(get_normalization_scale(ComponentType::U16), Some(65_535.0));
         assert_eq!(get_normalization_scale(ComponentType::U8), Some(255.0));
-        assert_eq!(get_normalization_scale(ComponentType::U8Clamped), Some(255.0));
-        assert_eq!(get_normalization_scale(ComponentType::I32), Some(2_147_483_647.0));
+        assert_eq!(
+            get_normalization_scale(ComponentType::U8Clamped),
+            Some(255.0)
+        );
+        assert_eq!(
+            get_normalization_scale(ComponentType::I32),
+            Some(2_147_483_647.0)
+        );
         assert_eq!(get_normalization_scale(ComponentType::I16), Some(32_767.0));
         assert_eq!(get_normalization_scale(ComponentType::I8), Some(127.0));
 

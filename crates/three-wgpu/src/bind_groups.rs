@@ -69,8 +69,8 @@
 use std::fmt;
 use std::hash::Hash;
 
-use three_math::{Matrix4, Vector2, Vector4};
 use thiserror::Error;
+use three_math::{Matrix4, Vector2, Vector4};
 use wgpu::{Device, ShaderStages};
 
 use crate::shader::hash_string;
@@ -202,10 +202,7 @@ impl BindGroupLayout {
     /// A read-only storage-buffer binding
     /// (upstream `GPUBufferBindingType.ReadOnlyStorage`).
     #[must_use]
-    pub fn read_only_storage(
-        binding: u32,
-        visibility: ShaderStages,
-    ) -> wgpu::BindGroupLayoutEntry {
+    pub fn read_only_storage(binding: u32, visibility: ShaderStages) -> wgpu::BindGroupLayoutEntry {
         wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -307,10 +304,7 @@ impl BindGroupLayout {
 
     /// A filtering-sampler binding (upstream `sampler`).
     #[must_use]
-    pub fn filtering_sampler(
-        binding: u32,
-        visibility: ShaderStages,
-    ) -> wgpu::BindGroupLayoutEntry {
+    pub fn filtering_sampler(binding: u32, visibility: ShaderStages) -> wgpu::BindGroupLayoutEntry {
         Self::sampler(binding, visibility, wgpu::SamplerBindingType::Filtering)
     }
 
@@ -464,21 +458,9 @@ impl BindGroupLayouts {
             Self::GROUP_UNIFORMS,
             "three-rs/uniforms",
             vec![
-                BindGroupLayout::uniform_buffer(
-                    BINDING_CAMERA,
-                    all,
-                    wgpu::BufferSize::new(224),
-                ),
-                BindGroupLayout::uniform_buffer(
-                    BINDING_OBJECT,
-                    all,
-                    wgpu::BufferSize::new(224),
-                ),
-                BindGroupLayout::uniform_buffer(
-                    BINDING_MATERIAL,
-                    all,
-                    wgpu::BufferSize::new(64),
-                ),
+                BindGroupLayout::uniform_buffer(BINDING_CAMERA, all, wgpu::BufferSize::new(224)),
+                BindGroupLayout::uniform_buffer(BINDING_OBJECT, all, wgpu::BufferSize::new(224)),
+                BindGroupLayout::uniform_buffer(BINDING_MATERIAL, all, wgpu::BufferSize::new(64)),
                 BindGroupLayout::uniform_buffer(BINDING_LIGHTS, all, None),
                 BindGroupLayout::uniform_buffer(BINDING_FOG, all, None),
                 BindGroupLayout::uniform_buffer(BINDING_SHADOW, all, None),
@@ -560,7 +542,8 @@ impl BindGroupLayouts {
                 label: self.uniforms.label.clone(),
                 message: format!(
                     "expected group {}, found {}",
-                    Self::GROUP_UNIFORMS, self.uniforms.group
+                    Self::GROUP_UNIFORMS,
+                    self.uniforms.group
                 ),
             });
         }
@@ -569,7 +552,8 @@ impl BindGroupLayouts {
                 label: self.textures.label.clone(),
                 message: format!(
                     "expected group {}, found {}",
-                    Self::GROUP_TEXTURES, self.textures.group
+                    Self::GROUP_TEXTURES,
+                    self.textures.group
                 ),
             });
         }
@@ -578,7 +562,8 @@ impl BindGroupLayouts {
                 label: self.storage.label.clone(),
                 message: format!(
                     "expected group {}, found {}",
-                    Self::GROUP_STORAGE, self.storage.group
+                    Self::GROUP_STORAGE,
+                    self.storage.group
                 ),
             });
         }
@@ -689,13 +674,15 @@ impl BindGroupResource {
     #[must_use]
     pub fn as_wgpu(&self) -> wgpu::BindingResource<'_> {
         match self {
-            Self::Buffer { buffer, offset, size } => {
-                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer,
-                    offset: *offset,
-                    size: *size,
-                })
-            }
+            Self::Buffer {
+                buffer,
+                offset,
+                size,
+            } => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: *offset,
+                size: *size,
+            }),
             Self::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
             Self::TextureView(view) => wgpu::BindingResource::TextureView(view),
         }
@@ -901,21 +888,25 @@ impl BindGroupEntries {
     ///   match the layout's [`wgpu::BindingType`].
     pub fn validate(&self, layout: &BindGroupLayout) -> Result<(), BindGroupError> {
         for entry in &self.entries {
-            let layout_entry = layout.get(entry.binding).ok_or_else(|| {
-                BindGroupError::UnknownBinding {
-                    name: self.name.clone(),
-                    layout: layout.label.clone(),
-                    binding: entry.binding,
-                }
-            })?;
+            let layout_entry =
+                layout
+                    .get(entry.binding)
+                    .ok_or_else(|| BindGroupError::UnknownBinding {
+                        name: self.name.clone(),
+                        layout: layout.label.clone(),
+                        binding: entry.binding,
+                    })?;
 
             let matches = matches!(
                 (&entry.resource, &layout_entry.ty),
-                (BindGroupResource::Buffer { .. }, wgpu::BindingType::Buffer { .. })
-                    | (BindGroupResource::Sampler(_), wgpu::BindingType::Sampler(_))
+                (
+                    BindGroupResource::Buffer { .. },
+                    wgpu::BindingType::Buffer { .. }
+                ) | (BindGroupResource::Sampler(_), wgpu::BindingType::Sampler(_))
                     | (
                         BindGroupResource::TextureView(_),
-                        wgpu::BindingType::Texture { .. } | wgpu::BindingType::StorageTexture { .. },
+                        wgpu::BindingType::Texture { .. }
+                            | wgpu::BindingType::StorageTexture { .. },
                     )
             );
 
@@ -1073,9 +1064,7 @@ pub enum BindGroupError {
         binding: u32,
     },
     /// A bind group entry refers to a binding the layout does not declare.
-    #[error(
-        "bind group entries '{name}': binding {binding} is not present in layout '{layout}'"
-    )]
+    #[error("bind group entries '{name}': binding {binding} is not present in layout '{layout}'")]
     UnknownBinding {
         /// The bind group's name.
         name: String,
@@ -1111,17 +1100,13 @@ fn binding_type_string(ty: &wgpu::BindingType) -> String {
             ty,
             has_dynamic_offset,
             min_binding_size,
-        } => format!(
-            "buffer({ty:?}, dynamic={has_dynamic_offset}, min={min_binding_size:?})"
-        ),
+        } => format!("buffer({ty:?}, dynamic={has_dynamic_offset}, min={min_binding_size:?})"),
         wgpu::BindingType::Sampler(ty) => format!("sampler({ty:?})"),
         wgpu::BindingType::Texture {
             sample_type,
             view_dimension,
             multisampled,
-        } => format!(
-            "texture({sample_type:?}, {view_dimension:?}, multisampled={multisampled})"
-        ),
+        } => format!("texture({sample_type:?}, {view_dimension:?}, multisampled={multisampled})"),
         wgpu::BindingType::StorageTexture {
             access,
             format,
@@ -1467,7 +1452,9 @@ mod tests {
         // WGSL-aligned values (224 / 224 / 64).
         let min = |binding: u32| -> Option<wgpu::BufferSize> {
             match uniforms.get(binding).unwrap().ty {
-                wgpu::BindingType::Buffer { min_binding_size, .. } => min_binding_size,
+                wgpu::BindingType::Buffer {
+                    min_binding_size, ..
+                } => min_binding_size,
                 _ => None,
             }
         };
@@ -1502,14 +1489,17 @@ mod tests {
             BINDING_AO_MAP,
             BINDING_EMISSIVE_MAP,
         ] {
-            assert!(matches!(
-                ty(binding),
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                }
-            ), "binding {binding}");
+            assert!(
+                matches!(
+                    ty(binding),
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    }
+                ),
+                "binding {binding}"
+            );
         }
 
         // Cube env map.
@@ -1538,10 +1528,13 @@ mod tests {
             BINDING_NORMAL_SAMPLER,
             BINDING_ENV_SAMPLER,
         ] {
-            assert!(matches!(
-                ty(binding),
-                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
-            ), "binding {binding}");
+            assert!(
+                matches!(
+                    ty(binding),
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                ),
+                "binding {binding}"
+            );
         }
 
         for entry in &textures.entries {
@@ -1751,8 +1744,14 @@ struct MaterialUniform {
         // MaterialUniform: color@0, emissive@16, roughness_metalness@32, opacity_alpha_test@40, pad@48, pad2@56.
         assert_eq!(bytemuck::offset_of!(MaterialUniform, color), 0);
         assert_eq!(bytemuck::offset_of!(MaterialUniform, emissive), 16);
-        assert_eq!(bytemuck::offset_of!(MaterialUniform, roughness_metalness), 32);
-        assert_eq!(bytemuck::offset_of!(MaterialUniform, opacity_alpha_test), 40);
+        assert_eq!(
+            bytemuck::offset_of!(MaterialUniform, roughness_metalness),
+            32
+        );
+        assert_eq!(
+            bytemuck::offset_of!(MaterialUniform, opacity_alpha_test),
+            40
+        );
         assert_eq!(bytemuck::offset_of!(MaterialUniform, pad), 48);
         assert_eq!(bytemuck::offset_of!(MaterialUniform, pad2), 56);
     }
@@ -1827,22 +1826,19 @@ struct MaterialUniform {
             backends: wgpu::Backends::all(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                force_fallback_adapter: true,
-                compatible_surface: None,
-                apply_limit_buckets: false,
-            },
-        ))
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: true,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
         .ok()?;
-        let (device, _queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("three-wgpu bind group test"),
                 ..Default::default()
-            },
-        ))
-        .ok()?;
+            }))
+            .ok()?;
         Some(device)
     }
 
@@ -1979,9 +1975,7 @@ struct MaterialUniform {
     #[test]
     fn bind_group_entries_validate_resource_kinds() {
         let Some(device) = headless_device() else {
-            eprintln!(
-                "bind_group_entries_validate_resource_kinds: no wgpu adapter, skipping"
-            );
+            eprintln!("bind_group_entries_validate_resource_kinds: no wgpu adapter, skipping");
             return;
         };
 

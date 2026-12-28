@@ -34,14 +34,12 @@
 
 use std::f32::consts::PI;
 
-use three_core::{
-    Camera, CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World,
-};
-use three_math::{clamp, Quaternion, Vector2, Vector3};
+use three_core::{Camera, CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World};
+use three_math::{Quaternion, Vector2, Vector3, clamp};
 
 use crate::orbit_controls::{
-    look_at_world, ControlState, DomElement, DomRect, InputEvent, InputKind, MouseAction,
-    MouseButtons,
+    ControlState, DomElement, DomRect, InputEvent, InputKind, MouseAction, MouseButtons,
+    look_at_world,
 };
 
 /// Upstream `_EPS = 0.000001`.
@@ -389,9 +387,7 @@ impl TrackballControls {
             InputKind::KeyUp => self.on_key_up(),
             // `contextmenu` only calls `preventDefault()` upstream.
             InputKind::ContextMenu => {}
-            InputKind::PointerLockChange
-            | InputKind::PointerLockError
-            | InputKind::None => {}
+            InputKind::PointerLockChange | InputKind::PointerLockError | InputKind::None => {}
         }
     }
 
@@ -492,8 +488,7 @@ impl TrackballControls {
             let Some(object) = world.object(object_handle) else {
                 return false;
             };
-            let position_changed =
-                self.last_position.distance_to_squared(&object.position) > EPS;
+            let position_changed = self.last_position.distance_to_squared(&object.position) > EPS;
             let roll_changed = self.last_up.distance_to_squared(&object.up) > EPS;
 
             if position_changed || roll_changed {
@@ -508,8 +503,7 @@ impl TrackballControls {
             let Some(object) = world.object(object_handle) else {
                 return false;
             };
-            let position_changed =
-                self.last_position.distance_to_squared(&object.position) > EPS;
+            let position_changed = self.last_position.distance_to_squared(&object.position) > EPS;
             let roll_changed = self.last_up.distance_to_squared(&object.up) > EPS;
             let zoom_changed = self.last_zoom != camera_state.zoom;
 
@@ -588,8 +582,8 @@ impl TrackballControls {
 
             object_up_direction =
                 object_up_direction.set_length(self.move_curr.y - self.move_prev.y);
-            object_sideways_direction = object_sideways_direction
-                .set_length(self.move_curr.x - self.move_prev.x);
+            object_sideways_direction =
+                object_sideways_direction.set_length(self.move_curr.x - self.move_prev.x);
 
             move_direction = object_up_direction.add(&object_sideways_direction);
 
@@ -658,8 +652,8 @@ impl TrackballControls {
             .pointer_position(second.pointer_id)
             .unwrap_or(Vector2::ZERO);
 
-        let roll_angle = (position_second.y - position_first.y)
-            .atan2(position_second.x - position_first.x);
+        let roll_angle =
+            (position_second.y - position_first.y).atan2(position_second.x - position_first.x);
 
         // fingers changed or new gesture started
         if pointer_ids != self.touch_roll_pointer_ids {
@@ -695,11 +689,7 @@ impl TrackballControls {
             if is_perspective {
                 self.eye = self.eye.multiply_scalar(factor);
             } else if is_orthographic {
-                camera_state.zoom = clamp(
-                    camera_state.zoom / factor,
-                    self.min_zoom,
-                    self.max_zoom,
-                );
+                camera_state.zoom = clamp(camera_state.zoom / factor, self.min_zoom, self.max_zoom);
 
                 if self.last_zoom != camera_state.zoom {
                     camera_state.update_projection_matrix();
@@ -714,11 +704,8 @@ impl TrackballControls {
                 if is_perspective {
                     self.eye = self.eye.multiply_scalar(factor);
                 } else if is_orthographic {
-                    camera_state.zoom = clamp(
-                        camera_state.zoom / factor,
-                        self.min_zoom,
-                        self.max_zoom,
-                    );
+                    camera_state.zoom =
+                        clamp(camera_state.zoom / factor, self.min_zoom, self.max_zoom);
 
                     if self.last_zoom != camera_state.zoom {
                         camera_state.update_projection_matrix();
@@ -1011,10 +998,8 @@ impl TrackballControls {
         match self.pointers.len() {
             1 => {
                 self.state = ControlState::TouchRotate;
-                let mouse = self.get_mouse_on_circle(
-                    self.pointers[0].page.x,
-                    self.pointers[0].page.y,
-                );
+                let mouse =
+                    self.get_mouse_on_circle(self.pointers[0].page.x, self.pointers[0].page.y);
                 self.move_curr = mouse;
                 self.move_prev = mouse;
             }
@@ -1080,8 +1065,7 @@ impl TrackballControls {
                         let position = self
                             .pointer_position(pointer.pointer_id)
                             .unwrap_or(Vector2::ZERO);
-                        let mouse =
-                            self.get_mouse_on_circle(position.x, position.y);
+                        let mouse = self.get_mouse_on_circle(position.x, position.y);
                         self.move_curr = mouse;
                         self.move_prev = mouse;
                         break;
@@ -1184,7 +1168,10 @@ mod tests {
         assert!(controls.max_distance.is_infinite());
         assert_eq!(controls.min_zoom, 0.0);
         assert!(controls.max_zoom.is_infinite());
-        assert_eq!(controls.keys, ["KeyA".to_string(), "KeyS".to_string(), "KeyD".to_string()]);
+        assert_eq!(
+            controls.keys,
+            ["KeyA".to_string(), "KeyS".to_string(), "KeyD".to_string()]
+        );
         assert_eq!(controls.mouse_buttons, MouseButtons::orbit());
         assert_eq!(controls.target, Vector3::ZERO);
         assert_eq!(controls.state, ControlState::None);
@@ -1211,8 +1198,7 @@ mod tests {
         // rest; update() must not move it and must report no change after the
         // constructor's trailing update().
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            TrackballControls::new_with_world(camera, None, &mut scene.world);
+        let mut controls = TrackballControls::new_with_world(camera, None, &mut scene.world);
 
         assert!(!controls.update(&mut scene.world, 0.0));
         assert_vec3(
@@ -1268,11 +1254,7 @@ mod tests {
         assert!(controls.update(&mut scene.world, 0.0));
 
         assert_near(controls.eye.length(), 10.0 * 0.97, 1e-3);
-        assert_near(
-            camera_position(&scene, camera).length(),
-            10.0 * 0.97,
-            1e-3,
-        );
+        assert_near(camera_position(&scene, camera).length(), 10.0 * 0.97, 1e-3);
     }
 
     #[test]
@@ -1468,8 +1450,7 @@ mod tests {
     #[test]
     fn trackball_min_max_distance() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            TrackballControls::new_with_world(camera, None, &mut scene.world);
+        let mut controls = TrackballControls::new_with_world(camera, None, &mut scene.world);
         controls.max_distance = 8.0;
         let object_handle: ObjectHandle = camera.into();
         if let Some(object) = scene.world.object_mut(object_handle) {
@@ -1477,15 +1458,10 @@ mod tests {
         }
         controls.update(&mut scene.world, 0.0);
         assert_near(controls.eye.length(), 8.0, EPS_TEST);
-        assert_near(
-            camera_position(&scene, camera).length(),
-            8.0,
-            EPS_TEST,
-        );
+        assert_near(camera_position(&scene, camera).length(), 8.0, EPS_TEST);
 
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            TrackballControls::new_with_world(camera, None, &mut scene.world);
+        let mut controls = TrackballControls::new_with_world(camera, None, &mut scene.world);
         controls.min_distance = 5.0;
         let object_handle: ObjectHandle = camera.into();
         if let Some(object) = scene.world.object_mut(object_handle) {
@@ -1493,11 +1469,7 @@ mod tests {
         }
         controls.update(&mut scene.world, 0.0);
         assert_near(controls.eye.length(), 5.0, EPS_TEST);
-        assert_near(
-            camera_position(&scene, camera).length(),
-            5.0,
-            EPS_TEST,
-        );
+        assert_near(camera_position(&scene, camera).length(), 5.0, EPS_TEST);
     }
 
     #[test]
@@ -1540,12 +1512,8 @@ mod tests {
         controls.handle_event(&first);
         assert_eq!(controls.state, ControlState::TouchRotate);
 
-        let second = InputEvent::pointer(
-            InputKind::PointerDown,
-            2,
-            true,
-            Vector2::new(100.0, 50.0),
-        );
+        let second =
+            InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
         controls.handle_event(&second);
         assert_eq!(controls.state, ControlState::TouchZoomPan);
 
@@ -1561,12 +1529,8 @@ mod tests {
         let first_up = InputEvent::pointer(InputKind::PointerUp, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&first_up);
         assert_eq!(controls.state, ControlState::TouchZoomPan);
-        let second_up = InputEvent::pointer(
-            InputKind::PointerUp,
-            2,
-            true,
-            Vector2::new(200.0, 50.0),
-        );
+        let second_up =
+            InputEvent::pointer(InputKind::PointerUp, 2, true, Vector2::new(200.0, 50.0));
         controls.handle_event(&second_up);
         assert_eq!(controls.state, ControlState::TouchRotate);
     }
@@ -1580,12 +1544,8 @@ mod tests {
 
         let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&first);
-        let second = InputEvent::pointer(
-            InputKind::PointerDown,
-            2,
-            true,
-            Vector2::new(100.0, 50.0),
-        );
+        let second =
+            InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
         controls.handle_event(&second);
 
         // The first update registers the gesture (roll angle 0) and changes
@@ -1610,8 +1570,7 @@ mod tests {
     #[test]
     fn trackball_save_state_reset() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            TrackballControls::new_with_world(camera, None, &mut scene.world);
+        let mut controls = TrackballControls::new_with_world(camera, None, &mut scene.world);
         controls.target = Vector3::new(1.0, 2.0, 3.0);
         controls.save_state(&scene.world);
 
@@ -1635,7 +1594,10 @@ mod tests {
             ..InputEvent::default()
         });
         controls.update(&mut scene.world, 0.0);
-        assert_ne!(camera_position(&scene, camera), Vector3::new(0.0, 0.0, 10.0));
+        assert_ne!(
+            camera_position(&scene, camera),
+            Vector3::new(0.0, 0.0, 10.0)
+        );
 
         controls.reset(&mut scene.world);
         assert_near(controls.target.x, 1.0, EPS_TEST);
@@ -1694,11 +1656,7 @@ mod tests {
         assert_eq!(controls.state, ControlState::None);
         assert_eq!(controls.pointers.len(), 0);
 
-        controls.handle_event(&InputEvent::wheel(
-            Vector2::new(50.0, 50.0),
-            -100.0,
-            0,
-        ));
+        controls.handle_event(&InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0));
         assert!(!controls.update(&mut scene.world, 0.0));
     }
 
@@ -1761,11 +1719,7 @@ mod tests {
         let camera = CameraHandle::from_handle(three_core::Handle::new(999, 0));
         let mut controls = TrackballControls::new(camera, None);
         assert!(!controls.update(&mut scene.world, 0.0));
-        controls.handle_event(&InputEvent::wheel(
-            Vector2::new(0.0, 0.0),
-            -100.0,
-            0,
-        ));
+        controls.handle_event(&InputEvent::wheel(Vector2::new(0.0, 0.0), -100.0, 0));
         controls.reset(&mut scene.world);
     }
 

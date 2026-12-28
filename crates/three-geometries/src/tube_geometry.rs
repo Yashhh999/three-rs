@@ -38,7 +38,7 @@ use std::fmt::Debug;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use three_math::{clamp, Vector3};
+use three_math::{Vector3, clamp};
 
 use crate::shape::FrenetFrames;
 use crate::{Attribute, BufferGeometry, IndexArray};
@@ -246,8 +246,13 @@ pub trait Curve3: Debug + Send + Sync {
             }
         }
 
-        FrenetFrames { tangents, normals, binormals }
-    }}
+        FrenetFrames {
+            tangents,
+            normals,
+            binormals,
+        }
+    }
+}
 
 /// Implements [`Curve3`] for the crate's [`crate::shape::Curve`] so any
 /// upstream curve (Catmull-Rom, Bézier, line, ...) can drive a [`TubeGeometry`]
@@ -359,7 +364,9 @@ impl TubeGeometry {
         let radial_segments = parameters.radial_segments;
         let closed = parameters.closed;
 
-        let frames = parameters.path.compute_frenet_frames(tubular_segments, closed);
+        let frames = parameters
+            .path
+            .compute_frenet_frames(tubular_segments, closed);
 
         // Buffer data.
         let mut vertices: Vec<f32> = Vec::new();
@@ -593,9 +600,18 @@ mod tests {
         assert!(!p.closed);
         assert_eq!(format!("{:?}", p.clone()), format!("{:?}", p));
         // The default path is the upstream quadratic Bézier.
-        assert!(approx_vec(p.path.get_point(0.0), Vector3::new(-1.0, -1.0, 0.0)));
-        assert!(approx_vec(p.path.get_point(1.0), Vector3::new(1.0, 1.0, 0.0)));
-        assert!(approx_vec(p.path.get_point(0.5), Vector3::new(-0.5, 0.5, 0.0)));
+        assert!(approx_vec(
+            p.path.get_point(0.0),
+            Vector3::new(-1.0, -1.0, 0.0)
+        ));
+        assert!(approx_vec(
+            p.path.get_point(1.0),
+            Vector3::new(1.0, 1.0, 0.0)
+        ));
+        assert!(approx_vec(
+            p.path.get_point(0.5),
+            Vector3::new(-0.5, 0.5, 0.0)
+        ));
     }
 
     #[test]
@@ -606,13 +622,22 @@ mod tests {
         let cols = open.parameters.radial_segments as usize + 1;
         let first = vertex(&open, 0);
         let last = vertex(&open, (rows - 1) * cols);
-        assert!(!approx_vec(first, last), "open tube first={first:?} last={last:?}");
+        assert!(
+            !approx_vec(first, last),
+            "open tube first={first:?} last={last:?}"
+        );
 
         // closed = true: the last row duplicates the first row.
-        let closed = TubeGeometry::new(TubeParameters { closed: true, ..TubeParameters::default() });
+        let closed = TubeGeometry::new(TubeParameters {
+            closed: true,
+            ..TubeParameters::default()
+        });
         let first = vertex(&closed, 0);
         let last = vertex(&closed, (rows - 1) * cols);
-        assert!(approx_vec(first, last), "closed tube first={first:?} last={last:?}");
+        assert!(
+            approx_vec(first, last),
+            "closed tube first={first:?} last={last:?}"
+        );
     }
 
     #[test]
@@ -762,7 +787,10 @@ mod tests {
         assert!((tangent.z - 0.0).abs() < 1e-3, "tangent={tangent:?}");
         // At t = 0.25 the tangent is (-1, 0, 0) (symmetric stencil, 2nd order).
         let tangent = circle.get_tangent(0.25);
-        assert!(approx_vec(tangent, Vector3::new(-1.0, 0.0, 0.0)), "tangent={tangent:?}");
+        assert!(
+            approx_vec(tangent, Vector3::new(-1.0, 0.0, 0.0)),
+            "tangent={tangent:?}"
+        );
     }
 
     #[test]
@@ -808,7 +836,10 @@ mod tests {
     fn test_tube_geometry_index_uint16() {
         let geometry = TubeGeometry::default();
         assert!(matches!(geometry.index(), Some(IndexArray::U16(_))));
-        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
+        assert!(matches!(
+            IndexArray::from_vec(vec![0, 1, 65535]),
+            IndexArray::U32(_)
+        ));
     }
 
     #[test]

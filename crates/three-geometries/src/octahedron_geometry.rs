@@ -16,8 +16,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use crate::polyhedron_geometry::build_polyhedron;
 use crate::BufferGeometry;
+use crate::polyhedron_geometry::build_polyhedron;
 
 /// The six octahedron corners, in upstream order.
 const VERTICES: [f32; 18] = [
@@ -41,7 +41,10 @@ pub struct OctahedronParameters {
 impl Default for OctahedronParameters {
     /// Returns the upstream constructor defaults: `radius = 1`, `detail = 0`.
     fn default() -> Self {
-        Self { radius: 1.0, detail: 0 }
+        Self {
+            radius: 1.0,
+            detail: 0,
+        }
     }
 }
 
@@ -61,7 +64,10 @@ impl OctahedronGeometry {
     #[must_use]
     pub fn new(parameters: OctahedronParameters) -> Self {
         let geometry = build_polyhedron(&VERTICES, &INDICES, parameters.radius, parameters.detail);
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -178,14 +184,24 @@ mod tests {
     fn test_octahedron_detail_subdivision() {
         // 8 faces * (detail + 1)^2 triangles * 3 vertices.
         for (detail, expected) in [(0_u32, 24_usize), (1, 96), (2, 216), (3, 384)] {
-            let geometry = OctahedronGeometry::new(OctahedronParameters { radius: 1.0, detail });
-            assert_eq!(geometry.vertex_count() as usize, expected, "detail={detail}");
+            let geometry = OctahedronGeometry::new(OctahedronParameters {
+                radius: 1.0,
+                detail,
+            });
+            assert_eq!(
+                geometry.vertex_count() as usize,
+                expected,
+                "detail={detail}"
+            );
         }
     }
 
     #[test]
     fn test_octahedron_radius() {
-        let geometry = OctahedronGeometry::new(OctahedronParameters { radius: 0.75, detail: 2 });
+        let geometry = OctahedronGeometry::new(OctahedronParameters {
+            radius: 0.75,
+            detail: 2,
+        });
         let positions = f32_array(&geometry, "position");
         for chunk in positions.chunks_exact(3) {
             let v = Vector3::new(chunk[0], chunk[1], chunk[2]);
@@ -204,7 +220,10 @@ mod tests {
             assert!(approx(n.length(), 1.0));
         }
         // detail > 0 -> smooth radial normals.
-        let smooth = OctahedronGeometry::new(OctahedronParameters { radius: 1.0, detail: 1 });
+        let smooth = OctahedronGeometry::new(OctahedronParameters {
+            radius: 1.0,
+            detail: 1,
+        });
         let positions = f32_array(&smooth, "position");
         let normals = f32_array(&smooth, "normal");
         for (p, n) in positions.chunks_exact(3).zip(normals.chunks_exact(3)) {

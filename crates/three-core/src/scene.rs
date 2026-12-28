@@ -129,7 +129,11 @@ impl Default for FogLinear {
     fn default() -> Self {
         Self {
             name: String::new(),
-            color: Color { r: 1.0, g: 1.0, b: 1.0 },
+            color: Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+            },
             near: 1.0,
             far: 1000.0,
         }
@@ -175,7 +179,11 @@ impl Default for FogExp2 {
     fn default() -> Self {
         Self {
             name: String::new(),
-            color: Color { r: 1.0, g: 1.0, b: 1.0 },
+            color: Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+            },
             density: 0.00025,
         }
     }
@@ -364,7 +372,11 @@ impl Scene {
     /// non-uniformly-scaled parents. Returns `false` when either handle is
     /// invalid or `parent == child`.
     #[must_use]
-    pub fn attach(&mut self, parent: impl Into<ObjectHandle>, child: impl Into<ObjectHandle>) -> bool {
+    pub fn attach(
+        &mut self,
+        parent: impl Into<ObjectHandle>,
+        child: impl Into<ObjectHandle>,
+    ) -> bool {
         let parent = parent.into();
         let child = child.into();
         object3d::attach(&mut self.world.objects, parent, child)
@@ -442,7 +454,9 @@ impl Scene {
     /// Mirrors Three.js `traverse(callback)`. Modifying the scene graph inside
     /// the callback is discouraged.
     pub fn traverse(&self, root: ObjectHandle, f: &mut dyn FnMut(&Object3D)) {
-        object3d::traverse(&self.world.objects, root, &mut |object: &Object3D| f(object));
+        object3d::traverse(&self.world.objects, root, &mut |object: &Object3D| {
+            f(object)
+        });
     }
 
     /// Like [`Scene::traverse`], but visits only visible objects and skips the
@@ -450,7 +464,9 @@ impl Scene {
     ///
     /// Mirrors Three.js `traverseVisible(callback)`.
     pub fn traverse_visible(&self, root: ObjectHandle, f: &mut dyn FnMut(&Object3D)) {
-        object3d::traverse_visible(&self.world.objects, root, &mut |object: &Object3D| f(object));
+        object3d::traverse_visible(&self.world.objects, root, &mut |object: &Object3D| {
+            f(object)
+        });
     }
 
     /// Visits the object `root` and every descendant depth-first in pre-order,
@@ -495,7 +511,11 @@ impl Scene {
         // culling and `Raycaster::set_from_camera` read the contiguous
         // `world_matrices` array instead. Without this sync they would observe
         // the identity matrix seeded at insertion time.
-        let World { objects, world_matrices, .. } = &mut self.world;
+        let World {
+            objects,
+            world_matrices,
+            ..
+        } = &mut self.world;
         for (index, object) in objects.iter() {
             let i = usize::try_from(index).unwrap_or(usize::MAX);
             if let Some(slot) = world_matrices.get_mut(i) {
@@ -578,7 +598,8 @@ impl Scene {
     /// The group is *not* parented automatically — call [`Scene::add`] to
     /// attach it.
     pub fn create_group(&mut self) -> ObjectHandle {
-        self.world.insert_object(Object3D::with_kind(ObjectKind::Group))
+        self.world
+            .insert_object(Object3D::with_kind(ObjectKind::Group))
     }
 
     /// Returns a shared reference to the mesh payload addressed by `h`.
@@ -1161,7 +1182,10 @@ mod tests {
         let light = scene.create_light();
         scene.light_mut(light).kind = crate::world::LightKind::Directional;
         scene.light_mut(light).cast_shadow = true;
-        assert_eq!(scene.light(light).kind, crate::world::LightKind::Directional);
+        assert_eq!(
+            scene.light(light).kind,
+            crate::world::LightKind::Directional
+        );
         assert!(scene.light(light).cast_shadow);
     }
 
@@ -1216,13 +1240,19 @@ mod tests {
         let _ = scene.add(parent);
         let _ = scene.add_child(parent, child);
         // Parent rotated 90 degrees about Y; child looks at +Z in world space.
-        scene.object_mut(parent).quaternion =
-            three_math::Quaternion::from_axis_angle(&Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
+        scene.object_mut(parent).quaternion = three_math::Quaternion::from_axis_angle(
+            &Vector3::new(0.0, 1.0, 0.0),
+            std::f32::consts::FRAC_PI_2,
+        );
         scene.look_at(child, Vector3::new(0.0, 0.0, 1.0));
         scene.update_matrix_world(false);
         // The child's world +Z axis must point at the target (+Z).
         let child_world = scene.object(child).matrix_world;
-        let z = Vector3::new(child_world.elements[8], child_world.elements[9], child_world.elements[10]);
+        let z = Vector3::new(
+            child_world.elements[8],
+            child_world.elements[9],
+            child_world.elements[10],
+        );
         assert!((z.x - 0.0).abs() < 1e-4);
         assert!((z.y - 0.0).abs() < 1e-4);
         assert!((z.z - 1.0).abs() < 1e-4);
@@ -1233,7 +1263,10 @@ mod tests {
         let mut scene = Scene::new();
         let mesh = scene.create_mesh(GeometryHandle::NULL, MaterialHandle::NULL);
         scene.set_position(mesh, 1.0, 0.0, 0.0);
-        assert_eq!(scene.object(mesh.into()).position, Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(
+            scene.object(mesh.into()).position,
+            Vector3::new(1.0, 0.0, 0.0)
+        );
         scene.set_scale(mesh, 2.0, 2.0, 2.0);
         assert_eq!(scene.object(mesh.into()).scale, Vector3::new(2.0, 2.0, 2.0));
     }
@@ -1360,7 +1393,11 @@ mod tests {
         let from_linear: Fog = linear.clone().into();
         assert_eq!(from_linear, Fog::Linear(linear));
 
-        let exp2 = FogExp2 { name: "exp".into(), color: Color::new_hex(0x000000), density: 0.1 };
+        let exp2 = FogExp2 {
+            name: "exp".into(),
+            color: Color::new_hex(0x000000),
+            density: 0.1,
+        };
         let from_exp2: Fog = exp2.clone().into();
         assert_eq!(from_exp2, Fog::Exp2(exp2));
 

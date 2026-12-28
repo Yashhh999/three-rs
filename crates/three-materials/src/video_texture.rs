@@ -316,7 +316,10 @@ impl std::fmt::Debug for VideoTexture {
             .field("ready_state", &self.ready_state)
             .field("video_width", &self.video_width)
             .field("video_height", &self.video_height)
-            .field("request_video_frame_callback_id", &self.request_video_frame_callback_id)
+            .field(
+                "request_video_frame_callback_id",
+                &self.request_video_frame_callback_id,
+            )
             .finish()
     }
 }
@@ -422,9 +425,11 @@ mod tests {
 
         let count = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&count);
-        let id = texture.texture.add_event_listener("dispose", move |_event| {
-            c.fetch_add(1, Ordering::SeqCst);
-        });
+        let id = texture
+            .texture
+            .add_event_listener("dispose", move |_event| {
+                c.fetch_add(1, Ordering::SeqCst);
+            });
 
         texture.dispose();
         assert_eq!(texture.request_video_frame_callback_id, 0);
@@ -438,11 +443,12 @@ mod tests {
 
     #[test]
     fn video_texture_with_mapping() {
-        let texture = VideoTexture::with_mapping(
-            "v".to_string(),
-            TextureMapping::EquirectangularReflection,
+        let texture =
+            VideoTexture::with_mapping("v".to_string(), TextureMapping::EquirectangularReflection);
+        assert_eq!(
+            texture.texture.mapping,
+            TextureMapping::EquirectangularReflection
         );
-        assert_eq!(texture.texture.mapping, TextureMapping::EquirectangularReflection);
         assert_eq!(texture.texture.mag_filter, TextureFilter::Linear);
     }
 

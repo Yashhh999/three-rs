@@ -300,9 +300,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn counter_listener(
-        counter: &Arc<AtomicUsize>,
-    ) -> impl Fn(&Event) + Send + Sync + 'static {
+    fn counter_listener(counter: &Arc<AtomicUsize>) -> impl Fn(&Event) + Send + Sync + 'static {
         let counter = Arc::clone(counter);
         move |_event| {
             let _ = counter.fetch_add(1, Ordering::SeqCst);

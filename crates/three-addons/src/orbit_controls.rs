@@ -74,7 +74,7 @@ use std::f32::consts::PI;
 
 use three_core::object3d::update_world_matrix as update_object_world_matrix;
 use three_core::{CameraHandle, Event, EventDispatcher, ListenerId, ObjectHandle, World};
-use three_math::{clamp, DEG2RAD, Matrix4, Plane, Quaternion, Ray, Spherical, Vector2, Vector3};
+use three_math::{DEG2RAD, Matrix4, Plane, Quaternion, Ray, Spherical, Vector2, Vector3, clamp};
 
 /// `2 * Math.PI` (upstream `_twoPI`).
 const TWO_PI: f32 = std::f32::consts::TAU;
@@ -1636,11 +1636,7 @@ impl OrbitControls {
 
     fn remove_pointer(&mut self, pointer_id: i32) {
         self.pointer_positions.retain(|(id, _)| *id != pointer_id);
-        if let Some(index) = self
-            .pointers
-            .iter()
-            .position(|id| *id == pointer_id)
-        {
+        if let Some(index) = self.pointers.iter().position(|id| *id == pointer_id) {
             self.pointers.remove(index);
         }
     }
@@ -1685,7 +1681,8 @@ impl OrbitControls {
     // ------------------------------------------------------------------
 
     fn client_height(&self) -> f32 {
-        self.dom_element.map_or(1.0, |element| element.client_height)
+        self.dom_element
+            .map_or(1.0, |element| element.client_height)
     }
 
     fn client_width(&self) -> f32 {
@@ -1693,7 +1690,8 @@ impl OrbitControls {
     }
 
     fn rect(&self) -> DomRect {
-        self.dom_element.map_or(DomRect::default(), |element| element.rect)
+        self.dom_element
+            .map_or(DomRect::default(), |element| element.rect)
     }
 
     /// Upstream `_getAutoRotationAngle(deltaTime)`.
@@ -1762,15 +1760,8 @@ impl OrbitControls {
 
             // we use only clientHeight here so aspect ratio does not distort speed
             let height = self.client_height();
-            self.pan_left(
-                2.0 * delta_x * target_distance / height,
-                &matrix,
-            );
-            self.pan_up(
-                2.0 * delta_y * target_distance / height,
-                &matrix,
-                &up,
-            );
+            self.pan_left(2.0 * delta_x * target_distance / height, &matrix);
+            self.pan_up(2.0 * delta_y * target_distance / height, &matrix, &up);
         } else if camera.is_orthographic() {
             // orthographic
             let (left, right, top, bottom) =
@@ -1989,12 +1980,13 @@ impl OrbitControls {
             self.spherical.radius = self.clamp_distance(self.spherical.radius);
         } else {
             let prev_radius = self.spherical.radius;
-            self.spherical.radius =
-                self.clamp_distance(self.spherical.radius * self.scale);
+            self.spherical.radius = self.clamp_distance(self.spherical.radius * self.scale);
             zoom_changed = prev_radius != self.spherical.radius;
         }
 
-        v = v.set_from_spherical(&self.spherical).apply_quaternion(&self.quat_inverse);
+        v = v
+            .set_from_spherical(&self.spherical)
+            .apply_quaternion(&self.quat_inverse);
 
         // rotate offset back to "camera-up-vector-is-up" space
         position = self.target.add(&v);
@@ -2101,8 +2093,7 @@ impl OrbitControls {
             }
         } else if is_orthographic {
             let prev_zoom = camera_state.zoom;
-            camera_state.zoom =
-                clamp(camera_state.zoom / self.scale, self.min_zoom, self.max_zoom);
+            camera_state.zoom = clamp(camera_state.zoom / self.scale, self.min_zoom, self.max_zoom);
 
             if prev_zoom != camera_state.zoom {
                 camera_state.update_projection_matrix();
@@ -2320,7 +2311,10 @@ mod tests {
     #[test]
     fn orbit_default_and_debug() {
         let controls = OrbitControls::default();
-        assert_eq!(controls.camera, CameraHandle::from_handle(three_core::Handle::NULL));
+        assert_eq!(
+            controls.camera,
+            CameraHandle::from_handle(three_core::Handle::NULL)
+        );
         assert!(!controls.is_connected());
         let debug = format!("{controls:?}");
         assert!(debug.contains("OrbitControls"));
@@ -2388,7 +2382,10 @@ mod tests {
         assert_eq!(default_element.client_width, 1.0);
         assert_eq!(default_element.client_height, 1.0);
         assert_eq!(default_element.rect, DomRect::default());
-        assert_eq!(DomElement::new(640.0, 480.0).rect, DomRect::new(0.0, 0.0, 640.0, 480.0));
+        assert_eq!(
+            DomElement::new(640.0, 480.0).rect,
+            DomRect::new(0.0, 0.0, 640.0, 480.0)
+        );
         let explicit = DomElement::with_rect(
             2.0,
             3.0,
@@ -2433,7 +2430,11 @@ mod tests {
         assert_near(q.y, 0.0, EPS_TEST);
         assert_near(q.z, 0.0, EPS_TEST);
         assert_near(q.w, 1.0, EPS_TEST);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 10.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            10.0,
+            EPS_TEST,
+        );
         assert_near(controls.get_polar_angle(), PI / 2.0, EPS_TEST);
         assert_near(controls.get_azimuthal_angle(), 0.0, EPS_TEST);
     }
@@ -2470,8 +2471,7 @@ mod tests {
     fn orbit_mouse_rotate_events() {
         // Dragging 10px down on a 100px-tall element rotates by 2*PI*10/100.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         let down = InputEvent {
             kind: InputKind::PointerDown,
@@ -2510,13 +2510,16 @@ mod tests {
         // getZoomScale = 0.95^(1*|-100*0.01|) = 0.95, so a 10-unit radius
         // becomes 9.5.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         let wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
         controls.handle_event(&mut scene.world, &wheel);
 
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 9.5, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            9.5,
+            EPS_TEST,
+        );
         assert_vec3(
             camera_position(&scene, camera),
             Vector3::new(0.0, 0.0, 9.5),
@@ -2562,10 +2565,18 @@ mod tests {
         let mut controls = OrbitControls::new_with_world(camera, None, &mut scene.world);
 
         controls.dolly_in(&mut scene.world, 0.5);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 5.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            5.0,
+            EPS_TEST,
+        );
         // dollyOut(0.5) divides the scale again, restoring the radius.
         controls.dolly_out(&mut scene.world, 0.5);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 10.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            10.0,
+            EPS_TEST,
+        );
     }
 
     #[test]
@@ -2574,8 +2585,7 @@ mod tests {
         // targetDistance = 10 * tan(25deg) = 4.6630765815.
         // panLeft(2*10*4.6630765815/100) = 0.9326153163 -> target.x = -0.9326.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         controls.pan(&mut scene.world, 10.0, 0.0);
 
@@ -2598,8 +2608,7 @@ mod tests {
     #[test]
     fn orbit_pan_orthographic() {
         let (mut scene, camera) = ortho_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         // scale_x = (right - left) / zoom / clientWidth = 2 / 1 / 100.
         controls.pan(&mut scene.world, 100.0, 0.0);
@@ -2613,14 +2622,22 @@ mod tests {
         let mut controls = OrbitControls::new_with_world(camera, None, &mut scene.world);
         controls.min_distance = 5.0;
         controls.dolly_in(&mut scene.world, 0.001);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 5.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            5.0,
+            EPS_TEST,
+        );
 
         // maxDistance: dollyOut(0.001) grows the radius above the limit.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
         let mut controls = OrbitControls::new_with_world(camera, None, &mut scene.world);
         controls.max_distance = 8.0;
         controls.dolly_out(&mut scene.world, 0.001);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 8.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            8.0,
+            EPS_TEST,
+        );
     }
 
     #[test]
@@ -2692,7 +2709,11 @@ mod tests {
         // Rotating orbits around the new target at the new radius.
         controls.rotate_left(&mut scene.world, PI / 2.0);
         let position = camera_position(&scene, camera);
-        assert_near(position.distance_to(&controls.target), expected_distance, EPS_TEST);
+        assert_near(
+            position.distance_to(&controls.target),
+            expected_distance,
+            EPS_TEST,
+        );
     }
 
     #[test]
@@ -2725,7 +2746,11 @@ mod tests {
         assert_near(controls.get_azimuthal_angle(), -PI / 4.0, EPS_TEST);
         // The next update applies 0.5 * (-PI/2 * 0.5) = -PI/8.
         assert!(controls.update(&mut scene.world, 0.0));
-        assert_near(controls.get_azimuthal_angle(), -PI / 4.0 - PI / 8.0, EPS_TEST);
+        assert_near(
+            controls.get_azimuthal_angle(),
+            -PI / 4.0 - PI / 8.0,
+            EPS_TEST,
+        );
         // Third: -PI/16.
         assert!(controls.update(&mut scene.world, 0.0));
         assert_near(
@@ -2769,7 +2794,11 @@ mod tests {
         controls.auto_rotate_speed = 2.0;
 
         controls.update(&mut scene.world, 1.0);
-        assert_near(controls.get_azimuthal_angle(), -(TWO_PI / 60.0 * 2.0), EPS_TEST);
+        assert_near(
+            controls.get_azimuthal_angle(),
+            -(TWO_PI / 60.0 * 2.0),
+            EPS_TEST,
+        );
 
         // Auto-rotation is suppressed while an interaction is active.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
@@ -2809,7 +2838,10 @@ mod tests {
         controls.pan(&mut scene.world, 10.0, 10.0);
         controls.dolly_in(&mut scene.world, 0.5);
         controls.target = Vector3::new(9.0, 9.0, 9.0);
-        assert_ne!(camera_position(&scene, camera), Vector3::new(0.0, 0.0, 10.0));
+        assert_ne!(
+            camera_position(&scene, camera),
+            Vector3::new(0.0, 0.0, 10.0)
+        );
 
         controls.reset(&mut scene.world);
 
@@ -2844,8 +2876,7 @@ mod tests {
     fn orbit_key_events() {
         // ArrowUp pans up by keyPanSpeed = 7 pixels.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.listen_to_key_events();
 
         let up = InputEvent::key(InputKind::KeyDown, "ArrowUp");
@@ -2877,8 +2908,7 @@ mod tests {
 
         // Key events are ignored until listenToKeyEvents() is called.
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         let up = InputEvent::key(InputKind::KeyDown, "ArrowUp");
         controls.handle_event(&mut scene.world, &up);
         assert_eq!(controls.target, Vector3::ZERO);
@@ -2887,8 +2917,7 @@ mod tests {
     #[test]
     fn orbit_modifier_swaps_button_actions() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         // Left button + shift pans instead of rotating.
         let down = InputEvent {
@@ -2934,8 +2963,7 @@ mod tests {
     #[test]
     fn orbit_disabled_controls_ignore_input() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.enabled = false;
 
         let down = InputEvent {
@@ -2949,14 +2977,17 @@ mod tests {
 
         let wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
         controls.handle_event(&mut scene.world, &wheel);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 10.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            10.0,
+            EPS_TEST,
+        );
     }
 
     #[test]
     fn orbit_enable_flags_disable_actions() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         controls.enable_rotate = false;
         let down = InputEvent {
@@ -2972,7 +3003,11 @@ mod tests {
         controls.enable_zoom = false;
         let wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
         controls.handle_event(&mut scene.world, &wheel);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 10.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            10.0,
+            EPS_TEST,
+        );
 
         controls.enable_pan = false;
         let down = InputEvent {
@@ -2989,8 +3024,7 @@ mod tests {
     #[test]
     fn orbit_touch_rotate_and_pan() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         let down = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(50.0, 50.0));
         controls.handle_event(&mut scene.world, &down);
@@ -3010,8 +3044,7 @@ mod tests {
         assert_eq!(controls.state, ControlState::None);
 
         // One-finger pan.
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.touches = TouchActions::new(Some(TouchAction::Pan), None);
         let down = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(50.0, 50.0));
         controls.handle_event(&mut scene.world, &down);
@@ -3025,18 +3058,13 @@ mod tests {
     #[test]
     fn orbit_touch_dolly_pan() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         // Two fingers 100px apart.
         let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&mut scene.world, &first);
-        let second = InputEvent::pointer(
-            InputKind::PointerDown,
-            2,
-            true,
-            Vector2::new(100.0, 50.0),
-        );
+        let second =
+            InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
         controls.handle_event(&mut scene.world, &second);
         assert_eq!(controls.state, ControlState::TouchDollyPan);
 
@@ -3045,18 +3073,18 @@ mod tests {
         let second_move =
             InputEvent::pointer(InputKind::PointerMove, 2, true, Vector2::new(200.0, 50.0));
         controls.handle_event(&mut scene.world, &second_move);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 5.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            5.0,
+            EPS_TEST,
+        );
 
         // Lifting one finger corrects the state to a single-finger gesture.
         let first_up = InputEvent::pointer(InputKind::PointerUp, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&mut scene.world, &first_up);
         assert_eq!(controls.state, ControlState::TouchRotate);
-        let second_up = InputEvent::pointer(
-            InputKind::PointerUp,
-            2,
-            true,
-            Vector2::new(200.0, 50.0),
-        );
+        let second_up =
+            InputEvent::pointer(InputKind::PointerUp, 2, true, Vector2::new(200.0, 50.0));
         controls.handle_event(&mut scene.world, &second_up);
         assert_eq!(controls.state, ControlState::None);
     }
@@ -3064,41 +3092,35 @@ mod tests {
     #[test]
     fn orbit_touch_dolly_rotate() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.touches = TouchActions::new(None, Some(TouchAction::DollyRotate));
 
         let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
         controls.handle_event(&mut scene.world, &first);
-        let second = InputEvent::pointer(
-            InputKind::PointerDown,
-            2,
-            true,
-            Vector2::new(100.0, 50.0),
-        );
+        let second =
+            InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
         controls.handle_event(&mut scene.world, &second);
         assert_eq!(controls.state, ControlState::TouchDollyRotate);
 
         let second_move =
             InputEvent::pointer(InputKind::PointerMove, 2, true, Vector2::new(200.0, 50.0));
         controls.handle_event(&mut scene.world, &second_move);
-        assert_near(controls.get_distance(&scene.world).unwrap_or(0.0), 5.0, EPS_TEST);
+        assert_near(
+            controls.get_distance(&scene.world).unwrap_or(0.0),
+            5.0,
+            EPS_TEST,
+        );
     }
 
     #[test]
     fn orbit_duplicate_pointer_is_ignored() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         let down = InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&mut scene.world, &down);
-        let duplicate = InputEvent::pointer(
-            InputKind::PointerDown,
-            1,
-            false,
-            Vector2::new(0.0, 0.0),
-        );
+        let duplicate =
+            InputEvent::pointer(InputKind::PointerDown, 1, false, Vector2::new(0.0, 0.0));
         controls.handle_event(&mut scene.world, &duplicate);
         assert_eq!(controls.pointers.len(), 1);
     }
@@ -3106,16 +3128,12 @@ mod tests {
     #[test]
     fn orbit_orthographic_zoom() {
         let (mut scene, camera) = ortho_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         let wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
         controls.handle_event(&mut scene.world, &wheel);
 
-        let zoom = scene
-            .world
-            .camera(camera)
-            .map_or(1.0, |cam| cam.zoom);
+        let zoom = scene.world.camera(camera).map_or(1.0, |cam| cam.zoom);
         assert_near(zoom, 1.0 / 0.95, EPS_TEST);
     }
 
@@ -3123,8 +3141,7 @@ mod tests {
     fn orbit_orthographic_zoom_limits() {
         // minZoom: dollyIn grows the dolly scale, shrinking zoom.
         let (mut scene, camera) = ortho_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.min_zoom = 0.5;
         controls.max_zoom = 2.0;
         controls.dolly_in(&mut scene.world, 1000.0);
@@ -3133,8 +3150,7 @@ mod tests {
 
         // maxZoom: dollyOut shrinks the dolly scale, growing zoom.
         let (mut scene, camera) = ortho_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.min_zoom = 0.5;
         controls.max_zoom = 2.0;
         controls.dolly_out(&mut scene.world, 1000.0);
@@ -3145,8 +3161,7 @@ mod tests {
     #[test]
     fn orbit_zoom_to_cursor() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.zoom_to_cursor = true;
 
         let mut wheel = InputEvent::wheel(Vector2::new(50.0, 50.0), -100.0, 0);
@@ -3166,8 +3181,7 @@ mod tests {
     #[test]
     fn orbit_zoom_to_cursor_off_axis() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.zoom_to_cursor = true;
 
         // Wheel at the bottom-right corner: the target moves towards the
@@ -3183,8 +3197,7 @@ mod tests {
     #[test]
     fn orbit_events_dispatch() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
 
         let changes = Arc::new(AtomicUsize::new(0));
         let starts = Arc::new(AtomicUsize::new(0));
@@ -3225,8 +3238,7 @@ mod tests {
     #[test]
     fn orbit_dispose_and_connect() {
         let (mut scene, camera) = perspective_scene(Vector3::new(0.0, 0.0, 10.0));
-        let mut controls =
-            OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
+        let mut controls = OrbitControls::new_with_world(camera, Some(element()), &mut scene.world);
         controls.listen_to_key_events();
         controls.state = ControlState::Rotate;
         controls.control_active = true;

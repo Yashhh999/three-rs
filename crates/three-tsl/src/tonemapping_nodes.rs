@@ -1,4 +1,4 @@
-﻿//! Tone mapping, colour-space conversion and display blend nodes.
+//! Tone mapping, colour-space conversion and display blend nodes.
 //!
 //! 1:1 port of the Three.js r188 display-node family:
 //!
@@ -37,7 +37,11 @@
 //! This is a real select (not arithmetic `mix`), which matters for NaN safety:
 //! an unused branch that evaluates to `NaN` must not poison the result.
 
-#![allow(clippy::unreadable_literal, clippy::excessive_precision, clippy::float_cmp)]
+#![allow(
+    clippy::unreadable_literal,
+    clippy::excessive_precision,
+    clippy::float_cmp
+)]
 
 use crate::node::{Node, NodeArena, NodeId};
 use crate::types::SwizzleMask;
@@ -83,7 +87,11 @@ macro_rules! n_select {
         let cond = $cond;
         let if_true = $if_true;
         let if_false = $if_false;
-        $arena.insert(Node::Select { cond, if_true, if_false })
+        $arena.insert(Node::Select {
+            cond,
+            if_true,
+            if_false,
+        })
     }};
 }
 
@@ -503,11 +511,8 @@ pub fn agx_default_contrast_approx(x: [f32; 3]) -> [f32; 3] {
     map3(x, |v| {
         let x2 = v * v;
         let x4 = x2 * x2;
-        15.5 * (x4 * x2)
-            - 40.14 * (x4 * v)
-            + (31.96 * x4
-                - 6.868 * (x2 * v)
-                + (0.429_8 * x2 + (0.119_1 * v - 0.002_32)))
+        15.5 * (x4 * x2) - 40.14 * (x4 * v)
+            + (31.96 * x4 - 6.868 * (x2 * v) + (0.429_8 * x2 + (0.119_1 * v - 0.002_32)))
     })
 }
 
@@ -701,7 +706,11 @@ fn neutral_tone_mapping_node(arena: &mut NodeArena, color: NodeId, exposure: Nod
             n_float(arena, 1.0),
             n_add_scalar!(
                 arena,
-                n_mul_scalar!(arena, n_binary!(arena, Sub, peak, new_peak), NEUTRAL_DESATURATION),
+                n_mul_scalar!(
+                    arena,
+                    n_binary!(arena, Sub, peak, new_peak),
+                    NEUTRAL_DESATURATION
+                ),
                 1.0
             )
         )
@@ -898,7 +907,11 @@ impl ToneMappingBuilder {
     /// # Errors
     ///
     /// * [`ToneMappingError::MissingExposure`] when `.exposure(...)` was never called.
-    pub fn build(self, arena: &mut NodeArena, context_color: NodeId) -> Result<NodeId, ToneMappingError> {
+    pub fn build(
+        self,
+        arena: &mut NodeArena,
+        context_color: NodeId,
+    ) -> Result<NodeId, ToneMappingError> {
         let mode = self.mode.unwrap_or_default();
         let exposure = self.exposure.ok_or(ToneMappingError::MissingExposure)?;
         let node = ToneMappingNode {
@@ -962,7 +975,11 @@ fn srgb_transfer_eotf_node(arena: &mut NodeArena, color: NodeId) -> NodeId {
     let a = n_binary!(
         arena,
         Pow,
-        n_add_scalar!(arena, n_mul_scalar!(arena, color, 0.947_867_298_6), 0.052_132_701_4),
+        n_add_scalar!(
+            arena,
+            n_mul_scalar!(arena, color, 0.947_867_298_6),
+            0.052_132_701_4
+        ),
         n_float(arena, 2.4)
     );
     let b = n_mul_scalar!(arena, color, 0.077_399_380_8);
@@ -975,7 +992,11 @@ fn srgb_transfer_eotf_node(arena: &mut NodeArena, color: NodeId) -> NodeId {
 fn srgb_transfer_oetf_node(arena: &mut NodeArena, color: NodeId) -> NodeId {
     let a = n_sub_scalar!(
         arena,
-        n_mul_scalar!(arena, n_binary!(arena, Pow, color, n_float(arena, 0.416_66)), 1.055),
+        n_mul_scalar!(
+            arena,
+            n_binary!(arena, Pow, color, n_float(arena, 0.416_66)),
+            1.055
+        ),
         0.055,
     );
     let b = n_mul_scalar!(arena, color, 12.92);
@@ -1155,8 +1176,16 @@ pub fn color_space_to_working(node: NodeId, source: ColorSpace) -> ColorSpaceNod
 
 /// Converts `node` from `source` to `target` (upstream `convertColorSpace`).
 #[must_use]
-pub fn convert_color_space_node(node: NodeId, source: ColorSpace, target: ColorSpace) -> ColorSpaceNode {
-    ColorSpaceNode::new(node, ColorSpaceRef::Space(source), ColorSpaceRef::Space(target))
+pub fn convert_color_space_node(
+    node: NodeId,
+    source: ColorSpace,
+    target: ColorSpace,
+) -> ColorSpaceNode {
+    ColorSpaceNode::new(
+        node,
+        ColorSpaceRef::Space(source),
+        ColorSpaceRef::Space(target),
+    )
 }
 
 // ============================================================================
@@ -1233,12 +1262,15 @@ pub fn blend_screen_node(arena: &mut NodeArena, base: NodeId, blend: NodeId) -> 
 #[must_use]
 pub fn blend_overlay_node(arena: &mut NodeArena, base: NodeId, blend: NodeId) -> NodeId {
     let darken = n_binary!(arena, Mul, n_mul_scalar!(arena, base, 2.0), blend);
-    let lighten = n_one_minus!(arena, n_binary!(
+    let lighten = n_one_minus!(
         arena,
-        Mul,
-        n_mul_scalar!(arena, n_one_minus!(arena, base), 2.0),
-        n_one_minus!(arena, blend)
-    ));
+        n_binary!(
+            arena,
+            Mul,
+            n_mul_scalar!(arena, n_one_minus!(arena, base), 2.0),
+            n_one_minus!(arena, blend)
+        )
+    );
     // step(0.5, base) == 1 when base >= 0.5.
     let factor = n_binary!(arena, Step, n_float(arena, 0.5), base);
     n_select_step!(arena, factor, lighten, darken)
@@ -1324,7 +1356,10 @@ mod tests {
             ToneMappingMode::AgX,
             ToneMappingMode::Neutral,
         ] {
-            assert_eq!(ToneMappingMode::from_three_js(mode.to_three_js()), Some(mode));
+            assert_eq!(
+                ToneMappingMode::from_three_js(mode.to_three_js()),
+                Some(mode)
+            );
         }
     }
 
@@ -1360,7 +1395,10 @@ mod tests {
 
     #[test]
     fn linear_tone_mapping_exposure() {
-        assert!(close3(linear_tone_mapping([0.25, 0.5, 0.75], 2.0), [0.5, 1.0, 1.0]));
+        assert!(close3(
+            linear_tone_mapping([0.25, 0.5, 0.75], 2.0),
+            [0.5, 1.0, 1.0]
+        ));
     }
 
     // ---- reinhard ---------------------------------------------------------
@@ -1397,7 +1435,10 @@ mod tests {
     #[test]
     fn cineon_tone_mapping_negative_clamps() {
         // (x * exposure - 0.004).max(0) -> 0 for negative input.
-        assert_eq!(cineon_tone_mapping([-1.0, -1.0, -1.0], 1.0), [0.0, 0.0, 0.0]);
+        assert_eq!(
+            cineon_tone_mapping([-1.0, -1.0, -1.0], 1.0),
+            [0.0, 0.0, 0.0]
+        );
     }
 
     // ---- ACES -------------------------------------------------------------
@@ -1414,7 +1455,10 @@ mod tests {
 
     #[test]
     fn aces_filmic_black_and_clamp() {
-        assert_eq!(aces_filmic_tone_mapping([0.0, 0.0, 0.0], 1.0), [0.0, 0.0, 0.0]);
+        assert_eq!(
+            aces_filmic_tone_mapping([0.0, 0.0, 0.0], 1.0),
+            [0.0, 0.0, 0.0]
+        );
         let out = aces_filmic_tone_mapping([2.0, 2.0, 2.0], 1.0);
         assert!(out[0] <= 1.0 && out[1] <= 1.0 && out[2] <= 1.0);
     }
@@ -1481,7 +1525,10 @@ mod tests {
             &LINEAR_SRGB_TO_LINEAR_REC2020,
         ] {
             let white = mat3_mul_vec3(matrix, [1.0, 1.0, 1.0]);
-            assert!(close3_tol(white, [1.0, 1.0, 1.0], 5e-4), "matrix {matrix:?}");
+            assert!(
+                close3_tol(white, [1.0, 1.0, 1.0], 5e-4),
+                "matrix {matrix:?}"
+            );
         }
     }
 
@@ -1489,15 +1536,42 @@ mod tests {
 
     #[test]
     fn neutral_known_values() {
-        assert!(close3(neutral_tone_mapping([0.18, 0.18, 0.18], 1.0), [0.14, 0.14, 0.14]));
-        assert!(close3(neutral_tone_mapping([1.0, 1.0, 1.0], 1.0), [0.869_090_9; 3]));
-        assert!(close3(neutral_tone_mapping([0.5, 0.5, 0.5], 1.0), [0.46, 0.46, 0.46]));
-        assert!(close3(neutral_tone_mapping([0.1, 0.1, 0.1], 1.0), [0.06, 0.06, 0.06]));
-        assert!(close3(neutral_tone_mapping([0.04, 0.04, 0.04], 1.0), [0.01, 0.01, 0.01]));
-        assert!(close3(neutral_tone_mapping([0.08, 0.08, 0.08], 1.0), [0.04, 0.04, 0.04]));
-        assert!(close3(neutral_tone_mapping([0.76, 0.76, 0.76], 1.0), [0.72, 0.72, 0.72]));
-        assert!(close3(neutral_tone_mapping([0.9, 0.9, 0.9], 1.0), [0.830_588_2; 3]));
-        assert!(close3(neutral_tone_mapping([2.0, 2.0, 2.0], 1.0), [0.96, 0.96, 0.96]));
+        assert!(close3(
+            neutral_tone_mapping([0.18, 0.18, 0.18], 1.0),
+            [0.14, 0.14, 0.14]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([1.0, 1.0, 1.0], 1.0),
+            [0.869_090_9; 3]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([0.5, 0.5, 0.5], 1.0),
+            [0.46, 0.46, 0.46]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([0.1, 0.1, 0.1], 1.0),
+            [0.06, 0.06, 0.06]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([0.04, 0.04, 0.04], 1.0),
+            [0.01, 0.01, 0.01]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([0.08, 0.08, 0.08], 1.0),
+            [0.04, 0.04, 0.04]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([0.76, 0.76, 0.76], 1.0),
+            [0.72, 0.72, 0.72]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([0.9, 0.9, 0.9], 1.0),
+            [0.830_588_2; 3]
+        ));
+        assert!(close3(
+            neutral_tone_mapping([2.0, 2.0, 2.0], 1.0),
+            [0.96, 0.96, 0.96]
+        ));
     }
 
     #[test]
@@ -1526,12 +1600,30 @@ mod tests {
     #[test]
     fn apply_tone_mapping_dispatch_matches_operators() {
         let color = [0.4, 0.8, 1.6];
-        assert!(close3(apply_tone_mapping(color, 1.0, ToneMappingMode::Linear), linear_tone_mapping(color, 1.0)));
-        assert!(close3(apply_tone_mapping(color, 1.0, ToneMappingMode::Reinhard), reinhard_tone_mapping(color, 1.0)));
-        assert!(close3(apply_tone_mapping(color, 1.0, ToneMappingMode::Cineon), cineon_tone_mapping(color, 1.0)));
-        assert!(close3(apply_tone_mapping(color, 1.0, ToneMappingMode::AcesFilmic), aces_filmic_tone_mapping(color, 1.0)));
-        assert!(close3(apply_tone_mapping(color, 1.0, ToneMappingMode::AgX), agx_tone_mapping(color, 1.0)));
-        assert!(close3(apply_tone_mapping(color, 1.0, ToneMappingMode::Neutral), neutral_tone_mapping(color, 1.0)));
+        assert!(close3(
+            apply_tone_mapping(color, 1.0, ToneMappingMode::Linear),
+            linear_tone_mapping(color, 1.0)
+        ));
+        assert!(close3(
+            apply_tone_mapping(color, 1.0, ToneMappingMode::Reinhard),
+            reinhard_tone_mapping(color, 1.0)
+        ));
+        assert!(close3(
+            apply_tone_mapping(color, 1.0, ToneMappingMode::Cineon),
+            cineon_tone_mapping(color, 1.0)
+        ));
+        assert!(close3(
+            apply_tone_mapping(color, 1.0, ToneMappingMode::AcesFilmic),
+            aces_filmic_tone_mapping(color, 1.0)
+        ));
+        assert!(close3(
+            apply_tone_mapping(color, 1.0, ToneMappingMode::AgX),
+            agx_tone_mapping(color, 1.0)
+        ));
+        assert!(close3(
+            apply_tone_mapping(color, 1.0, ToneMappingMode::Neutral),
+            neutral_tone_mapping(color, 1.0)
+        ));
     }
 
     // ---- sRGB transfer ----------------------------------------------------
@@ -1580,8 +1672,14 @@ mod tests {
             ColorSpaceRef::Working.resolve(ColorSpace::Srgb),
             ColorManagement::working_color_space()
         );
-        assert_eq!(ColorSpaceRef::Output.resolve(ColorSpace::Srgb), ColorSpace::Srgb);
-        assert_eq!(ColorSpaceRef::Space(ColorSpace::LinearSrgb).resolve(ColorSpace::Srgb), ColorSpace::LinearSrgb);
+        assert_eq!(
+            ColorSpaceRef::Output.resolve(ColorSpace::Srgb),
+            ColorSpace::Srgb
+        );
+        assert_eq!(
+            ColorSpaceRef::Space(ColorSpace::LinearSrgb).resolve(ColorSpace::Srgb),
+            ColorSpace::LinearSrgb
+        );
         assert!(ColorSpaceRef::Working.is_working());
         assert!(ColorSpaceRef::Output.is_output());
         assert!(!ColorSpaceRef::Space(ColorSpace::Srgb).is_working());
@@ -1621,13 +1719,15 @@ mod tests {
 
     #[test]
     fn convert_color_space_srgb_to_linear() {
-        let out = convert_color_space_rgb([0.5, 0.5, 0.5], ColorSpace::Srgb, ColorSpace::LinearSrgb);
+        let out =
+            convert_color_space_rgb([0.5, 0.5, 0.5], ColorSpace::Srgb, ColorSpace::LinearSrgb);
         assert!(close3(out, [0.214_041_1; 3]));
     }
 
     #[test]
     fn convert_color_space_linear_to_srgb() {
-        let out = convert_color_space_rgb([0.5, 0.5, 0.5], ColorSpace::LinearSrgb, ColorSpace::Srgb);
+        let out =
+            convert_color_space_rgb([0.5, 0.5, 0.5], ColorSpace::LinearSrgb, ColorSpace::Srgb);
         assert!(close3(out, [0.735_360_6; 3]));
     }
 
@@ -1666,7 +1766,10 @@ mod tests {
             ColorSpaceRef::Space(ColorSpace::LinearSrgb),
         );
         let out = node.build(&mut a, ColorSpace::Srgb);
-        assert!(matches!(*a.get(out).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -1676,7 +1779,10 @@ mod tests {
         let node = ColorSpaceNode::new(input, ColorSpaceRef::Working, ColorSpaceRef::Output);
         let out = node.build(&mut a, ColorSpace::Srgb);
         // working = linear sRGB, output = sRGB -> conversion happens.
-        assert!(matches!(*a.get(out).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -1722,7 +1828,10 @@ mod tests {
         let exposure = f(&mut a, 1.0);
         let node = ToneMappingNode::new(ToneMappingMode::AcesFilmic, exposure);
         let out = node.build(&mut a, input);
-        assert!(matches!(*a.get(out).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -1756,7 +1865,9 @@ mod tests {
         let mut a = arena();
         let context = v4(&mut a, [0.5, 0.5, 0.5, 1.0]);
         assert_eq!(
-            tone_mapping().mode(ToneMappingMode::AgX).build(&mut a, context),
+            tone_mapping()
+                .mode(ToneMappingMode::AgX)
+                .build(&mut a, context),
             Err(ToneMappingError::MissingExposure)
         );
     }
@@ -1766,7 +1877,10 @@ mod tests {
         let mut a = arena();
         let context = v4(&mut a, [0.5, 0.5, 0.5, 1.0]);
         let exposure = f(&mut a, 1.0);
-        let out = tone_mapping().exposure(exposure).build(&mut a, context).expect("build");
+        let out = tone_mapping()
+            .exposure(exposure)
+            .build(&mut a, context)
+            .expect("build");
         assert_eq!(out, context);
     }
 
@@ -1780,7 +1894,10 @@ mod tests {
             .exposure(exposure)
             .build(&mut a, context)
             .expect("build");
-        assert!(matches!(*a.get(out).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     #[test]
@@ -1804,7 +1921,10 @@ mod tests {
         let color = v4(&mut a, [0.5, 0.5, 0.5, 1.0]);
         let exposure = f(&mut a, 1.0);
         let out = tone_mapping_node(&mut a, ToneMappingMode::Neutral, exposure, color);
-        assert!(matches!(*a.get(out).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 
     // ---- node expression structure ---------------------------------------
@@ -1915,16 +2035,34 @@ mod tests {
 
     #[test]
     fn blend_screen_known_values() {
-        assert!(close(blend_screen([0.5, 0.5, 0.5], [0.5, 0.5, 0.5])[0], 0.75));
-        assert!(close(blend_screen([0.0, 0.0, 0.0], [0.5, 0.5, 0.5])[0], 0.5));
-        assert!(close(blend_screen([1.0, 1.0, 1.0], [0.5, 0.5, 0.5])[0], 1.0));
+        assert!(close(
+            blend_screen([0.5, 0.5, 0.5], [0.5, 0.5, 0.5])[0],
+            0.75
+        ));
+        assert!(close(
+            blend_screen([0.0, 0.0, 0.0], [0.5, 0.5, 0.5])[0],
+            0.5
+        ));
+        assert!(close(
+            blend_screen([1.0, 1.0, 1.0], [0.5, 0.5, 0.5])[0],
+            1.0
+        ));
     }
 
     #[test]
     fn blend_overlay_known_values() {
-        assert!(close(blend_overlay([0.25, 0.25, 0.25], [0.5, 0.5, 0.5])[0], 0.25));
-        assert!(close(blend_overlay([0.75, 0.75, 0.75], [0.5, 0.5, 0.5])[0], 0.75));
-        assert!(close(blend_overlay([0.5, 0.5, 0.5], [0.5, 0.5, 0.5])[0], 0.5));
+        assert!(close(
+            blend_overlay([0.25, 0.25, 0.25], [0.5, 0.5, 0.5])[0],
+            0.25
+        ));
+        assert!(close(
+            blend_overlay([0.75, 0.75, 0.75], [0.5, 0.5, 0.5])[0],
+            0.75
+        ));
+        assert!(close(
+            blend_overlay([0.5, 0.5, 0.5], [0.5, 0.5, 0.5])[0],
+            0.5
+        ));
     }
 
     #[test]
@@ -1957,6 +2095,9 @@ mod tests {
         let base = v4(&mut a, [0.5, 0.5, 0.5, 0.5]);
         let blend = v4(&mut a, [1.0, 1.0, 1.0, 0.5]);
         let out = blend_color_node(&mut a, base, blend);
-        assert!(matches!(*a.get(out).expect("root"), Node::ConstructVec4 { .. }));
+        assert!(matches!(
+            *a.get(out).expect("root"),
+            Node::ConstructVec4 { .. }
+        ));
     }
 }

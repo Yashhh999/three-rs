@@ -275,11 +275,7 @@ pub trait GeometryRaycast: Send + Sync {
     /// call — the WebGL `drawElements` / `drawArrays` count.
     fn draw_count(&self) -> u32 {
         let ic = self.index_count();
-        if ic > 0 {
-            ic
-        } else {
-            self.vertex_count()
-        }
+        if ic > 0 { ic } else { self.vertex_count() }
     }
 
     /// Local-space bounding sphere, if it has been computed.
@@ -384,7 +380,10 @@ impl Raycaster {
         scene: &Scene,
         camera: CameraHandle,
     ) -> Result<&mut Self, RaycasterError> {
-        let camera_data = scene.world.camera(camera).ok_or(RaycasterError::MissingCamera)?;
+        let camera_data = scene
+            .world
+            .camera(camera)
+            .ok_or(RaycasterError::MissingCamera)?;
         let camera_object: ObjectHandle = camera.into();
         // Read the arena's `matrix_world` (the authoritative value written by
         // `Scene::update_matrix_world`), not the SoA hot array.
@@ -810,7 +809,11 @@ fn process_triangle_range(
     let mut i = start;
     while i + 2 < end {
         let (a, b, c) = if indexed {
-            match (geometry.index(i), geometry.index(i + 1), geometry.index(i + 2)) {
+            match (
+                geometry.index(i),
+                geometry.index(i + 1),
+                geometry.index(i + 2),
+            ) {
                 (Some(a), Some(b), Some(c)) => (a, b, c),
                 _ => break,
             }
@@ -819,7 +822,16 @@ fn process_triangle_range(
         };
 
         intersect_triangle_indices(
-            raycaster, local_ray, matrix_world, geometry, side, object, material_index, a, b, c,
+            raycaster,
+            local_ray,
+            matrix_world,
+            geometry,
+            side,
+            object,
+            material_index,
+            a,
+            b,
+            c,
             intersects,
         );
         i += 3;
@@ -876,9 +888,7 @@ fn intersect_triangle_indices(
     let uv = barycoord.and_then(|bary| {
         let (uva, uvb, uvc) = (geometry.uv(a), geometry.uv(b), geometry.uv(c));
         match (uva, uvb, uvc) {
-            (Some(uva), Some(uvb), Some(uvc)) => {
-                Some(interpolate_vec2(uva, uvb, uvc, bary))
-            }
+            (Some(uva), Some(uvb), Some(uvc)) => Some(interpolate_vec2(uva, uvb, uvc, bary)),
             _ => None,
         }
     });
@@ -954,7 +964,9 @@ mod tests {
 
     impl TestScene {
         fn new() -> Self {
-            Self { scene: Scene::new() }
+            Self {
+                scene: Scene::new(),
+            }
         }
 
         /// Adds a mesh object with the given local bounding sphere.
@@ -1020,10 +1032,8 @@ mod tests {
 
     #[test]
     fn raycaster_with_ray() {
-        let raycaster = Raycaster::with_ray(
-            Vector3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, -1.0),
-        );
+        let raycaster =
+            Raycaster::with_ray(Vector3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, -1.0));
         assert_eq!(raycaster.ray.origin, Vector3::new(1.0, 2.0, 3.0));
         assert_eq!(raycaster.ray.direction, Vector3::NEG_UNIT_Z);
         assert_eq!(raycaster.near, 0.0);
@@ -1073,10 +1083,22 @@ mod tests {
         let tz = -(far + near) / (far - near);
         let mut m = Matrix4::identity();
         m.elements = [
-            1.0 / x, 0.0, 0.0, 0.0, //
-            0.0, 1.0 / y, 0.0, 0.0, //
-            0.0, 0.0, 1.0 / z, 0.0, //
-            -tx / x, -ty / y, -tz / z, 1.0, //
+            1.0 / x,
+            0.0,
+            0.0,
+            0.0, //
+            0.0,
+            1.0 / y,
+            0.0,
+            0.0, //
+            0.0,
+            0.0,
+            1.0 / z,
+            0.0, //
+            -tx / x,
+            -ty / y,
+            -tz / z,
+            1.0, //
         ];
         m
     }
@@ -1127,7 +1149,11 @@ mod tests {
         assert_eq!(raycaster.camera, Some(camera));
         assert_eq!(raycaster.ray.origin, Vector3::new(0.0, 0.0, 5.0));
         // The unprojected direction must point into the scene.
-        assert!(raycaster.ray.direction.z < 0.0, "direction = {:?}", raycaster.ray.direction);
+        assert!(
+            raycaster.ray.direction.z < 0.0,
+            "direction = {:?}",
+            raycaster.ray.direction
+        );
         assert!((raycaster.ray.direction.length() - 1.0).abs() < 1e-4);
 
         // A ray through the center of the screen must point straight down -Z.
@@ -1144,7 +1170,8 @@ mod tests {
         scene.object_mut(camera_object).position = Vector3::new(0.0, 0.0, 5.0);
         scene.update_matrix_world(true);
 
-        let (left, right, top, bottom, near, far) = (-1.0f32, 1.0f32, 1.0f32, -1.0f32, 0.1f32, 100.0f32);
+        let (left, right, top, bottom, near, far) =
+            (-1.0f32, 1.0f32, 1.0f32, -1.0f32, 0.1f32, 100.0f32);
         let projection = Matrix4::make_orthographic(left, right, top, bottom, near, far);
         let projection_inverse = orthographic_inverse(left, right, top, bottom, near, far);
 
@@ -1218,7 +1245,10 @@ mod tests {
 
     #[test]
     fn raycaster_set_from_camera_data() {
-        let mut camera = Camera::new_with_kind(CameraKind::Perspective { fov: 1.0, aspect: 1.0 });
+        let mut camera = Camera::new_with_kind(CameraKind::Perspective {
+            fov: 1.0,
+            aspect: 1.0,
+        });
         camera.projection_matrix = Matrix4::identity();
         camera.projection_matrix_inverse = Matrix4::identity();
         let camera_world = Matrix4::make_translation(0.0, 0.0, 5.0);
@@ -1347,7 +1377,11 @@ mod tests {
 
         // Raycaster on layer 1: only the layer-one mesh.
         raycaster.layers.set(1);
-        assert!(raycaster.intersect_object(&ts.scene, default_layer, true).is_empty());
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, default_layer, true)
+                .is_empty()
+        );
         let hits = raycaster.intersect_object(&ts.scene, layer_one, true);
         assert_eq!(hits.len(), 1);
 
@@ -1362,7 +1396,11 @@ mod tests {
         ts.scene.object_mut(parent).layers.set(1);
         ts.scene.add_child(parent, layer_one);
         raycaster.layers.set(0);
-        assert!(raycaster.intersect_object(&ts.scene, parent, true).is_empty());
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, parent, true)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1458,7 +1496,11 @@ mod tests {
         let mut raycaster = Raycaster::new();
         raycaster.set(Vector3::ZERO, Vector3::NEG_UNIT_Z);
         let stale = ObjectHandle::from_handle(crate::handle::Handle::new(999, 0));
-        assert!(raycaster.intersect_object(&ts.scene, stale, true).is_empty());
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, stale, true)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1601,11 +1643,7 @@ mod tests {
                     Vector3::new(1.0, -1.0, 0.0),
                     Vector3::new(0.0, 1.0, 0.0),
                 ],
-                normals: Some(vec![
-                    Vector3::UNIT_Z,
-                    Vector3::UNIT_Z,
-                    Vector3::UNIT_Z,
-                ]),
+                normals: Some(vec![Vector3::UNIT_Z, Vector3::UNIT_Z, Vector3::UNIT_Z]),
                 uvs: Some(vec![
                     Vector2::new(0.0, 0.0),
                     Vector2::new(1.0, 0.0),
@@ -1702,7 +1740,11 @@ mod tests {
         assert_eq!(intersects.len(), 1);
         let hit = intersects[0];
         assert_eq!(hit.object, object);
-        assert!((hit.distance - 5.0).abs() < 1e-4, "distance = {}", hit.distance);
+        assert!(
+            (hit.distance - 5.0).abs() < 1e-4,
+            "distance = {}",
+            hit.distance
+        );
         assert!((hit.point.z - 0.0).abs() < 1e-4);
         assert!(hit.face.is_some());
         let face = hit.face.unwrap();

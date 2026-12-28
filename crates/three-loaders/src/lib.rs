@@ -22,8 +22,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod cache;
 pub mod exr_loader;
-pub mod file_loader;
 pub mod fbx_loader;
+pub mod file_loader;
 pub mod gltf_loader;
 pub mod hdr_loader;
 pub mod image_loader;
@@ -39,9 +39,9 @@ pub use cache::*;
 #[allow(unused_imports)]
 pub use exr_loader::*;
 #[allow(unused_imports)]
-pub use file_loader::*;
-#[allow(unused_imports)]
 pub use fbx_loader::*;
+#[allow(unused_imports)]
+pub use file_loader::*;
 #[allow(unused_imports)]
 pub use gltf_loader::*;
 #[allow(unused_imports)]

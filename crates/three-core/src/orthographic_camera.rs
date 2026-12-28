@@ -14,8 +14,8 @@
 //! [`OrthographicCamera::from_camera`].
 
 use crate::camera::{
-    compose_matrix4, invert_matrix4, matrix_position, orthographic_projection,
-    quaternion_from_rotation_matrix, CoordinateSystem, Camera, CameraKind, ViewOffset,
+    Camera, CameraKind, CoordinateSystem, ViewOffset, compose_matrix4, invert_matrix4,
+    matrix_position, orthographic_projection, quaternion_from_rotation_matrix,
 };
 use crate::layers::Layers;
 use three_math::{Matrix4, Vector3};
@@ -282,8 +282,8 @@ mod tests {
     #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
 
     use super::*;
-    use crate::camera::multiply_matrices4;
     use crate::CameraKind;
+    use crate::camera::multiply_matrices4;
 
     /// Asserts two floats are within `eps` (absolute).
     fn assert_near(actual: f32, expected: f32, eps: f32) {
@@ -297,10 +297,7 @@ mod tests {
     fn assert_elements(actual: &[f32; 16], expected: &[f32; 16]) {
         for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
             let eps = 1e-5 * e.abs().max(1.0);
-            assert!(
-                (a - e).abs() <= eps,
-                "element[{i}] expected {e}, got {a}"
-            );
+            assert!((a - e).abs() <= eps, "element[{i}] expected {e}, got {a}");
         }
     }
 
@@ -327,16 +324,44 @@ mod tests {
         // translation column, elements[12]/[13]).
         let camera = OrthographicCamera::new(-1.0, 1.0, 1.0, -1.0, 0.1, 2000.0);
         let expected = [
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.001000050002500125, 0.0, -0.0,
-            -0.0, -1.00010000500025, 1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.001000050002500125,
+            0.0,
+            -0.0,
+            -0.0,
+            -1.00010000500025,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
         // Asymmetric frustum (-2, 2, 3, -1): x = y = 0.5, b = -0.5.
         let camera = OrthographicCamera::new(-2.0, 2.0, 3.0, -1.0, 0.1, 2000.0);
         let expected = [
-            0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.001000050002500125, 0.0, -0.0,
-            -0.5, -1.00010000500025, 1.0,
+            0.5,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.5,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.001000050002500125,
+            0.0,
+            -0.0,
+            -0.5,
+            -1.00010000500025,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -345,8 +370,22 @@ mod tests {
         camera.coordinate_system = CoordinateSystem::WebGpu;
         camera.update_projection_matrix();
         let expected = [
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.0005000250012500625, 0.0, -0.0,
-            -0.0, -0.00005000250012500625, 1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.0005000250012500625,
+            0.0,
+            -0.0,
+            -0.0,
+            -0.00005000250012500625,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -355,8 +394,22 @@ mod tests {
         camera.reversed_depth = true;
         camera.update_projection_matrix();
         let expected = [
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0005000250012500625, 0.0, -0.0,
-            -0.0, 1.0000500025001249, 1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0005000250012500625,
+            0.0,
+            -0.0,
+            -0.0,
+            1.0000500025001249,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
     }
@@ -369,8 +422,22 @@ mod tests {
         camera.zoom = 2.0;
         camera.update_projection_matrix();
         let expected = [
-            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, -0.001000050002500125, 0.0, -0.0,
-            -0.0, -1.00010000500025, 1.0,
+            2.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.001000050002500125,
+            0.0,
+            -0.0,
+            -0.0,
+            -1.00010000500025,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -381,8 +448,16 @@ mod tests {
         assert_near(camera.projection_matrix.elements[5], 0.5, 1e-6);
 
         // The near/far terms are unaffected by zoom.
-        assert_near(camera.projection_matrix.elements[10], -0.001000050002500125, 1e-6);
-        assert_near(camera.projection_matrix.elements[14], -1.00010000500025, 1e-6);
+        assert_near(
+            camera.projection_matrix.elements[10],
+            -0.001000050002500125,
+            1e-6,
+        );
+        assert_near(
+            camera.projection_matrix.elements[14],
+            -1.00010000500025,
+            1e-6,
+        );
     }
 
     #[test]
@@ -393,16 +468,44 @@ mod tests {
         // right = -1 + (2/1920)*640 = -1/3, so x = 3 and a = 2.
         camera.set_view_offset(1920.0, 1080.0, 0.0, 0.0, 640.0, 1080.0);
         let expected = [
-            3.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.001000050002500125, 0.0,
-            2.0000000000000004, -0.0, -1.00010000500025, 1.0,
+            3.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.001000050002500125,
+            0.0,
+            2.0000000000000004,
+            -0.0,
+            -1.00010000500025,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
         // clearViewOffset restores the full frustum.
         camera.clear_view_offset();
         let expected = [
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.001000050002500125, 0.0, -0.0,
-            -0.0, -1.00010000500025, 1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.001000050002500125,
+            0.0,
+            -0.0,
+            -0.0,
+            -1.00010000500025,
+            1.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -470,7 +573,9 @@ mod tests {
         camera.matrix_world.elements[13] = 2.0;
         camera.matrix_world.elements[14] = 3.0;
         camera.update_matrix_world_inverse();
-        let expected = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, -3.0, 1.0];
+        let expected = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, -3.0, 1.0,
+        ];
         assert_elements(&camera.matrix_world_inverse.elements, &expected);
     }
 

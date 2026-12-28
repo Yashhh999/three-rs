@@ -202,7 +202,9 @@ impl Skeleton {
                         .object(parent)
                         .is_some_and(|parent_object| parent_object.kind == ObjectKind::Bone);
                     if is_bone {
-                        world.object(parent).map(|parent_object| parent_object.matrix_world)
+                        world
+                            .object(parent)
+                            .map(|parent_object| parent_object.matrix_world)
                     } else {
                         None
                     }
@@ -221,7 +223,11 @@ impl Skeleton {
             }
 
             let matrix = object.matrix;
-            matrix.decompose(&mut object.position, &mut object.quaternion, &mut object.scale);
+            matrix.decompose(
+                &mut object.position,
+                &mut object.quaternion,
+                &mut object.scale,
+            );
         }
     }
 
@@ -591,7 +597,9 @@ mod tests {
         child.position = Vector3::new(0.0, 2.0, 0.0);
         child.update_matrix();
         child.parent = Some(root_handle);
-        child.matrix_world.multiply_matrices(&root_matrix_world, &child.matrix);
+        child
+            .matrix_world
+            .multiply_matrices(&root_matrix_world, &child.matrix);
         let child_handle = world.insert_object(child);
 
         let mut skeleton = Skeleton::new(vec![root_handle, child_handle]);
@@ -615,7 +623,10 @@ mod tests {
 
         // World matrices are restored to the bind pose.
         let root_world = world.object(root_handle).expect("root").matrix_world;
-        assert!(approx_eq(root_world, Matrix4::make_translation(1.0, 0.0, 0.0)));
+        assert!(approx_eq(
+            root_world,
+            Matrix4::make_translation(1.0, 0.0, 0.0)
+        ));
         let child_world = world.object(child_handle).expect("child").matrix_world;
         let mut expected_child = Matrix4::make_translation(1.0, 0.0, 0.0);
         expected_child.multiply(&Matrix4::make_translation(0.0, 2.0, 0.0));
@@ -670,7 +681,10 @@ mod tests {
         let unnamed_handle = world.insert_object(Object3D::with_kind(ObjectKind::Bone));
 
         let skeleton = Skeleton::new(vec![unnamed_handle, named_handle]);
-        assert_eq!(skeleton.get_bone_by_name(&world, "hand"), Some(named_handle));
+        assert_eq!(
+            skeleton.get_bone_by_name(&world, "hand"),
+            Some(named_handle)
+        );
         assert_eq!(skeleton.get_bone_by_name(&world, "missing"), None);
     }
 

@@ -16,8 +16,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use crate::polyhedron_geometry::build_polyhedron;
 use crate::BufferGeometry;
+use crate::polyhedron_geometry::build_polyhedron;
 
 /// The golden ratio `φ = (1 + √5) / 2`, matching the upstream `t`.
 #[inline]
@@ -32,12 +32,9 @@ fn vertices() -> Vec<f32> {
     vec![
         // (±1, ±1, ±1)
         -1.0, -1.0, -1.0, -1.0, -1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0, -1.0, -1.0, 1.0,
-        -1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0,
-        // (0, ±1/φ, ±φ)
-        0.0, -r, -t, 0.0, -r, t, 0.0, r, -t, 0.0, r, t,
-        // (±1/φ, ±φ, 0)
-        -r, -t, 0.0, -r, t, 0.0, r, -t, 0.0, r, t, 0.0,
-        // (±φ, 0, ±1/φ)
+        -1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, // (0, ±1/φ, ±φ)
+        0.0, -r, -t, 0.0, -r, t, 0.0, r, -t, 0.0, r, t, // (±1/φ, ±φ, 0)
+        -r, -t, 0.0, -r, t, 0.0, r, -t, 0.0, r, t, 0.0, // (±φ, 0, ±1/φ)
         -t, 0.0, -r, t, 0.0, -r, -t, 0.0, r, t, 0.0, r,
     ]
 }
@@ -46,10 +43,9 @@ fn vertices() -> Vec<f32> {
 /// in upstream order. 36 triangles = 108 indices.
 const INDICES: [u32; 108] = [
     3, 11, 7, 3, 7, 15, 3, 15, 13, 7, 19, 17, 7, 17, 6, 7, 6, 15, 17, 4, 8, 17, 8, 10, 17, 10, 6,
-    8, 0, 16, 8, 16, 2, 8, 2, 10, 0, 12, 1, 0, 1, 18, 0, 18, 16, 6, 10, 2, 6, 2, 13, 6, 13, 15,
-    2, 16, 18, 2, 18, 3, 2, 3, 13, 18, 1, 9, 18, 9, 11, 18, 11, 3, 4, 14, 12, 4, 12, 0, 4, 0, 8,
-    11, 9, 5, 11, 5, 19, 11, 19, 7, 19, 5, 14, 19, 14, 4, 19, 4, 17, 1, 12, 14, 1, 14, 5, 1, 5,
-    9,
+    8, 0, 16, 8, 16, 2, 8, 2, 10, 0, 12, 1, 0, 1, 18, 0, 18, 16, 6, 10, 2, 6, 2, 13, 6, 13, 15, 2,
+    16, 18, 2, 18, 3, 2, 3, 13, 18, 1, 9, 18, 9, 11, 18, 11, 3, 4, 14, 12, 4, 12, 0, 4, 0, 8, 11,
+    9, 5, 11, 5, 19, 11, 19, 7, 19, 5, 14, 19, 14, 4, 19, 4, 17, 1, 12, 14, 1, 14, 5, 1, 5, 9,
 ];
 
 /// Parameters for [`DodecahedronGeometry`].
@@ -64,7 +60,10 @@ pub struct DodecahedronParameters {
 impl Default for DodecahedronParameters {
     /// Returns the upstream constructor defaults: `radius = 1`, `detail = 0`.
     fn default() -> Self {
-        Self { radius: 1.0, detail: 0 }
+        Self {
+            radius: 1.0,
+            detail: 0,
+        }
     }
 }
 
@@ -86,7 +85,10 @@ impl DodecahedronGeometry {
     pub fn new(parameters: DodecahedronParameters) -> Self {
         let vertices = vertices();
         let geometry = build_polyhedron(&vertices, &INDICES, parameters.radius, parameters.detail);
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -194,7 +196,10 @@ mod tests {
             ((1.0 / s) * 1e6).round() as i32,
             ((1.0 / s) * 1e6).round() as i32,
         ];
-        assert!(unique.contains(&corner), "missing cube corner in {unique:?}");
+        assert!(
+            unique.contains(&corner),
+            "missing cube corner in {unique:?}"
+        );
     }
 
     #[test]
@@ -217,14 +222,24 @@ mod tests {
     fn test_dodecahedron_detail_subdivision() {
         // 36 triangles * (detail + 1)^2 triangles * 3 vertices.
         for (detail, expected) in [(0_u32, 108_usize), (1, 432), (2, 972), (3, 1728)] {
-            let geometry = DodecahedronGeometry::new(DodecahedronParameters { radius: 1.0, detail });
-            assert_eq!(geometry.vertex_count() as usize, expected, "detail={detail}");
+            let geometry = DodecahedronGeometry::new(DodecahedronParameters {
+                radius: 1.0,
+                detail,
+            });
+            assert_eq!(
+                geometry.vertex_count() as usize,
+                expected,
+                "detail={detail}"
+            );
         }
     }
 
     #[test]
     fn test_dodecahedron_radius() {
-        let geometry = DodecahedronGeometry::new(DodecahedronParameters { radius: 4.0, detail: 1 });
+        let geometry = DodecahedronGeometry::new(DodecahedronParameters {
+            radius: 4.0,
+            detail: 1,
+        });
         let positions = f32_array(&geometry, "position");
         for chunk in positions.chunks_exact(3) {
             let v = Vector3::new(chunk[0], chunk[1], chunk[2]);
@@ -243,7 +258,10 @@ mod tests {
             assert!(approx(n.length(), 1.0));
         }
         // detail > 0 -> smooth radial normals.
-        let smooth = DodecahedronGeometry::new(DodecahedronParameters { radius: 1.0, detail: 1 });
+        let smooth = DodecahedronGeometry::new(DodecahedronParameters {
+            radius: 1.0,
+            detail: 1,
+        });
         let positions = f32_array(&smooth, "position");
         let normals = f32_array(&smooth, "normal");
         for (p, n) in positions.chunks_exact(3).zip(normals.chunks_exact(3)) {

@@ -61,8 +61,8 @@ use three_math::math_utils::clamp;
 use three_math::{Color, Euler, Plane, Vector2};
 
 use crate::material::{
-    copy_accessors, impl_material, material_parameters, ref_accessors, Blending, BlendingEquation,
-    BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
+    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc,
+    StencilOp, Uuid, copy_accessors, impl_material, material_parameters, ref_accessors,
 };
 use crate::mesh_standard::{MeshStandardMaterial, MeshStandardMaterialParameters};
 

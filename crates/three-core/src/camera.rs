@@ -184,7 +184,14 @@ impl ViewOffset {
             self.height,
             if self.enabled { 1.0 } else { 0.0 },
             0.0,
-            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
         ];
         matrix
     }
@@ -197,8 +204,15 @@ impl ViewOffset {
     #[must_use]
     pub fn from_matrix(matrix: &Matrix4) -> Option<Self> {
         let e = &matrix.elements;
-        if e[7] != 0.0 || e[8] != 0.0 || e[9] != 0.0 || e[10] != 0.0 || e[11] != 0.0
-            || e[12] != 0.0 || e[13] != 0.0 || e[14] != 0.0 || e[15] != 0.0
+        if e[7] != 0.0
+            || e[8] != 0.0
+            || e[9] != 0.0
+            || e[10] != 0.0
+            || e[11] != 0.0
+            || e[12] != 0.0
+            || e[13] != 0.0
+            || e[14] != 0.0
+            || e[15] != 0.0
         {
             return None;
         }
@@ -262,7 +276,10 @@ impl Camera {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            kind: CameraKind::Perspective { fov: 50.0, aspect: 1.0 },
+            kind: CameraKind::Perspective {
+                fov: 50.0,
+                aspect: 1.0,
+            },
             zoom: 1.0,
             near: 0.1,
             far: 2000.0,
@@ -938,7 +955,11 @@ pub(crate) fn multiply_matrices4(a: &Matrix4, b: &Matrix4) -> Matrix4 {
 
 /// Composes a local transform matrix (upstream `Matrix4.compose`).
 #[must_use]
-pub(crate) fn compose_matrix4(position: &Vector3, quaternion: &Quaternion, scale: &Vector3) -> Matrix4 {
+pub(crate) fn compose_matrix4(
+    position: &Vector3,
+    quaternion: &Quaternion,
+    scale: &Vector3,
+) -> Matrix4 {
     let x = quaternion.x;
     let y = quaternion.y;
     let z = quaternion.z;
@@ -1225,10 +1246,7 @@ mod tests {
     fn assert_elements(actual: &[f32; 16], expected: &[f32; 16]) {
         for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
             let eps = 1e-5 * e.abs().max(1.0);
-            assert!(
-                (a - e).abs() <= eps,
-                "element[{i}] expected {e}, got {a}"
-            );
+            assert!((a - e).abs() <= eps, "element[{i}] expected {e}, got {a}");
         }
     }
 
@@ -1256,7 +1274,10 @@ mod tests {
         assert!(!camera.is_orthographic());
         assert!(!camera.is_array());
         assert!(!camera.is_cube());
-        assert_elements(&camera.projection_matrix.elements, &Matrix4::identity().elements);
+        assert_elements(
+            &camera.projection_matrix.elements,
+            &Matrix4::identity().elements,
+        );
         assert_elements(
             &camera.projection_matrix_inverse.elements,
             &Matrix4::identity().elements,
@@ -1352,7 +1373,9 @@ mod tests {
         world.elements[13] = 2.0;
         world.elements[14] = 3.0;
         camera.update_matrix_world_inverse(&world);
-        let expected = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, -3.0, 1.0];
+        let expected = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, -3.0, 1.0,
+        ];
         assert_elements(&camera.matrix_world_inverse.elements, &expected);
 
         // Translation + rotationY(90deg) + uniform scale 2: the scale must be
@@ -1406,7 +1429,8 @@ mod tests {
         // they are exact inverses (M * M^-1 = I).
         let mut camera = Camera::new();
         camera.update_projection_matrix();
-        let product = multiply_matrices4(&camera.projection_matrix, &camera.projection_matrix_inverse);
+        let product =
+            multiply_matrices4(&camera.projection_matrix, &camera.projection_matrix_inverse);
         assert_elements(&product.elements, &Matrix4::identity().elements);
 
         // Orthographic kind.
@@ -1417,19 +1441,40 @@ mod tests {
             bottom: -1.0,
         });
         camera.update_projection_matrix();
-        let product = multiply_matrices4(&camera.projection_matrix, &camera.projection_matrix_inverse);
+        let product =
+            multiply_matrices4(&camera.projection_matrix, &camera.projection_matrix_inverse);
         assert_elements(&product.elements, &Matrix4::identity().elements);
 
         // Array kind uses the inherited perspective defaults (fov 50, aspect 1).
         let mut camera = Camera::new_with_kind(CameraKind::Array);
         camera.update_projection_matrix();
-        let expected = [2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0, -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0];
+        let expected = [
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
+        ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
         // Cube kind resets to identity (no single projection).
         let mut camera = Camera::new_with_kind(CameraKind::Cube { texture: None });
         camera.update_projection_matrix();
-        assert_elements(&camera.projection_matrix.elements, &Matrix4::identity().elements);
+        assert_elements(
+            &camera.projection_matrix.elements,
+            &Matrix4::identity().elements,
+        );
         assert_elements(
             &camera.projection_matrix_inverse.elements,
             &Matrix4::identity().elements,
@@ -1439,12 +1484,28 @@ mod tests {
     #[test]
     fn camera_update_projection_with_view_offset() {
         let mut camera = Camera::new();
-        camera.view = Some(
-            ViewOffset::new(true, 1920.0, 1080.0, 0.0, 0.0, 640.0, 1080.0).to_matrix(),
-        );
+        camera.view =
+            Some(ViewOffset::new(true, 1920.0, 1080.0, 0.0, 0.0, 640.0, 1080.0).to_matrix());
         camera.update_projection_matrix();
         // Same values as upstream PerspectiveCamera.setViewOffset(1920,1080,0,0,640,1080).
-        let expected = [3.6188554283598804, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, -2.0000000000000004, 0.0, -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0];
+        let expected = [
+            3.6188554283598804,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            -2.0000000000000004,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
+        ];
         assert_elements(&camera.projection_matrix.elements, &expected);
     }
 
@@ -1472,7 +1533,8 @@ mod tests {
     fn view_offset_packing_roundtrip() {
         let offset = ViewOffset::new(true, 1920.0, 1080.0, 640.0, 270.0, 640.0, 540.0);
         let matrix = offset.to_matrix();
-        let unpacked = ViewOffset::from_matrix(&matrix).expect("packed view offset must round-trip");
+        let unpacked =
+            ViewOffset::from_matrix(&matrix).expect("packed view offset must round-trip");
         assert_eq!(unpacked, offset);
 
         // Disabled offsets round-trip too.
@@ -1582,11 +1644,15 @@ mod tests {
         assert_near(stereo.camera_r.matrix.elements[12], 0.032, 1e-6);
         assert_elements(
             &stereo.camera_l.matrix.elements,
-            &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -0.032, 0.0, 0.0, 1.0],
+            &[
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -0.032, 0.0, 0.0, 1.0,
+            ],
         );
         assert_elements(
             &stereo.camera_r.matrix.elements,
-            &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.032, 0.0, 0.0, 1.0],
+            &[
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.032, 0.0, 0.0, 1.0,
+            ],
         );
 
         // eyeSep = 0.1 -> +/- 0.05 and a larger projection offset.

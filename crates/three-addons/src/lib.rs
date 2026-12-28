@@ -42,10 +42,10 @@ pub mod png_exporter;
 pub mod pointer_lock_controls;
 pub mod prelude;
 pub mod render_pass;
-pub mod ssao_pass;
-pub mod smaa_pass;
 pub mod shader_pass;
 pub mod skeleton_helper;
+pub mod smaa_pass;
+pub mod ssao_pass;
 pub mod trackball_controls;
 pub mod vertex_normals_helper;
 
@@ -84,13 +84,13 @@ pub use pointer_lock_controls::*;
 #[allow(unused_imports)]
 pub use render_pass::*;
 #[allow(unused_imports)]
-pub use ssao_pass::*;
-#[allow(unused_imports)]
-pub use smaa_pass::*;
-#[allow(unused_imports)]
 pub use shader_pass::*;
 #[allow(unused_imports)]
 pub use skeleton_helper::*;
+#[allow(unused_imports)]
+pub use smaa_pass::*;
+#[allow(unused_imports)]
+pub use ssao_pass::*;
 #[allow(unused_imports)]
 pub use trackball_controls::*;
 #[allow(unused_imports)]

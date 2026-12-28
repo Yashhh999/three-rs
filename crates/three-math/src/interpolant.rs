@@ -56,7 +56,7 @@
     clippy::unreadable_literal,
     clippy::excessive_precision,
     clippy::float_cmp,
-    clippy::neg_cmp_op_on_partial_ord,
+    clippy::neg_cmp_op_on_partial_ord
 )]
 
 use std::fmt::Debug;
@@ -148,11 +148,7 @@ pub struct InterpolantBase {
 impl InterpolantBase {
     /// Builds a base interpolant with a zero-initialized result buffer of
     /// `value_size` elements (upstream `new sampleValues.constructor(sampleSize)`).
-    pub fn new(
-        parameter_positions: Vec<f32>,
-        sample_values: Vec<f32>,
-        value_size: usize,
-    ) -> Self {
+    pub fn new(parameter_positions: Vec<f32>, sample_values: Vec<f32>, value_size: usize) -> Self {
         Self::with_result_buffer(
             parameter_positions,
             sample_values,
@@ -292,7 +288,9 @@ impl InterpolantBase {
                                 // after end
                                 let i1 = len;
                                 self.cached_index = i1;
-                                return Seek::CopySample { index: i1 as isize - 1 };
+                                return Seek::CopySample {
+                                    index: i1 as isize - 1,
+                                };
                             }
                             if i1 == give_up_at {
                                 break;
@@ -370,7 +368,9 @@ impl InterpolantBase {
             if t1.is_none() {
                 let i1 = len;
                 self.cached_index = i1;
-                return Seek::CopySample { index: i1 as isize - 1 };
+                return Seek::CopySample {
+                    index: i1 as isize - 1,
+                };
             }
         }
 
@@ -379,7 +379,11 @@ impl InterpolantBase {
         // panic-free without an `unwrap()`.
         let i1 = i1 as usize;
         self.cached_index = i1;
-        Seek::Interval { i1, t0: t0.unwrap_or(f32::NAN), t1: t1.unwrap_or(f32::NAN) }
+        Seek::Interval {
+            i1,
+            t0: t0.unwrap_or(f32::NAN),
+            t1: t1.unwrap_or(f32::NAN),
+        }
     }
 }
 
@@ -525,11 +529,7 @@ pub struct LinearInterpolant {
 
 impl LinearInterpolant {
     /// Builds a linear interpolant with a zero-initialized result buffer.
-    pub fn new(
-        parameter_positions: Vec<f32>,
-        sample_values: Vec<f32>,
-        sample_size: usize,
-    ) -> Self {
+    pub fn new(parameter_positions: Vec<f32>, sample_values: Vec<f32>, sample_size: usize) -> Self {
         Self {
             base: InterpolantBase::new(parameter_positions, sample_values, sample_size),
         }
@@ -577,8 +577,8 @@ impl Interpolant for LinearInterpolant {
         let result = &mut base.result_buffer;
         for (i, slot) in result.iter_mut().enumerate() {
             let index = i as isize;
-            *slot = read(values, offset0 + index) * weight0
-                + read(values, offset1 + index) * weight1;
+            *slot =
+                read(values, offset0 + index) * weight0 + read(values, offset1 + index) * weight1;
         }
         &base.result_buffer
     }
@@ -601,11 +601,7 @@ pub struct CubicInterpolant {
 impl CubicInterpolant {
     /// Builds a cubic interpolant with zero-curvature endings and a
     /// zero-initialized result buffer.
-    pub fn new(
-        parameter_positions: Vec<f32>,
-        sample_values: Vec<f32>,
-        sample_size: usize,
-    ) -> Self {
+    pub fn new(parameter_positions: Vec<f32>, sample_values: Vec<f32>, sample_size: usize) -> Self {
         Self::with_result_buffer(
             parameter_positions,
             sample_values,
@@ -714,8 +710,12 @@ impl Interpolant for CubicInterpolant {
     }
 
     fn interpolate(&mut self, i1: usize, t0: f32, t: f32, t1: f32) -> &[f32] {
-        let (weight_prev, offset_prev, weight_next, offset_next) =
-            (self.weight_prev, self.offset_prev, self.weight_next, self.offset_next);
+        let (weight_prev, offset_prev, weight_next, offset_next) = (
+            self.weight_prev,
+            self.offset_prev,
+            self.weight_next,
+            self.offset_next,
+        );
 
         let base = &mut self.base;
         let stride = base.value_size;
@@ -758,11 +758,7 @@ pub struct DiscreteInterpolant {
 
 impl DiscreteInterpolant {
     /// Builds a discrete interpolant with a zero-initialized result buffer.
-    pub fn new(
-        parameter_positions: Vec<f32>,
-        sample_values: Vec<f32>,
-        sample_size: usize,
-    ) -> Self {
+    pub fn new(parameter_positions: Vec<f32>, sample_values: Vec<f32>, sample_size: usize) -> Self {
         Self {
             base: InterpolantBase::new(parameter_positions, sample_values, sample_size),
         }
@@ -815,11 +811,7 @@ pub struct QuaternionLinearInterpolant {
 
 impl QuaternionLinearInterpolant {
     /// Builds a quaternion interpolant with a zero-initialized result buffer.
-    pub fn new(
-        parameter_positions: Vec<f32>,
-        sample_values: Vec<f32>,
-        sample_size: usize,
-    ) -> Self {
+    pub fn new(parameter_positions: Vec<f32>, sample_values: Vec<f32>, sample_size: usize) -> Self {
         Self {
             base: InterpolantBase::new(parameter_positions, sample_values, sample_size),
         }
@@ -996,7 +988,17 @@ mod tests {
         let times = [0.0, 1.0, 2.0, 3.0];
         let values = [0.0, 10.0, 20.0, 30.0];
         let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-        let expected = [[0.0], [0.0], [5.0], [10.0], [15.0], [20.0], [25.0], [30.0], [30.0]];
+        let expected = [
+            [0.0],
+            [0.0],
+            [5.0],
+            [10.0],
+            [15.0],
+            [20.0],
+            [25.0],
+            [30.0],
+            [30.0],
+        ];
 
         let mut interpolant = LinearInterpolant::new(times.to_vec(), values.to_vec(), 1);
         for (t, expected) in ts.into_iter().zip(expected) {
@@ -1018,7 +1020,17 @@ mod tests {
         let times = [0.0, 1.0, 2.0, 3.0];
         let values = [0.0, 10.0, 20.0, 30.0];
         let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-        let expected = [[0.0], [0.0], [5.0], [10.0], [15.0], [20.0], [25.0], [30.0], [30.0]];
+        let expected = [
+            [0.0],
+            [0.0],
+            [5.0],
+            [10.0],
+            [15.0],
+            [20.0],
+            [25.0],
+            [30.0],
+            [30.0],
+        ];
 
         let mut interpolant = CubicInterpolant::new(times.to_vec(), values.to_vec(), 1);
         for (t, expected) in ts.into_iter().zip(expected) {
@@ -1066,7 +1078,17 @@ mod tests {
         let times = [0.0, 1.0, 2.0, 3.0];
         let values = [0.0, 10.0, 20.0, 30.0];
         let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-        let expected = [[0.0], [0.0], [0.0], [10.0], [10.0], [20.0], [20.0], [30.0], [30.0]];
+        let expected = [
+            [0.0],
+            [0.0],
+            [0.0],
+            [10.0],
+            [10.0],
+            [20.0],
+            [20.0],
+            [30.0],
+            [30.0],
+        ];
 
         let mut interpolant = DiscreteInterpolant::new(times.to_vec(), values.to_vec(), 1);
         for (t, expected) in ts.into_iter().zip(expected) {
@@ -1077,7 +1099,16 @@ mod tests {
     #[test]
     fn quaternion_linear_interpolant_evaluate() {
         // 90-degree rotation about Z: identity -> (0,0,sqrt(1/2),sqrt(1/2)).
-        let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2];
+        let values = [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
         assert_slice_near(interpolant.evaluate(0.0), &[0.0, 0.0, 0.0, 1.0], 1e-6);
         assert_slice_near(
@@ -1106,18 +1137,28 @@ mod tests {
         // to (0.5, 0.866, 0, 0), giving the midpoint (0.866, 0.5, 0, 0).
         let values = [1.0, 0.0, 0.0, 0.0, -0.5, -0.8660254, 0.0, 0.0];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
-        assert_slice_near(
-            interpolant.evaluate(0.5),
-            &[0.8660254, 0.5, 0.0, 0.0],
-            1e-6,
-        );
+        assert_slice_near(interpolant.evaluate(0.5), &[0.8660254, 0.5, 0.0, 0.0], 1e-6);
 
         // Two quaternions per sample (stride 8). `slerpFlat` always writes to
         // `dstOffset = 0`, so the second quaternion of each sample overwrites
         // the first in the result buffer (matching upstream).
         let values = [
-            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2, // sample 0
-            0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, // sample 1
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2, // sample 0
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0, // sample 1
         ];
         let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);
         assert_slice_near(
@@ -1268,12 +1309,28 @@ mod tests {
 
         // Identical quaternions: the branch is skipped.
         let mut dst = [0.0_f32; 4];
-        slerp_flat(&mut dst, 0, &[0.0, 0.0, 0.0, 1.0], 0, &[0.0, 0.0, 0.0, 1.0], 0, 0.5);
+        slerp_flat(
+            &mut dst,
+            0,
+            &[0.0, 0.0, 0.0, 1.0],
+            0,
+            &[0.0, 0.0, 0.0, 1.0],
+            0,
+            0.5,
+        );
         assert_slice_near(&dst, &[0.0, 0.0, 0.0, 1.0], 0.0);
 
         // Small angle: normalized lerp fallback.
         let mut dst = [0.0_f32; 4];
-        slerp_flat(&mut dst, 0, &[0.0, 0.0, 0.0, 1.0], 0, &[0.0, 0.0, 0.001, 1.0], 0, 0.5);
+        slerp_flat(
+            &mut dst,
+            0,
+            &[0.0, 0.0, 0.0, 1.0],
+            0,
+            &[0.0, 0.0, 0.001, 1.0],
+            0,
+            0.5,
+        );
         let length = (dst[0] * dst[0] + dst[1] * dst[1] + dst[2] * dst[2] + dst[3] * dst[3]).sqrt();
         assert!(near(length, 1.0, 1e-5), "length = {length}");
     }

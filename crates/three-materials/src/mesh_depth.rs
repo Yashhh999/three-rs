@@ -390,7 +390,7 @@ impl Material for MeshDepthMaterial {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use three_core::{BasicDepthPacking, RGDepthPacking, RGBADepthPacking, RGBDepthPacking};
+    use three_core::{BasicDepthPacking, RGBADepthPacking, RGBDepthPacking, RGDepthPacking};
 
     fn handle(index: u32) -> TextureHandle {
         TextureHandle::from_handle(three_core::Handle::new(index, 0))

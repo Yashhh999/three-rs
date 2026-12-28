@@ -101,11 +101,7 @@ impl MorphTarget {
     /// Constructs a morph target with the given `name`, flat `positions` and
     /// flat `normals`.
     #[must_use]
-    pub fn with_positions_and_normals(
-        name: &str,
-        positions: Vec<f32>,
-        normals: Vec<f32>,
-    ) -> Self {
+    pub fn with_positions_and_normals(name: &str, positions: Vec<f32>, normals: Vec<f32>) -> Self {
         Self {
             name: name.to_string(),
             positions,
@@ -377,7 +373,11 @@ mod tests {
         assert!(!with_positions.is_empty());
         assert!(with_positions.normals.is_empty());
 
-        let both = MorphTarget::with_positions_and_normals("both", vec![1.0, 2.0, 3.0], vec![0.0, 1.0, 0.0]);
+        let both = MorphTarget::with_positions_and_normals(
+            "both",
+            vec![1.0, 2.0, 3.0],
+            vec![0.0, 1.0, 0.0],
+        );
         assert_eq!(both.vertex_count(), 1);
         assert_eq!(both.normals, vec![0.0, 1.0, 0.0]);
     }
@@ -450,7 +450,11 @@ mod tests {
     fn morph_target_influences() {
         // update_morph_targets initialises every influence to 0 and builds the
         // name -> index dictionary (Mesh.updateMorphTargets).
-        let names = vec!["smile".to_string(), "frown".to_string(), "blink".to_string()];
+        let names = vec![
+            "smile".to_string(),
+            "frown".to_string(),
+            "blink".to_string(),
+        ];
         let (influences, dictionary) = update_morph_targets(&names);
         assert_eq!(influences, vec![0.0, 0.0, 0.0]);
         assert_eq!(dictionary.get("smile"), Some(&0));
@@ -546,7 +550,10 @@ mod tests {
             ),
             ("normal".to_string(), vec![MorphTarget::new("n")]),
         ];
-        assert_eq!(morph_target_names(&attributes), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            morph_target_names(&attributes),
+            vec!["a".to_string(), "b".to_string()]
+        );
         assert!(morph_target_names(&[]).is_empty());
     }
 }

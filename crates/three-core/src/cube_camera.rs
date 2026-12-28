@@ -19,9 +19,7 @@
 //! the upstream state save/restore around the face renders (XR enabled flag,
 //! current render target, `texture.mipmapsAutoUpdate`, `needsPMREMUpdate`).
 
-use crate::camera::{
-    multiply_matrices4, look_at_matrix4, CoordinateSystem, Camera,
-};
+use crate::camera::{Camera, CoordinateSystem, look_at_matrix4, multiply_matrices4};
 use crate::handle::TextureHandle;
 use crate::layers::Layers;
 use crate::perspective_camera::PerspectiveCamera;
@@ -54,7 +52,12 @@ pub trait CubeCameraRenderer {
     ///   -Z`.
     /// * `mipmap_level` - the active mipmap level
     ///   ([`CubeCamera::active_mipmap_level`]).
-    fn set_render_target(&mut self, target: Option<TextureHandle>, cube_face: u32, mipmap_level: u32);
+    fn set_render_target(
+        &mut self,
+        target: Option<TextureHandle>,
+        cube_face: u32,
+        mipmap_level: u32,
+    );
 
     /// Renders `scene` from one cube face camera into the current render
     /// target.
@@ -239,7 +242,7 @@ mod tests {
     #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
 
     use super::*;
-    use crate::camera::{multiply_matrices4, CameraKind};
+    use crate::camera::{CameraKind, multiply_matrices4};
     use crate::handle::Handle;
     use three_math::{Matrix4, Vector3};
 
@@ -265,7 +268,12 @@ mod tests {
             self.coordinate_system
         }
 
-        fn set_render_target(&mut self, target: Option<TextureHandle>, cube_face: u32, mipmap_level: u32) {
+        fn set_render_target(
+            &mut self,
+            target: Option<TextureHandle>,
+            cube_face: u32,
+            mipmap_level: u32,
+        ) {
             self.face_calls.push((target, cube_face, mipmap_level));
         }
 
@@ -299,8 +307,16 @@ mod tests {
             assert_eq!(camera.far, 2000.0);
             assert_eq!(camera.layers.mask, 0b1);
             // fov -90, aspect 1: x = y = -1.
-            assert_near(camera.projection_matrix.elements[0], -1.0000000000000002, 1e-6);
-            assert_near(camera.projection_matrix.elements[5], -1.0000000000000002, 1e-6);
+            assert_near(
+                camera.projection_matrix.elements[0],
+                -1.0000000000000002,
+                1e-6,
+            );
+            assert_near(
+                camera.projection_matrix.elements[5],
+                -1.0000000000000002,
+                1e-6,
+            );
         }
     }
 
@@ -336,7 +352,9 @@ mod tests {
         assert_eq!(renderer.render_calls.len(), 6);
         assert_eq!(renderer.render_camera_kinds.len(), 6);
         for kind in &renderer.render_camera_kinds {
-            assert!(matches!(kind, CameraKind::Perspective { fov, aspect } if *fov == CUBE_FACE_FOV && *aspect == CUBE_FACE_ASPECT));
+            assert!(
+                matches!(kind, CameraKind::Perspective { fov, aspect } if *fov == CUBE_FACE_FOV && *aspect == CUBE_FACE_ASPECT)
+            );
         }
 
         // The coordinate system is latched on the first update.
@@ -455,10 +473,7 @@ mod tests {
         // (face-dependent), so verify the product instead of the raw column.
         for camera in &cube.cameras {
             assert_near(camera.matrix_world.elements[12], 1.0, 1e-5);
-            let product = multiply_matrices4(
-                &camera.matrix_world_inverse,
-                &camera.matrix_world,
-            );
+            let product = multiply_matrices4(&camera.matrix_world_inverse, &camera.matrix_world);
             for (i, (actual, expected)) in product
                 .elements
                 .iter()

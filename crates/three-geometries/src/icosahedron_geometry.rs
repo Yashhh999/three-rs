@@ -16,8 +16,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use crate::polyhedron_geometry::build_polyhedron;
 use crate::BufferGeometry;
+use crate::polyhedron_geometry::build_polyhedron;
 
 /// The golden ratio `φ = (1 + √5) / 2`, matching the upstream `t`.
 #[inline]
@@ -40,9 +40,8 @@ fn vertices() -> Vec<f32> {
 
 /// The twenty icosahedron faces, in upstream order.
 const INDICES: [u32; 60] = [
-    0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7,
-    1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9,
-    8, 1,
+    0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1,
+    8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
 ];
 
 /// Parameters for [`IcosahedronGeometry`].
@@ -57,7 +56,10 @@ pub struct IcosahedronParameters {
 impl Default for IcosahedronParameters {
     /// Returns the upstream constructor defaults: `radius = 1`, `detail = 0`.
     fn default() -> Self {
-        Self { radius: 1.0, detail: 0 }
+        Self {
+            radius: 1.0,
+            detail: 0,
+        }
     }
 }
 
@@ -78,7 +80,10 @@ impl IcosahedronGeometry {
     pub fn new(parameters: IcosahedronParameters) -> Self {
         let vertices = vertices();
         let geometry = build_polyhedron(&vertices, &INDICES, parameters.radius, parameters.detail);
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -195,14 +200,24 @@ mod tests {
     fn test_icosahedron_detail_subdivision() {
         // 20 faces * (detail + 1)^2 triangles * 3 vertices.
         for (detail, expected) in [(0_u32, 60_usize), (1, 240), (2, 540), (3, 960)] {
-            let geometry = IcosahedronGeometry::new(IcosahedronParameters { radius: 1.0, detail });
-            assert_eq!(geometry.vertex_count() as usize, expected, "detail={detail}");
+            let geometry = IcosahedronGeometry::new(IcosahedronParameters {
+                radius: 1.0,
+                detail,
+            });
+            assert_eq!(
+                geometry.vertex_count() as usize,
+                expected,
+                "detail={detail}"
+            );
         }
     }
 
     #[test]
     fn test_icosahedron_radius() {
-        let geometry = IcosahedronGeometry::new(IcosahedronParameters { radius: 0.5, detail: 2 });
+        let geometry = IcosahedronGeometry::new(IcosahedronParameters {
+            radius: 0.5,
+            detail: 2,
+        });
         let positions = f32_array(&geometry, "position");
         for chunk in positions.chunks_exact(3) {
             let v = Vector3::new(chunk[0], chunk[1], chunk[2]);
@@ -221,7 +236,10 @@ mod tests {
             assert!(approx(n.length(), 1.0));
         }
         // detail > 0 -> smooth radial normals.
-        let smooth = IcosahedronGeometry::new(IcosahedronParameters { radius: 1.0, detail: 1 });
+        let smooth = IcosahedronGeometry::new(IcosahedronParameters {
+            radius: 1.0,
+            detail: 1,
+        });
         let positions = f32_array(&smooth, "position");
         let normals = f32_array(&smooth, "normal");
         for (p, n) in positions.chunks_exact(3).zip(normals.chunks_exact(3)) {

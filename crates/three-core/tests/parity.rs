@@ -384,10 +384,21 @@ fn parity_camera_projection_matrix_inverse_roundtrip() {
     let projection = Matrix4::make_perspective(left, right, top, bottom, near, far);
     let mut inverse = Matrix4::identity();
     inverse.elements = [
-        (right - left) / (2.0 * near), 0.0, 0.0, 0.0, //
-        0.0, (top - bottom) / (2.0 * near), 0.0, 0.0, //
-        0.0, 0.0, 0.0, -(far - near) / (2.0 * far * near), //
-        (right + left) / (2.0 * near), (top + bottom) / (2.0 * near), -1.0,
+        (right - left) / (2.0 * near),
+        0.0,
+        0.0,
+        0.0, //
+        0.0,
+        (top - bottom) / (2.0 * near),
+        0.0,
+        0.0, //
+        0.0,
+        0.0,
+        0.0,
+        -(far - near) / (2.0 * far * near), //
+        (right + left) / (2.0 * near),
+        (top + bottom) / (2.0 * near),
+        -1.0,
         (far + near) / (2.0 * far * near), //
     ];
 

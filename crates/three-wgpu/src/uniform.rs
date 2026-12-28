@@ -66,11 +66,10 @@ use bytemuck::{Pod, bytes_of, cast_slice_mut};
 use wgpu::{BindGroupEntry, BindingResource, BufferBinding, Device, Queue, ShaderStages};
 
 use crate::buffer::{
-    Buffer, BufferError, GpuBuffer, GpuBufferDescriptor, UNIFORM_BUFFER_ALIGNMENT,
-    pad_to_alignment,
+    Buffer, BufferError, GpuBuffer, GpuBufferDescriptor, UNIFORM_BUFFER_ALIGNMENT, pad_to_alignment,
 };
 
-pub use three_materials::{Uniform, UniformsGroup, UniformsGroupError, UniformValue};
+pub use three_materials::{Uniform, UniformValue, UniformsGroup, UniformsGroupError};
 
 /// The STD140 base alignment of a type occupying `size` bytes.
 ///
@@ -222,8 +221,8 @@ impl UniformBuffer {
     /// length is still zero until data is written.
     #[must_use]
     pub fn with_capacity(name: &str, size: u64) -> Self {
-        let capacity = usize::try_from(pad_to_alignment(size, UNIFORM_BUFFER_ALIGNMENT))
-            .unwrap_or(usize::MAX);
+        let capacity =
+            usize::try_from(pad_to_alignment(size, UNIFORM_BUFFER_ALIGNMENT)).unwrap_or(usize::MAX);
         Self {
             name: name.to_string(),
             data: Vec::with_capacity(capacity),
@@ -342,15 +341,14 @@ impl UniformBuffer {
     /// * [`BufferError::Overflow`] on address-space overflow.
     /// * [`BufferError::UniformsGroup`] when the group contains a texture
     ///   uniform (textures are bound in bind group 1, never packed).
-    pub fn write_uniforms_group(
-        &mut self,
-        group: &UniformsGroup,
-    ) -> Result<usize, BufferError> {
+    pub fn write_uniforms_group(&mut self, group: &UniformsGroup) -> Result<usize, BufferError> {
         let byte_length = group.compute_byte_length();
-        self.resize(u64::try_from(byte_length).map_err(|_| BufferError::Overflow {
-            offset: 0,
-            length: byte_length,
-        })?)?;
+        self.resize(
+            u64::try_from(byte_length).map_err(|_| BufferError::Overflow {
+                offset: 0,
+                length: byte_length,
+            })?,
+        )?;
         let floats = cast_slice_mut(&mut self.data[..byte_length]);
         group.write_to(floats)?;
         Ok(byte_length)
@@ -413,7 +411,10 @@ impl Buffer for UniformBuffer {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "the byte buffer is intentionally omitted")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "the byte buffer is intentionally omitted"
+)]
 impl std::fmt::Debug for UniformBuffer {
     /// Formats the uniform buffer without dumping its byte contents.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -637,11 +638,7 @@ impl GpuUniformBuffer {
     /// # Errors
     ///
     /// Returns [`BufferError::Overflow`] on address-space overflow.
-    pub fn write_pod_at<T: Pod>(
-        &mut self,
-        offset: u64,
-        value: &T,
-    ) -> Result<(), BufferError> {
+    pub fn write_pod_at<T: Pod>(&mut self, offset: u64, value: &T) -> Result<(), BufferError> {
         self.staging.write_pod_at(offset, value)?;
         self.mark_dirty();
         Ok(())
@@ -665,10 +662,7 @@ impl GpuUniformBuffer {
     /// # Errors
     ///
     /// See [`UniformBuffer::write_uniforms_group`].
-    pub fn write_uniforms_group(
-        &mut self,
-        group: &UniformsGroup,
-    ) -> Result<usize, BufferError> {
+    pub fn write_uniforms_group(&mut self, group: &UniformsGroup) -> Result<usize, BufferError> {
         let byte_length = self.staging.write_uniforms_group(group)?;
         self.mark_dirty();
         Ok(byte_length)
@@ -720,7 +714,10 @@ impl GpuUniformBuffer {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the metadata fields are the useful ones")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "wgpu handles are opaque; the metadata fields are the useful ones"
+)]
 impl std::fmt::Debug for GpuUniformBuffer {
     /// Formats the GPU uniform buffer without the wgpu handle.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -784,11 +781,7 @@ impl UniformBufferCache {
     ///
     /// Panics when the buffer cannot be allocated (wgpu panics on invalid
     /// descriptors; the sizes used here are always valid).
-    pub fn get_or_create(
-        &mut self,
-        binding: UniformBinding,
-        size: u64,
-    ) -> &mut GpuUniformBuffer {
+    pub fn get_or_create(&mut self, binding: UniformBinding, size: u64) -> &mut GpuUniformBuffer {
         self.buffers
             .entry(binding)
             .or_insert_with(|| GpuUniformBuffer::new(&self.device, binding, size))
@@ -883,7 +876,10 @@ impl UniformBufferCache {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the buffer count is the useful one")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "wgpu handles are opaque; the buffer count is the useful one"
+)]
 impl std::fmt::Debug for UniformBufferCache {
     /// Formats the cache without the wgpu handles.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1187,7 +1183,9 @@ mod tests {
     #[test]
     fn uniform_buffer_cache_write_pod_with_size() {
         let Some((device, queue)) = test_device() else {
-            eprintln!("uniform_buffer_cache_write_pod_with_size: no wgpu adapter available, skipping");
+            eprintln!(
+                "uniform_buffer_cache_write_pod_with_size: no wgpu adapter available, skipping"
+            );
             return;
         };
         let mut cache = UniformBufferCache::new(device, queue);
@@ -1197,12 +1195,19 @@ mod tests {
         cache.upload().unwrap();
         let lights = cache.get(UniformBinding::Lights).unwrap();
         assert!(lights.size() >= 1024);
-        let readback = lights.gpu().read_bytes_staged(cache.device(), cache.queue()).unwrap();
+        let readback = lights
+            .gpu()
+            .read_bytes_staged(cache.device(), cache.queue())
+            .unwrap();
         let floats: Vec<f32> = readback[..1024]
             .chunks_exact(4)
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect();
-        assert!(floats.iter().all(|value| (*value - 3.0).abs() < f32::EPSILON));
+        assert!(
+            floats
+                .iter()
+                .all(|value| (*value - 3.0).abs() < f32::EPSILON)
+        );
     }
 
     #[test]
@@ -1227,7 +1232,10 @@ mod tests {
         let uniform = Uniform::new("position", value);
         assert_eq!(uniform.boundary, 16);
         assert_eq!(uniform.item_size, 3);
-        assert_eq!(uniform.get_value(), &UniformValue::Vec3(Vector3::new(1.0, 2.0, 3.0)));
+        assert_eq!(
+            uniform.get_value(),
+            &UniformValue::Vec3(Vector3::new(1.0, 2.0, 3.0))
+        );
         // The re-export is the same type as three_materials::Uniform.
         let _: Uniform = uniform;
     }

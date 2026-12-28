@@ -58,7 +58,9 @@ unsafe impl Pod for Matrix2 {}
 
 impl Matrix2 {
     /// The 2x2 identity matrix.
-    pub const IDENTITY: Self = Self { elements: [1.0, 0.0, 0.0, 1.0] };
+    pub const IDENTITY: Self = Self {
+        elements: [1.0, 0.0, 0.0, 1.0],
+    };
 
     /// Creates a new identity matrix, matching `new Matrix2()` with no
     /// arguments.
@@ -98,7 +100,9 @@ impl Matrix2 {
     ///
     /// Convenience constructor: `Matrix2::new().set(n11, n12, n21, n22)`.
     pub const fn from_row_major(n11: f32, n12: f32, n21: f32, n22: f32) -> Self {
-        Self { elements: [n11, n21, n12, n22] }
+        Self {
+            elements: [n11, n21, n12, n22],
+        }
     }
 
     /// Sets the elements of the matrix from the given array.
@@ -177,7 +181,9 @@ impl From<Matrix2> for glam::Mat2 {
 impl From<glam::Mat2> for Matrix2 {
     /// Converts a `glam::Mat2` into a `Matrix2` (both are column-major).
     fn from(m: glam::Mat2) -> Self {
-        Self { elements: m.to_cols_array() }
+        Self {
+            elements: m.to_cols_array(),
+        }
     }
 }
 

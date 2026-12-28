@@ -177,7 +177,10 @@ impl TorusKnotGeometry {
         geometry.set_attribute("normal", Attribute::f32(normals, COMPONENTS_3));
         geometry.set_attribute("uv", Attribute::f32(uvs, COMPONENTS_2));
 
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -271,7 +274,10 @@ mod tests {
         // The (p, q) parametric equation at u = 0 is (1.5 * radius, 0, 0) for
         // any coprime pair.
         let origin = calculate_position_on_curve(0.0, 2.0, 3.0, 1.0);
-        assert!(approx_vec(origin, Vector3::new(1.5, 0.0, 0.0)), "origin={origin:?}");
+        assert!(
+            approx_vec(origin, Vector3::new(1.5, 0.0, 0.0)),
+            "origin={origin:?}"
+        );
 
         // At u = PI with p = 2, q = 3: quOverP = 3PI/2 -> (-1, 0, -0.5).
         let at_pi = calculate_position_on_curve(PI, 2.0, 3.0, 1.0);
@@ -281,8 +287,16 @@ mod tests {
 
         // Different (p, q) pairs produce different geometries.
         let pq_23 = TorusKnotGeometry::new(TorusKnotParameters::default());
-        let pq_32 = TorusKnotGeometry::new(TorusKnotParameters { p: 3.0, q: 2.0, ..TorusKnotParameters::default() });
-        let pq_11 = TorusKnotGeometry::new(TorusKnotParameters { p: 1.0, q: 1.0, ..TorusKnotParameters::default() });
+        let pq_32 = TorusKnotGeometry::new(TorusKnotParameters {
+            p: 3.0,
+            q: 2.0,
+            ..TorusKnotParameters::default()
+        });
+        let pq_11 = TorusKnotGeometry::new(TorusKnotParameters {
+            p: 1.0,
+            q: 1.0,
+            ..TorusKnotParameters::default()
+        });
         let pos_23 = f32_array(&pq_23, "position");
         let pos_32 = f32_array(&pq_32, "position");
         let pos_11 = f32_array(&pq_11, "position");
@@ -342,7 +356,10 @@ mod tests {
     fn test_torus_knot_index_uint16() {
         let geometry = TorusKnotGeometry::default();
         assert!(matches!(geometry.index(), Some(IndexArray::U16(_))));
-        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
+        assert!(matches!(
+            IndexArray::from_vec(vec![0, 1, 65535]),
+            IndexArray::U32(_)
+        ));
     }
 
     #[test]

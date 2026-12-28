@@ -57,8 +57,8 @@ pub mod prelude;
 pub mod render_list;
 pub mod render_target;
 pub mod renderer;
-pub mod shadow_pass;
 pub mod shader;
+pub mod shadow_pass;
 pub mod texture;
 pub mod uniform;
 
@@ -83,9 +83,9 @@ pub use render_target::*;
 #[allow(unused_imports)]
 pub use renderer::*;
 #[allow(unused_imports)]
-pub use shadow_pass::*;
-#[allow(unused_imports)]
 pub use shader::*;
+#[allow(unused_imports)]
+pub use shadow_pass::*;
 #[allow(unused_imports)]
 pub use texture::*;
 #[allow(unused_imports)]

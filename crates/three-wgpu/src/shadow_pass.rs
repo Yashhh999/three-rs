@@ -106,7 +106,10 @@
 //!   with [`ShadowPass::set_cull_mode`].
 
 #![allow(clippy::missing_const_for_fn)] // const-ness depends on dependency crates
-#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 Three.js parity requires exact float comparisons"
+)]
 #![allow(clippy::trivially_copy_pass_by_ref)] // JS-style `&self` API.
 
 use std::borrow::Cow;
@@ -120,7 +123,7 @@ use three_core::{
 };
 use three_geometries::{Attribute, BufferGeometry, IndexArray};
 use three_lights::{
-    CascadeConfig, CascadeSplitMode, CASCADE_COUNT, CUBE_FACE_COUNT, DirectionalLightShadow,
+    CASCADE_COUNT, CUBE_FACE_COUNT, CascadeConfig, CascadeSplitMode, DirectionalLightShadow,
     LightShadow, PointLightShadow, ShadowCamera, ShadowLightType, ShadowMap, ShadowMapSlot,
     SpotLightShadow,
 };
@@ -131,8 +134,8 @@ use wgpu::{
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBinding, BufferBindingType,
     BufferDescriptor, BufferUsages, CommandEncoder, CompareFunction, DepthBiasState,
     DepthStencilState, Device, Extent3d, Face, IndexFormat, LoadOp, MultisampleState, Operations,
-    PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor, PrimitiveState,
-    PrimitiveTopology, PolygonMode, RenderPipeline, RenderPipelineDescriptor, ShaderModule,
+    PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor, PolygonMode,
+    PrimitiveState, PrimitiveTopology, RenderPipeline, RenderPipelineDescriptor, ShaderModule,
     ShaderModuleDescriptor, ShaderSource, ShaderStages, StencilState, StoreOp, Texture,
     TextureAspect, TextureComponentSwizzle, TextureDescriptor, TextureDimension, TextureFormat,
     TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension, VertexAttribute,
@@ -319,8 +322,7 @@ pub fn plan_point(config: &ShadowConfig, light_world: &Matrix4) -> PointPlan {
     for face in 0..CUBE_FACE_COUNT {
         shadow.update_face(light_world, distance, face);
         let cam = shadow.camera;
-        plan.view_proj[face]
-            .multiply_matrices(&cam.projection_matrix, &cam.matrix_world_inverse);
+        plan.view_proj[face].multiply_matrices(&cam.projection_matrix, &cam.matrix_world_inverse);
         plan.shadow_matrix[face] = shadow.base.matrix;
     }
     plan
@@ -339,12 +341,7 @@ pub fn plan_spot(config: &ShadowConfig, light_world: &Matrix4) -> SpotPlan {
     let mut shadow = SpotLightShadow::with_camera(perspective_camera(config, DEFAULT_SPOT_FOV));
     apply_shadow_config(&mut shadow.base, config);
     let target_world = Matrix4::identity();
-    shadow.update_matrices(
-        light_world,
-        &target_world,
-        DEFAULT_SPOT_ANGLE,
-        0.0,
-    );
+    shadow.update_matrices(light_world, &target_world, DEFAULT_SPOT_ANGLE, 0.0);
 
     let cam = shadow.camera;
     let mut view_proj = Matrix4::identity();
@@ -534,8 +531,9 @@ impl ShadowPass {
         });
         self.shader = Some(shader);
 
-        let bind_group_layout = self.device.create_bind_group_layout(
-            &BindGroupLayoutDescriptor {
+        let bind_group_layout = self
+            .device
+            .create_bind_group_layout(&BindGroupLayoutDescriptor {
                 label: Some("shadow_pass/bind_group_layout"),
                 entries: &[BindGroupLayoutEntry {
                     binding: 0,
@@ -547,14 +545,15 @@ impl ShadowPass {
                     },
                     count: None,
                 }],
-            },
-        );
+            });
 
-        let pipeline_layout = self.device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("shadow_pass/pipeline_layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
-        });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("shadow_pass/pipeline_layout"),
+                bind_group_layouts: &[Some(&bind_group_layout)],
+                immediate_size: 0,
+            });
         self.pipeline_layout = Some(pipeline_layout);
 
         // The uniform pool: one slot per draw, rounded up to the device's
@@ -809,8 +808,7 @@ impl ShadowPass {
                     let Some(mesh) = scene.world.mesh(mesh_handle) else {
                         continue;
                     };
-                    let Some(geometry) =
-                        scene.world.geometry::<BufferGeometry>(mesh.geometry)
+                    let Some(geometry) = scene.world.geometry::<BufferGeometry>(mesh.geometry)
                     else {
                         continue;
                     };
@@ -947,8 +945,7 @@ impl ShadowPass {
             );
             return None;
         }
-        let offset =
-            self.uniform_draw_count as wgpu::BufferAddress * self.uniform_slot_size;
+        let offset = self.uniform_draw_count as wgpu::BufferAddress * self.uniform_slot_size;
         let offset = u32::try_from(offset).ok()?;
         let uniform = DrawUniform {
             model: mat4_to_arrays(model),
@@ -970,8 +967,8 @@ impl ShadowPass {
         let Some(buffer) = &self.uniform_buffer else {
             return;
         };
-        let bytes = (self.uniform_draw_count as wgpu::BufferAddress)
-            .saturating_mul(self.uniform_slot_size);
+        let bytes =
+            (self.uniform_draw_count as wgpu::BufferAddress).saturating_mul(self.uniform_slot_size);
         if bytes == 0 {
             return;
         }
@@ -1035,10 +1032,7 @@ impl ShadowPass {
                             0..1,
                         );
                     } else {
-                        pass.draw(
-                            draw.start..draw.start.saturating_add(draw.count),
-                            0..1,
-                        );
+                        pass.draw(draw.start..draw.start.saturating_add(draw.count), 0..1);
                     }
                     draw_calls = draw_calls.saturating_add(1);
                 }
@@ -1343,7 +1337,8 @@ fn orthographic_camera(config: &ShadowConfig) -> three_core::OrthographicCamera 
 ///
 /// The camera uses [`CoordinateSystem::WebGpu`] (the `[0, 1]` depth range).
 fn perspective_camera(config: &ShadowConfig, fov: f32) -> three_core::PerspectiveCamera {
-    let mut camera = three_core::PerspectiveCamera::new(fov, 1.0, config.camera_near, config.camera_far);
+    let mut camera =
+        three_core::PerspectiveCamera::new(fov, 1.0, config.camera_near, config.camera_far);
     camera.coordinate_system = CoordinateSystem::WebGpu;
     camera.update_projection_matrix();
     camera
@@ -1424,7 +1419,10 @@ fn mat4_to_arrays(matrix: &Matrix4) -> [[f32; 4]; 4] {
 }
 
 /// Rounds `value` up to the next multiple of `alignment`.
-const fn round_up(value: wgpu::BufferAddress, alignment: wgpu::BufferAddress) -> wgpu::BufferAddress {
+const fn round_up(
+    value: wgpu::BufferAddress,
+    alignment: wgpu::BufferAddress,
+) -> wgpu::BufferAddress {
     if alignment == 0 {
         return value;
     }
@@ -1443,8 +1441,7 @@ fn test_adapter() -> Option<wgpu::Adapter> {
 #[cfg(test)]
 fn test_device() -> Option<(Device, wgpu::Queue)> {
     let adapter = test_adapter()?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .ok()
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
 }
 
 #[cfg(test)]
@@ -1476,17 +1473,16 @@ mod tests {
     fn transform_point(matrix: &Matrix4, point: Vector3) -> Vector3 {
         let elements = &matrix.elements;
         let w = 1.0
-            / (elements[3] * point.x + elements[7] * point.y + elements[11] * point.z
+            / (elements[3] * point.x
+                + elements[7] * point.y
+                + elements[11] * point.z
                 + elements[15]);
         Vector3::new(
-            (elements[0] * point.x + elements[4] * point.y + elements[8] * point.z
-                + elements[12])
+            (elements[0] * point.x + elements[4] * point.y + elements[8] * point.z + elements[12])
                 * w,
-            (elements[1] * point.x + elements[5] * point.y + elements[9] * point.z
-                + elements[13])
+            (elements[1] * point.x + elements[5] * point.y + elements[9] * point.z + elements[13])
                 * w,
-            (elements[2] * point.x + elements[6] * point.y + elements[10] * point.z
-                + elements[14])
+            (elements[2] * point.x + elements[6] * point.y + elements[10] * point.z + elements[14])
                 * w,
         )
     }
@@ -1519,11 +1515,7 @@ mod tests {
         let mut geometry = BufferGeometry::new();
         geometry.set_attribute(
             "position",
-            Attribute::v3(vec![
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-            ]),
+            Attribute::v3(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
         );
         geometry.set_index(IndexArray::from_slice(&[0, 1, 2]));
         geometry.compute_bounding_sphere();
@@ -1621,9 +1613,7 @@ mod tests {
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         );
-        validator
-            .validate(&module)
-            .expect("WGSL validation failed");
+        validator.validate(&module).expect("WGSL validation failed");
     }
 
     #[test]
@@ -1666,7 +1656,10 @@ mod tests {
         });
 
         let descriptor = depth_pipeline_descriptor(&shader, &pipeline_layout, Some(Face::Back));
-        assert!(descriptor.fragment.is_none(), "depth-only: no fragment stage");
+        assert!(
+            descriptor.fragment.is_none(),
+            "depth-only: no fragment stage"
+        );
         assert!(descriptor.depth_stencil.is_some());
         let depth = descriptor.depth_stencil.as_ref().expect("depth");
         assert_eq!(depth.format, SHADOW_DEPTH_FORMAT);
@@ -1674,7 +1667,10 @@ mod tests {
         assert_eq!(depth.depth_compare, Some(CompareFunction::LessEqual));
         assert_eq!(descriptor.vertex.buffers.len(), 1);
         assert_eq!(descriptor.primitive.cull_mode, Some(Face::Back));
-        assert_eq!(descriptor.primitive.topology, PrimitiveTopology::TriangleList);
+        assert_eq!(
+            descriptor.primitive.topology,
+            PrimitiveTopology::TriangleList
+        );
         assert_eq!(descriptor.multisample.count, 1);
         // Smoke-test that wgpu accepts the pipeline.
         let _pipeline = device.create_render_pipeline(&descriptor);
@@ -1909,8 +1905,18 @@ mod tests {
         let light_world = translation(0.0, 10.0, 0.0);
         let plan = plan_spot(&config, &light_world);
 
-        assert!(plan.view_proj.elements.iter().all(|value| value.is_finite()));
-        assert!(plan.shadow_matrix.elements.iter().all(|value| value.is_finite()));
+        assert!(
+            plan.view_proj
+                .elements
+                .iter()
+                .all(|value| value.is_finite())
+        );
+        assert!(
+            plan.shadow_matrix
+                .elements
+                .iter()
+                .all(|value| value.is_finite())
+        );
 
         // A point 5 units in front of the light (which looks down -Y from
         // (0, 10, 0)) projects to the centre of the shadow map. The light
@@ -1973,7 +1979,8 @@ mod tests {
         let lights = [light];
 
         let mut pass = ShadowPass::new(&device, 2048, 2048);
-        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("no validation error");
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
 
         assert_eq!(pass.frame_count(), 1);
         assert!(pass.draw_calls() > 0, "the triangle must be drawn");
@@ -2015,7 +2022,8 @@ mod tests {
         let lights = [light];
 
         let mut pass = ShadowPass::new(&device, 2048, 2048);
-        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("no validation error");
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
 
         assert_eq!(pass.layer_count(), CUBE_FACE_COUNT as u32);
         assert!(pass.draw_calls() > 0);
@@ -2045,7 +2053,8 @@ mod tests {
         let lights = [light];
 
         let mut pass = ShadowPass::new(&device, 2048, 2048);
-        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("no validation error");
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
 
         assert_eq!(pass.layer_count(), 1);
         assert!(pass.draw_calls() > 0);
@@ -2099,7 +2108,8 @@ mod tests {
 
         let mut pass = ShadowPass::new(&device, 2048, 2048);
         pass.set_split_mode(CascadeSplitMode::Uniform);
-        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("no validation error");
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
 
         // 4 cascades -> 4 layers, each with its own shadow matrix.
         assert_eq!(pass.layer_count(), 4);
@@ -2138,7 +2148,8 @@ mod tests {
         let camera = scene.camera(camera_handle);
         let lights = [light_a, light_b, light_c];
         let mut pass = ShadowPass::new(&device, 2048, 2048);
-        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("no validation error");
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
 
         // 4 (directional) + 6 (point) + 1 (spot) = 11 layers.
         assert_eq!(pass.layer_count(), 11);
@@ -2173,8 +2184,13 @@ mod tests {
         let camera = scene.camera(camera_handle);
         let lights = [light];
         let mut pass = ShadowPass::new(&device, 2048, 2048);
-        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("no validation error");
-        assert_eq!(pass.draw_calls(), 0, "the mesh is outside the light frustum");
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
+        assert_eq!(
+            pass.draw_calls(),
+            0,
+            "the mesh is outside the light frustum"
+        );
     }
 
     #[test]
@@ -2242,7 +2258,10 @@ mod tests {
         pass.render(&mut encoder, &scene, &lights, camera);
         let _ = encoder.finish();
         assert_eq!(pass.frame_count(), 1);
-        assert!(!pass.needs_update, "needsUpdate is cleared after the render");
+        assert!(
+            !pass.needs_update,
+            "needsUpdate is cleared after the render"
+        );
     }
 
     #[test]
@@ -2456,10 +2475,7 @@ mod tests {
         assert_eq!(format, IndexFormat::Uint16);
         assert_eq!(count, 3);
 
-        let u32 = IndexArray::U32(three_geometries::BufferAttribute::new(
-            vec![0u32, 1, 2],
-            1,
-        ));
+        let u32 = IndexArray::U32(three_geometries::BufferAttribute::new(vec![0u32, 1, 2], 1));
         let (bytes, _version, format, count) = index_attribute_data(&u32);
         assert_eq!(bytes.len(), 12);
         assert_eq!(format, IndexFormat::Uint32);

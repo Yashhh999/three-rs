@@ -1,4 +1,4 @@
-﻿//! `RingGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/RingGeometry.js`.
+//! `RingGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/RingGeometry.js`.
 //!
 //! A two-dimensional ring geometry in the XY plane, facing +Z. Vertices are
 //! generated from the inside of the ring to the outside, one row per
@@ -15,8 +15,8 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use crate::box_geometry::{build_primitive_geometry, PrimitiveBuffers};
 use crate::BufferGeometry;
+use crate::box_geometry::{PrimitiveBuffers, build_primitive_geometry};
 
 /// Parameters for [`RingGeometry`].
 ///
@@ -109,7 +109,10 @@ impl RingGeometry {
 
                 // uv
 
-                buffers.uvs.push([(x / outer_radius + 1.0) / 2.0, (y / outer_radius + 1.0) / 2.0]);
+                buffers.uvs.push([
+                    (x / outer_radius + 1.0) / 2.0,
+                    (y / outer_radius + 1.0) / 2.0,
+                ]);
             }
 
             // increase the radius for next row of vertices
@@ -142,7 +145,10 @@ impl RingGeometry {
         }
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].

@@ -31,7 +31,10 @@
 
 // 1:1 Three.js parity requires exact float comparisons (split-scheme guards
 // such as `far <= near` and `near <= 0.0`).
-#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 Three.js parity requires exact float comparisons"
+)]
 
 use three_math::{Matrix4, Vector2};
 
@@ -140,7 +143,11 @@ impl CascadeConfig {
     /// `far` (the upstream helpers push `1.0` as the last normalized break,
     /// which scales back to `far`).
     #[must_use]
-    pub fn compute_splits(near: f32, far: f32, split_mode: CascadeSplitMode) -> [f32; CASCADE_COUNT + 1] {
+    pub fn compute_splits(
+        near: f32,
+        far: f32,
+        split_mode: CascadeSplitMode,
+    ) -> [f32; CASCADE_COUNT + 1] {
         let mut splits = [0.0f32; CASCADE_COUNT + 1];
         splits[0] = near;
         splits[CASCADE_COUNT] = far;
@@ -202,12 +209,7 @@ impl CascadeConfig {
 
     /// Computes a full [`CascadeConfig`] from the inputs.
     #[must_use]
-    pub fn compute(
-        resolution: u32,
-        near: f32,
-        far: f32,
-        split_mode: CascadeSplitMode,
-    ) -> Self {
+    pub fn compute(resolution: u32, near: f32, far: f32, split_mode: CascadeSplitMode) -> Self {
         let splits = Self::compute_splits(near, far, split_mode);
         let mut matrices = [Matrix4::identity(); CASCADE_COUNT];
         for (i, matrix) in matrices.iter_mut().enumerate() {
@@ -272,7 +274,9 @@ impl ShadowMapSlot {
                     self.resolution,
                 ))
             }
-            ShadowLightType::Directional | ShadowLightType::Spot => Some((self.x, self.y, self.width, self.height)),
+            ShadowLightType::Directional | ShadowLightType::Spot => {
+                Some((self.x, self.y, self.width, self.height))
+            }
         }
     }
 
@@ -403,7 +407,11 @@ impl ShadowMap {
     /// never moves to a new row implicitly — it only succeeds if the slot fits
     /// at the current cursor position.
     #[must_use]
-    pub fn try_allocate(&mut self, light_type: ShadowLightType, resolution: u32) -> Option<ShadowMapSlot> {
+    pub fn try_allocate(
+        &mut self,
+        light_type: ShadowLightType,
+        resolution: u32,
+    ) -> Option<ShadowMapSlot> {
         let resolution = resolution.max(1);
         let (slot_width, slot_height) = light_type.slot_size(resolution);
 

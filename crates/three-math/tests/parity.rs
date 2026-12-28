@@ -21,17 +21,19 @@
     clippy::excessive_precision,
     clippy::float_cmp,
     unused_results,
-    unused_qualifications,
+    unused_qualifications
 )]
 
-use three_math::prelude::*;
 use std::sync::Mutex;
+use three_math::prelude::*;
 
 /// Serializes tests that touch the global color-management state.
 static PARITY_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
-    PARITY_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    PARITY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn near(a: f32, b: f32, eps: f32) -> bool {
@@ -269,7 +271,11 @@ fn color_lerp_add_multiply() {
     assert_color_near(color, 0.75, 0.75, 0.75, 1e-6);
 
     let mut color = Color::new();
-    color.lerp_colors(&Color::new_rgb(0.0, 0.0, 0.0), &Color::new_rgb(1.0, 1.0, 1.0), 0.25);
+    color.lerp_colors(
+        &Color::new_rgb(0.0, 0.0, 0.0),
+        &Color::new_rgb(1.0, 1.0, 1.0),
+        0.25,
+    );
     assert_color_near(color, 0.25, 0.25, 0.25, 1e-6);
 
     let mut color = Color::new_rgb(0.5, 0.5, 0.5);
@@ -277,7 +283,10 @@ fn color_lerp_add_multiply() {
     assert_color_near(color, 0.75, 1.0, 1.25, 1e-6);
 
     let mut color = Color::new();
-    color.add_colors(&Color::new_rgb(0.1, 0.2, 0.3), &Color::new_rgb(0.4, 0.5, 0.6));
+    color.add_colors(
+        &Color::new_rgb(0.1, 0.2, 0.3),
+        &Color::new_rgb(0.4, 0.5, 0.6),
+    );
     assert_color_near(color, 0.5, 0.7, 0.9, 1e-6);
 
     let mut color = Color::new_rgb(0.5, 0.5, 0.5);
@@ -367,7 +376,10 @@ fn color_management_working_color_space() {
 
     // The default working space is LinearSRGB (`'srgb-linear'` in r188).
     assert!(ColorManagement::enabled());
-    assert_eq!(ColorManagement::working_color_space(), ColorSpace::LinearSrgb);
+    assert_eq!(
+        ColorManagement::working_color_space(),
+        ColorSpace::LinearSrgb
+    );
     assert_eq!(ColorSpace::LinearSrgb.as_str(), "srgb-linear");
     assert_eq!(ColorSpace::Srgb.as_str(), "srgb");
     assert_eq!(ColorSpace::NoColorSpace.as_str(), "");
@@ -381,7 +393,10 @@ fn color_management_working_color_space() {
     ColorManagement::set_working_color_space(ColorSpace::Srgb);
     assert_eq!(ColorManagement::working_color_space(), ColorSpace::Srgb);
     ColorManagement::set_working_color_space(ColorSpace::LinearSrgb);
-    assert_eq!(ColorManagement::working_color_space(), ColorSpace::LinearSrgb);
+    assert_eq!(
+        ColorManagement::working_color_space(),
+        ColorSpace::LinearSrgb
+    );
 
     // Enabled flag.
     ColorManagement::set_enabled(false);
@@ -429,7 +444,11 @@ fn color_management_convert_color_space() {
     ColorManagement::set_enabled(true);
 
     // Functional variant and working-space helpers.
-    let c = ColorManagement::convert(Color::new_rgb(0.2, 0.4, 0.6), ColorSpace::Srgb, ColorSpace::LinearSrgb);
+    let c = ColorManagement::convert(
+        Color::new_rgb(0.2, 0.4, 0.6),
+        ColorSpace::Srgb,
+        ColorSpace::LinearSrgb,
+    );
     assert_color_near(c, 0.033104766, 0.13286832, 0.31854678, 1e-6);
 
     let mut c = Color::new_hex(0x808080);
@@ -450,19 +469,41 @@ fn color_management_convert_color_space() {
         ColorManagement::get_luminance_coefficients(ColorSpace::Srgb),
         Some([0.2126, 0.7152, 0.0722])
     );
-    assert_eq!(ColorManagement::get_transfer(ColorSpace::Srgb), TransferFunction::Srgb);
-    assert_eq!(ColorManagement::get_transfer(ColorSpace::LinearSrgb), TransferFunction::Linear);
-    assert!(!ColorManagement::equals(ColorSpace::Srgb, ColorSpace::LinearSrgb));
-    assert!(ColorManagement::equals_gamut(ColorSpace::Srgb, ColorSpace::LinearSrgb));
-    assert_eq!(ColorManagement::get_tone_mapping_mode(ColorSpace::Srgb), "standard");
+    assert_eq!(
+        ColorManagement::get_transfer(ColorSpace::Srgb),
+        TransferFunction::Srgb
+    );
+    assert_eq!(
+        ColorManagement::get_transfer(ColorSpace::LinearSrgb),
+        TransferFunction::Linear
+    );
+    assert!(!ColorManagement::equals(
+        ColorSpace::Srgb,
+        ColorSpace::LinearSrgb
+    ));
+    assert!(ColorManagement::equals_gamut(
+        ColorSpace::Srgb,
+        ColorSpace::LinearSrgb
+    ));
+    assert_eq!(
+        ColorManagement::get_tone_mapping_mode(ColorSpace::Srgb),
+        "standard"
+    );
     assert_eq!(
         ColorManagement::get_drawing_buffer_color_space(ColorSpace::LinearSrgb),
         Some(ColorSpace::Srgb)
     );
-    assert_eq!(ColorManagement::get_unpack_color_space(ColorSpace::LinearSrgb), Some(ColorSpace::Srgb));
-    assert_eq!(ColorManagement::get_unpack_color_space(ColorSpace::Srgb), None);
+    assert_eq!(
+        ColorManagement::get_unpack_color_space(ColorSpace::LinearSrgb),
+        Some(ColorSpace::Srgb)
+    );
+    assert_eq!(
+        ColorManagement::get_unpack_color_space(ColorSpace::Srgb),
+        None
+    );
 
-    let conversion = ColorManagement::get_conversion(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
+    let conversion =
+        ColorManagement::get_conversion(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
     assert_eq!(conversion.source_transfer, TransferFunction::Srgb);
     assert_eq!(conversion.target_transfer, TransferFunction::Linear);
     assert!(conversion.same_gamut);
@@ -471,7 +512,10 @@ fn color_management_convert_color_space() {
     // The composite matrix between two spaces with identical gamuts is the
     // identity (up to floating point noise).
     let matrix = ColorManagement::get_matrix(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
-    for (i, expected) in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0].into_iter().enumerate() {
+    for (i, expected) in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        .into_iter()
+        .enumerate()
+    {
         assert!(near(matrix[i], expected, 1e-5), "m[{i}] = {}", matrix[i]);
     }
 
@@ -484,7 +528,17 @@ fn linear_interpolant_evaluate() {
     let times = [0.0, 1.0, 2.0, 3.0];
     let values = [0.0, 10.0, 20.0, 30.0];
     let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-    let expected = [[0.0], [0.0], [5.0], [10.0], [15.0], [20.0], [25.0], [30.0], [30.0]];
+    let expected = [
+        [0.0],
+        [0.0],
+        [5.0],
+        [10.0],
+        [15.0],
+        [20.0],
+        [25.0],
+        [30.0],
+        [30.0],
+    ];
 
     let mut interpolant = LinearInterpolant::new(times.to_vec(), values.to_vec(), 1);
     for (t, expected) in ts.into_iter().zip(expected) {
@@ -506,7 +560,17 @@ fn cubic_interpolant_evaluate() {
     let times = [0.0, 1.0, 2.0, 3.0];
     let values = [0.0, 10.0, 20.0, 30.0];
     let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-    let expected = [[0.0], [0.0], [5.0], [10.0], [15.0], [20.0], [25.0], [30.0], [30.0]];
+    let expected = [
+        [0.0],
+        [0.0],
+        [5.0],
+        [10.0],
+        [15.0],
+        [20.0],
+        [25.0],
+        [30.0],
+        [30.0],
+    ];
 
     let mut interpolant = CubicInterpolant::new(times.to_vec(), values.to_vec(), 1);
     for (t, expected) in ts.into_iter().zip(expected) {
@@ -554,7 +618,17 @@ fn discrete_interpolant_evaluate() {
     let times = [0.0, 1.0, 2.0, 3.0];
     let values = [0.0, 10.0, 20.0, 30.0];
     let ts = [-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
-    let expected = [[0.0], [0.0], [0.0], [10.0], [10.0], [20.0], [20.0], [30.0], [30.0]];
+    let expected = [
+        [0.0],
+        [0.0],
+        [0.0],
+        [10.0],
+        [10.0],
+        [20.0],
+        [20.0],
+        [30.0],
+        [30.0],
+    ];
 
     let mut interpolant = DiscreteInterpolant::new(times.to_vec(), values.to_vec(), 1);
     for (t, expected) in ts.into_iter().zip(expected) {
@@ -565,7 +639,16 @@ fn discrete_interpolant_evaluate() {
 #[test]
 fn quaternion_linear_interpolant_evaluate() {
     // 90-degree rotation about Z: identity -> (0,0,sqrt(1/2),sqrt(1/2)).
-    let values = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2];
+    let values = [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        std::f32::consts::FRAC_1_SQRT_2,
+        std::f32::consts::FRAC_1_SQRT_2,
+    ];
     let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
     assert_slice_near(interpolant.evaluate(0.0), &[0.0, 0.0, 0.0, 1.0], 1e-6);
     assert_slice_near(
@@ -592,17 +675,27 @@ fn quaternion_linear_interpolant_evaluate() {
     // Negative dot product is flipped (shortest-path fix).
     let values = [1.0, 0.0, 0.0, 0.0, -0.5, -0.8660254, 0.0, 0.0];
     let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 4);
-    assert_slice_near(
-        interpolant.evaluate(0.5),
-        &[0.8660254, 0.5, 0.0, 0.0],
-        1e-6,
-    );
+    assert_slice_near(interpolant.evaluate(0.5), &[0.8660254, 0.5, 0.0, 0.0], 1e-6);
 
     // Two quaternions per sample (stride 8). `slerpFlat` always writes to
     // `dstOffset = 0`, so the second quaternion overwrites the first.
     let values = [
-        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2, // sample 0
-        0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, // sample 1
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        std::f32::consts::FRAC_1_SQRT_2,
+        std::f32::consts::FRAC_1_SQRT_2, // sample 0
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0, // sample 1
     ];
     let mut interpolant = QuaternionLinearInterpolant::new(vec![0.0, 1.0], values.to_vec(), 8);
     assert_slice_near(
@@ -685,11 +778,8 @@ fn prelude_reexports_all_types() {
     let space: ColorSpace = ColorSpace::LinearSrgb;
     let transfer: TransferFunction = TransferFunction::Srgb;
     let definition: ColorSpaceDefinition = ColorSpaceDefinition::linear_srgb();
-    let conversion: ColorConversion = ColorManagement::get_conversion(
-        ColorSpace::Srgb,
-        ColorSpace::LinearSrgb,
-    )
-    .unwrap();
+    let conversion: ColorConversion =
+        ColorManagement::get_conversion(ColorSpace::Srgb, ColorSpace::LinearSrgb).unwrap();
     let management: fn() -> ColorSpace = ColorManagement::working_color_space;
     let settings: InterpolantSettings = InterpolantSettings::default();
     let ending: Ending = Ending::ZeroCurvature;
@@ -940,8 +1030,14 @@ fn interpolant_pod_and_ending_constants() {
 #[test]
 fn color_space_parsing_and_display() {
     assert_eq!("srgb".parse::<ColorSpace>(), Ok(ColorSpace::Srgb));
-    assert_eq!("srgb-linear".parse::<ColorSpace>(), Ok(ColorSpace::LinearSrgb));
-    assert_eq!("linear-srgb".parse::<ColorSpace>(), Ok(ColorSpace::LinearSrgb));
+    assert_eq!(
+        "srgb-linear".parse::<ColorSpace>(),
+        Ok(ColorSpace::LinearSrgb)
+    );
+    assert_eq!(
+        "linear-srgb".parse::<ColorSpace>(),
+        Ok(ColorSpace::LinearSrgb)
+    );
     assert_eq!("".parse::<ColorSpace>(), Ok(ColorSpace::NoColorSpace));
     assert!("nope".parse::<ColorSpace>().is_err());
     assert_eq!(ColorSpace::Srgb.to_string(), "srgb");

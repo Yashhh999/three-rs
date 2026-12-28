@@ -49,7 +49,10 @@
 
 // 1:1 Three.js parity requires exact float comparisons (tests assert on
 // normalized plane components and zero/non-zero checks).
-#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 Three.js parity requires exact float comparisons"
+)]
 
 use three_core::{CoordinateSystem, OrthographicCamera, PerspectiveCamera};
 use three_math::{Frustum, Matrix4, Plane, Vector2, Vector3, Vector4};
@@ -378,7 +381,12 @@ impl LightShadow {
         let light_position_world = matrix_position(light_matrix_world);
         let look_target = matrix_position(target_matrix_world);
 
-        place_camera(camera, &light_position_world, &look_target, &Vector3::UNIT_Y);
+        place_camera(
+            camera,
+            &light_position_world,
+            &look_target,
+            &Vector3::UNIT_Y,
+        );
         self.update_matrix(camera, None);
     }
 
@@ -411,30 +419,53 @@ impl LightShadow {
         let offset_x = viewport.map_or(0.0, |v| v.x / self.frame_extents.x);
         let offset_y = viewport.map_or(0.0, |v| v.y / self.frame_extents.y);
 
-        let mut shadow_matrix = if camera.coordinate_system() == CoordinateSystem::WebGpu
-            || camera.reversed_depth()
-        {
-            // WebGPU / reversed depth: identity Z preserves the [0, 1] range
-            // produced by the projection matrix.
-            let mut m = Matrix4::identity();
-            m.elements = [
-                0.5 * scale_x, 0.0, 0.0, 0.0, //
-                0.0, 0.5 * scale_y, 0.0, 0.0, //
-                0.0, 0.0, 1.0, 0.0, //
-                0.5 * scale_x + offset_x, 0.5 * scale_y + offset_y, 0.0, 1.0,
-            ];
-            m
-        } else {
-            // WebGL: map Z from [-1, 1] to [0, 1].
-            let mut m = Matrix4::identity();
-            m.elements = [
-                0.5 * scale_x, 0.0, 0.0, 0.0, //
-                0.0, 0.5 * scale_y, 0.0, 0.0, //
-                0.0, 0.0, 0.5, 0.0, //
-                0.5 * scale_x + offset_x, 0.5 * scale_y + offset_y, 0.5, 1.0,
-            ];
-            m
-        };
+        let mut shadow_matrix =
+            if camera.coordinate_system() == CoordinateSystem::WebGpu || camera.reversed_depth() {
+                // WebGPU / reversed depth: identity Z preserves the [0, 1] range
+                // produced by the projection matrix.
+                let mut m = Matrix4::identity();
+                m.elements = [
+                    0.5 * scale_x,
+                    0.0,
+                    0.0,
+                    0.0, //
+                    0.0,
+                    0.5 * scale_y,
+                    0.0,
+                    0.0, //
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0, //
+                    0.5 * scale_x + offset_x,
+                    0.5 * scale_y + offset_y,
+                    0.0,
+                    1.0,
+                ];
+                m
+            } else {
+                // WebGL: map Z from [-1, 1] to [0, 1].
+                let mut m = Matrix4::identity();
+                m.elements = [
+                    0.5 * scale_x,
+                    0.0,
+                    0.0,
+                    0.0, //
+                    0.0,
+                    0.5 * scale_y,
+                    0.0,
+                    0.0, //
+                    0.0,
+                    0.0,
+                    0.5,
+                    0.0, //
+                    0.5 * scale_x + offset_x,
+                    0.5 * scale_y + offset_y,
+                    0.5,
+                    1.0,
+                ];
+                m
+            };
 
         // `Matrix4` is `Copy`, so snapshot the bias before multiplying to
         // avoid aliasing `&mut self` with the `a` argument.
@@ -537,8 +568,7 @@ pub(crate) fn set_frustum_from_projection_matrix(
 
     if reversed_depth {
         // far / near are swapped and the near plane uses the raw Z row.
-        frustum.planes[4] =
-            Plane::new(Vector3::new(me[2], me[6], me[10]), me[14]).normalize();
+        frustum.planes[4] = Plane::new(Vector3::new(me[2], me[6], me[10]), me[14]).normalize();
         frustum.planes[5] = Plane::new(
             Vector3::new(me[3] - me[2], me[7] - me[6], me[11] - me[10]),
             me[15] - me[14],

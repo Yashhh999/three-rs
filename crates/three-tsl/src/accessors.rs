@@ -626,7 +626,10 @@ mod tests {
         let vc = vertex_color(&mut arena);
 
         assert_eq!(arena.get(c), Some(&Node::ColorConvert { node: None }));
-        assert_eq!(arena.get(c2), Some(&Node::ColorConvert { node: Some(input) }));
+        assert_eq!(
+            arena.get(c2),
+            Some(&Node::ColorConvert { node: Some(input) })
+        );
         assert_eq!(arena.get(a), Some(&Node::Alpha));
         assert_eq!(arena.get(vc), Some(&Node::VertexColor));
 
@@ -645,7 +648,10 @@ mod tests {
         let a = arena.alpha();
         let vc = arena.vertex_color();
         assert_eq!(arena.get(c), Some(&Node::ColorConvert { node: None }));
-        assert_eq!(arena.get(c2), Some(&Node::ColorConvert { node: Some(input) }));
+        assert_eq!(
+            arena.get(c2),
+            Some(&Node::ColorConvert { node: Some(input) })
+        );
         assert_eq!(arena.get(a), Some(&Node::Alpha));
         assert_eq!(arena.get(vc), Some(&Node::VertexColor));
     }

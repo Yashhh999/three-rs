@@ -1,4 +1,4 @@
-﻿//! `CylinderGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/CylinderGeometry.js`.
+//! `CylinderGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/CylinderGeometry.js`.
 //!
 //! A cylinder with independent top/bottom radii, centred on the origin along the
 //! Y axis. The torso is generated as a `(radialSegments + 1) x (heightSegments + 1)`
@@ -16,8 +16,8 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use crate::box_geometry::{build_primitive_geometry, normalize_vec3, PrimitiveBuffers};
 use crate::BufferGeometry;
+use crate::box_geometry::{PrimitiveBuffers, build_primitive_geometry, normalize_vec3};
 
 /// Parameters for [`CylinderGeometry`].
 ///
@@ -135,7 +135,9 @@ impl CylinderGeometry {
 
                 // normal
 
-                buffers.normals.push(normalize_vec3([sin_theta, slope, cos_theta]));
+                buffers
+                    .normals
+                    .push(normalize_vec3([sin_theta, slope, cos_theta]));
 
                 // uv
 
@@ -221,7 +223,10 @@ impl CylinderGeometry {
         }
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -327,7 +332,9 @@ fn generate_cap(
 
         // uv
 
-        buffers.uvs.push([cos_theta * 0.5 + 0.5, sin_theta * 0.5 * sign + 0.5]);
+        buffers
+            .uvs
+            .push([cos_theta * 0.5 + 0.5, sin_theta * 0.5 * sign + 0.5]);
 
         // increase index
 
@@ -359,7 +366,9 @@ fn generate_cap(
 
     // add a group to the geometry. this will ensure multi material support
 
-    buffers.groups.push((*group_start, group_count, if top { 1 } else { 2 }));
+    buffers
+        .groups
+        .push((*group_start, group_count, if top { 1 } else { 2 }));
 
     // calculate new start value for groups
 
@@ -453,8 +462,8 @@ mod tests {
 
         // Torso normals are unit length and point radially outward.
         for normal in &n[..66] {
-            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
-                .sqrt();
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
             assert_close(length, 1.0, "torso normal length");
         }
 
@@ -502,8 +511,8 @@ mod tests {
 
     #[test]
     fn cylinder_geometry_bounding_sphere() {
-        let mut geometry = CylinderGeometry::new(CylinderGeometryParameters::new())
-            .into_buffer_geometry();
+        let mut geometry =
+            CylinderGeometry::new(CylinderGeometryParameters::new()).into_buffer_geometry();
         geometry.compute_bounding_sphere();
         let sphere = geometry
             .bounding_sphere

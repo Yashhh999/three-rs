@@ -1,4 +1,4 @@
-﻿//! `ConeGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/ConeGeometry.js`.
+//! `ConeGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/ConeGeometry.js`.
 //!
 //! A cone is a [`CylinderGeometry`] with `radiusTop = 0`. Upstream
 //! `ConeGeometry extends CylinderGeometry` and calls
@@ -16,8 +16,8 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use crate::cylinder_geometry::{CylinderGeometry, CylinderGeometryParameters};
 use crate::BufferGeometry;
+use crate::cylinder_geometry::{CylinderGeometry, CylinderGeometryParameters};
 
 /// Parameters for [`ConeGeometry`].
 ///
@@ -97,7 +97,10 @@ impl ConeGeometry {
         let cylinder = CylinderGeometry::new(cylinder_parameters);
         let geometry = cylinder.geometry;
 
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -138,7 +141,9 @@ mod tests {
     use crate::box_geometry::prim_test_support::{groups, indices, normals, positions, uvs};
 
     /// Returns the cylinder parameters that produce the same buffers as `cone`.
-    fn equivalent_cylinder_parameters(parameters: &ConeGeometryParameters) -> CylinderGeometryParameters {
+    fn equivalent_cylinder_parameters(
+        parameters: &ConeGeometryParameters,
+    ) -> CylinderGeometryParameters {
         CylinderGeometryParameters {
             radius_top: 0.0,
             radius_bottom: parameters.radius,
@@ -208,7 +213,11 @@ mod tests {
 
         // Base circle is the bottom torso row plus the cap ring.
         let base = p[33];
-        assert_close((base[0] * base[0] + base[2] * base[2]).sqrt(), 1.0, "base radius");
+        assert_close(
+            (base[0] * base[0] + base[2] * base[2]).sqrt(),
+            1.0,
+            "base radius",
+        );
         assert_close(base[1], -0.5, "base y");
     }
 

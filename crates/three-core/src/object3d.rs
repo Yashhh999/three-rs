@@ -325,8 +325,7 @@ impl Object3D {
     ///
     /// Upstream `lookAt(x, y, z)`.
     pub fn look_at(&mut self, target: Vector3, parent_world: Option<&Matrix4>) {
-        let position = Vector3::new(0.0, 0.0, 0.0)
-            .set_from_matrix_position(&self.matrix_world);
+        let position = Vector3::new(0.0, 0.0, 0.0).set_from_matrix_position(&self.matrix_world);
 
         let camera_like = matches!(self.kind, ObjectKind::Camera(_) | ObjectKind::Light(_));
         let m = if camera_like {
@@ -892,7 +891,11 @@ pub fn update_matrix_world(arena: &mut Arena<Object3D>, root: ObjectHandle, forc
         let parent_world = arena
             .get(index_of(handle))
             .and_then(|object| object.parent)
-            .and_then(|parent| arena.get(index_of(parent)).map(|parent| parent.matrix_world));
+            .and_then(|parent| {
+                arena
+                    .get(index_of(parent))
+                    .map(|parent| parent.matrix_world)
+            });
 
         {
             let Some(object) = arena.get_mut(index_of(handle)) else {
@@ -907,9 +910,7 @@ pub fn update_matrix_world(arena: &mut Arena<Object3D>, root: ObjectHandle, forc
                 // world matrix is always recomputed here.
                 let local = object.matrix;
                 if let Some(parent_world) = parent_world {
-                    object
-                        .matrix_world
-                        .multiply_matrices(&parent_world, &local);
+                    object.matrix_world.multiply_matrices(&parent_world, &local);
                 } else {
                     object.matrix_world = local;
                 }
@@ -979,15 +980,15 @@ pub fn update_world_matrix(
 }
 
 /// Recomputes one node's world matrix; returns the propagated `force` value.
-fn update_node_world(
-    arena: &mut Arena<Object3D>,
-    handle: ObjectHandle,
-    force: bool,
-) -> bool {
+fn update_node_world(arena: &mut Arena<Object3D>, handle: ObjectHandle, force: bool) -> bool {
     let parent_world = arena
         .get(index_of(handle))
         .and_then(|object| object.parent)
-        .and_then(|parent| arena.get(index_of(parent)).map(|parent| parent.matrix_world));
+        .and_then(|parent| {
+            arena
+                .get(index_of(parent))
+                .map(|parent| parent.matrix_world)
+        });
 
     let mut force = force;
     if let Some(object) = arena.get_mut(index_of(handle)) {
@@ -1000,9 +1001,7 @@ fn update_node_world(
             // matrix is always recomputed here.
             let local = object.matrix;
             if let Some(parent_world) = parent_world {
-                object
-                    .matrix_world
-                    .multiply_matrices(&parent_world, &local);
+                object.matrix_world.multiply_matrices(&parent_world, &local);
             } else {
                 object.matrix_world = local;
             }
@@ -1015,11 +1014,7 @@ fn update_node_world(
 
 /// Updates the world matrix of `object` (and its parents) and writes its world
 /// position into `target`.
-pub fn get_world_position(
-    arena: &mut Arena<Object3D>,
-    object: ObjectHandle,
-    target: &mut Vector3,
-) {
+pub fn get_world_position(arena: &mut Arena<Object3D>, object: ObjectHandle, target: &mut Vector3) {
     let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         *target = target.set_from_matrix_position(&object.matrix_world);
@@ -1041,11 +1036,7 @@ pub fn get_world_quaternion(
 
 /// Updates the world matrix of `object` (and its parents) and writes its world
 /// scale into `target`.
-pub fn get_world_scale(
-    arena: &mut Arena<Object3D>,
-    object: ObjectHandle,
-    target: &mut Vector3,
-) {
+pub fn get_world_scale(arena: &mut Arena<Object3D>, object: ObjectHandle, target: &mut Vector3) {
     let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         object.get_world_scale(target);
@@ -1066,11 +1057,7 @@ pub fn get_world_direction(
 }
 
 /// Converts `vector` from local to world space, updating the world matrix first.
-pub fn local_to_world(
-    arena: &mut Arena<Object3D>,
-    object: ObjectHandle,
-    vector: &mut Vector3,
-) {
+pub fn local_to_world(arena: &mut Arena<Object3D>, object: ObjectHandle, vector: &mut Vector3) {
     let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         *vector = vector.apply_matrix4(&object.matrix_world);
@@ -1078,11 +1065,7 @@ pub fn local_to_world(
 }
 
 /// Converts `vector` from world to local space, updating the world matrix first.
-pub fn world_to_local(
-    arena: &mut Arena<Object3D>,
-    object: ObjectHandle,
-    vector: &mut Vector3,
-) {
+pub fn world_to_local(arena: &mut Arena<Object3D>, object: ObjectHandle, vector: &mut Vector3) {
     let _ = update_world_matrix(arena, object, true, false, false);
     if let Some(object) = arena.get(index_of(object)) {
         let mut m = object.matrix_world;
@@ -1099,20 +1082,20 @@ pub fn look_at(arena: &mut Arena<Object3D>, object: ObjectHandle, target: Vector
     let parent_world = arena
         .get(index_of(object))
         .and_then(|object| object.parent)
-        .and_then(|parent| arena.get(index_of(parent)).map(|parent| parent.matrix_world));
+        .and_then(|parent| {
+            arena
+                .get(index_of(parent))
+                .map(|parent| parent.matrix_world)
+        });
     let (position, up, camera_like) = {
         let Some(object) = arena.get(index_of(object)) else {
             return;
         };
-        let position = Vector3::new(0.0, 0.0, 0.0)
-            .set_from_matrix_position(&object.matrix_world);
+        let position = Vector3::new(0.0, 0.0, 0.0).set_from_matrix_position(&object.matrix_world);
         (
             position,
             object.up,
-            matches!(
-                object.kind,
-                ObjectKind::Camera(_) | ObjectKind::Light(_)
-            ),
+            matches!(object.kind, ObjectKind::Camera(_) | ObjectKind::Light(_)),
         )
     };
 
@@ -1209,10 +1192,7 @@ mod tests {
     }
 
     fn quaternion_approx_eq(a: Quaternion, b: Quaternion) -> bool {
-        approx_eq(a.x, b.x)
-            && approx_eq(a.y, b.y)
-            && approx_eq(a.z, b.z)
-            && approx_eq(a.w, b.w)
+        approx_eq(a.x, b.x) && approx_eq(a.y, b.y) && approx_eq(a.z, b.z) && approx_eq(a.w, b.w)
     }
 
     #[test]
@@ -1272,32 +1252,17 @@ mod tests {
         }
 
         assert!(add(&mut arena, parent, child));
-        assert_eq!(
-            arena.get(index_of(child)).unwrap().parent,
-            Some(parent)
-        );
-        assert_eq!(
-            arena.get(index_of(parent)).unwrap().children,
-            vec![child]
-        );
+        assert_eq!(arena.get(index_of(child)).unwrap().parent, Some(parent));
+        assert_eq!(arena.get(index_of(parent)).unwrap().children, vec![child]);
 
         assert!(add(&mut arena, child, grandchild));
-        assert_eq!(
-            arena.get(index_of(grandchild)).unwrap().parent,
-            Some(child)
-        );
+        assert_eq!(arena.get(index_of(grandchild)).unwrap().parent, Some(child));
 
         // Adding to a new parent detaches from the old one first.
         assert!(add(&mut arena, other, child));
-        assert_eq!(
-            arena.get(index_of(child)).unwrap().parent,
-            Some(other)
-        );
+        assert_eq!(arena.get(index_of(child)).unwrap().parent, Some(other));
         assert!(arena.get(index_of(parent)).unwrap().children.is_empty());
-        assert_eq!(
-            arena.get(index_of(other)).unwrap().children,
-            vec![child]
-        );
+        assert_eq!(arena.get(index_of(other)).unwrap().children, vec![child]);
 
         // Remove reverses the operation.
         assert!(remove(&mut arena, other, child));
@@ -1331,8 +1296,7 @@ mod tests {
         let added = std::sync::Arc::new(std::sync::Mutex::new(Vec::<ObjectHandle>::new()));
         let child_added = std::sync::Arc::new(std::sync::Mutex::new(Vec::<ObjectHandle>::new()));
         let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<ObjectHandle>::new()));
-        let child_removed =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::<ObjectHandle>::new()));
+        let child_removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<ObjectHandle>::new()));
 
         {
             let added = std::sync::Arc::clone(&added);
@@ -1389,18 +1353,12 @@ mod tests {
         assert_eq!(ancestors, vec!["a", "root"]);
 
         // get_object_by_name / get_objects_by_name / get_object_by_id.
-        assert_eq!(
-            get_object_by_name(&arena, root, "a1"),
-            Some(a1)
-        );
+        assert_eq!(get_object_by_name(&arena, root, "a1"), Some(a1));
         assert_eq!(get_object_by_name(&arena, root, "missing"), None);
         let mut named_a = get_objects_by_name(&arena, root, "a");
         assert_eq!(named_a, vec![a]);
         named_a.clear();
-        assert_eq!(
-            get_object_by_id(&arena, root, index_of(b)),
-            Some(b)
-        );
+        assert_eq!(get_object_by_id(&arena, root, index_of(b)), Some(b));
         assert_eq!(get_object_by_id(&arena, root, 9999), None);
     }
 
@@ -1463,11 +1421,7 @@ mod tests {
         assert!(approx_eq(e[10], 1.0));
 
         // Compose parity: matrix == Matrix4::compose(position, quaternion, scale).
-        let expected = Matrix4::compose(
-            &object.position,
-            &object.quaternion,
-            &object.scale,
-        );
+        let expected = Matrix4::compose(&object.position, &object.quaternion, &object.scale);
         assert_eq!(object.matrix, expected);
     }
 
@@ -1480,10 +1434,7 @@ mod tests {
 
         arena.get_mut(index_of(root)).unwrap().position = Vector3::new(1.0, 0.0, 0.0);
         arena.get_mut(index_of(child)).unwrap().position = Vector3::new(0.0, 2.0, 0.0);
-        arena
-            .get_mut(index_of(grandchild))
-            .unwrap()
-            .position = Vector3::new(0.0, 0.0, 3.0);
+        arena.get_mut(index_of(grandchild)).unwrap().position = Vector3::new(0.0, 0.0, 3.0);
         let _ = add(&mut arena, root, child);
         let _ = add(&mut arena, child, grandchild);
 
@@ -1499,11 +1450,18 @@ mod tests {
 
         // All needs-update flags were cleared.
         assert!(!arena.get(index_of(root)).unwrap().matrix_world_needs_update);
-        assert!(!arena.get(index_of(child)).unwrap().matrix_world_needs_update);
-        assert!(!arena
-            .get(index_of(grandchild))
-            .unwrap()
-            .matrix_world_needs_update);
+        assert!(
+            !arena
+                .get(index_of(child))
+                .unwrap()
+                .matrix_world_needs_update
+        );
+        assert!(
+            !arena
+                .get(index_of(grandchild))
+                .unwrap()
+                .matrix_world_needs_update
+        );
 
         // Moving a descendant and re-updating from the root propagates.
         arena.get_mut(index_of(grandchild)).unwrap().position = Vector3::new(0.0, 0.0, 6.0);
@@ -1527,15 +1485,14 @@ mod tests {
         let grandchild = insert(&mut arena, Object3D::new());
         arena.get_mut(index_of(root)).unwrap().position = Vector3::new(1.0, 0.0, 0.0);
         arena.get_mut(index_of(child)).unwrap().position = Vector3::new(0.0, 2.0, 0.0);
-        arena
-            .get_mut(index_of(grandchild))
-            .unwrap()
-            .position = Vector3::new(0.0, 0.0, 3.0);
+        arena.get_mut(index_of(grandchild)).unwrap().position = Vector3::new(0.0, 0.0, 3.0);
         let _ = add(&mut arena, root, child);
         let _ = add(&mut arena, child, grandchild);
 
         // update_parents = true, update_children = false: only ancestors + self.
-        assert!(update_world_matrix(&mut arena, grandchild, true, false, false));
+        assert!(update_world_matrix(
+            &mut arena, grandchild, true, false, false
+        ));
         let mut position = Vector3::new(0.0, 0.0, 0.0);
         get_world_position(&mut arena, grandchild, &mut position);
         assert_eq!(position, Vector3::new(1.0, 2.0, 3.0));
@@ -1618,7 +1575,10 @@ mod tests {
         let mut object = Object3D::new();
         object.rotate_z(std::f32::consts::FRAC_PI_2);
         object.translate_x(1.0);
-        assert!(vector_approx_eq(object.position, Vector3::new(0.0, 1.0, 0.0)));
+        assert!(vector_approx_eq(
+            object.position,
+            Vector3::new(0.0, 1.0, 0.0)
+        ));
 
         // rotate_on_axis is local (post-multiply), rotate_on_world_axis is
         // world (pre-multiply).
@@ -1848,19 +1808,16 @@ mod tests {
         assert_eq!(world_position, Vector3::new(11.0, 0.0, 0.0));
 
         assert!(attach(&mut arena, root, child));
-        assert_eq!(
-            arena.get(index_of(child)).unwrap().parent,
-            Some(root)
-        );
-        assert_eq!(
-            arena.get(index_of(root)).unwrap().children,
-            vec![child]
-        );
+        assert_eq!(arena.get(index_of(child)).unwrap().parent, Some(root));
+        assert_eq!(arena.get(index_of(root)).unwrap().children, vec![child]);
         assert!(arena.get(index_of(other)).unwrap().children.is_empty());
 
         // World transform is preserved.
         get_world_position(&mut arena, child, &mut world_position);
-        assert!(vector_approx_eq(world_position, Vector3::new(11.0, 0.0, 0.0)));
+        assert!(vector_approx_eq(
+            world_position,
+            Vector3::new(11.0, 0.0, 0.0)
+        ));
     }
 
     #[test]
@@ -1922,8 +1879,14 @@ mod tests {
             &Vector3::ONE,
         );
         object.apply_matrix4(&translation);
-        assert!(vector_approx_eq(object.position, Vector3::new(1.0, 2.0, 3.0)));
-        assert!(quaternion_approx_eq(object.quaternion, Quaternion::identity()));
+        assert!(vector_approx_eq(
+            object.position,
+            Vector3::new(1.0, 2.0, 3.0)
+        ));
+        assert!(quaternion_approx_eq(
+            object.quaternion,
+            Quaternion::identity()
+        ));
         assert!(vector_approx_eq(object.scale, Vector3::new(1.0, 1.0, 1.0)));
 
         let scale = Matrix4::compose(

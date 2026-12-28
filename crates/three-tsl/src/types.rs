@@ -293,7 +293,11 @@ impl NodeType {
         match self {
             NodeType::Bool | NodeType::Float | NodeType::Int | NodeType::UInt => 1,
             NodeType::Vec2 | NodeType::Ivec2 | NodeType::Uvec2 | NodeType::Bvec2 => 2,
-            NodeType::Vec3 | NodeType::Ivec3 | NodeType::Uvec3 | NodeType::Bvec3 | NodeType::Color => 3,
+            NodeType::Vec3
+            | NodeType::Ivec3
+            | NodeType::Uvec3
+            | NodeType::Bvec3
+            | NodeType::Color => 3,
             NodeType::Vec4
             | NodeType::Ivec4
             | NodeType::Uvec4
@@ -1265,7 +1269,10 @@ mod tests {
         assert_eq!(NodeType::from_threejs("int"), Some(NodeType::Int));
         assert_eq!(NodeType::from_threejs("uint"), Some(NodeType::UInt));
         assert_eq!(NodeType::from_threejs("texture"), Some(NodeType::Texture2D));
-        assert_eq!(NodeType::from_threejs("cubeTexture"), Some(NodeType::TextureCube));
+        assert_eq!(
+            NodeType::from_threejs("cubeTexture"),
+            Some(NodeType::TextureCube)
+        );
         assert_eq!(NodeType::from_threejs("sampler"), Some(NodeType::Sampler));
         assert_eq!(NodeType::from_threejs("void"), Some(NodeType::Void));
         assert_eq!(NodeType::from_threejs("bogus"), None);
@@ -1278,7 +1285,10 @@ mod tests {
         assert_eq!(NodeType::from_wgsl("vec3"), Some(NodeType::Vec3));
         assert_eq!(NodeType::from_wgsl("mat4x4"), Some(NodeType::Mat4));
         assert_eq!(NodeType::from_wgsl("texture_2d"), Some(NodeType::Texture2D));
-        assert_eq!(NodeType::from_wgsl("sampler_comparison"), Some(NodeType::SamplerComparison));
+        assert_eq!(
+            NodeType::from_wgsl("sampler_comparison"),
+            Some(NodeType::SamplerComparison)
+        );
         assert_eq!(NodeType::from_wgsl("vec3<f32>"), None);
         assert_eq!(NodeType::from_wgsl("bogus"), None);
     }
@@ -1374,40 +1384,109 @@ mod tests {
 
     #[test]
     fn test_node_type_with_component_type() {
-        assert_eq!(NodeType::Vec3.with_component_type(NodeType::Int), NodeType::Ivec3);
-        assert_eq!(NodeType::Vec2.with_component_type(NodeType::UInt), NodeType::Uvec2);
-        assert_eq!(NodeType::Vec4.with_component_type(NodeType::Bool), NodeType::Bvec4);
-        assert_eq!(NodeType::Float.with_component_type(NodeType::Int), NodeType::Int);
-        assert_eq!(NodeType::Color.with_component_type(NodeType::Int), NodeType::Ivec3);
-        assert_eq!(NodeType::Mat4.with_component_type(NodeType::Int), NodeType::Mat4);
-        assert_eq!(NodeType::Texture2D.with_component_type(NodeType::Int), NodeType::Texture2D);
+        assert_eq!(
+            NodeType::Vec3.with_component_type(NodeType::Int),
+            NodeType::Ivec3
+        );
+        assert_eq!(
+            NodeType::Vec2.with_component_type(NodeType::UInt),
+            NodeType::Uvec2
+        );
+        assert_eq!(
+            NodeType::Vec4.with_component_type(NodeType::Bool),
+            NodeType::Bvec4
+        );
+        assert_eq!(
+            NodeType::Float.with_component_type(NodeType::Int),
+            NodeType::Int
+        );
+        assert_eq!(
+            NodeType::Color.with_component_type(NodeType::Int),
+            NodeType::Ivec3
+        );
+        assert_eq!(
+            NodeType::Mat4.with_component_type(NodeType::Int),
+            NodeType::Mat4
+        );
+        assert_eq!(
+            NodeType::Texture2D.with_component_type(NodeType::Int),
+            NodeType::Texture2D
+        );
     }
 
     #[test]
     fn test_node_type_promote() {
         // scalar promotion
-        assert_eq!(NodeType::promote(NodeType::Float, NodeType::Float), NodeType::Float);
-        assert_eq!(NodeType::promote(NodeType::Float, NodeType::Int), NodeType::Float);
-        assert_eq!(NodeType::promote(NodeType::Int, NodeType::Float), NodeType::Float);
-        assert_eq!(NodeType::promote(NodeType::Int, NodeType::UInt), NodeType::Int);
-        assert_eq!(NodeType::promote(NodeType::UInt, NodeType::Int), NodeType::Int);
-        assert_eq!(NodeType::promote(NodeType::Bool, NodeType::Float), NodeType::Float);
-        assert_eq!(NodeType::promote(NodeType::Bool, NodeType::UInt), NodeType::UInt);
+        assert_eq!(
+            NodeType::promote(NodeType::Float, NodeType::Float),
+            NodeType::Float
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Float, NodeType::Int),
+            NodeType::Float
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Int, NodeType::Float),
+            NodeType::Float
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Int, NodeType::UInt),
+            NodeType::Int
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::UInt, NodeType::Int),
+            NodeType::Int
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Bool, NodeType::Float),
+            NodeType::Float
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Bool, NodeType::UInt),
+            NodeType::UInt
+        );
 
         // shape promotion (scalar broadcast)
-        assert_eq!(NodeType::promote(NodeType::Vec3, NodeType::Float), NodeType::Vec3);
-        assert_eq!(NodeType::promote(NodeType::Float, NodeType::Vec3), NodeType::Vec3);
-        assert_eq!(NodeType::promote(NodeType::Vec3, NodeType::Vec4), NodeType::Vec4);
-        assert_eq!(NodeType::promote(NodeType::Mat4, NodeType::Float), NodeType::Mat4);
-        assert_eq!(NodeType::promote(NodeType::Vec3, NodeType::Int), NodeType::Vec3);
+        assert_eq!(
+            NodeType::promote(NodeType::Vec3, NodeType::Float),
+            NodeType::Vec3
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Float, NodeType::Vec3),
+            NodeType::Vec3
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Vec3, NodeType::Vec4),
+            NodeType::Vec4
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Mat4, NodeType::Float),
+            NodeType::Mat4
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Vec3, NodeType::Int),
+            NodeType::Vec3
+        );
 
         // reference types yield the other operand
-        assert_eq!(NodeType::promote(NodeType::Void, NodeType::Float), NodeType::Float);
-        assert_eq!(NodeType::promote(NodeType::Float, NodeType::Void), NodeType::Float);
+        assert_eq!(
+            NodeType::promote(NodeType::Void, NodeType::Float),
+            NodeType::Float
+        );
+        assert_eq!(
+            NodeType::promote(NodeType::Float, NodeType::Void),
+            NodeType::Float
+        );
 
         // component-only promotion
-        assert_eq!(NodeType::promote_component(NodeType::Int, NodeType::UInt), NodeType::Int);
-        assert_eq!(NodeType::promote_component(NodeType::Bool, NodeType::Float), NodeType::Float);
+        assert_eq!(
+            NodeType::promote_component(NodeType::Int, NodeType::UInt),
+            NodeType::Int
+        );
+        assert_eq!(
+            NodeType::promote_component(NodeType::Bool, NodeType::Float),
+            NodeType::Float
+        );
     }
 
     #[test]
@@ -1566,12 +1645,16 @@ mod tests {
     #[test]
     fn test_swizzle_mask_roundtrip() {
         for spelling in [
-            "x", "y", "z", "w", "r", "g", "b", "a", "xy", "xz", "xw", "yz", "yw", "zw",
-            "xyz", "xyw", "xzw", "yzw", "xyzw", "rg", "rb", "ra", "gb", "ga", "ba",
-            "rgb", "rga", "rba", "gba", "rgba",
+            "x", "y", "z", "w", "r", "g", "b", "a", "xy", "xz", "xw", "yz", "yw", "zw", "xyz",
+            "xyw", "xzw", "yzw", "xyzw", "rg", "rb", "ra", "gb", "ga", "ba", "rgb", "rga", "rba",
+            "gba", "rgba",
         ] {
             let mask = spelling.parse::<SwizzleMask>().unwrap();
-            assert_eq!(mask.to_string(), spelling, "roundtrip failed for {spelling}");
+            assert_eq!(
+                mask.to_string(),
+                spelling,
+                "roundtrip failed for {spelling}"
+            );
             assert_eq!(mask.as_str(), Some(spelling));
         }
     }
@@ -1589,9 +1672,18 @@ mod tests {
     fn test_swizzle_mask_from_components() {
         assert_eq!(SwizzleMask::from_components(&[0]), Some(SwizzleMask::X));
         assert_eq!(SwizzleMask::from_components(&[0, 1]), Some(SwizzleMask::XY));
-        assert_eq!(SwizzleMask::from_components(&[0, 1, 2]), Some(SwizzleMask::XYZ));
-        assert_eq!(SwizzleMask::from_components(&[0, 1, 2, 3]), Some(SwizzleMask::XYZW));
-        assert_eq!(SwizzleMask::from_components(&[0, 0, 0]), Some(SwizzleMask::Custom(0x0300)));
+        assert_eq!(
+            SwizzleMask::from_components(&[0, 1, 2]),
+            Some(SwizzleMask::XYZ)
+        );
+        assert_eq!(
+            SwizzleMask::from_components(&[0, 1, 2, 3]),
+            Some(SwizzleMask::XYZW)
+        );
+        assert_eq!(
+            SwizzleMask::from_components(&[0, 0, 0]),
+            Some(SwizzleMask::Custom(0x0300))
+        );
         assert_eq!(SwizzleMask::from_components(&[]), None);
         assert_eq!(SwizzleMask::from_components(&[0, 1, 2, 3, 0]), None);
         assert_eq!(SwizzleMask::from_components(&[4]), None);
@@ -1602,7 +1694,10 @@ mod tests {
         // R and X are distinct variants but select the same component.
         assert_ne!(SwizzleMask::R, SwizzleMask::X);
         assert_eq!(SwizzleMask::R.components(), SwizzleMask::X.components());
-        assert_eq!(SwizzleMask::RGBA.components(), SwizzleMask::XYZW.components());
+        assert_eq!(
+            SwizzleMask::RGBA.components(),
+            SwizzleMask::XYZW.components()
+        );
         assert_eq!(SwizzleMask::RGBA.len(), SwizzleMask::XYZW.len());
     }
 
@@ -1623,11 +1718,26 @@ mod tests {
 
     #[test]
     fn test_uniform_type_from_node_type() {
-        assert_eq!(UniformType::from_node_type(NodeType::Float), Some(UniformType::F32));
-        assert_eq!(UniformType::from_node_type(NodeType::Vec3), Some(UniformType::Vec3));
-        assert_eq!(UniformType::from_node_type(NodeType::Color), Some(UniformType::Vec3));
-        assert_eq!(UniformType::from_node_type(NodeType::Mat4), Some(UniformType::Mat4));
-        assert_eq!(UniformType::from_node_type(NodeType::Texture2D), Some(UniformType::Texture2D));
+        assert_eq!(
+            UniformType::from_node_type(NodeType::Float),
+            Some(UniformType::F32)
+        );
+        assert_eq!(
+            UniformType::from_node_type(NodeType::Vec3),
+            Some(UniformType::Vec3)
+        );
+        assert_eq!(
+            UniformType::from_node_type(NodeType::Color),
+            Some(UniformType::Vec3)
+        );
+        assert_eq!(
+            UniformType::from_node_type(NodeType::Mat4),
+            Some(UniformType::Mat4)
+        );
+        assert_eq!(
+            UniformType::from_node_type(NodeType::Texture2D),
+            Some(UniformType::Texture2D)
+        );
         assert_eq!(UniformType::from_node_type(NodeType::Void), None);
         assert_eq!(UniformType::from_node_type(NodeType::Unknown), None);
     }

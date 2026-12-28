@@ -52,13 +52,11 @@ use std::str::FromStr;
 
 use serde_json::Value;
 use three_core::TextureHandle;
-use three_math::{
-    Color, Matrix2, Matrix3, Matrix4, Plane, Vector2, Vector3, Vector4,
-};
+use three_math::{Color, Matrix2, Matrix3, Matrix4, Plane, Vector2, Vector3, Vector4};
 
 use crate::material::{
-    copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
-    DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
+    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc,
+    StencilOp, Uuid, copy_accessors, impl_material, ref_accessors,
 };
 use crate::points_material::material_parameters;
 
@@ -531,9 +529,7 @@ impl Uniform {
                 }
             }
             UniformValue::Texture(_) => {
-                return Err(UniformsGroupError::UnsupportedUniform(
-                    self.name.clone(),
-                ));
+                return Err(UniformsGroupError::UnsupportedUniform(self.name.clone()));
             }
         }
         Ok(())
@@ -544,9 +540,7 @@ impl Uniform {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum UniformsGroupError {
     /// The destination buffer has fewer floats than the group's byte length.
-    #[error(
-        "UniformsGroup buffer too small: need {required} floats, have {available}"
-    )]
+    #[error("UniformsGroup buffer too small: need {required} floats, have {available}")]
     BufferTooSmall {
         /// Required number of `f32` elements.
         required: usize,
@@ -658,7 +652,9 @@ impl UniformsGroup {
     /// Returns a mutable reference to the first uniform whose name matches, or
     /// `None`.
     pub fn find_uniform_mut(&mut self, name: &str) -> Option<&mut Uniform> {
-        self.uniforms.iter_mut().find(|uniform| uniform.name == name)
+        self.uniforms
+            .iter_mut()
+            .find(|uniform| uniform.name == name)
     }
 
     /// Returns the number of uniforms in the group.
@@ -709,12 +705,7 @@ impl UniformsGroup {
     /// ```
     pub fn update_layout(&mut self) -> usize {
         let (offsets, byte_length) = layout_offsets(&self.uniforms);
-        for (i, (uniform, &offset)) in self
-            .uniforms
-            .iter_mut()
-            .zip(offsets.iter())
-            .enumerate()
-        {
+        for (i, (uniform, &offset)) in self.uniforms.iter_mut().zip(offsets.iter()).enumerate() {
             uniform.offset = offset;
             uniform.index = i32::try_from(i).unwrap_or(i32::MAX);
         }
@@ -1268,14 +1259,8 @@ mod tests {
         // Deep-clone: mutating the clone does not affect the source.
         let mut cloned = source.clone();
         cloned.uniforms_mut()[0].set_value(UniformValue::Float(2.0));
-        assert_eq!(
-            source.uniforms()[0].get_value(),
-            &UniformValue::Float(1.0)
-        );
-        assert_eq!(
-            cloned.uniforms()[0].get_value(),
-            &UniformValue::Float(2.0)
-        );
+        assert_eq!(source.uniforms()[0].get_value(), &UniformValue::Float(1.0));
+        assert_eq!(cloned.uniforms()[0].get_value(), &UniformValue::Float(2.0));
 
         let boxed = source.clone_box();
         assert!(boxed.as_any().is::<ShaderMaterial>());
@@ -1399,8 +1384,18 @@ mod tests {
             (UniformValue::UInt(0), 4, 1, "uint"),
             (UniformValue::Bool(false), 4, 1, "bool"),
             (UniformValue::Vec2(Vector2::new(0.0, 0.0)), 8, 2, "vec2"),
-            (UniformValue::Vec3(Vector3::new(0.0, 0.0, 0.0)), 16, 3, "vec3"),
-            (UniformValue::Vec4(Vector4::new(0.0, 0.0, 0.0, 0.0)), 16, 4, "vec4"),
+            (
+                UniformValue::Vec3(Vector3::new(0.0, 0.0, 0.0)),
+                16,
+                3,
+                "vec3",
+            ),
+            (
+                UniformValue::Vec4(Vector4::new(0.0, 0.0, 0.0, 0.0)),
+                16,
+                4,
+                "vec4",
+            ),
             (UniformValue::Color(Color::BLACK), 16, 3, "vec3"),
             (UniformValue::Mat2(Matrix2::identity()), 8, 4, "mat2"),
             (UniformValue::Mat3(Matrix3::identity()), 48, 12, "mat3"),
@@ -1434,10 +1429,7 @@ mod tests {
 
         // vec3 + float: vec3 at offset 0 (12 bytes), float at offset 3.
         let mut group = UniformsGroup::new("object");
-        group.add_uniform(Uniform::vec3(
-            "position",
-            Vector3::new(1.0, 2.0, 3.0),
-        ));
+        group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
         group.add_uniform(Uniform::float("scale", 1.0));
         assert_eq!(group.update_layout(), 256);
         assert_eq!(group.uniforms[0].offset, 0);
@@ -1471,10 +1463,7 @@ mod tests {
     fn uniforms_group_write_to() {
         // vec3 + float packed into a float buffer.
         let mut group = UniformsGroup::new("object");
-        group.add_uniform(Uniform::vec3(
-            "position",
-            Vector3::new(1.0, 2.0, 3.0),
-        ));
+        group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
         group.add_uniform(Uniform::float("scale", 2.0));
 
         let mut buffer = [0.0f32; 64];
@@ -1539,10 +1528,7 @@ mod tests {
     #[test]
     fn uniforms_group_write_to_errors() {
         let mut group = UniformsGroup::new("object");
-        group.add_uniform(Uniform::vec3(
-            "position",
-            Vector3::new(1.0, 2.0, 3.0),
-        ));
+        group.add_uniform(Uniform::vec3("position", Vector3::new(1.0, 2.0, 3.0)));
 
         // Buffer too small.
         let mut small = [0.0f32; 8];
@@ -1574,7 +1560,10 @@ mod tests {
             .add_uniform(Uniform::float("b", 2.0));
 
         assert_eq!(group.len(), 2);
-        assert_eq!(group.find_uniform("a").unwrap().get_value(), &UniformValue::Float(1.0));
+        assert_eq!(
+            group.find_uniform("a").unwrap().get_value(),
+            &UniformValue::Float(1.0)
+        );
         assert!(group.find_uniform("missing").is_none());
         assert_eq!(group.get_uniform(1).unwrap().name, "b");
         assert!(group.get_uniform(2).is_none());

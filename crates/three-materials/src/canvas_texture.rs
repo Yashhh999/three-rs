@@ -195,8 +195,14 @@ mod tests {
         assert_eq!(texture.texture.mapping, TextureMapping::Uv);
         assert!(texture.texture.flip_y);
         assert_eq!(texture.texture.unpack_alignment, 4);
-        assert_eq!(texture.texture.min_filter, crate::texture::TextureFilter::LinearMipmapLinear);
-        assert_eq!(texture.texture.mag_filter, crate::texture::TextureFilter::Linear);
+        assert_eq!(
+            texture.texture.min_filter,
+            crate::texture::TextureFilter::LinearMipmapLinear
+        );
+        assert_eq!(
+            texture.texture.mag_filter,
+            crate::texture::TextureFilter::Linear
+        );
         assert_eq!(
             texture.texture.source.data,
             TextureData::Canvas("canvas-1".to_string())
@@ -211,7 +217,10 @@ mod tests {
             "canvas-2".to_string(),
             TextureMapping::EquirectangularReflection,
         );
-        assert_eq!(texture.texture.mapping, TextureMapping::EquirectangularReflection);
+        assert_eq!(
+            texture.texture.mapping,
+            TextureMapping::EquirectangularReflection
+        );
         assert_eq!(texture.texture.version, 1);
     }
 

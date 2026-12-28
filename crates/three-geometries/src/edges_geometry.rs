@@ -69,7 +69,10 @@ impl EdgesGeometry {
     /// Constructs a new edges geometry from `parameters`.
     pub fn new(parameters: EdgesGeometryParameters) -> Self {
         let geometry = build_edges_geometry(&parameters.geometry, parameters.threshold_angle);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Constructs a new edges geometry from a source geometry and threshold.
@@ -309,11 +312,7 @@ fn index_count(index: &IndexArray) -> u32 {
 /// Returns the `i`-th index.
 fn index_get(index: &IndexArray, i: u32) -> u32 {
     match index {
-        IndexArray::U16(array) => array
-            .array
-            .get(i as usize)
-            .copied()
-            .map_or(0, u32::from),
+        IndexArray::U16(array) => array.array.get(i as usize).copied().map_or(0, u32::from),
         IndexArray::U32(array) => array.array.get(i as usize).copied().unwrap_or(0),
     }
 }

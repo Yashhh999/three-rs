@@ -51,8 +51,8 @@ use three_core::TextureHandle;
 use three_math::{Color, Plane};
 
 use crate::material::{
-    copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
-    DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
+    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc,
+    StencilOp, Uuid, copy_accessors, impl_material, ref_accessors,
 };
 
 /// Generates a `*Parameters` struct (material-specific fields plus the shared
@@ -489,10 +489,12 @@ mod tests {
         assert_eq!(material.wireframe_line_width(), 1.0);
         assert!(!material.flat_shading());
         assert!(material.user_data().is_object());
-        assert!(material
-            .user_data()
-            .as_object()
-            .is_some_and(serde_json::Map::is_empty));
+        assert!(
+            material
+                .user_data()
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
     }
 
     #[test]

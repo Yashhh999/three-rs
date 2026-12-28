@@ -65,7 +65,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use three_math::{clamp, generate_uuid, Matrix4, Vector2, Vector3};
+use three_math::{Matrix4, Vector2, Vector3, clamp, generate_uuid};
 
 use crate::{Attribute, BufferAttribute, BufferGeometry, IndexArray};
 
@@ -699,7 +699,11 @@ impl SplineCurve {
         let weight = p - int_point;
 
         let int_point = int_point as usize;
-        let p0 = points[if int_point == 0 { int_point } else { int_point - 1 }];
+        let p0 = points[if int_point == 0 {
+            int_point
+        } else {
+            int_point - 1
+        }];
         let p1 = points[int_point];
         let p2 = points[if int_point > points.len() - 2 {
             points.len() - 1
@@ -775,7 +779,16 @@ impl CubicPoly {
     }
 
     /// Non-uniform Catmull-Rom initialization.
-    fn init_nonuniform_catmull_rom(&mut self, x0: f32, x1: f32, x2: f32, x3: f32, dt0: f32, dt1: f32, dt2: f32) {
+    fn init_nonuniform_catmull_rom(
+        &mut self,
+        x0: f32,
+        x1: f32,
+        x2: f32,
+        x3: f32,
+        dt0: f32,
+        dt1: f32,
+        dt2: f32,
+    ) {
         // compute tangents when parameterized in [t1,t2]
         let mut t1 = (x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1;
         let mut t2 = (x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2;
@@ -1037,9 +1050,9 @@ impl Curve {
             CurveKind::QuadraticBezier3(c) => CurvePoint::V3(c.get_point(t)),
             CurveKind::Spline(c) => CurvePoint::V2(c.get_point(t)),
             CurveKind::CatmullRom(c) => CurvePoint::V3(c.get_point(t)),
-            CurveKind::CurvePath(path) => path
-                .get_point(t)
-                .unwrap_or(CurvePoint::V2(Vector2::ZERO)),
+            CurveKind::CurvePath(path) => {
+                path.get_point(t).unwrap_or(CurvePoint::V2(Vector2::ZERO))
+            }
         }
     }
 
@@ -2332,7 +2345,11 @@ impl Earcut {
 
             // minX, minY and invSize are later used to transform coords into integers for z-order calculation
             inv_size = (max_x - min_x).max(max_y - min_y);
-            inv_size = if inv_size == 0.0 { 0.0 } else { 32767.0 / inv_size };
+            inv_size = if inv_size == 0.0 {
+                0.0
+            } else {
+                32767.0 / inv_size
+            };
         }
 
         state.earcut_linked(Some(outer_node), &mut triangles, min_x, min_y, inv_size, 0);
@@ -2375,7 +2392,7 @@ impl Earcut {
             let c = triangles[i + 2] as usize * dim;
             triangles_area += ((data[a] - data[c]) * (data[b + 1] - data[a + 1])
                 - (data[a] - data[b]) * (data[c + 1] - data[a + 1]))
-            .abs();
+                .abs();
             i += 3;
         }
 
@@ -2456,7 +2473,14 @@ fn z_order(x: f32, y: f32, min_x: f32, min_y: f32, inv_size: f32) -> u32 {
 
 /// Checks if a point lies within a convex triangle.
 fn point_in_triangle(
-    ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, px: f32, py: f32,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    cx: f32,
+    cy: f32,
+    px: f32,
+    py: f32,
 ) -> bool {
     (cx - px) * (ay - py) >= (ax - px) * (cy - py)
         && (ax - px) * (by - py) >= (bx - px) * (ay - py)
@@ -2466,7 +2490,14 @@ fn point_in_triangle(
 /// Checks if a point lies within a convex triangle but returns false when it
 /// equals the first point of the triangle.
 fn point_in_triangle_except_first(
-    ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, px: f32, py: f32,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    cx: f32,
+    cy: f32,
+    px: f32,
+    py: f32,
 ) -> bool {
     !(ax == px && ay == py) && point_in_triangle(ax, ay, bx, by, cx, cy, px, py)
 }
@@ -2553,7 +2584,8 @@ impl EarcutState<'_> {
                     break;
                 }
                 let index = (prev_i / self.dim) as u32;
-                last = Some(self.insert_node(index, self.data[prev_i], self.data[prev_i + 1], last));
+                last =
+                    Some(self.insert_node(index, self.data[prev_i], self.data[prev_i + 1], last));
                 i = prev_i;
             }
         }
@@ -2701,7 +2733,14 @@ impl EarcutState<'_> {
                 && self.nodes[p].y >= y0
                 && self.nodes[p].y <= y1
                 && point_in_triangle_except_first(
-                    ax, ay, bx, by, cx, cy, self.nodes[p].x, self.nodes[p].y,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    cx,
+                    cy,
+                    self.nodes[p].x,
+                    self.nodes[p].y,
                 )
                 && self.area(self.nodes[p].prev, p, self.nodes[p].next) >= 0.0
             {
@@ -2752,7 +2791,14 @@ impl EarcutState<'_> {
                 && p != a
                 && p != c
                 && point_in_triangle_except_first(
-                    ax, ay, bx, by, cx, cy, self.nodes[p].x, self.nodes[p].y,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    cx,
+                    cy,
+                    self.nodes[p].x,
+                    self.nodes[p].y,
                 )
                 && self.area(self.nodes[p].prev, p, self.nodes[p].next) >= 0.0
             {
@@ -2767,7 +2813,14 @@ impl EarcutState<'_> {
                 && n != a
                 && n != c
                 && point_in_triangle_except_first(
-                    ax, ay, bx, by, cx, cy, self.nodes[n].x, self.nodes[n].y,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    cx,
+                    cy,
+                    self.nodes[n].x,
+                    self.nodes[n].y,
                 )
                 && self.area(self.nodes[n].prev, n, self.nodes[n].next) >= 0.0
             {
@@ -2785,7 +2838,14 @@ impl EarcutState<'_> {
                 && p != a
                 && p != c
                 && point_in_triangle_except_first(
-                    ax, ay, bx, by, cx, cy, self.nodes[p].x, self.nodes[p].y,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    cx,
+                    cy,
+                    self.nodes[p].x,
+                    self.nodes[p].y,
                 )
                 && self.area(self.nodes[p].prev, p, self.nodes[p].next) >= 0.0
             {
@@ -2803,7 +2863,14 @@ impl EarcutState<'_> {
                 && n != a
                 && n != c
                 && point_in_triangle_except_first(
-                    ax, ay, bx, by, cx, cy, self.nodes[n].x, self.nodes[n].y,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    cx,
+                    cy,
+                    self.nodes[n].x,
+                    self.nodes[n].y,
                 )
                 && self.area(self.nodes[n].prev, n, self.nodes[n].next) >= 0.0
             {
@@ -2937,10 +3004,10 @@ impl EarcutState<'_> {
             if result == 0.0 {
                 let a_next = self.nodes[a].next;
                 let b_next = self.nodes[b].next;
-                let a_slope =
-                    (self.nodes[a_next].y - self.nodes[a].y) / (self.nodes[a_next].x - self.nodes[a].x);
-                let b_slope =
-                    (self.nodes[b_next].y - self.nodes[b].y) / (self.nodes[b_next].x - self.nodes[b].x);
+                let a_slope = (self.nodes[a_next].y - self.nodes[a].y)
+                    / (self.nodes[a_next].x - self.nodes[a].x);
+                let b_slope = (self.nodes[b_next].y - self.nodes[b].y)
+                    / (self.nodes[b_next].x - self.nodes[b].x);
                 result = a_slope - b_slope;
             }
         }
@@ -3000,7 +3067,11 @@ impl EarcutState<'_> {
                         / (self.nodes[p_next].y - self.nodes[p].y);
                 if x <= hx && x > qx {
                     qx = x;
-                    m = Some(if self.nodes[p].x < self.nodes[p_next].x { p } else { p_next });
+                    m = Some(if self.nodes[p].x < self.nodes[p_next].x {
+                        p
+                    } else {
+                        p_next
+                    });
                     if x == hx {
                         return m; // hole touches outer segment; pick leftmost endpoint
                     }
@@ -3120,7 +3191,9 @@ impl EarcutState<'_> {
 
                 while p_size > 0 || (q_size > 0 && q != NIL) {
                     let e;
-                    if p_size != 0 && (q_size == 0 || q == NIL || self.nodes[p].z <= self.nodes[q].z) {
+                    if p_size != 0
+                        && (q_size == 0 || q == NIL || self.nodes[p].z <= self.nodes[q].z)
+                    {
                         e = p;
                         p = self.nodes[p].next_z;
                         p_size -= 1;
@@ -3266,8 +3339,7 @@ impl EarcutState<'_> {
     /// Checks if a polygon diagonal is locally inside the polygon.
     fn locally_inside(&self, a: usize, b: usize) -> bool {
         if self.area(self.nodes[a].prev, a, self.nodes[a].next) < 0.0 {
-            self.area(a, b, self.nodes[a].next) >= 0.0
-                && self.area(a, self.nodes[a].prev, b) >= 0.0
+            self.area(a, b, self.nodes[a].next) >= 0.0 && self.area(a, self.nodes[a].prev, b) >= 0.0
         } else {
             self.area(a, b, self.nodes[a].prev) < 0.0 || self.area(a, self.nodes[a].next, b) < 0.0
         }
@@ -3285,8 +3357,7 @@ impl EarcutState<'_> {
             if ((self.nodes[p].y > py) != (self.nodes[self.nodes[p].next].y > py))
                 && self.nodes[self.nodes[p].next].y != self.nodes[p].y
                 && (px
-                    < (self.nodes[self.nodes[p].next].x - self.nodes[p].x)
-                        * (py - self.nodes[p].y)
+                    < (self.nodes[self.nodes[p].next].x - self.nodes[p].x) * (py - self.nodes[p].y)
                         / (self.nodes[self.nodes[p].next].y - self.nodes[p].y)
                         + self.nodes[p].x)
             {
@@ -3491,9 +3562,18 @@ fn build_shape_geometry(parameters: &ShapeGeometryParameters, add_groups: bool) 
 
     let mut geometry = BufferGeometry::new();
     geometry.set_index(make_index_array(indices));
-    geometry.set_attribute("position", Attribute::F32(BufferAttribute::new(flatten_v3(&vertices), 3)));
-    geometry.set_attribute("normal", Attribute::F32(BufferAttribute::new(flatten_v3(&normals), 3)));
-    geometry.set_attribute("uv", Attribute::F32(BufferAttribute::new(flatten_v2(&uvs), 2)));
+    geometry.set_attribute(
+        "position",
+        Attribute::F32(BufferAttribute::new(flatten_v3(&vertices), 3)),
+    );
+    geometry.set_attribute(
+        "normal",
+        Attribute::F32(BufferAttribute::new(flatten_v3(&normals), 3)),
+    );
+    geometry.set_attribute(
+        "uv",
+        Attribute::F32(BufferAttribute::new(flatten_v2(&uvs), 2)),
+    );
 
     if add_groups {
         let mut group_start = 0_u32;
@@ -3777,16 +3857,8 @@ mod tests {
             Vector3::new(5.0, -5.0, 5.0),
             Vector3::new(10.0, 0.0, 10.0),
         ]);
-        assert_vec3(
-            curve.get_point(0.0),
-            Vector3::new(-10.0, 0.0, 10.0),
-            "t=0",
-        );
-        assert_vec3(
-            curve.get_point(1.0),
-            Vector3::new(10.0, 0.0, 10.0),
-            "t=1",
-        );
+        assert_vec3(curve.get_point(0.0), Vector3::new(-10.0, 0.0, 10.0), "t=0");
+        assert_vec3(curve.get_point(1.0), Vector3::new(10.0, 0.0, 10.0), "t=1");
     }
 
     #[test]
@@ -3816,8 +3888,16 @@ mod tests {
             0.5,
         );
         // A closed curve wraps around: t=0 and t=1 both hit the first point.
-        assert_vec3(curve.get_point(0.0), Vector3::new(1.0, 0.0, 0.0), "closed t=0");
-        assert_vec3(curve.get_point(1.0), Vector3::new(1.0, 0.0, 0.0), "closed t=1");
+        assert_vec3(
+            curve.get_point(0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            "closed t=0",
+        );
+        assert_vec3(
+            curve.get_point(1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            "closed t=1",
+        );
     }
 
     // ------------------------------------------------------------------
@@ -4323,9 +4403,7 @@ mod tests {
     #[test]
     fn earcut_triangulate_concave_polygon() {
         // L-shaped polygon.
-        let data = [
-            0.0, 0.0, 4.0, 0.0, 4.0, 2.0, 2.0, 2.0, 2.0, 4.0, 0.0, 4.0,
-        ];
+        let data = [0.0, 0.0, 4.0, 0.0, 4.0, 2.0, 2.0, 2.0, 2.0, 4.0, 0.0, 4.0];
         let triangles = Earcut::triangulate(&data, &[]);
         assert_eq!(triangles.len(), 12); // 6 vertices -> 4 triangles
         let deviation = Earcut::deviation(&data, &[], 2, &triangles);

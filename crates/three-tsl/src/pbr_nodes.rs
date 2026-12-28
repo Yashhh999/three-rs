@@ -400,8 +400,7 @@ pub mod brdf {
     pub fn fon_directional_albedo(mu: f32, roughness: f32, a: f32) -> f32 {
         let mu_comp = 1.0 - mu;
         let g_over_pi = mu_comp
-            * (mu_comp
-                * (mu_comp * (mu_comp * 0.0714429953 - 0.332181442) + 0.491881867)
+            * (mu_comp * (mu_comp * (mu_comp * 0.0714429953 - 0.332181442) + 0.491881867)
                 + 0.0571085289);
         a * (roughness * g_over_pi + 1.0)
     }
@@ -432,8 +431,7 @@ pub mod brdf {
         let average_albedo = a * (roughness * FON_AVERAGE_ALBEDO_COEFFICIENT + 1.0);
         let albedo_v = fon_directional_albedo(dot_nv, roughness, a);
         let albedo_l = fon_directional_albedo(dot_nl, roughness, a);
-        let rho_multi_scatter = rho
-            * (rho * average_albedo)
+        let rho_multi_scatter = rho * (rho * average_albedo)
             / (1.0 - rho * (1.0 - average_albedo)).max(Vec3::splat(EON_EPSILON));
         let multi_scatter = rho_multi_scatter
             * (RECIPROCAL_PI
@@ -457,11 +455,9 @@ pub mod brdf {
         let a = reciprocal(roughness * FON_A_COEFFICIENT + 1.0);
         let directional_albedo = fon_directional_albedo(dot_nv.clamp(0.0, 1.0), roughness, a);
         let average_albedo = a * (roughness * FON_AVERAGE_ALBEDO_COEFFICIENT + 1.0);
-        let rho_multi_scatter = rho
-            * (rho * average_albedo)
+        let rho_multi_scatter = rho * (rho * average_albedo)
             / (1.0 - rho * (1.0 - average_albedo)).max(Vec3::splat(EON_EPSILON));
-        let eon_albedo =
-            rho * directional_albedo + rho_multi_scatter * (1.0 - directional_albedo);
+        let eon_albedo = rho * directional_albedo + rho_multi_scatter * (1.0 - directional_albedo);
 
         if roughness <= EON_EPSILON {
             rho
@@ -559,38 +555,53 @@ pub mod ibl {
     /// Precomputed DFG LUT, 16×16 texels, two half-floats per texel (R = scale,
     /// G = bias). Transcribed 1:1 from `functions/BSDF/DFGLUT.js` (`DATA`).
     pub const DFG_LUT_DATA: [u16; 512] = [
-        0x30b5, 0x3ad1, 0x314c, 0x3a4d, 0x33d2, 0x391c, 0x35ef, 0x3828, 0x37f3, 0x36a6, 0x38d1, 0x3539, 0x3979, 0x3410, 0x39f8, 0x3252,
-        0x3a53, 0x30f0, 0x3a94, 0x2fc9, 0x3abf, 0x2e35, 0x3ada, 0x2d05, 0x3ae8, 0x2c1f, 0x3aed, 0x2ae0, 0x3aea, 0x29d1, 0x3ae1, 0x28ff,
-        0x3638, 0x38e4, 0x364a, 0x38ce, 0x3699, 0x385e, 0x374e, 0x372c, 0x3839, 0x35a4, 0x38dc, 0x3462, 0x396e, 0x32c4, 0x39de, 0x3134,
-        0x3a2b, 0x3003, 0x3a59, 0x2e3a, 0x3a6d, 0x2ce1, 0x3a6e, 0x2bba, 0x3a5f, 0x2a33, 0x3a49, 0x290a, 0x3a2d, 0x2826, 0x3a0a, 0x26e8,
-        0x3894, 0x36d7, 0x3897, 0x36c9, 0x38a3, 0x3675, 0x38bc, 0x35ac, 0x38ee, 0x349c, 0x393e, 0x3332, 0x3997, 0x3186, 0x39e2, 0x3038,
-        0x3a13, 0x2e75, 0x3a29, 0x2cf5, 0x3a2d, 0x2bac, 0x3a21, 0x29ff, 0x3a04, 0x28bc, 0x39dc, 0x2790, 0x39ad, 0x261a, 0x3978, 0x24fa,
-        0x39ac, 0x34a8, 0x39ac, 0x34a3, 0x39ae, 0x3480, 0x39ae, 0x3423, 0x39b1, 0x330e, 0x39c2, 0x31a9, 0x39e0, 0x3063, 0x39fc, 0x2eb5,
-        0x3a0c, 0x2d1d, 0x3a14, 0x2bcf, 0x3a07, 0x29ff, 0x39e9, 0x28a3, 0x39be, 0x273c, 0x3989, 0x25b3, 0x394a, 0x2488, 0x3907, 0x2345,
-        0x3a77, 0x3223, 0x3a76, 0x321f, 0x3a73, 0x3204, 0x3a6a, 0x31b3, 0x3a58, 0x3114, 0x3a45, 0x303b, 0x3a34, 0x2eb6, 0x3a26, 0x2d31,
-        0x3a1e, 0x2bef, 0x3a0b, 0x2a0d, 0x39ec, 0x28a1, 0x39c0, 0x271b, 0x3987, 0x2580, 0x3944, 0x2449, 0x38fa, 0x22bd, 0x38ac, 0x2155,
-        0x3b07, 0x2fca, 0x3b06, 0x2fca, 0x3b00, 0x2fb8, 0x3af4, 0x2f7c, 0x3adb, 0x2eea, 0x3ab4, 0x2e00, 0x3a85, 0x2cec, 0x3a5e, 0x2bc5,
-        0x3a36, 0x2a00, 0x3a0d, 0x2899, 0x39dc, 0x2707, 0x39a0, 0x2562, 0x395a, 0x2424, 0x390b, 0x2268, 0x38b7, 0x20fd, 0x385f, 0x1fd1,
-        0x3b69, 0x2cb9, 0x3b68, 0x2cbb, 0x3b62, 0x2cbb, 0x3b56, 0x2cae, 0x3b3b, 0x2c78, 0x3b0d, 0x2c0a, 0x3acf, 0x2ae3, 0x3a92, 0x2998,
-        0x3a54, 0x2867, 0x3a17, 0x26d0, 0x39d3, 0x253c, 0x3989, 0x2402, 0x3935, 0x2226, 0x38dc, 0x20bd, 0x387d, 0x1f54, 0x381d, 0x1db3,
-        0x3ba9, 0x296b, 0x3ba8, 0x296f, 0x3ba3, 0x297b, 0x3b98, 0x2987, 0x3b7f, 0x2976, 0x3b4e, 0x2927, 0x3b0e, 0x2895, 0x3ac2, 0x27b7,
-        0x3a73, 0x263b, 0x3a23, 0x24e7, 0x39d0, 0x239b, 0x3976, 0x21d9, 0x3917, 0x207e, 0x38b2, 0x1ee7, 0x384b, 0x1d53, 0x37c7, 0x1c1e,
-        0x3bd2, 0x25cb, 0x3bd1, 0x25d3, 0x3bcd, 0x25f0, 0x3bc2, 0x261f, 0x3bad, 0x2645, 0x3b7d, 0x262d, 0x3b3e, 0x25c4, 0x3aec, 0x250f,
-        0x3a93, 0x243a, 0x3a32, 0x22ce, 0x39d0, 0x215b, 0x3969, 0x202a, 0x38fe, 0x1e6e, 0x388f, 0x1cf1, 0x381f, 0x1b9b, 0x3762, 0x19dd,
-        0x3be9, 0x21ab, 0x3be9, 0x21b7, 0x3be5, 0x21e5, 0x3bdd, 0x2241, 0x3bc9, 0x22a7, 0x3ba0, 0x22ec, 0x3b62, 0x22cd, 0x3b0f, 0x2247,
-        0x3aae, 0x2175, 0x3a44, 0x2088, 0x39d4, 0x1f49, 0x3960, 0x1dbe, 0x38e9, 0x1c77, 0x3870, 0x1ae8, 0x37f1, 0x1953, 0x3708, 0x181b,
-        0x3bf6, 0x1cea, 0x3bf6, 0x1cfb, 0x3bf3, 0x1d38, 0x3bec, 0x1dbd, 0x3bda, 0x1e7c, 0x3bb7, 0x1f25, 0x3b7d, 0x1f79, 0x3b2c, 0x1f4c,
-        0x3ac6, 0x1ea6, 0x3a55, 0x1dbb, 0x39da, 0x1cbd, 0x395a, 0x1b9d, 0x38d8, 0x1a00, 0x3855, 0x18ac, 0x37ab, 0x173c, 0x36b7, 0x1598,
-        0x3bfc, 0x1736, 0x3bfc, 0x1759, 0x3bf9, 0x17e7, 0x3bf4, 0x1896, 0x3be4, 0x1997, 0x3bc6, 0x1aa8, 0x3b91, 0x1b84, 0x3b43, 0x1bd2,
-        0x3ade, 0x1b8a, 0x3a65, 0x1acd, 0x39e2, 0x19d3, 0x3957, 0x18cd, 0x38ca, 0x17b3, 0x383e, 0x1613, 0x376d, 0x14bf, 0x366f, 0x135e,
-        0x3bff, 0x101b, 0x3bff, 0x1039, 0x3bfc, 0x10c8, 0x3bf9, 0x1226, 0x3bea, 0x1428, 0x3bcf, 0x1584, 0x3b9f, 0x16c5, 0x3b54, 0x179a,
-        0x3af0, 0x17ce, 0x3a76, 0x1771, 0x39ea, 0x16a4, 0x3956, 0x15a7, 0x38bf, 0x14a7, 0x3829, 0x1379, 0x3735, 0x11ea, 0x362d, 0x10a1,
-        0x3c00, 0x061b, 0x3c00, 0x066a, 0x3bfe, 0x081c, 0x3bfa, 0x0a4c, 0x3bed, 0x0d16, 0x3bd5, 0x0fb3, 0x3ba9, 0x114d, 0x3b63, 0x127c,
-        0x3b01, 0x132f, 0x3a85, 0x1344, 0x39f4, 0x12d2, 0x3957, 0x120d, 0x38b5, 0x1122, 0x3817, 0x103c, 0x3703, 0x0ed3, 0x35f0, 0x0d6d,
-        0x3c00, 0x007a, 0x3c00, 0x0089, 0x3bfe, 0x011d, 0x3bfb, 0x027c, 0x3bf0, 0x04fa, 0x3bda, 0x0881, 0x3bb1, 0x0acd, 0x3b6f, 0x0c97,
-        0x3b10, 0x0d7b, 0x3a93, 0x0df1, 0x39fe, 0x0def, 0x3959, 0x0d8a, 0x38af, 0x0ce9, 0x3808, 0x0c31, 0x36d5, 0x0af0, 0x35b9, 0x09a3,
-        0x3c00, 0x0000, 0x3c00, 0x0001, 0x3bff, 0x0015, 0x3bfb, 0x0059, 0x3bf2, 0x00fd, 0x3bdd, 0x01df, 0x3bb7, 0x031c, 0x3b79, 0x047c,
-        0x3b1d, 0x05d4, 0x3aa0, 0x06d5, 0x3a08, 0x075a, 0x395d, 0x075e, 0x38aa, 0x06f7, 0x37f4, 0x0648, 0x36ac, 0x0576, 0x3586, 0x049f,
+        0x30b5, 0x3ad1, 0x314c, 0x3a4d, 0x33d2, 0x391c, 0x35ef, 0x3828, 0x37f3, 0x36a6, 0x38d1,
+        0x3539, 0x3979, 0x3410, 0x39f8, 0x3252, 0x3a53, 0x30f0, 0x3a94, 0x2fc9, 0x3abf, 0x2e35,
+        0x3ada, 0x2d05, 0x3ae8, 0x2c1f, 0x3aed, 0x2ae0, 0x3aea, 0x29d1, 0x3ae1, 0x28ff, 0x3638,
+        0x38e4, 0x364a, 0x38ce, 0x3699, 0x385e, 0x374e, 0x372c, 0x3839, 0x35a4, 0x38dc, 0x3462,
+        0x396e, 0x32c4, 0x39de, 0x3134, 0x3a2b, 0x3003, 0x3a59, 0x2e3a, 0x3a6d, 0x2ce1, 0x3a6e,
+        0x2bba, 0x3a5f, 0x2a33, 0x3a49, 0x290a, 0x3a2d, 0x2826, 0x3a0a, 0x26e8, 0x3894, 0x36d7,
+        0x3897, 0x36c9, 0x38a3, 0x3675, 0x38bc, 0x35ac, 0x38ee, 0x349c, 0x393e, 0x3332, 0x3997,
+        0x3186, 0x39e2, 0x3038, 0x3a13, 0x2e75, 0x3a29, 0x2cf5, 0x3a2d, 0x2bac, 0x3a21, 0x29ff,
+        0x3a04, 0x28bc, 0x39dc, 0x2790, 0x39ad, 0x261a, 0x3978, 0x24fa, 0x39ac, 0x34a8, 0x39ac,
+        0x34a3, 0x39ae, 0x3480, 0x39ae, 0x3423, 0x39b1, 0x330e, 0x39c2, 0x31a9, 0x39e0, 0x3063,
+        0x39fc, 0x2eb5, 0x3a0c, 0x2d1d, 0x3a14, 0x2bcf, 0x3a07, 0x29ff, 0x39e9, 0x28a3, 0x39be,
+        0x273c, 0x3989, 0x25b3, 0x394a, 0x2488, 0x3907, 0x2345, 0x3a77, 0x3223, 0x3a76, 0x321f,
+        0x3a73, 0x3204, 0x3a6a, 0x31b3, 0x3a58, 0x3114, 0x3a45, 0x303b, 0x3a34, 0x2eb6, 0x3a26,
+        0x2d31, 0x3a1e, 0x2bef, 0x3a0b, 0x2a0d, 0x39ec, 0x28a1, 0x39c0, 0x271b, 0x3987, 0x2580,
+        0x3944, 0x2449, 0x38fa, 0x22bd, 0x38ac, 0x2155, 0x3b07, 0x2fca, 0x3b06, 0x2fca, 0x3b00,
+        0x2fb8, 0x3af4, 0x2f7c, 0x3adb, 0x2eea, 0x3ab4, 0x2e00, 0x3a85, 0x2cec, 0x3a5e, 0x2bc5,
+        0x3a36, 0x2a00, 0x3a0d, 0x2899, 0x39dc, 0x2707, 0x39a0, 0x2562, 0x395a, 0x2424, 0x390b,
+        0x2268, 0x38b7, 0x20fd, 0x385f, 0x1fd1, 0x3b69, 0x2cb9, 0x3b68, 0x2cbb, 0x3b62, 0x2cbb,
+        0x3b56, 0x2cae, 0x3b3b, 0x2c78, 0x3b0d, 0x2c0a, 0x3acf, 0x2ae3, 0x3a92, 0x2998, 0x3a54,
+        0x2867, 0x3a17, 0x26d0, 0x39d3, 0x253c, 0x3989, 0x2402, 0x3935, 0x2226, 0x38dc, 0x20bd,
+        0x387d, 0x1f54, 0x381d, 0x1db3, 0x3ba9, 0x296b, 0x3ba8, 0x296f, 0x3ba3, 0x297b, 0x3b98,
+        0x2987, 0x3b7f, 0x2976, 0x3b4e, 0x2927, 0x3b0e, 0x2895, 0x3ac2, 0x27b7, 0x3a73, 0x263b,
+        0x3a23, 0x24e7, 0x39d0, 0x239b, 0x3976, 0x21d9, 0x3917, 0x207e, 0x38b2, 0x1ee7, 0x384b,
+        0x1d53, 0x37c7, 0x1c1e, 0x3bd2, 0x25cb, 0x3bd1, 0x25d3, 0x3bcd, 0x25f0, 0x3bc2, 0x261f,
+        0x3bad, 0x2645, 0x3b7d, 0x262d, 0x3b3e, 0x25c4, 0x3aec, 0x250f, 0x3a93, 0x243a, 0x3a32,
+        0x22ce, 0x39d0, 0x215b, 0x3969, 0x202a, 0x38fe, 0x1e6e, 0x388f, 0x1cf1, 0x381f, 0x1b9b,
+        0x3762, 0x19dd, 0x3be9, 0x21ab, 0x3be9, 0x21b7, 0x3be5, 0x21e5, 0x3bdd, 0x2241, 0x3bc9,
+        0x22a7, 0x3ba0, 0x22ec, 0x3b62, 0x22cd, 0x3b0f, 0x2247, 0x3aae, 0x2175, 0x3a44, 0x2088,
+        0x39d4, 0x1f49, 0x3960, 0x1dbe, 0x38e9, 0x1c77, 0x3870, 0x1ae8, 0x37f1, 0x1953, 0x3708,
+        0x181b, 0x3bf6, 0x1cea, 0x3bf6, 0x1cfb, 0x3bf3, 0x1d38, 0x3bec, 0x1dbd, 0x3bda, 0x1e7c,
+        0x3bb7, 0x1f25, 0x3b7d, 0x1f79, 0x3b2c, 0x1f4c, 0x3ac6, 0x1ea6, 0x3a55, 0x1dbb, 0x39da,
+        0x1cbd, 0x395a, 0x1b9d, 0x38d8, 0x1a00, 0x3855, 0x18ac, 0x37ab, 0x173c, 0x36b7, 0x1598,
+        0x3bfc, 0x1736, 0x3bfc, 0x1759, 0x3bf9, 0x17e7, 0x3bf4, 0x1896, 0x3be4, 0x1997, 0x3bc6,
+        0x1aa8, 0x3b91, 0x1b84, 0x3b43, 0x1bd2, 0x3ade, 0x1b8a, 0x3a65, 0x1acd, 0x39e2, 0x19d3,
+        0x3957, 0x18cd, 0x38ca, 0x17b3, 0x383e, 0x1613, 0x376d, 0x14bf, 0x366f, 0x135e, 0x3bff,
+        0x101b, 0x3bff, 0x1039, 0x3bfc, 0x10c8, 0x3bf9, 0x1226, 0x3bea, 0x1428, 0x3bcf, 0x1584,
+        0x3b9f, 0x16c5, 0x3b54, 0x179a, 0x3af0, 0x17ce, 0x3a76, 0x1771, 0x39ea, 0x16a4, 0x3956,
+        0x15a7, 0x38bf, 0x14a7, 0x3829, 0x1379, 0x3735, 0x11ea, 0x362d, 0x10a1, 0x3c00, 0x061b,
+        0x3c00, 0x066a, 0x3bfe, 0x081c, 0x3bfa, 0x0a4c, 0x3bed, 0x0d16, 0x3bd5, 0x0fb3, 0x3ba9,
+        0x114d, 0x3b63, 0x127c, 0x3b01, 0x132f, 0x3a85, 0x1344, 0x39f4, 0x12d2, 0x3957, 0x120d,
+        0x38b5, 0x1122, 0x3817, 0x103c, 0x3703, 0x0ed3, 0x35f0, 0x0d6d, 0x3c00, 0x007a, 0x3c00,
+        0x0089, 0x3bfe, 0x011d, 0x3bfb, 0x027c, 0x3bf0, 0x04fa, 0x3bda, 0x0881, 0x3bb1, 0x0acd,
+        0x3b6f, 0x0c97, 0x3b10, 0x0d7b, 0x3a93, 0x0df1, 0x39fe, 0x0def, 0x3959, 0x0d8a, 0x38af,
+        0x0ce9, 0x3808, 0x0c31, 0x36d5, 0x0af0, 0x35b9, 0x09a3, 0x3c00, 0x0000, 0x3c00, 0x0001,
+        0x3bff, 0x0015, 0x3bfb, 0x0059, 0x3bf2, 0x00fd, 0x3bdd, 0x01df, 0x3bb7, 0x031c, 0x3b79,
+        0x047c, 0x3b1d, 0x05d4, 0x3aa0, 0x06d5, 0x3a08, 0x075a, 0x395d, 0x075e, 0x38aa, 0x06f7,
+        0x37f4, 0x0648, 0x36ac, 0x0576, 0x3586, 0x049f,
     ];
 
     /// Bilinearly sample the 16×16 DFG LUT with clamp-to-edge, exactly like
@@ -823,8 +834,7 @@ pub mod pmrem {
             if ndot_l > 0.0 {
                 let phi = xi.y * 2.0 * PI;
                 let sin_theta = alpha * 2.0 * (xi.x * (1.0 - xi.x)).sqrt() * inv_q;
-                let l = n * ndot_l
-                    + (tangent * phi.cos() + bitangent * phi.sin()) * sin_theta;
+                let l = n * ndot_l + (tangent * phi.cos() + bitangent * phi.sin()) * sin_theta;
                 // Match the source mip to the sample's solid angle.
                 let d = alpha2 * inv_q;
                 let lod = (d.log2() + lod_bias).max(0.0);
@@ -858,8 +868,7 @@ pub mod pmrem {
 
         for i in 0..samples {
             let stratum = (i as f32 + 0.5) / samples as f32;
-            let theta = sigma
-                * (one_minus(stratum * truncation).ln() * -2.0).sqrt();
+            let theta = sigma * (one_minus(stratum * truncation).ln() * -2.0).sqrt();
             let phi = i as f32 * GOLDEN_ANGLE;
             let offset = tangent * phi.cos() + bitangent * phi.sin();
             let sample_direction = output_direction * theta.cos() + offset * theta.sin();
@@ -895,8 +904,7 @@ pub mod pmrem {
         for face in 0..3i32 {
             for y in 0..source_size {
                 for x in 0..source_size {
-                    let uv = (Vec2::new(x as f32, y as f32) + 0.5) * texel_size
-                        - 1.0;
+                    let uv = (Vec2::new(x as f32, y as f32) + 0.5) * texel_size - 1.0;
                     let texel_direction = if face == 0 {
                         Vec3::new(1.0, uv.x, uv.y)
                     } else if face == 1 {
@@ -911,8 +919,7 @@ pub mod pmrem {
                     ndot_l = ndot_l.abs() * inv_distance;
                     // With V = N, NdotH squared is (1 + NdotL) / 2.
                     let d = alpha2 + 1.0 + (alpha2 - 1.0) * ndot_l;
-                    let weight = ndot_l * inv_distance * inv_distance * inv_distance
-                        / (d * d);
+                    let weight = ndot_l * inv_distance * inv_distance * inv_distance / (d * d);
                     prefiltered_color += sample(texel_direction, source_lod) * weight;
                     total_weight += weight;
                 }
@@ -1146,9 +1153,9 @@ pub mod lobes {
         let t = smoothstep(0.0, 0.03, thin_film_thickness);
         let iridescence_ior = outside_ior * (1.0 - t) + eta2 * t;
         // Evaluate the cosTheta on the base layer (Snell law).
-        let sin_theta2_sq =
-            (outside_ior / iridescence_ior) * (outside_ior / iridescence_ior)
-                * (1.0 - cos_theta1 * cos_theta1);
+        let sin_theta2_sq = (outside_ior / iridescence_ior)
+            * (outside_ior / iridescence_ior)
+            * (1.0 - cos_theta1 * cos_theta1);
         let cos_theta2_sq = 1.0 - sin_theta2_sq;
         // Handle TIR: clamp before the sqrt so the untaken branch stays finite.
         let cos_theta2 = cos_theta2_sq.max(0.0).sqrt();
@@ -1157,7 +1164,11 @@ pub mod lobes {
         let r0 = ior_to_fresnel0(iridescence_ior, outside_ior);
         let r12 = brdf::f_schlick_scalar(r0, 1.0, cos_theta1);
         let t121 = 1.0 - r12;
-        let phi12 = if iridescence_ior < outside_ior { PI } else { 0.0 };
+        let phi12 = if iridescence_ior < outside_ior {
+            PI
+        } else {
+            0.0
+        };
         let phi21 = PI - phi12;
 
         // Second interface.
@@ -1165,9 +1176,21 @@ pub mod lobes {
         let r1 = ior_to_fresnel0_vec3(base_ior, Vec3::splat(iridescence_ior));
         let r23 = brdf::f_schlick(r1, 1.0, cos_theta2);
         let phi23 = Vec3::new(
-            if base_ior.x < iridescence_ior { PI } else { 0.0 },
-            if base_ior.y < iridescence_ior { PI } else { 0.0 },
-            if base_ior.z < iridescence_ior { PI } else { 0.0 },
+            if base_ior.x < iridescence_ior {
+                PI
+            } else {
+                0.0
+            },
+            if base_ior.y < iridescence_ior {
+                PI
+            } else {
+                0.0
+            },
+            if base_ior.z < iridescence_ior {
+                PI
+            } else {
+                0.0
+            },
         );
 
         // Phase shift.
@@ -1300,8 +1323,7 @@ pub mod lobes {
                         refracted_ray_exit.z,
                         1.0,
                     );
-                let mut refraction_coords =
-                    Vec2::new(ndc_pos.x / ndc_pos.w, ndc_pos.y / ndc_pos.w);
+                let mut refraction_coords = Vec2::new(ndc_pos.x / ndc_pos.w, ndc_pos.y / ndc_pos.w);
                 refraction_coords += Vec2::splat(1.0);
                 refraction_coords /= 2.0;
                 refraction_coords = Vec2::new(refraction_coords.x, 1.0 - refraction_coords.y);
@@ -1351,7 +1373,12 @@ pub mod lobes {
         let alpha = 1.0 - (1.0 - transmitted_light.w) * transmittance_factor;
 
         let rgb = Vec3::ONE - f;
-        Vec4::new(rgb.x * attenuated_color.x, rgb.y * attenuated_color.y, rgb.z * attenuated_color.z, alpha)
+        Vec4::new(
+            rgb.x * attenuated_color.x,
+            rgb.y * attenuated_color.y,
+            rgb.z * attenuated_color.z,
+            alpha,
+        )
     }
 
     /// LTC texture UV for a rect-area light.
@@ -1438,13 +1465,7 @@ pub mod lobes {
     /// Volume variant of [`ltc_evaluate`] (no LTC matrix, absolute form factor).
     ///
     /// Upstream: `functions/BSDF/LTC.js` (`LTC_Evaluate_Volume`).
-    pub fn ltc_evaluate_volume(
-        p: Vec3,
-        p0: Vec3,
-        p1: Vec3,
-        p2: Vec3,
-        p3: Vec3,
-    ) -> Vec3 {
+    pub fn ltc_evaluate_volume(p: Vec3, p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3) -> Vec3 {
         let v1 = p1 - p0;
         let v2 = p3 - p0;
         let light_normal = v1.cross(v2);
@@ -1697,16 +1718,10 @@ pub mod physical {
                 );
                 state.iridescence_fresnel = iridescence_fresnel_dielectric
                     .lerp(iridescence_fresnel_metallic, material.metalness);
-                state.iridescence_f0_dielectric = brdf::schlick_to_f0(
-                    iridescence_fresnel_dielectric,
-                    1.0,
-                    dot_nvi,
-                );
-                state.iridescence_f0_metallic = brdf::schlick_to_f0(
-                    iridescence_fresnel_metallic,
-                    1.0,
-                    dot_nvi,
-                );
+                state.iridescence_f0_dielectric =
+                    brdf::schlick_to_f0(iridescence_fresnel_dielectric, 1.0, dot_nvi);
+                state.iridescence_f0_metallic =
+                    brdf::schlick_to_f0(iridescence_fresnel_metallic, 1.0, dot_nvi);
             }
 
             let dot_nv = normal_view.dot(view_direction).clamp(0.0, 1.0);
@@ -1747,11 +1762,7 @@ pub mod physical {
                 Some(f0_ir) => f0.lerp(f0_ir, material.iridescence),
                 None => f0,
             };
-            ibl::environment_brdf_multiscattering(
-                specular_color,
-                material.specular_f90,
-                state.dfg,
-            )
+            ibl::environment_brdf_multiscattering(specular_color, material.specular_f90, state.dfg)
         }
 
         /// Direct light term. Upstream: `PhysicalLightingModel.direct`.
@@ -1778,16 +1789,10 @@ pub mod physical {
                         normal_view,
                         view_direction,
                     );
-                let sheen_albedo_v = ibl::ibl_sheen_brdf(
-                    normal_view,
-                    view_direction,
-                    material.sheen_roughness,
-                );
-                let sheen_albedo_l = ibl::ibl_sheen_brdf(
-                    normal_view,
-                    light_direction,
-                    material.sheen_roughness,
-                );
+                let sheen_albedo_v =
+                    ibl::ibl_sheen_brdf(normal_view, view_direction, material.sheen_roughness);
+                let sheen_albedo_l =
+                    ibl::ibl_sheen_brdf(normal_view, light_direction, material.sheen_roughness);
                 let sheen_energy_comp = 1.0
                     - material.sheen.x.max(material.sheen.y).max(material.sheen.z)
                         * sheen_albedo_v.max(sheen_albedo_l);
@@ -1841,14 +1846,9 @@ pub mod physical {
                 // Minimal Retroreflective Microfacet Model (JCGS 2025).
                 let retro_view_direction = (-view_direction).reflect(normal_view);
                 let retro_half_dir = (light_direction + retro_view_direction).normalize();
-                let dot_retro_vh = retro_view_direction
-                    .dot(retro_half_dir)
-                    .clamp(0.0, 1.0);
-                let retro_f = brdf::f_schlick(
-                    material.specular_color,
-                    material.specular_f90,
-                    dot_retro_vh,
-                );
+                let dot_retro_vh = retro_view_direction.dot(retro_half_dir).clamp(0.0, 1.0);
+                let retro_f =
+                    brdf::f_schlick(material.specular_color, material.specular_f90, dot_retro_vh);
                 let retro_specular_brdf = {
                     let p = brdf::GgxParams {
                         light_direction,
@@ -1908,18 +1908,18 @@ pub mod physical {
                 brdf::brdf_lambert(material.diffuse_contribution)
             };
             let diffuse_irradiance = environment::apply_indirect_coverage(
-                irradiance * ibl::multi_bounce_occlusion(material.ambient_occlusion, material.diffuse_contribution),
+                irradiance
+                    * ibl::multi_bounce_occlusion(
+                        material.ambient_occlusion,
+                        material.diffuse_contribution,
+                    ),
                 indirect_diffuse,
             );
-            let mut diffuse =
-                diffuse_irradiance * diffuse_brdf * (Vec3::ONE - total_scattering);
+            let mut diffuse = diffuse_irradiance * diffuse_brdf * (Vec3::ONE - total_scattering);
 
             if self.sheen {
-                let sheen_albedo = ibl::ibl_sheen_brdf(
-                    normal_view,
-                    view_direction,
-                    material.sheen_roughness,
-                );
+                let sheen_albedo =
+                    ibl::ibl_sheen_brdf(normal_view, view_direction, material.sheen_roughness);
                 let sheen_irradiance = environment::apply_indirect_coverage(
                     irradiance * material.ambient_occlusion,
                     indirect_diffuse,
@@ -1927,8 +1927,7 @@ pub mod physical {
                 state.sheen_specular_indirect +=
                     sheen_irradiance * material.sheen * sheen_albedo * RECIPROCAL_PI;
                 let sheen_energy_comp = 1.0
-                    - material.sheen.x.max(material.sheen.y).max(material.sheen.z)
-                        * sheen_albedo;
+                    - material.sheen.x.max(material.sheen.y).max(material.sheen.z) * sheen_albedo;
                 diffuse *= sheen_energy_comp;
             }
 
@@ -1961,8 +1960,7 @@ pub mod physical {
                     CLEARCOAT_F90,
                     material.clearcoat_roughness,
                 );
-                state.clearcoat_specular_indirect +=
-                    state.clearcoat_radiance * clearcoat_env;
+                state.clearcoat_specular_indirect += state.clearcoat_radiance * clearcoat_env;
             }
 
             // Compute multiscattering separately for dielectric and metallic.
@@ -1981,14 +1979,10 @@ pub mod physical {
             let mut indirect_specular = radiance * total_scattering;
 
             if self.sheen {
-                let sheen_albedo = ibl::ibl_sheen_brdf(
-                    normal_view,
-                    view_direction,
-                    material.sheen_roughness,
-                );
+                let sheen_albedo =
+                    ibl::ibl_sheen_brdf(normal_view, view_direction, material.sheen_roughness);
                 let sheen_energy_comp = 1.0
-                    - material.sheen.x.max(material.sheen.y).max(material.sheen.z)
-                        * sheen_albedo;
+                    - material.sheen.x.max(material.sheen.y).max(material.sheen.z) * sheen_albedo;
                 indirect_specular *= sheen_energy_comp;
             }
 
@@ -2494,7 +2488,7 @@ pub fn lighting() -> LightingBuilder {
 /// the next helper.
 pub mod node_math {
     #[allow(unused_imports)]
-    use super::{brdf, environment, ibl, lobes, pmrem, EPSILON, PI, RECIPROCAL_PI};
+    use super::{EPSILON, PI, RECIPROCAL_PI, brdf, environment, ibl, lobes, pmrem};
     use crate::math_nodes::*;
     use crate::node::{NodeArena, NodeId};
     use crate::types::SwizzleMask;
@@ -2786,7 +2780,15 @@ pub mod node_math {
             let dot_bh = dot(arena, p.anisotropy_b, half_dir);
             let clamped_alpha_t = max(arena, p.alpha_t, alpha);
             let v = v_ggx_smith_correlated_anisotropic_node(
-                arena, clamped_alpha_t, alpha, dot_tv, dot_bv, dot_tl, dot_bl, dot_nv, dot_nl,
+                arena,
+                clamped_alpha_t,
+                alpha,
+                dot_tv,
+                dot_bv,
+                dot_tl,
+                dot_bl,
+                dot_nv,
+                dot_nl,
             );
             let d = d_ggx_anisotropic_node(arena, clamped_alpha_t, alpha, dot_nh, dot_th, dot_bh);
             (v, d)
@@ -2853,11 +2855,7 @@ pub mod node_math {
     }
 
     /// Node form of [`brdf::d_blinn_phong`].
-    pub fn d_blinn_phong_node(
-        arena: &mut NodeArena,
-        dot_nh: NodeId,
-        shininess: NodeId,
-    ) -> NodeId {
+    pub fn d_blinn_phong_node(arena: &mut NodeArena, dot_nh: NodeId, shininess: NodeId) -> NodeId {
         let half = float(arena, 0.5);
         let half_shininess = mul(arena, shininess, half);
         let one = float(arena, 1.0);
@@ -3294,7 +3292,12 @@ mod tests {
     #[test]
     fn constants_match_upstream() {
         assert_f32(PI, std::f32::consts::PI, 0.0, "PI");
-        assert_f32(RECIPROCAL_PI, 1.0 / std::f32::consts::PI, 1e-7, "RECIPROCAL_PI");
+        assert_f32(
+            RECIPROCAL_PI,
+            1.0 / std::f32::consts::PI,
+            1e-7,
+            "RECIPROCAL_PI",
+        );
         assert_f32(EPSILON, 1e-6, 0.0, "EPSILON");
         assert_f32(EON_EPSILON, 1e-7, 0.0, "EON_EPSILON");
         assert_f32(
@@ -3333,11 +3336,36 @@ mod tests {
 
     #[test]
     fn vec3_helpers() {
-        assert_v3(saturate_vec3(Vec3::new(-1.0, 0.5, 2.0)), Vec3::new(0.0, 0.5, 1.0), 0.0, "saturate_vec3");
-        assert_v3(one_minus_vec3(Vec3::new(0.25, 0.5, 0.75)), Vec3::new(0.75, 0.5, 0.25), 0.0, "one_minus_vec3");
-        assert_v3(pow2_vec3(Vec3::new(2.0, 3.0, 4.0)), Vec3::new(4.0, 9.0, 16.0), 0.0, "pow2_vec3");
-        assert_v3(pow4_vec3(Vec3::new(2.0, 3.0, 4.0)), Vec3::new(16.0, 81.0, 256.0), 0.0, "pow4_vec3");
-        assert_v3(reciprocal_vec3(Vec3::new(2.0, 4.0, 8.0)), Vec3::new(0.5, 0.25, 0.125), 0.0, "reciprocal_vec3");
+        assert_v3(
+            saturate_vec3(Vec3::new(-1.0, 0.5, 2.0)),
+            Vec3::new(0.0, 0.5, 1.0),
+            0.0,
+            "saturate_vec3",
+        );
+        assert_v3(
+            one_minus_vec3(Vec3::new(0.25, 0.5, 0.75)),
+            Vec3::new(0.75, 0.5, 0.25),
+            0.0,
+            "one_minus_vec3",
+        );
+        assert_v3(
+            pow2_vec3(Vec3::new(2.0, 3.0, 4.0)),
+            Vec3::new(4.0, 9.0, 16.0),
+            0.0,
+            "pow2_vec3",
+        );
+        assert_v3(
+            pow4_vec3(Vec3::new(2.0, 3.0, 4.0)),
+            Vec3::new(16.0, 81.0, 256.0),
+            0.0,
+            "pow4_vec3",
+        );
+        assert_v3(
+            reciprocal_vec3(Vec3::new(2.0, 4.0, 8.0)),
+            Vec3::new(0.5, 0.25, 0.125),
+            0.0,
+            "reciprocal_vec3",
+        );
     }
 
     // ========================================================================
@@ -3359,7 +3387,12 @@ mod tests {
 
     #[test]
     fn half_to_f32_subnormals_and_fractions() {
-        assert_f32(half_to_f32(0x0001), 5.9604645e-8, 1e-15, "smallest subnormal");
+        assert_f32(
+            half_to_f32(0x0001),
+            5.9604645e-8,
+            1e-15,
+            "smallest subnormal",
+        );
         assert_f32(half_to_f32(0x03ff), 6.097555e-5, 1e-12, "largest subnormal");
         assert_f32(half_to_f32(0x3555), 0.33325195, 1e-7, "0x3555");
         assert_f32(half_to_f32(0x3556), 0.3334961, 1e-7, "0x3556");
@@ -3398,9 +3431,19 @@ mod tests {
         // Diffuse colour is clamped to [0,1] by the EON path and used verbatim
         // by Lambert; the default material is white and opaque.
         let m = physical::PhysicalMaterial::default();
-        assert_v3(m.diffuse_color.truncate(), Vec3::ONE, 0.0, "default diffuse");
+        assert_v3(
+            m.diffuse_color.truncate(),
+            Vec3::ONE,
+            0.0,
+            "default diffuse",
+        );
         assert_f32(m.diffuse_color.w, 1.0, 0.0, "default alpha");
-        assert_v3(m.diffuse_contribution, Vec3::ONE, 0.0, "default contribution");
+        assert_v3(
+            m.diffuse_contribution,
+            Vec3::ONE,
+            0.0,
+            "default contribution",
+        );
         assert_f32(m.metalness, 0.0, 0.0, "default metalness");
         assert_f32(m.roughness, 1.0, 0.0, "default roughness");
 
@@ -3414,13 +3457,7 @@ mod tests {
         );
 
         // EON clamps negative / over-range albedo.
-        let clamped = brdf::brdf_eon(
-            Vec3::Z,
-            Vec3::new(-1.0, 2.0, 0.5),
-            0.0,
-            Vec3::Z,
-            Vec3::Z,
-        );
+        let clamped = brdf::brdf_eon(Vec3::Z, Vec3::new(-1.0, 2.0, 0.5), 0.0, Vec3::Z, Vec3::Z);
         assert_v3(
             clamped,
             Vec3::new(0.0, 1.0, 0.5) * (1.0 / std::f32::consts::PI),
@@ -3468,10 +3505,30 @@ mod tests {
 
     #[test]
     fn pbr_brdf_standard_d_ggx() {
-        assert_f32(brdf::d_ggx(0.5, 1.0), 4.0 / std::f32::consts::PI, 1e-6, "D(0.5,1)");
-        assert_f32(brdf::d_ggx(0.5, 0.0), 0.25 / std::f32::consts::PI, 1e-7, "D(0.5,0)");
-        assert_f32(brdf::d_ggx(1.0, 1.0), 1.0 / std::f32::consts::PI, 1e-7, "D(1,1)");
-        assert_f32(brdf::d_ggx(1.0, 0.0), 1.0 / std::f32::consts::PI, 1e-7, "D(1,0)");
+        assert_f32(
+            brdf::d_ggx(0.5, 1.0),
+            4.0 / std::f32::consts::PI,
+            1e-6,
+            "D(0.5,1)",
+        );
+        assert_f32(
+            brdf::d_ggx(0.5, 0.0),
+            0.25 / std::f32::consts::PI,
+            1e-7,
+            "D(0.5,0)",
+        );
+        assert_f32(
+            brdf::d_ggx(1.0, 1.0),
+            1.0 / std::f32::consts::PI,
+            1e-7,
+            "D(1,1)",
+        );
+        assert_f32(
+            brdf::d_ggx(1.0, 0.0),
+            1.0 / std::f32::consts::PI,
+            1e-7,
+            "D(1,0)",
+        );
         assert!(brdf::d_ggx(0.0, 1.0).is_nan(), "D(0,1) is 0/0");
         // D is non-negative and symmetric in dotNH sign.
         for &nh in &[-1.0f32, -0.5, 0.0, 0.5, 1.0] {
@@ -3483,10 +3540,30 @@ mod tests {
 
     #[test]
     fn pbr_brdf_standard_v_ggx() {
-        assert_f32(brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0), 0.25, 1e-7, "V(0.5,1,1)");
-        assert_f32(brdf::v_ggx_smith_correlated(0.5, 1.0, 0.0), 1.0, 1e-7, "V(0.5,1,0)");
-        assert_f32(brdf::v_ggx_smith_correlated(0.0, 1.0, 1.0), 0.25, 1e-7, "V(0,1,1)");
-        assert_f32(brdf::v_ggx_smith_correlated(1.0, 1.0, 1.0), 0.25, 1e-7, "V(1,1,1)");
+        assert_f32(
+            brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0),
+            0.25,
+            1e-7,
+            "V(0.5,1,1)",
+        );
+        assert_f32(
+            brdf::v_ggx_smith_correlated(0.5, 1.0, 0.0),
+            1.0,
+            1e-7,
+            "V(0.5,1,0)",
+        );
+        assert_f32(
+            brdf::v_ggx_smith_correlated(0.0, 1.0, 1.0),
+            0.25,
+            1e-7,
+            "V(0,1,1)",
+        );
+        assert_f32(
+            brdf::v_ggx_smith_correlated(1.0, 1.0, 1.0),
+            0.25,
+            1e-7,
+            "V(1,1,1)",
+        );
         // Symmetric in NL/NV.
         assert_f32(
             brdf::v_ggx_smith_correlated(0.3, 0.2, 0.7),
@@ -3555,7 +3632,12 @@ mod tests {
             roughness: 0.045,
             ..p
         };
-        assert_v3(brdf::brdf_ggx(&p0), brdf::brdf_ggx(&pmin), 1e-6, "GGX min roughness");
+        assert_v3(
+            brdf::brdf_ggx(&p0),
+            brdf::brdf_ggx(&pmin),
+            1e-6,
+            "GGX min roughness",
+        );
 
         // A perpendicular light gives a finite, non-negative BRDF (dotNL is
         // clamped to 0 but BRDF_GGX itself does not multiply by dotNL).
@@ -3572,10 +3654,20 @@ mod tests {
     fn pbr_brdf_standard_anisotropic() {
         // Isotropic limit: alphaT == alphaB == alpha and H = N reduces to D_GGX.
         let d = brdf::d_ggx_anisotropic(0.5, 0.5, 1.0, 0.0, 0.0);
-        assert_f32(d, brdf::d_ggx(0.5, 1.0), 1e-6, "D anisotropic isotropic limit");
+        assert_f32(
+            d,
+            brdf::d_ggx(0.5, 1.0),
+            1e-6,
+            "D anisotropic isotropic limit",
+        );
         // V = Z, L = Z, T = X, B = Y: dotTV = dotBV = dotTL = dotBL = 0.
         let v = brdf::v_ggx_smith_correlated_anisotropic(0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
-        assert_f32(v, brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0), 1e-6, "V anisotropic isotropic limit");
+        assert_f32(
+            v,
+            brdf::v_ggx_smith_correlated(0.5, 1.0, 1.0),
+            1e-6,
+            "V anisotropic isotropic limit",
+        );
     }
 
     // ========================================================================
@@ -3591,7 +3683,12 @@ mod tests {
             1e-6,
             "D Blinn-Phong(1,30)",
         );
-        assert_f32(brdf::d_blinn_phong(0.0, 30.0), 0.0, 1e-7, "D Blinn-Phong(0,30)");
+        assert_f32(
+            brdf::d_blinn_phong(0.0, 30.0),
+            0.0,
+            1e-7,
+            "D Blinn-Phong(0,30)",
+        );
         assert_f32(
             brdf::d_blinn_phong(0.5, 1.0),
             1.5 / std::f32::consts::PI * 0.5,
@@ -3599,14 +3696,13 @@ mod tests {
             "D Blinn-Phong(0.5,1)",
         );
 
-        let out = brdf::brdf_blinn_phong(
-            Vec3::Z,
-            Vec3::ONE,
-            30.0,
-            Vec3::Z,
-            Vec3::Z,
+        let out = brdf::brdf_blinn_phong(Vec3::Z, Vec3::ONE, 30.0, Vec3::Z, Vec3::Z);
+        assert_v3(
+            out,
+            Vec3::splat(4.0 / std::f32::consts::PI),
+            1e-5,
+            "BRDF Blinn-Phong aligned",
         );
-        assert_v3(out, Vec3::splat(4.0 / std::f32::consts::PI), 1e-5, "BRDF Blinn-Phong aligned");
     }
 
     // ========================================================================
@@ -3622,12 +3718,20 @@ mod tests {
 
         // roughness <= EON_EPSILON degenerates to Lambert.
         let eon0 = brdf::brdf_eon(l, rho, 0.0, n, v);
-        assert_v3(eon0, rho * (1.0 / std::f32::consts::PI), 1e-6, "EON roughness 0");
+        assert_v3(
+            eon0,
+            rho * (1.0 / std::f32::consts::PI),
+            1e-6,
+            "EON roughness 0",
+        );
 
         // Rough diffuse is finite and non-negative.
         let eon1 = brdf::brdf_eon(l, rho, 1.0, n, v);
         assert_v3_finite(eon1, "EON roughness 1");
-        assert!(eon1.x >= 0.0 && eon1.y >= 0.0 && eon1.z >= 0.0, "EON non-negative");
+        assert!(
+            eon1.x >= 0.0 && eon1.y >= 0.0 && eon1.z >= 0.0,
+            "EON non-negative"
+        );
 
         // Directional albedo at roughness 0 is the clamped albedo.
         assert_v3(
@@ -3665,15 +3769,14 @@ mod tests {
         );
 
         assert_f32(brdf::v_neubelt(1.0, 1.0), 0.25, 1e-7, "V_Neubelt(1,1)");
-        assert_f32(brdf::v_neubelt(0.0, 0.0), 1.0, 1e-7, "V_Neubelt(0,0) clamped");
-
-        let out = brdf::brdf_sheen(
-            Vec3::Z,
-            Vec3::ONE,
-            0.5,
-            Vec3::Z,
-            Vec3::Z,
+        assert_f32(
+            brdf::v_neubelt(0.0, 0.0),
+            1.0,
+            1e-7,
+            "V_Neubelt(0,0) clamped",
         );
+
+        let out = brdf::brdf_sheen(Vec3::Z, Vec3::ONE, 0.5, Vec3::Z, Vec3::Z);
         assert_v3(out, Vec3::splat(d * 0.25), 1e-6, "BRDF_Sheen aligned");
 
         // IBL sheen albedo: 0 at grazing-ish, ~0.156 at dotNV=0 for roughness 0.
@@ -3706,8 +3809,18 @@ mod tests {
         assert_f32(t15.x, 0.34521484, 1e-6, "DFG(1,1).x");
         assert!(t15.y >= 0.0 && t15.y < 1e-3, "DFG(1,1).y");
         // Clamp-to-edge: out-of-range UVs sample the border texel.
-        assert_f32(ibl::dfg_lut(-1.0, 0.5).x, ibl::dfg_lut(0.0, 0.5).x, 1e-7, "DFG clamp u");
-        assert_f32(ibl::dfg_lut(2.0, 0.5).x, ibl::dfg_lut(1.0, 0.5).x, 1e-7, "DFG clamp u hi");
+        assert_f32(
+            ibl::dfg_lut(-1.0, 0.5).x,
+            ibl::dfg_lut(0.0, 0.5).x,
+            1e-7,
+            "DFG clamp u",
+        );
+        assert_f32(
+            ibl::dfg_lut(2.0, 0.5).x,
+            ibl::dfg_lut(1.0, 0.5).x,
+            1e-7,
+            "DFG clamp u hi",
+        );
         // Bilinear midpoint is the average of the four surrounding texels.
         let mid = ibl::dfg_lut(0.5, 0.5);
         assert!(mid.x.is_finite() && mid.y.is_finite(), "DFG mid finite");
@@ -3739,7 +3852,12 @@ mod tests {
         assert_v3(ms, c, 1e-6, "EnvironmentBRDF_MultiScattering(1,0)");
         // With dfg = (0, 0) the multi-scattering term vanishes.
         let ms0 = ibl::environment_brdf_multiscattering(c, 1.0, Vec2::new(0.0, 0.0));
-        assert_v3(ms0, Vec3::ZERO, 1e-7, "EnvironmentBRDF_MultiScattering(0,0)");
+        assert_v3(
+            ms0,
+            Vec3::ZERO,
+            1e-7,
+            "EnvironmentBRDF_MultiScattering(0,0)",
+        );
     }
 
     #[test]
@@ -3868,7 +3986,12 @@ mod tests {
     #[test]
     fn pbr_environment_indirect_coverage() {
         let v = Vec3::new(1.0, 2.0, 3.0);
-        assert_v3(environment::apply_indirect_coverage(v, None), v, 0.0, "coverage none");
+        assert_v3(
+            environment::apply_indirect_coverage(v, None),
+            v,
+            0.0,
+            "coverage none",
+        );
         let src = Vec4::new(0.5, 0.5, 0.5, 0.5);
         assert_v3(
             environment::apply_indirect_coverage(v, Some(src)),
@@ -3895,7 +4018,12 @@ mod tests {
         assert_f32(pmrem::roughness_to_mip(1.0, 10.0), 10.0, 1e-7, "mip 1");
         assert_f32(pmrem::roughness_to_mip(0.5, 10.0), 7.5, 1e-7, "mip 0.5");
         assert_f32(pmrem::roughness_to_mip(2.0, 10.0), 10.0, 1e-7, "mip clamp");
-        assert_f32(pmrem::roughness_to_mip(-1.0, 10.0), 0.0, 1e-7, "mip clamp lo");
+        assert_f32(
+            pmrem::roughness_to_mip(-1.0, 10.0),
+            0.0,
+            1e-7,
+            "mip clamp lo",
+        );
     }
 
     #[test]
@@ -3923,7 +4051,12 @@ mod tests {
         let out = pmrem::spherical_gaussian_blur(constant, Vec3::Z, 0.5, 64);
         assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-4, "Gaussian constant env");
         let out = pmrem::ggx_integration(constant, Vec3::Z, 0.5, 0.0, 4);
-        assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-3, "GGX integration constant env");
+        assert_v3(
+            out,
+            Vec3::new(1.0, 2.0, 3.0),
+            1e-3,
+            "GGX integration constant env",
+        );
     }
 
     // ========================================================================
@@ -3966,7 +4099,10 @@ mod tests {
         // Zero thickness is the no-film limit: finite, non-negative.
         let zero = lobes::eval_iridescence(1.0, 1.3, 1.0, 0.0, Vec3::splat(0.04));
         assert_v3_finite(zero, "iridescence zero thickness");
-        assert!(zero.x >= 0.0 && zero.y >= 0.0 && zero.z >= 0.0, "iridescence non-negative");
+        assert!(
+            zero.x >= 0.0 && zero.y >= 0.0 && zero.z >= 0.0,
+            "iridescence non-negative"
+        );
 
         // A non-zero film thickness changes the reflectance (thin-film interference).
         let thin = lobes::eval_iridescence(1.0, 1.3, 0.8, 100.0, Vec3::splat(0.04));
@@ -3992,43 +4128,45 @@ mod tests {
     #[test]
     fn pbr_transmission_ray() {
         let m = Mat4::IDENTITY;
-        let ray = lobes::get_volume_transmission_ray(
-            Vec3::Z,
-            Vec3::Z,
-            1.0,
-            1.5,
-            &m,
-        );
+        let ray = lobes::get_volume_transmission_ray(Vec3::Z, Vec3::Z, 1.0, 1.5, &m);
         assert_v3(ray, -Vec3::Z, 1e-6, "transmission ray");
 
         // Thickness scales the ray.
-        let ray2 = lobes::get_volume_transmission_ray(
-            Vec3::Z,
-            Vec3::Z,
-            2.0,
-            1.5,
-            &m,
-        );
+        let ray2 = lobes::get_volume_transmission_ray(Vec3::Z, Vec3::Z, 2.0, 1.5, &m);
         assert_v3(ray2, -Vec3::Z * 2.0, 1e-6, "transmission ray thickness");
 
         // Model-matrix scale is applied (rotation-independent).
         let scaled = Mat4::from_scale(Vec3::new(2.0, 2.0, 2.0));
-        let ray3 = lobes::get_volume_transmission_ray(
-            Vec3::Z,
-            Vec3::Z,
-            1.0,
-            1.5,
-            &scaled,
-        );
+        let ray3 = lobes::get_volume_transmission_ray(Vec3::Z, Vec3::Z, 1.0, 1.5, &scaled);
         assert_v3(ray3, -Vec3::Z * 2.0, 1e-6, "transmission ray model scale");
     }
 
     #[test]
     fn pbr_transmission_ior_roughness() {
-        assert_f32(lobes::apply_ior_to_roughness(0.5, 1.5), 0.5, 1e-7, "ior roughness 1.5");
-        assert_f32(lobes::apply_ior_to_roughness(0.5, 1.0), 0.0, 1e-7, "ior roughness 1.0");
-        assert_f32(lobes::apply_ior_to_roughness(0.5, 2.0), 0.5, 1e-7, "ior roughness 2.0");
-        assert_f32(lobes::apply_ior_to_roughness(0.5, 1.25), 0.25, 1e-7, "ior roughness 1.25");
+        assert_f32(
+            lobes::apply_ior_to_roughness(0.5, 1.5),
+            0.5,
+            1e-7,
+            "ior roughness 1.5",
+        );
+        assert_f32(
+            lobes::apply_ior_to_roughness(0.5, 1.0),
+            0.0,
+            1e-7,
+            "ior roughness 1.0",
+        );
+        assert_f32(
+            lobes::apply_ior_to_roughness(0.5, 2.0),
+            0.5,
+            1e-7,
+            "ior roughness 2.0",
+        );
+        assert_f32(
+            lobes::apply_ior_to_roughness(0.5, 1.25),
+            0.25,
+            1e-7,
+            "ior roughness 1.25",
+        );
     }
 
     #[test]
@@ -4195,8 +4333,18 @@ mod tests {
         let state = model.start(&m, n, v);
         assert_f32(state.dfg.x, 1.0, 1e-6, "start dfg x");
         assert_f32(state.dfg.y, 0.0, 1e-6, "start dfg y");
-        assert_v3(state.multi_scattering_compensation, Vec3::ONE, 1e-6, "start ms comp");
-        assert_v3(state.total_scattering_dielectric, Vec3::splat(0.04), 1e-6, "start total scattering");
+        assert_v3(
+            state.multi_scattering_compensation,
+            Vec3::ONE,
+            1e-6,
+            "start ms comp",
+        );
+        assert_v3(
+            state.total_scattering_dielectric,
+            Vec3::splat(0.04),
+            1e-6,
+            "start total scattering",
+        );
 
         let mut state = state;
         let mut reflected = physical::ReflectedLight::default();
@@ -4204,7 +4352,12 @@ mod tests {
         let inv_pi = 1.0 / std::f32::consts::PI;
         let f = brdf::f_schlick(Vec3::splat(0.04), 1.0, 1.0);
         let expected_diffuse = inv_pi * (Vec3::ONE - f);
-        assert_v3(reflected.direct_diffuse, expected_diffuse, 1e-5, "direct diffuse");
+        assert_v3(
+            reflected.direct_diffuse,
+            expected_diffuse,
+            1e-5,
+            "direct diffuse",
+        );
         // A mirror at normal incidence is a delta-like GGX highlight: large but
         // finite, and equal to the standalone BRDF_GGX evaluation.
         let expected_spec = brdf::brdf_ggx(&brdf::GgxParams {
@@ -4216,10 +4369,21 @@ mod tests {
             view_direction: v,
             ..brdf::GgxParams::default()
         });
-        assert_v3(reflected.direct_specular, expected_spec, 1e-3, "direct specular");
+        assert_v3(
+            reflected.direct_specular,
+            expected_spec,
+            1e-3,
+            "direct specular",
+        );
         assert!(reflected.direct_specular.x > 1.0, "mirror highlight > 1");
 
-        let outgoing = model.finish(&m, &state, n, v, reflected.direct_diffuse + reflected.direct_specular);
+        let outgoing = model.finish(
+            &m,
+            &state,
+            n,
+            v,
+            reflected.direct_diffuse + reflected.direct_specular,
+        );
         assert_v3_finite(outgoing, "finish outgoing");
     }
 
@@ -4260,7 +4424,10 @@ mod tests {
         let mut state = state;
         let mut reflected = physical::ReflectedLight::default();
         cc.direct(&m, &mut state, n, v, l, Vec3::ONE, &mut reflected);
-        assert!(state.clearcoat_specular_direct.x > 0.0, "clearcoat direct > 0");
+        assert!(
+            state.clearcoat_specular_direct.x > 0.0,
+            "clearcoat direct > 0"
+        );
         let base = reflected.direct_diffuse + reflected.direct_specular;
         let out = cc.finish(&m, &state, n, v, base);
         assert_v3_finite(out, "clearcoat finish");
@@ -4331,9 +4498,8 @@ mod tests {
 
     #[test]
     fn physical_lighting_model_flags() {
-        let all = physical::PhysicalLightingModel::new(
-            true, true, true, true, true, true, true, true,
-        );
+        let all =
+            physical::PhysicalLightingModel::new(true, true, true, true, true, true, true, true);
         assert!(all.clearcoat && all.sheen && all.iridescence && all.anisotropy);
         assert!(all.transmission && all.dispersion && all.retroreflection && all.diffuse_roughness);
         let none = physical::PhysicalLightingModel::default();
@@ -4402,7 +4568,10 @@ mod tests {
                 assert_eq!(metalness, b);
                 assert_eq!(roughness, c);
                 assert!(matches!(arena.get(normal), Some(Node::NormalView)));
-                assert!(matches!(arena.get(view_direction), Some(Node::ViewDirection)));
+                assert!(matches!(
+                    arena.get(view_direction),
+                    Some(Node::ViewDirection)
+                ));
                 assert!(matches!(
                     arena.get(emissive),
                     Some(Node::Vec3([x, y, z])) if *x == 0.0 && *y == 0.0 && *z == 0.0
@@ -4505,7 +4674,10 @@ mod tests {
                     Some(Node::Vec3([x, y, z])) if *x == 0.04 && *y == 0.04 && *z == 0.04
                 ));
                 assert!(matches!(arena.get(normal), Some(Node::NormalView)));
-                assert!(matches!(arena.get(view_direction), Some(Node::ViewDirection)));
+                assert!(matches!(
+                    arena.get(view_direction),
+                    Some(Node::ViewDirection)
+                ));
                 assert!(lights.is_empty());
             }
             other => panic!("expected Node::Lighting, got {other:?}"),
@@ -4534,7 +4706,9 @@ mod tests {
         match arena.get(id) {
             Some(Node::Mul(x, y)) => {
                 assert_eq!(*x, a);
-                assert!(matches!(arena.get(*y), Some(Node::Float(v)) if approx(*v, RECIPROCAL_PI, 1e-7)));
+                assert!(
+                    matches!(arena.get(*y), Some(Node::Float(v)) if approx(*v, RECIPROCAL_PI, 1e-7))
+                );
             }
             other => panic!("expected Node::Mul, got {other:?}"),
         }
@@ -4618,37 +4792,90 @@ mod tests {
 
         let calls: Vec<(&str, Box<dyn Fn(&mut NodeArena) -> NodeId>)> = vec![
             ("d_ggx", Box::new(|ar| node_math::d_ggx_node(ar, a, b))),
-            ("v_ggx", Box::new(|ar| node_math::v_ggx_smith_correlated_node(ar, a, b, b))),
-            ("v_ggx_aniso", Box::new(|ar| {
-                node_math::v_ggx_smith_correlated_anisotropic_node(ar, a, a, b, b, b, b, b, b)
-            })),
-            ("d_ggx_aniso", Box::new(|ar| {
-                node_math::d_ggx_anisotropic_node(ar, a, a, b, b, b)
-            })),
-            ("f_schlick", Box::new(|ar| node_math::f_schlick_node(ar, va, b, b))),
-            ("schlick_to_f0", Box::new(|ar| node_math::schlick_to_f0_node(ar, va, b, b))),
-            ("d_charlie", Box::new(|ar| node_math::d_charlie_node(ar, a, b))),
-            ("v_neubelt", Box::new(|ar| node_math::v_neubelt_node(ar, b, b))),
-            ("brdf_sheen", Box::new(|ar| node_math::brdf_sheen_node(ar, n, va, a, n, v))),
-            ("d_blinn_phong", Box::new(|ar| node_math::d_blinn_phong_node(ar, b, a))),
-            ("brdf_blinn_phong", Box::new(|ar| {
-                node_math::brdf_blinn_phong_node(ar, n, va, a, n, v)
-            })),
-            ("environment_brdf", Box::new(|ar| {
-                let dfg = node_v2(ar, Vec2::ONE);
-                node_math::environment_brdf_node(ar, dfg, va, b)
-            })),
-            ("environment_brdf_ms", Box::new(|ar| {
-                let dfg = node_v2(ar, Vec2::ONE);
-                node_math::environment_brdf_multiscattering_node(ar, va, b, dfg)
-            })),
-            ("ibl_sheen", Box::new(|ar| node_math::ibl_sheen_brdf_node(ar, n, v, a))),
-            ("multi_bounce", Box::new(|ar| node_math::multi_bounce_occlusion_node(ar, b, va))),
-            ("get_roughness", Box::new(|ar| node_math::get_roughness_node(ar, a, b))),
-            ("bent_normal", Box::new(|ar| node_math::bent_normal_view_node(ar, va, v, n, a, b))),
-            ("eval_sensitivity", Box::new(|ar| node_math::eval_sensitivity_node(ar, a, va))),
-            ("fresnel0_to_ior", Box::new(|ar| node_math::fresnel0_to_ior_node(ar, a))),
-            ("ior_to_fresnel0", Box::new(|ar| node_math::ior_to_fresnel0_node(ar, a, b))),
+            (
+                "v_ggx",
+                Box::new(|ar| node_math::v_ggx_smith_correlated_node(ar, a, b, b)),
+            ),
+            (
+                "v_ggx_aniso",
+                Box::new(|ar| {
+                    node_math::v_ggx_smith_correlated_anisotropic_node(ar, a, a, b, b, b, b, b, b)
+                }),
+            ),
+            (
+                "d_ggx_aniso",
+                Box::new(|ar| node_math::d_ggx_anisotropic_node(ar, a, a, b, b, b)),
+            ),
+            (
+                "f_schlick",
+                Box::new(|ar| node_math::f_schlick_node(ar, va, b, b)),
+            ),
+            (
+                "schlick_to_f0",
+                Box::new(|ar| node_math::schlick_to_f0_node(ar, va, b, b)),
+            ),
+            (
+                "d_charlie",
+                Box::new(|ar| node_math::d_charlie_node(ar, a, b)),
+            ),
+            (
+                "v_neubelt",
+                Box::new(|ar| node_math::v_neubelt_node(ar, b, b)),
+            ),
+            (
+                "brdf_sheen",
+                Box::new(|ar| node_math::brdf_sheen_node(ar, n, va, a, n, v)),
+            ),
+            (
+                "d_blinn_phong",
+                Box::new(|ar| node_math::d_blinn_phong_node(ar, b, a)),
+            ),
+            (
+                "brdf_blinn_phong",
+                Box::new(|ar| node_math::brdf_blinn_phong_node(ar, n, va, a, n, v)),
+            ),
+            (
+                "environment_brdf",
+                Box::new(|ar| {
+                    let dfg = node_v2(ar, Vec2::ONE);
+                    node_math::environment_brdf_node(ar, dfg, va, b)
+                }),
+            ),
+            (
+                "environment_brdf_ms",
+                Box::new(|ar| {
+                    let dfg = node_v2(ar, Vec2::ONE);
+                    node_math::environment_brdf_multiscattering_node(ar, va, b, dfg)
+                }),
+            ),
+            (
+                "ibl_sheen",
+                Box::new(|ar| node_math::ibl_sheen_brdf_node(ar, n, v, a)),
+            ),
+            (
+                "multi_bounce",
+                Box::new(|ar| node_math::multi_bounce_occlusion_node(ar, b, va)),
+            ),
+            (
+                "get_roughness",
+                Box::new(|ar| node_math::get_roughness_node(ar, a, b)),
+            ),
+            (
+                "bent_normal",
+                Box::new(|ar| node_math::bent_normal_view_node(ar, va, v, n, a, b)),
+            ),
+            (
+                "eval_sensitivity",
+                Box::new(|ar| node_math::eval_sensitivity_node(ar, a, va)),
+            ),
+            (
+                "fresnel0_to_ior",
+                Box::new(|ar| node_math::fresnel0_to_ior_node(ar, a)),
+            ),
+            (
+                "ior_to_fresnel0",
+                Box::new(|ar| node_math::ior_to_fresnel0_node(ar, a, b)),
+            ),
             ("xyz_to_rec709", Box::new(node_math::xyz_to_rec709_node)),
         ];
 
@@ -4677,7 +4904,11 @@ mod tests {
             | Node::Distance(a, b)
             | Node::Reflect(a, b) => vec![a, b],
             Node::SmoothStep { edge0, edge1, x } => vec![edge0, edge1, x],
-            Node::Select { cond, if_true, if_false } => vec![cond, if_true, if_false],
+            Node::Select {
+                cond,
+                if_true,
+                if_false,
+            } => vec![cond, if_true, if_false],
             Node::Refract { input, normal, eta } => vec![input, normal, eta],
             Node::Abs(a)
             | Node::Sign(a)
@@ -4718,7 +4949,14 @@ mod tests {
                 environment,
                 occlusion,
             } => {
-                let mut v = vec![diffuse, metalness, roughness, normal, view_direction, emissive];
+                let mut v = vec![
+                    diffuse,
+                    metalness,
+                    roughness,
+                    normal,
+                    view_direction,
+                    emissive,
+                ];
                 v.extend(environment);
                 v.extend(occlusion);
                 v
@@ -4791,14 +5029,13 @@ mod tests {
         let dir = environment::radiance_direction(Vec3::Y, Vec3::Z, 0.5, &cam);
         assert_v3_finite(dir, "pbr_environment dir");
         assert_f32(dir.length(), 1.0, 1e-5, "pbr_environment unit");
-        assert_f32(pmrem::roughness_to_mip(0.5, 10.0), 7.5, 1e-6, "pbr_environment mip");
-        let out = pmrem::ggx_convolution(
-            |_, _| Vec3::new(1.0, 2.0, 3.0),
-            Vec3::Z,
-            0.5,
-            0.0,
-            16,
+        assert_f32(
+            pmrem::roughness_to_mip(0.5, 10.0),
+            7.5,
+            1e-6,
+            "pbr_environment mip",
         );
+        let out = pmrem::ggx_convolution(|_, _| Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5, 0.0, 16);
         assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-4, "pbr_environment pmrem");
     }
 
@@ -4837,13 +5074,7 @@ mod tests {
             1e-7,
             "transmission ior",
         );
-        let ray = lobes::get_volume_transmission_ray(
-            Vec3::Z,
-            Vec3::Z,
-            1.0,
-            1.5,
-            &Mat4::IDENTITY,
-        );
+        let ray = lobes::get_volume_transmission_ray(Vec3::Z, Vec3::Z, 1.0, 1.5, &Mat4::IDENTITY);
         assert_v3(ray, -Vec3::Z, 1e-6, "transmission ray");
         let att = lobes::volume_attenuation(1.0, Vec3::splat(0.5), 2.0);
         assert_v3(

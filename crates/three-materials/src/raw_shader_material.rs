@@ -44,8 +44,8 @@ use serde_json::Value;
 use three_math::Plane;
 
 use crate::material::{
-    copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
-    Material, Precision, Side, Uuid,
+    Blending, BlendingEquation, BlendingFactor, Material, Precision, Side, Uuid, copy_accessors,
+    impl_material, ref_accessors,
 };
 use crate::shader_material::{
     ShaderMaterialExtensions, ShaderMaterialParameters, Uniform, UniformsGroup,
@@ -235,7 +235,10 @@ mod tests {
         // Inherited ShaderMaterial defaults.
         assert!(p.defines.is_empty());
         assert!(p.uniforms.is_empty());
-        assert_eq!(p.vertex_shader, crate::shader_material::DEFAULT_VERTEX_SHADER);
+        assert_eq!(
+            p.vertex_shader,
+            crate::shader_material::DEFAULT_VERTEX_SHADER
+        );
         assert_eq!(
             p.fragment_shader,
             crate::shader_material::DEFAULT_FRAGMENT_SHADER

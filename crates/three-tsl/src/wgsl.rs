@@ -46,8 +46,8 @@ use std::fmt;
 use hashbrown::{HashMap, HashSet};
 
 use crate::context::{
-    Context, FunctionBody, FunctionEntry, Interpolation, Result, Shader, ShaderStage, TslError, UniformDecl,
-    UniformTypeExt, VertexLayout,
+    Context, FunctionBody, FunctionEntry, Interpolation, Result, Shader, ShaderStage, TslError,
+    UniformDecl, UniformTypeExt, VertexLayout,
 };
 use crate::node::{FunctionId, Node, NodeId};
 use crate::types::{SwizzleMask, UniformType, VarId};
@@ -255,16 +255,8 @@ impl WgslEmitter {
             .iter()
             .enumerate()
             .filter(|(index, _)| {
-                vertex
-                    .used_uniforms
-                    .get(*index)
-                    .copied()
-                    .unwrap_or(false)
-                    || fragment
-                        .used_uniforms
-                        .get(*index)
-                        .copied()
-                        .unwrap_or(false)
+                vertex.used_uniforms.get(*index).copied().unwrap_or(false)
+                    || fragment.used_uniforms.get(*index).copied().unwrap_or(false)
             })
             .map(|(_, uniform)| uniform.decl.clone())
             .collect();
@@ -273,16 +265,8 @@ impl WgslEmitter {
             .iter()
             .enumerate()
             .filter(|(index, _)| {
-                vertex
-                    .used_varyings
-                    .get(*index)
-                    .copied()
-                    .unwrap_or(false)
-                    || fragment
-                        .used_varyings
-                        .get(*index)
-                        .copied()
-                        .unwrap_or(false)
+                vertex.used_varyings.get(*index).copied().unwrap_or(false)
+                    || fragment.used_varyings.get(*index).copied().unwrap_or(false)
             })
             .map(|(_, varying)| VaryingDecl {
                 name: varying.name.clone(),
@@ -322,15 +306,27 @@ impl WgslEmitter {
         };
         let output = Self::build_stage(ctx, root, stage, None)?;
         ctx.validate()?;
-        let vertex = if stage == ShaderStage::Vertex { Some(&output) } else { None };
-        let fragment = if stage == ShaderStage::Fragment { Some(&output) } else { None };
+        let vertex = if stage == ShaderStage::Vertex {
+            Some(&output)
+        } else {
+            None
+        };
+        let fragment = if stage == ShaderStage::Fragment {
+            Some(&output)
+        } else {
+            None
+        };
         Ok(assemble(ctx, vertex, fragment))
     }
 
     /// Emits a single node as a standalone expression in `stage`.
     ///
     /// The returned string is a WGSL *snippet*, not a module.
-    pub fn emit_expression(ctx: &mut Context<'_>, stage: ShaderStage, node: NodeId) -> Result<String> {
+    pub fn emit_expression(
+        ctx: &mut Context<'_>,
+        stage: ShaderStage,
+        node: NodeId,
+    ) -> Result<String> {
         let mut emitter = Emitter::new(ctx, stage);
         emitter.emit_expression(node)
     }
@@ -357,7 +353,11 @@ fn prepare_context(ctx: &mut Context<'_>, shader: &Shader) -> Result<()> {
         ctx.add_uniform(&decl.name, decl.ty, decl.binding)?;
     }
     for attribute in &shader.vertex_layout.attributes {
-        if !ctx.attributes.iter().any(|existing| existing.name == attribute.name) {
+        if !ctx
+            .attributes
+            .iter()
+            .any(|existing| existing.name == attribute.name)
+        {
             ctx.attributes.push(attribute.clone());
             ctx.next_attribute_location = ctx
                 .next_attribute_location
@@ -448,9 +448,12 @@ impl<'a, 'b> Emitter<'a, 'b> {
         };
         emitter.resize_used();
         if stage == ShaderStage::Vertex {
-            let _ = emitter
-                .ctx
-                .get_builtin("position", "builtinClipSpace", UniformType::Vec4, ShaderStage::Vertex);
+            let _ = emitter.ctx.get_builtin(
+                "position",
+                "builtinClipSpace",
+                UniformType::Vec4,
+                ShaderStage::Vertex,
+            );
             emitter.resize_used();
             emitter.mark_builtin_by_name("position", ShaderStage::Vertex);
         }
@@ -461,7 +464,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
     fn resize_used(&mut self) {
         self.used_uniforms.resize(self.ctx.uniforms.len(), false);
         self.used_varyings.resize(self.ctx.varyings.len(), false);
-        self.used_attributes.resize(self.ctx.attributes.len(), false);
+        self.used_attributes
+            .resize(self.ctx.attributes.len(), false);
         self.used_builtins.resize(self.ctx.builtins.len(), false);
         self.used_structs.resize(self.ctx.structs.len(), false);
         self.used_functions.resize(self.ctx.functions.len(), false);
@@ -486,7 +490,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
 
     /// Marks an attribute as used.
     fn mark_attribute(&mut self, index: usize) {
-        self.used_attributes.resize(self.ctx.attributes.len(), false);
+        self.used_attributes
+            .resize(self.ctx.attributes.len(), false);
         if let Some(slot) = self.used_attributes.get_mut(index) {
             *slot = true;
         }
@@ -624,7 +629,12 @@ impl<'a, 'b> Emitter<'a, 'b> {
             ShaderStage::Compute | ShaderStage::Any => {}
         }
         let functions = self.emit_used_functions()?;
-        let flow = self.ctx.flow_code.get(&self.stage).cloned().unwrap_or_default();
+        let flow = self
+            .ctx
+            .flow_code
+            .get(&self.stage)
+            .cloned()
+            .unwrap_or_default();
         Ok(StageOutput {
             flow,
             functions,
@@ -742,7 +752,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
         match var.init {
             Some(init) => {
                 let snippet = self.emit_expression(init)?;
-                self.add_line_flow_code(&format!("var {} : {} = {snippet}", var.name, var.ty.wgsl_type()));
+                self.add_line_flow_code(&format!(
+                    "var {} : {} = {snippet}",
+                    var.name,
+                    var.ty.wgsl_type()
+                ));
             }
             None => {
                 self.add_line_flow_code(&format!("var {} : {}", var.name, var.ty.wgsl_type()));
@@ -824,10 +838,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::FrontFacing => UniformType::Bool,
             Node::Swizzle { input, mask } => {
                 let input_ty = self.infer_type(*input)?;
-                let component = input_ty.component_type().ok_or_else(|| TslError::TypeMismatch {
-                    expected: "numeric".to_string(),
-                    found: input_ty.wgsl_type(),
-                })?;
+                let component =
+                    input_ty
+                        .component_type()
+                        .ok_or_else(|| TslError::TypeMismatch {
+                            expected: "numeric".to_string(),
+                            found: input_ty.wgsl_type(),
+                        })?;
                 type_from_length(mask.len(), &component)
             }
             Node::ConstructVec2 { .. } => UniformType::Vec2,
@@ -835,9 +852,19 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::ConstructVec4 { .. } => UniformType::Vec4,
             Node::ConstructMat3 { .. } => UniformType::Mat3,
             Node::ConstructMat4 { .. } => UniformType::Mat4,
-            Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) | Node::Div(a, b) | Node::Mod(a, b)
-            | Node::Pow(a, b) | Node::Min(a, b) | Node::Max(a, b) | Node::Step(a, b)
-            | Node::Atan2(a, b) | Node::Dot(a, b) | Node::Cross(a, b) | Node::Distance(a, b)
+            Node::Add(a, b)
+            | Node::Sub(a, b)
+            | Node::Mul(a, b)
+            | Node::Div(a, b)
+            | Node::Mod(a, b)
+            | Node::Pow(a, b)
+            | Node::Min(a, b)
+            | Node::Max(a, b)
+            | Node::Step(a, b)
+            | Node::Atan2(a, b)
+            | Node::Dot(a, b)
+            | Node::Cross(a, b)
+            | Node::Distance(a, b)
             | Node::Reflect(a, b) => {
                 if matches!(&n, Node::Dot(..) | Node::Distance(..)) {
                     UniformType::F32
@@ -850,11 +877,28 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
             }
             Node::SmoothStep { x, .. } => self.infer_type(*x)?,
-            Node::Abs(a) | Node::Sign(a) | Node::Floor(a) | Node::Ceil(a) | Node::Fract(a)
-            | Node::Round(a) | Node::Sin(a) | Node::Cos(a) | Node::Tan(a) | Node::Asin(a)
-            | Node::Acos(a) | Node::Atan(a) | Node::Sinh(a) | Node::Cosh(a) | Node::Tanh(a)
-            | Node::Exp(a) | Node::Exp2(a) | Node::Log(a) | Node::Log2(a) | Node::Sqrt(a)
-            | Node::Inversesqrt(a) | Node::Normalize(a) => self.infer_type(*a)?,
+            Node::Abs(a)
+            | Node::Sign(a)
+            | Node::Floor(a)
+            | Node::Ceil(a)
+            | Node::Fract(a)
+            | Node::Round(a)
+            | Node::Sin(a)
+            | Node::Cos(a)
+            | Node::Tan(a)
+            | Node::Asin(a)
+            | Node::Acos(a)
+            | Node::Atan(a)
+            | Node::Sinh(a)
+            | Node::Cosh(a)
+            | Node::Tanh(a)
+            | Node::Exp(a)
+            | Node::Exp2(a)
+            | Node::Log(a)
+            | Node::Log2(a)
+            | Node::Sqrt(a)
+            | Node::Inversesqrt(a)
+            | Node::Normalize(a) => self.infer_type(*a)?,
             Node::Length(_) => UniformType::F32,
             Node::Refract { .. } => UniformType::Vec3,
             Node::Mat3MulVec3 { .. } => UniformType::Vec3,
@@ -872,16 +916,24 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::ToVec3(_) => UniformType::Vec3,
             Node::ToVec4(_) => UniformType::Vec4,
             Node::ToColor(_) => UniformType::Color,
-            Node::Select { if_true, if_false, .. } => {
+            Node::Select {
+                if_true, if_false, ..
+            } => {
                 let true_ty = self.infer_type(*if_true)?;
                 let false_ty = self.infer_type(*if_false)?;
                 promote(&true_ty, &false_ty)?
             }
             Node::If { .. } => UniformType::F32,
-            Node::TextureSample { .. } | Node::TextureSampleLevel { .. } | Node::TextureSampleBias { .. }
+            Node::TextureSample { .. }
+            | Node::TextureSampleLevel { .. }
+            | Node::TextureSampleBias { .. }
             | Node::TextureLoad { .. } => UniformType::Vec4,
-            Node::Lighting { .. } | Node::Pbr { .. } | Node::Fog { .. } | Node::ToneMapping { .. }
-            | Node::Skinning { .. } | Node::Morph { .. } => UniformType::Vec3,
+            Node::Lighting { .. }
+            | Node::Pbr { .. }
+            | Node::Fog { .. }
+            | Node::ToneMapping { .. }
+            | Node::Skinning { .. }
+            | Node::Morph { .. } => UniformType::Vec3,
             Node::Call { function, .. } => {
                 let index = self
                     .ctx
@@ -890,7 +942,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.ctx.functions[index].return_type
             }
             Node::Var(id) => {
-                let index = self.ctx.var_index(*id).ok_or(TslError::UnknownVariable(*id))?;
+                let index = self
+                    .ctx
+                    .var_index(*id)
+                    .ok_or(TslError::UnknownVariable(*id))?;
                 self.ctx.vars[index].ty
             }
         })
@@ -929,14 +984,22 @@ impl<'a, 'b> Emitter<'a, 'b> {
             let component = to.component_type().unwrap_or(UniformType::F32);
             let vec3_ty = type_from_length(3, &component);
             let inner = Self::format(snippet, from, vec3_ty);
-            let one = if component == UniformType::Bool { "true" } else { "1.0" };
+            let one = if component == UniformType::Bool {
+                "true"
+            } else {
+                "1.0"
+            };
             return format!("{}( {inner}, {one} )", to.wgsl_type());
         }
         if from_len == 2 {
             let component = to.component_type().unwrap_or(UniformType::F32);
             let vec2_ty = type_from_length(2, &component);
             let inner = Self::format(snippet, from, vec2_ty);
-            let zero = if component == UniformType::Bool { "false" } else { "0.0" };
+            let zero = if component == UniformType::Bool {
+                "false"
+            } else {
+                "0.0"
+            };
             return format!("{}( {inner}, {zero} )", to.wgsl_type());
         }
         if from_len == 1 && to_len > 1 && from != to.component_type().unwrap_or(UniformType::F32) {
@@ -985,7 +1048,12 @@ impl<'a, 'b> Emitter<'a, 'b> {
         match self.stage {
             ShaderStage::Vertex => {
                 let location = self.ctx.attribute(name, ty)?;
-                if let Some(index) = self.ctx.attributes.iter().position(|a| a.location == location) {
+                if let Some(index) = self
+                    .ctx
+                    .attributes
+                    .iter()
+                    .position(|a| a.location == location)
+                {
                     self.mark_attribute(index);
                 }
                 Ok(name.to_string())
@@ -1030,7 +1098,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
             return self.declare_var(index);
         }
-        Err(TslError::UnsupportedNode("texture node is not a uniform or variable".to_string()))
+        Err(TslError::UnsupportedNode(
+            "texture node is not a uniform or variable".to_string(),
+        ))
     }
 
     /// Emits a sampler uniform name.
@@ -1058,7 +1128,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
             return self.declare_var(index);
         }
-        Err(TslError::UnsupportedNode("sampler node is not a uniform or variable".to_string()))
+        Err(TslError::UnsupportedNode(
+            "sampler node is not a uniform or variable".to_string(),
+        ))
     }
 
     /// Returns (or allocates) the default sampler for a texture node.
@@ -1094,14 +1166,20 @@ impl<'a, 'b> Emitter<'a, 'b> {
 
     /// Emits a user function call.
     fn emit_call(&mut self, function: FunctionId, args: &[NodeId]) -> Result<String> {
-        let index = self.ctx.function_index(function).ok_or(TslError::UnknownFunction(function))?;
+        let index = self
+            .ctx
+            .function_index(function)
+            .ok_or(TslError::UnknownFunction(function))?;
         let func = self.ctx.functions[index].clone();
         self.mark_function(index);
         let mut snippets = Vec::with_capacity(args.len());
         for (i, arg) in args.iter().enumerate() {
             let snippet = self.child(*arg)?;
             let arg_ty = self.infer_type(*arg)?;
-            let param_ty = func.params.get(i).map_or(UniformType::F32, |param| param.ty);
+            let param_ty = func
+                .params
+                .get(i)
+                .map_or(UniformType::F32, |param| param.ty);
             snippets.push(Self::format(&snippet, arg_ty, param_ty));
         }
         Ok(format!("{}( {} )", func.name, snippets.join(", ")))
@@ -1172,7 +1250,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::Float(value) => Ok(format_float(*value)),
             Node::Int(value) => Ok(value.to_string()),
             Node::UInt(value) => Ok(format!("{value}u")),
-            Node::Bool(value) => Ok(if *value { "true".to_string() } else { "false".to_string() }),
+            Node::Bool(value) => Ok(if *value {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }),
             Node::Vec2(values) => Ok(format!(
                 "vec2<f32>( {}, {} )",
                 format_float(values[0]),
@@ -1216,20 +1298,36 @@ impl<'a, 'b> Emitter<'a, 'b> {
 
             // ---- accessors ----
             Node::Uv { channel } => {
-                let name = if *channel == 0 { "uv".to_string() } else { format!("uv{channel}") };
+                let name = if *channel == 0 {
+                    "uv".to_string()
+                } else {
+                    format!("uv{channel}")
+                };
                 self.geometry_accessor(node, &name, UniformType::Vec2, true)
             }
             Node::Uv2 => self.geometry_accessor(node, "uv1", UniformType::Vec2, true),
             Node::Uv3 => self.geometry_accessor(node, "uv2", UniformType::Vec2, true),
             Node::Position => self.geometry_accessor(node, "position", UniformType::Vec3, true),
-            Node::PositionLocal => self.geometry_accessor(node, "position", UniformType::Vec3, true),
-            Node::PositionWorld => self.geometry_accessor(node, "positionWorld", UniformType::Vec3, false),
+            Node::PositionLocal => {
+                self.geometry_accessor(node, "position", UniformType::Vec3, true)
+            }
+            Node::PositionWorld => {
+                self.geometry_accessor(node, "positionWorld", UniformType::Vec3, false)
+            }
             Node::Normal => self.geometry_accessor(node, "normal", UniformType::Vec3, true),
             Node::NormalLocal => self.geometry_accessor(node, "normal", UniformType::Vec3, true),
-            Node::NormalWorld => self.geometry_accessor(node, "normalWorld", UniformType::Vec3, false),
-            Node::NormalView => self.geometry_accessor(node, "normalView", UniformType::Vec3, false),
-            Node::ViewDirection => self.geometry_accessor(node, "viewDirection", UniformType::Vec3, false),
-            Node::ViewPosition => self.geometry_accessor(node, "viewPosition", UniformType::Vec3, false),
+            Node::NormalWorld => {
+                self.geometry_accessor(node, "normalWorld", UniformType::Vec3, false)
+            }
+            Node::NormalView => {
+                self.geometry_accessor(node, "normalView", UniformType::Vec3, false)
+            }
+            Node::ViewDirection => {
+                self.geometry_accessor(node, "viewDirection", UniformType::Vec3, false)
+            }
+            Node::ViewPosition => {
+                self.geometry_accessor(node, "viewPosition", UniformType::Vec3, false)
+            }
             Node::CameraPosition => {
                 let index = self.ctx.auto_uniform("cameraPosition", UniformType::Vec3);
                 self.mark_uniform(index);
@@ -1507,7 +1605,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
             Node::Mat4ToMat3(m) => {
                 let sm = self.child(*m)?;
-                Ok(format!("mat3x3<f32>( {sm}[ 0 ].xyz, {sm}[ 1 ].xyz, {sm}[ 2 ].xyz )"))
+                Ok(format!(
+                    "mat3x3<f32>( {sm}[ 0 ].xyz, {sm}[ 1 ].xyz, {sm}[ 2 ].xyz )"
+                ))
             }
 
             // ---- conversion ----
@@ -1559,7 +1659,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
 
             // ---- control flow ----
-            Node::Select { cond, if_true, if_false } => {
+            Node::Select {
+                cond,
+                if_true,
+                if_false,
+            } => {
                 let tt = self.infer_type(*if_true)?;
                 let tf = self.infer_type(*if_false)?;
                 let result_ty = promote(&tt, &tf)?;
@@ -1587,9 +1691,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
 
             // ---- texture / sampling ----
-            Node::TextureSample { texture, uv, sampler } => {
-                self.emit_texture_sample(*texture, *uv, *sampler, "textureSample", None)
-            }
+            Node::TextureSample {
+                texture,
+                uv,
+                sampler,
+            } => self.emit_texture_sample(*texture, *uv, *sampler, "textureSample", None),
             Node::TextureSampleLevel { texture, uv, level } => {
                 // naga 31 quirk: for sampled (non-depth) textures it requires
                 // the `level` argument of `textureSampleLevel` to be `f32`,
@@ -1611,7 +1717,14 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
 
             // ---- lighting / PBR / fog / tonemapping / skinning / morph ----
-            Node::Lighting { model, diffuse, specular, normal, view_direction, lights } => {
+            Node::Lighting {
+                model,
+                diffuse,
+                specular,
+                normal,
+                view_direction,
+                lights,
+            } => {
                 let model = format!("{model}u");
                 let diffuse = self.child_formatted(*diffuse, UniformType::Vec3)?;
                 let specular = self.child_formatted(*specular, UniformType::Vec3)?;
@@ -1638,7 +1751,16 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     light_args.join(", ")
                 ))
             }
-            Node::Pbr { diffuse, metalness, roughness, normal, view_direction, emissive, environment, occlusion } => {
+            Node::Pbr {
+                diffuse,
+                metalness,
+                roughness,
+                normal,
+                view_direction,
+                emissive,
+                environment,
+                occlusion,
+            } => {
                 let diffuse = self.child_formatted(*diffuse, UniformType::Vec3)?;
                 let metalness = self.child_formatted(*metalness, UniformType::F32)?;
                 let roughness = self.child_formatted(*roughness, UniformType::F32)?;
@@ -1666,7 +1788,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     "tsl_pbr( {diffuse}, {metalness}, {roughness}, {normal}, {view_direction}, {emissive}, {environment}, {occlusion} )"
                 ))
             }
-            Node::Fog { color, density, far, depth, exp2 } => {
+            Node::Fog {
+                color,
+                density,
+                far,
+                depth,
+                exp2,
+            } => {
                 let color = self.child_formatted(*color, UniformType::Vec3)?;
                 let density = self.child_formatted(*density, UniformType::F32)?;
                 let far = match far {
@@ -1679,18 +1807,33 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 };
                 let depth = self.child_formatted(*depth, UniformType::F32)?;
                 self.include_polyfill("tsl_fog");
-                Ok(format!("tsl_fog( {color}, {density}, {far}, {depth}, {exp2} )"))
+                Ok(format!(
+                    "tsl_fog( {color}, {density}, {far}, {depth}, {exp2} )"
+                ))
             }
-            Node::ToneMapping { mode, color, exposure } => {
+            Node::ToneMapping {
+                mode,
+                color,
+                exposure,
+            } => {
                 let mode = format!("{mode}u");
                 let color = self.child_formatted(*color, UniformType::Vec3)?;
                 let exposure = self.child_formatted(*exposure, UniformType::F32)?;
                 self.include_polyfill("tsl_tone_mapping");
                 Ok(format!("tsl_tone_mapping( {mode}, {color}, {exposure} )"))
             }
-            Node::Skinning { bind_matrix, bind_matrix_inverse, bone_matrices, skin_weight, skin_index, input, is_normal } => {
+            Node::Skinning {
+                bind_matrix,
+                bind_matrix_inverse,
+                bone_matrices,
+                skin_weight,
+                skin_index,
+                input,
+                is_normal,
+            } => {
                 let bind_matrix = self.child_formatted(*bind_matrix, UniformType::Mat4)?;
-                let bind_matrix_inverse = self.child_formatted(*bind_matrix_inverse, UniformType::Mat4)?;
+                let bind_matrix_inverse =
+                    self.child_formatted(*bind_matrix_inverse, UniformType::Mat4)?;
                 let bone_matrices = self.child_formatted(*bone_matrices, UniformType::Mat4)?;
                 let skin_weight = self.child_formatted(*skin_weight, UniformType::Vec4)?;
                 let skin_index = self.child_formatted(*skin_index, UniformType::Vec4)?;
@@ -1700,7 +1843,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     "tsl_skinning( {bind_matrix}, {bind_matrix_inverse}, {bone_matrices}, {skin_weight}, {skin_index}, {input}, {is_normal} )"
                 ))
             }
-            Node::Morph { input, targets, influences } => {
+            Node::Morph {
+                input,
+                targets,
+                influences,
+            } => {
                 let input = self.child_formatted(*input, UniformType::Vec3)?;
                 let influences = self.child_formatted(*influences, UniformType::Vec4)?;
                 let mut target_args: Vec<String> = targets
@@ -1729,7 +1876,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 if let Some(name) = self.param_vars.get(id) {
                     return Ok(name.clone());
                 }
-                let index = self.ctx.var_index(*id).ok_or(TslError::UnknownVariable(*id))?;
+                let index = self
+                    .ctx
+                    .var_index(*id)
+                    .ok_or(TslError::UnknownVariable(*id))?;
                 self.declare_var(index)
             }
         }
@@ -1755,7 +1905,12 @@ pub fn format_float(value: f32) -> String {
         return "0.0".to_string();
     }
     if value.is_infinite() {
-        return if value.is_sign_negative() { "-1.0e39" } else { "1.0e39" }.to_string();
+        return if value.is_sign_negative() {
+            "-1.0e39"
+        } else {
+            "1.0e39"
+        }
+        .to_string();
     }
     let abs = value.abs();
     if abs > 0.0 && (abs >= 1e21 || abs < 1e-6) {
@@ -1854,7 +2009,11 @@ pub fn promote(a: &UniformType, b: &UniformType) -> Result<UniformType> {
 /// `write!` would require handling a `fmt::Result` that can never fail for a
 /// `String`.
 #[allow(clippy::format_push_string)]
-fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&StageOutput>) -> String {
+fn assemble(
+    ctx: &Context<'_>,
+    vertex: Option<&StageOutput>,
+    fragment: Option<&StageOutput>,
+) -> String {
     let mut out = String::new();
     out.push_str("// Three.js r188 - Node System\n");
 
@@ -1863,7 +2022,11 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
     if ctx.options.diagnostics {
         out.push_str("diagnostic( off, derivative_uniformity );\n");
     }
-    for stage in [ShaderStage::Vertex, ShaderStage::Fragment, ShaderStage::Compute] {
+    for stage in [
+        ShaderStage::Vertex,
+        ShaderStage::Fragment,
+        ShaderStage::Compute,
+    ] {
         if let Some(directives) = ctx.directives.get(&stage) {
             for directive in directives {
                 out.push_str(&format!("enable {directive};\n"));
@@ -1893,7 +2056,11 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
             } else {
                 String::new()
             };
-            out.push_str(&format!("\t{location}{} : {},\n", member.name, member.ty.wgsl_type()));
+            out.push_str(&format!(
+                "\t{location}{} : {},\n",
+                member.name,
+                member.ty.wgsl_type()
+            ));
         }
         out.push_str("};\n");
     }
@@ -1960,7 +2127,11 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
     let used_codes: StdHashSet<&str> = vertex
         .into_iter()
         .flat_map(|v| v.used_codes.iter().map(String::as_str))
-        .chain(fragment.into_iter().flat_map(|f| f.used_codes.iter().map(String::as_str)))
+        .chain(
+            fragment
+                .into_iter()
+                .flat_map(|f| f.used_codes.iter().map(String::as_str)),
+        )
         .collect();
     for code in &ctx.codes {
         if used_codes.contains(code.as_str()) {
@@ -1973,10 +2144,16 @@ fn assemble(ctx: &Context<'_>, vertex: Option<&StageOutput>, fragment: Option<&S
     out.push_str("\n// functions\n");
     let mut functions: Vec<(usize, &str)> = vertex
         .into_iter()
-        .flat_map(|v| v.functions.iter().map(|(index, code)| (*index, code.as_str())))
-        .chain(
-            fragment.into_iter().flat_map(|f| f.functions.iter().map(|(index, code)| (*index, code.as_str()))),
-        )
+        .flat_map(|v| {
+            v.functions
+                .iter()
+                .map(|(index, code)| (*index, code.as_str()))
+        })
+        .chain(fragment.into_iter().flat_map(|f| {
+            f.functions
+                .iter()
+                .map(|(index, code)| (*index, code.as_str()))
+        }))
         .collect();
     functions.sort_by_key(|(index, _)| *index);
     functions.dedup_by_key(|(index, _)| *index);
@@ -2007,7 +2184,11 @@ fn assemble_varyings_struct(ctx: &Context<'_>, vertex: &StageOutput) -> String {
             && builtin.stage == ShaderStage::Vertex
             && vertex.used_builtins.get(index).copied().unwrap_or(false)
         {
-            let invariant = if ctx.options.invariant { "@invariant " } else { "" };
+            let invariant = if ctx.options.invariant {
+                "@invariant "
+            } else {
+                ""
+            };
             out.push_str(&format!(
                 "\t{invariant}@builtin( {} ) {} : {},\n",
                 builtin.builtin,
@@ -2120,7 +2301,9 @@ fn assemble_fragment(ctx: &Context<'_>, fragment: &StageOutput) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{ContextOptions, FunctionParam, InterpolationKind, NodeBuilder, StructMember};
+    use crate::context::{
+        ContextOptions, FunctionParam, InterpolationKind, NodeBuilder, StructMember,
+    };
     use crate::node::{Node, NodeArena};
 
     fn arena_with(nodes: Vec<Node>) -> NodeArena {
@@ -2159,9 +2342,8 @@ mod tests {
     }
 
     fn validate_wgsl(source: &str) {
-        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| {
-            panic!("WGSL parse failed: {error}\n\n{source}")
-        });
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|error| panic!("WGSL parse failed: {error}\n\n{source}"));
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
@@ -2207,12 +2389,30 @@ mod tests {
 
     #[test]
     fn test_promote() {
-        assert_eq!(promote(&UniformType::F32, &UniformType::F32).unwrap(), UniformType::F32);
-        assert_eq!(promote(&UniformType::F32, &UniformType::Vec3).unwrap(), UniformType::Vec3);
-        assert_eq!(promote(&UniformType::Vec3, &UniformType::F32).unwrap(), UniformType::Vec3);
-        assert_eq!(promote(&UniformType::I32, &UniformType::F32).unwrap(), UniformType::F32);
-        assert_eq!(promote(&UniformType::U32, &UniformType::I32).unwrap(), UniformType::I32);
-        assert_eq!(promote(&UniformType::Bool, &UniformType::U32).unwrap(), UniformType::U32);
+        assert_eq!(
+            promote(&UniformType::F32, &UniformType::F32).unwrap(),
+            UniformType::F32
+        );
+        assert_eq!(
+            promote(&UniformType::F32, &UniformType::Vec3).unwrap(),
+            UniformType::Vec3
+        );
+        assert_eq!(
+            promote(&UniformType::Vec3, &UniformType::F32).unwrap(),
+            UniformType::Vec3
+        );
+        assert_eq!(
+            promote(&UniformType::I32, &UniformType::F32).unwrap(),
+            UniformType::F32
+        );
+        assert_eq!(
+            promote(&UniformType::U32, &UniformType::I32).unwrap(),
+            UniformType::I32
+        );
+        assert_eq!(
+            promote(&UniformType::Bool, &UniformType::U32).unwrap(),
+            UniformType::U32
+        );
         assert!(promote(&UniformType::Vec2, &UniformType::Vec3).is_err());
     }
 
@@ -2268,7 +2468,11 @@ mod tests {
             Node::Min(a, b),
             Node::Max(a, b),
             Node::Step(a, b),
-            Node::SmoothStep { edge0: a, edge1: b, x: a },
+            Node::SmoothStep {
+                edge0: a,
+                edge1: b,
+                x: a,
+            },
             Node::Abs(a),
             Node::Sign(a),
             Node::Floor(a),
@@ -2308,7 +2512,11 @@ mod tests {
     #[test]
     fn wgsl_emit_arithmetic_exact() {
         let source = compile_fragment(
-            vec![Node::Float(1.0), Node::Float(2.0), Node::Add(NodeId(0), NodeId(1))],
+            vec![
+                Node::Float(1.0),
+                Node::Float(2.0),
+                Node::Add(NodeId(0), NodeId(1)),
+            ],
             NodeId(2),
             noop,
         )
@@ -2316,7 +2524,11 @@ mod tests {
         assert!(source.contains("( 1.0 + 2.0 )"), "{source}");
 
         let source = compile_fragment(
-            vec![Node::Float(1.0), Node::Float(2.0), Node::Mod(NodeId(0), NodeId(1))],
+            vec![
+                Node::Float(1.0),
+                Node::Float(2.0),
+                Node::Mod(NodeId(0), NodeId(1)),
+            ],
             NodeId(2),
             noop,
         )
@@ -2329,15 +2541,30 @@ mod tests {
     fn wgsl_emit_swizzle() {
         let nodes = vec![
             Node::Vec4([1.0, 2.0, 3.0, 4.0]),
-            Node::Swizzle { input: NodeId(0), mask: SwizzleMask::XYZ },
-            Node::Swizzle { input: NodeId(0), mask: SwizzleMask::XY },
-            Node::Swizzle { input: NodeId(0), mask: SwizzleMask::W },
-            Node::Swizzle { input: NodeId(0), mask: SwizzleMask::RGBA },
+            Node::Swizzle {
+                input: NodeId(0),
+                mask: SwizzleMask::XYZ,
+            },
+            Node::Swizzle {
+                input: NodeId(0),
+                mask: SwizzleMask::XY,
+            },
+            Node::Swizzle {
+                input: NodeId(0),
+                mask: SwizzleMask::W,
+            },
+            Node::Swizzle {
+                input: NodeId(0),
+                mask: SwizzleMask::RGBA,
+            },
         ];
         for index in 1..nodes.len() {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
             assert!(
-                source.contains(".xyz") || source.contains(".xy") || source.contains(".w") || source.contains(".rgba"),
+                source.contains(".xyz")
+                    || source.contains(".xy")
+                    || source.contains(".w")
+                    || source.contains(".rgba"),
                 "{source}"
             );
             validate_wgsl(&source);
@@ -2349,13 +2576,19 @@ mod tests {
         let source = compile_fragment(
             vec![
                 Node::Vec4([1.0, 2.0, 3.0, 4.0]),
-                Node::Swizzle { input: NodeId(0), mask: SwizzleMask::XYZ },
+                Node::Swizzle {
+                    input: NodeId(0),
+                    mask: SwizzleMask::XYZ,
+                },
             ],
             NodeId(1),
             noop,
         )
         .unwrap();
-        assert!(source.contains("vec4<f32>( 1.0, 2.0, 3.0, 4.0 ).xyz"), "{source}");
+        assert!(
+            source.contains("vec4<f32>( 1.0, 2.0, 3.0, 4.0 ).xyz"),
+            "{source}"
+        );
     }
 
     #[test]
@@ -2365,17 +2598,38 @@ mod tests {
             Node::Mat3([1.0; 9]),
             Node::Vec3([1.0; 3]),
             Node::Vec4([1.0; 4]),
-            Node::Mat3MulVec3 { m: NodeId(1), v: NodeId(2) },
-            Node::Mat4MulVec4 { m: NodeId(0), v: NodeId(3) },
+            Node::Mat3MulVec3 {
+                m: NodeId(1),
+                v: NodeId(2),
+            },
+            Node::Mat4MulVec4 {
+                m: NodeId(0),
+                v: NodeId(3),
+            },
             Node::DeterminantMat4(NodeId(0)),
             Node::Mat4ToMat3(NodeId(0)),
-            Node::Mat3MulVec3 { m: NodeId(7), v: NodeId(2) },
-            Node::Mat4MulMat4 { a: NodeId(0), b: NodeId(0) },
+            Node::Mat3MulVec3 {
+                m: NodeId(7),
+                v: NodeId(2),
+            },
+            Node::Mat4MulMat4 {
+                a: NodeId(0),
+                b: NodeId(0),
+            },
             Node::DeterminantMat4(NodeId(9)),
-            Node::Mat4MulMat3 { a: NodeId(0), b: NodeId(1) },
+            Node::Mat4MulMat3 {
+                a: NodeId(0),
+                b: NodeId(1),
+            },
             Node::DeterminantMat4(NodeId(11)),
-            Node::Mat3MulMat3 { a: NodeId(1), b: NodeId(1) },
-            Node::Mat3MulVec3 { m: NodeId(13), v: NodeId(2) },
+            Node::Mat3MulMat3 {
+                a: NodeId(1),
+                b: NodeId(1),
+            },
+            Node::Mat3MulVec3 {
+                m: NodeId(13),
+                v: NodeId(2),
+            },
             Node::InverseMat4(NodeId(0)),
             Node::DeterminantMat4(NodeId(15)),
             Node::TransposeMat4(NodeId(0)),
@@ -2403,15 +2657,28 @@ mod tests {
     fn wgsl_emit_construct_matrix() {
         let nodes = vec![
             Node::Vec3([1.0; 3]),
-            Node::ConstructMat3 { columns: [NodeId(0), NodeId(0), NodeId(0)] },
+            Node::ConstructMat3 {
+                columns: [NodeId(0), NodeId(0), NodeId(0)],
+            },
             Node::Vec4([1.0; 4]),
-            Node::ConstructMat4 { columns: [NodeId(2), NodeId(2), NodeId(2), NodeId(2)] },
-            Node::Mat3MulVec3 { m: NodeId(1), v: NodeId(0) },
-            Node::Mat4MulVec4 { m: NodeId(3), v: NodeId(2) },
+            Node::ConstructMat4 {
+                columns: [NodeId(2), NodeId(2), NodeId(2), NodeId(2)],
+            },
+            Node::Mat3MulVec3 {
+                m: NodeId(1),
+                v: NodeId(0),
+            },
+            Node::Mat4MulVec4 {
+                m: NodeId(3),
+                v: NodeId(2),
+            },
         ];
         for index in [4, 5] {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
-            assert!(source.contains("mat3x3<f32>") || source.contains("mat4x4<f32>"), "{source}");
+            assert!(
+                source.contains("mat3x3<f32>") || source.contains("mat4x4<f32>"),
+                "{source}"
+            );
             validate_wgsl(&source);
         }
     }
@@ -2422,7 +2689,11 @@ mod tests {
             Node::Vec3([1.0; 3]),
             Node::Vec3([0.0, 1.0, 0.0]),
             Node::Float(1.5),
-            Node::Refract { input: NodeId(0), normal: NodeId(1), eta: NodeId(2) },
+            Node::Refract {
+                input: NodeId(0),
+                normal: NodeId(1),
+                eta: NodeId(2),
+            },
         ];
         let source = compile_fragment(nodes, NodeId(3), noop).unwrap();
         assert!(source.contains("refract( "), "{source}");
@@ -2435,7 +2706,11 @@ mod tests {
             Node::Float(1.0),
             Node::Float(2.0),
             Node::Bool(true),
-            Node::Select { cond: NodeId(2), if_true: NodeId(0), if_false: NodeId(1) },
+            Node::Select {
+                cond: NodeId(2),
+                if_true: NodeId(0),
+                if_false: NodeId(1),
+            },
         ];
         let source = compile_fragment(nodes.clone(), NodeId(3), noop).unwrap();
         assert!(source.contains("select( 2.0, 1.0, true )"), "{source}");
@@ -2445,7 +2720,11 @@ mod tests {
             Node::Bool(true),
             Node::Float(1.0),
             Node::Float(2.0),
-            Node::If { cond: NodeId(0), then: NodeId(1), else_: Some(NodeId(2)) },
+            Node::If {
+                cond: NodeId(0),
+                then: NodeId(1),
+                else_: Some(NodeId(2)),
+            },
         ];
         let arena = arena_with(nodes);
         let shader = Shader::new("test".to_string(), NodeId(3), NodeId(0), arena);
@@ -2462,10 +2741,25 @@ mod tests {
             Node::Vec2([0.0, 0.0]),
             Node::Float(0.0),
             Node::Vec4([0.0; 4]),
-            Node::TextureSample { texture: NodeId(2), uv: NodeId(0), sampler: None },
-            Node::TextureSampleLevel { texture: NodeId(2), uv: NodeId(0), level: NodeId(1) },
-            Node::TextureSampleBias { texture: NodeId(2), uv: NodeId(0), bias: NodeId(1) },
-            Node::TextureLoad { texture: NodeId(2), coord: NodeId(0) },
+            Node::TextureSample {
+                texture: NodeId(2),
+                uv: NodeId(0),
+                sampler: None,
+            },
+            Node::TextureSampleLevel {
+                texture: NodeId(2),
+                uv: NodeId(0),
+                level: NodeId(1),
+            },
+            Node::TextureSampleBias {
+                texture: NodeId(2),
+                uv: NodeId(0),
+                bias: NodeId(1),
+            },
+            Node::TextureLoad {
+                texture: NodeId(2),
+                coord: NodeId(0),
+            },
         ];
         let setup = |ctx: &mut Context<'_>| -> Result<()> {
             ctx.uniform_from_node(NodeId(2), UniformType::Texture2D, Some("base_color"))?;
@@ -2486,7 +2780,11 @@ mod tests {
         let nodes = vec![
             Node::Vec2([0.0, 0.0]),
             Node::Vec4([0.0; 4]),
-            Node::TextureSample { texture: NodeId(1), uv: NodeId(0), sampler: None },
+            Node::TextureSample {
+                texture: NodeId(1),
+                uv: NodeId(0),
+                sampler: None,
+            },
         ];
         let source = compile_fragment(nodes, NodeId(2), |ctx| {
             ctx.uniform_from_node(NodeId(1), UniformType::Texture2D, Some("base_color"))?;
@@ -2494,30 +2792,44 @@ mod tests {
         })
         .unwrap();
         assert!(
-            source.contains("textureSample( base_color, base_color_sampler, vec2<f32>( 0.0, 0.0 ) )"),
+            source
+                .contains("textureSample( base_color, base_color_sampler, vec2<f32>( 0.0, 0.0 ) )"),
             "{source}"
         );
-        assert!(source.contains("var base_color_sampler : sampler;"), "{source}");
+        assert!(
+            source.contains("var base_color_sampler : sampler;"),
+            "{source}"
+        );
     }
 
     #[test]
     fn wgsl_emit_function_call() {
         let nodes = vec![
             Node::Float(2.0),
-            Node::Call { function: FunctionId(0), args: vec![NodeId(0)] },
+            Node::Call {
+                function: FunctionId(0),
+                args: vec![NodeId(0)],
+            },
         ];
         let source = compile_fragment(nodes, NodeId(1), |ctx| {
             ctx.function_definition(
                 FunctionId(0),
                 "double_it",
-                vec![FunctionParam::new("x".to_string(), UniformType::F32, VarId(0))],
+                vec![FunctionParam::new(
+                    "x".to_string(),
+                    UniformType::F32,
+                    VarId(0),
+                )],
                 UniformType::F32,
                 FunctionBody::Wgsl("return x * 2.0;".to_string()),
             )?;
             Ok(())
         })
         .unwrap();
-        assert!(source.contains("fn double_it( x : f32 ) -> f32"), "{source}");
+        assert!(
+            source.contains("fn double_it( x : f32 ) -> f32"),
+            "{source}"
+        );
         assert!(source.contains("double_it( 2.0 )"), "{source}");
         validate_wgsl(&source);
     }
@@ -2526,13 +2838,20 @@ mod tests {
     fn wgsl_emit_function_call_node_body() {
         let nodes = vec![
             Node::Float(2.0),
-            Node::Call { function: FunctionId(0), args: vec![NodeId(0)] },
+            Node::Call {
+                function: FunctionId(0),
+                args: vec![NodeId(0)],
+            },
         ];
         let source = compile_fragment(nodes, NodeId(1), |ctx| {
             ctx.function_definition(
                 FunctionId(0),
                 "double_it",
-                vec![FunctionParam::new("x".to_string(), UniformType::F32, VarId(0))],
+                vec![FunctionParam::new(
+                    "x".to_string(),
+                    UniformType::F32,
+                    VarId(0),
+                )],
                 UniformType::F32,
                 FunctionBody::Node(NodeId(0)),
             )?;
@@ -2593,9 +2912,15 @@ mod tests {
         let arena = arena_with(nodes);
         let shader = Shader::new("test".to_string(), NodeId(4), NodeId(4), arena);
         let mut builder = NodeBuilder::new(&shader.arena);
-        builder.context.uniform_from_node(NodeId(0), UniformType::F32, Some("a"))?;
-        builder.context.uniform_from_node(NodeId(1), UniformType::F32, Some("b"))?;
-        builder.context.uniform_from_node(NodeId(2), UniformType::F32, Some("c"))?;
+        builder
+            .context
+            .uniform_from_node(NodeId(0), UniformType::F32, Some("a"))?;
+        builder
+            .context
+            .uniform_from_node(NodeId(1), UniformType::F32, Some("b"))?;
+        builder
+            .context
+            .uniform_from_node(NodeId(2), UniformType::F32, Some("c"))?;
         let compiled = builder.build(&shader)?;
         let names: Vec<&str> = compiled.uniforms.iter().map(|u| u.name.as_str()).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
@@ -2632,7 +2957,11 @@ mod tests {
             Node::Normalize(NodeId(2)),
             Node::Vec3([1.0, 0.0, 0.0]),
             Node::Bool(true),
-            Node::Select { cond: NodeId(5), if_true: NodeId(3), if_false: NodeId(4) },
+            Node::Select {
+                cond: NodeId(5),
+                if_true: NodeId(3),
+                if_false: NodeId(4),
+            },
         ];
         let source = compile_fragment(nodes, NodeId(6), noop).unwrap();
         validate_wgsl(&source);
@@ -2640,7 +2969,11 @@ mod tests {
 
     #[test]
     fn wgsl_output_is_deterministic() {
-        let nodes = vec![Node::Float(1.0), Node::Float(2.0), Node::Add(NodeId(0), NodeId(1))];
+        let nodes = vec![
+            Node::Float(1.0),
+            Node::Float(2.0),
+            Node::Add(NodeId(0), NodeId(1)),
+        ];
         let first = compile_fragment(nodes.clone(), NodeId(2), noop).unwrap();
         let second = compile_fragment(nodes, NodeId(2), noop).unwrap();
         assert_eq!(first, second);
@@ -2656,16 +2989,35 @@ mod tests {
             NodeId(0),
             UniformType::Vec3,
             Some("v_pos"),
-            Some(Interpolation { kind: InterpolationKind::Flat, sampling: None }),
+            Some(Interpolation {
+                kind: InterpolationKind::Flat,
+                sampling: None,
+            }),
             None,
         )?;
         let compiled = builder.build(&shader)?;
         assert_eq!(compiled.varyings.len(), 1);
         assert_eq!(compiled.varyings[0].location, 0);
-        assert!(compiled.fragment.contains("v_pos : vec3<f32>"), "{source}", source = compiled.fragment);
-        assert!(compiled.fragment.contains("@location( 0 )"), "{source}", source = compiled.fragment);
-        assert!(compiled.vertex.contains("v_pos : vec3<f32>"), "{source}", source = compiled.vertex);
-        assert!(compiled.vertex.contains("@location( 0 )"), "{source}", source = compiled.vertex);
+        assert!(
+            compiled.fragment.contains("v_pos : vec3<f32>"),
+            "{source}",
+            source = compiled.fragment
+        );
+        assert!(
+            compiled.fragment.contains("@location( 0 )"),
+            "{source}",
+            source = compiled.fragment
+        );
+        assert!(
+            compiled.vertex.contains("v_pos : vec3<f32>"),
+            "{source}",
+            source = compiled.vertex
+        );
+        assert!(
+            compiled.vertex.contains("@location( 0 )"),
+            "{source}",
+            source = compiled.vertex
+        );
         validate_wgsl(&compiled.module);
         Ok(())
     }
@@ -2676,15 +3028,24 @@ mod tests {
         let arena = arena_with(nodes);
         let mut layout = VertexLayout::new();
         layout.add_attribute("position".to_string(), UniformType::Vec3);
-        let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena).with_vertex_layout(layout);
+        let shader =
+            Shader::new("test".to_string(), NodeId(0), NodeId(0), arena).with_vertex_layout(layout);
         let source = shader.compile_to_wgsl().unwrap();
-        assert!(source.contains("@location( 0 ) position : vec3<f32>"), "{source}");
+        assert!(
+            source.contains("@location( 0 ) position : vec3<f32>"),
+            "{source}"
+        );
         validate_wgsl(&source);
     }
 
     #[test]
     fn wgsl_accessors() {
-        let nodes = vec![Node::Uv { channel: 0 }, Node::Position, Node::Normal, Node::CameraPosition];
+        let nodes = vec![
+            Node::Uv { channel: 0 },
+            Node::Position,
+            Node::Normal,
+            Node::CameraPosition,
+        ];
         for index in 0..nodes.len() {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
             validate_wgsl(&source);
@@ -2720,9 +3081,21 @@ mod tests {
             Node::Float(2.0),
             Node::Float(3.0),
             Node::Float(4.0),
-            Node::ConstructVec2 { x: NodeId(0), y: NodeId(1) },
-            Node::ConstructVec3 { x: NodeId(0), y: NodeId(1), z: NodeId(2) },
-            Node::ConstructVec4 { x: NodeId(0), y: NodeId(1), z: NodeId(2), w: NodeId(3) },
+            Node::ConstructVec2 {
+                x: NodeId(0),
+                y: NodeId(1),
+            },
+            Node::ConstructVec3 {
+                x: NodeId(0),
+                y: NodeId(1),
+                z: NodeId(2),
+            },
+            Node::ConstructVec4 {
+                x: NodeId(0),
+                y: NodeId(1),
+                z: NodeId(2),
+                w: NodeId(3),
+            },
         ];
         for index in 4..nodes.len() {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
@@ -2745,7 +3118,11 @@ mod tests {
     #[test]
     fn wgsl_type_promotion() {
         let source = compile_fragment(
-            vec![Node::Float(1.0), Node::Vec3([1.0; 3]), Node::Add(NodeId(0), NodeId(1))],
+            vec![
+                Node::Float(1.0),
+                Node::Vec3([1.0; 3]),
+                Node::Add(NodeId(0), NodeId(1)),
+            ],
             NodeId(2),
             noop,
         )
@@ -2756,9 +3133,22 @@ mod tests {
 
     #[test]
     fn wgsl_var_declaration() {
-        let nodes = vec![Node::Float(1.0), Node::Var(VarId(0)), Node::Add(NodeId(1), NodeId(0))];
+        let nodes = vec![
+            Node::Float(1.0),
+            Node::Var(VarId(0)),
+            Node::Add(NodeId(1), NodeId(0)),
+        ];
         let source = compile_fragment(nodes, NodeId(2), |ctx| {
-            ctx.var_from_node(VarId(0), Some("v"), UniformType::F32, Some(NodeId(0)), false, false, None, None)?;
+            ctx.var_from_node(
+                VarId(0),
+                Some("v"),
+                UniformType::F32,
+                Some(NodeId(0)),
+                false,
+                false,
+                None,
+                None,
+            )?;
             Ok(())
         })
         .unwrap();
@@ -2793,7 +3183,10 @@ mod tests {
         let nodes = vec![
             Node::Vec2([0.0, 0.0]),
             Node::Vec4([0.0; 4]),
-            Node::TextureLoad { texture: NodeId(1), coord: NodeId(0) },
+            Node::TextureLoad {
+                texture: NodeId(1),
+                coord: NodeId(0),
+            },
         ];
         let source = compile_fragment(nodes, NodeId(2), |ctx| {
             ctx.uniform_from_node(NodeId(1), UniformType::Texture2D, Some("tex"))?;
@@ -2827,11 +3220,26 @@ mod tests {
             Node::FrameId,
             Node::Vec4([1.0; 4]),
             Node::Vec3([1.0; 3]),
-            Node::Mat4MulVec4 { m: NodeId(0), v: NodeId(7) },
-            Node::Mat4MulVec4 { m: NodeId(1), v: NodeId(7) },
-            Node::Mat4MulVec4 { m: NodeId(2), v: NodeId(7) },
-            Node::Mat4MulVec4 { m: NodeId(3), v: NodeId(7) },
-            Node::Mat3MulVec3 { m: NodeId(4), v: NodeId(8) },
+            Node::Mat4MulVec4 {
+                m: NodeId(0),
+                v: NodeId(7),
+            },
+            Node::Mat4MulVec4 {
+                m: NodeId(1),
+                v: NodeId(7),
+            },
+            Node::Mat4MulVec4 {
+                m: NodeId(2),
+                v: NodeId(7),
+            },
+            Node::Mat4MulVec4 {
+                m: NodeId(3),
+                v: NodeId(7),
+            },
+            Node::Mat3MulVec3 {
+                m: NodeId(4),
+                v: NodeId(8),
+            },
             Node::ToVec4(NodeId(5)),
             Node::ToVec4(NodeId(6)),
         ];
@@ -2847,7 +3255,10 @@ mod tests {
         assert!(source.contains("instanceIndex"), "{source}");
         validate_wgsl(&source);
         let source = compile_fragment(vec![Node::FrontFacing], NodeId(0), noop).unwrap();
-        assert!(source.contains("@builtin( front_facing ) isFront : bool"), "{source}");
+        assert!(
+            source.contains("@builtin( front_facing ) isFront : bool"),
+            "{source}"
+        );
         validate_wgsl(&source);
     }
 
@@ -2856,7 +3267,10 @@ mod tests {
         let arena = arena_with(vec![Node::Vec4([1.0, 0.0, 0.0, 1.0])]);
         let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena);
         let source = shader.compile_to_wgsl().unwrap();
-        assert!(source.contains("@builtin( position ) builtinClipSpace : vec4<f32>"), "{source}");
+        assert!(
+            source.contains("@builtin( position ) builtinClipSpace : vec4<f32>"),
+            "{source}"
+        );
         assert!(
             source.contains("varyings.builtinClipSpace = vec4<f32>( 1.0, 0.0, 0.0, 1.0 );"),
             "{source}"
@@ -2866,16 +3280,28 @@ mod tests {
 
     #[test]
     fn wgsl_no_duplicate_bindings() -> Result<()> {
-        let nodes = vec![Node::Float(1.0), Node::Float(2.0), Node::Add(NodeId(0), NodeId(1))];
+        let nodes = vec![
+            Node::Float(1.0),
+            Node::Float(2.0),
+            Node::Add(NodeId(0), NodeId(1)),
+        ];
         let arena = arena_with(nodes);
         let shader = Shader::new("test".to_string(), NodeId(2), NodeId(2), arena);
         let mut builder = NodeBuilder::new(&shader.arena);
-        builder.context.uniform_from_node(NodeId(0), UniformType::F32, Some("a"))?;
-        builder.context.uniform_from_node(NodeId(1), UniformType::F32, Some("b"))?;
+        builder
+            .context
+            .uniform_from_node(NodeId(0), UniformType::F32, Some("a"))?;
+        builder
+            .context
+            .uniform_from_node(NodeId(1), UniformType::F32, Some("b"))?;
         let compiled = builder.build(&shader)?;
         let mut bindings = StdHashSet::new();
         for uniform in &compiled.uniforms {
-            assert!(bindings.insert(uniform.binding), "duplicate binding {}", uniform.binding);
+            assert!(
+                bindings.insert(uniform.binding),
+                "duplicate binding {}",
+                uniform.binding
+            );
         }
         Ok(())
     }
@@ -2915,14 +3341,26 @@ mod tests {
         let mut builder = NodeBuilder::new(&shader.arena);
         builder.context.add_struct(
             "CameraUniform",
-            vec![StructMember::new("view_proj".to_string(), UniformType::Mat4, None)],
+            vec![StructMember::new(
+                "view_proj".to_string(),
+                UniformType::Mat4,
+                None,
+            )],
             false,
         )?;
-        builder.context.struct_uniform_from_node(NodeId(0), "CameraUniform", "camera", 0)?;
+        builder
+            .context
+            .struct_uniform_from_node(NodeId(0), "CameraUniform", "camera", 0)?;
         let compiled = builder.build(&shader)?;
-        assert!(compiled.module.contains("struct CameraUniform"), "{source}", source = compiled.module);
         assert!(
-            compiled.module.contains("var<uniform> camera : CameraUniform;"),
+            compiled.module.contains("struct CameraUniform"),
+            "{source}",
+            source = compiled.module
+        );
+        assert!(
+            compiled
+                .module
+                .contains("var<uniform> camera : CameraUniform;"),
             "{source}",
             source = compiled.module
         );
@@ -2953,8 +3391,18 @@ mod tests {
                 environment: None,
                 occlusion: None,
             },
-            Node::Fog { color: NodeId(0), density: NodeId(1), far: None, depth: NodeId(1), exp2: true },
-            Node::ToneMapping { mode: 1, color: NodeId(0), exposure: NodeId(1) },
+            Node::Fog {
+                color: NodeId(0),
+                density: NodeId(1),
+                far: None,
+                depth: NodeId(1),
+                exp2: true,
+            },
+            Node::ToneMapping {
+                mode: 1,
+                color: NodeId(0),
+                exposure: NodeId(1),
+            },
         ];
         for index in 3..nodes.len() {
             let source = compile_fragment(nodes.clone(), NodeId(index as u32), noop).unwrap();
@@ -2996,7 +3444,9 @@ mod tests {
     fn wgsl_color_convert() {
         let nodes = vec![
             Node::Float(1.0),
-            Node::ColorConvert { node: Some(NodeId(0)) },
+            Node::ColorConvert {
+                node: Some(NodeId(0)),
+            },
             Node::ColorConvert { node: None },
         ];
         for index in [1, 2] {

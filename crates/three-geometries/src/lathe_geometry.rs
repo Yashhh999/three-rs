@@ -21,7 +21,7 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use three_math::{clamp, Vector2, Vector3};
+use three_math::{Vector2, Vector3, clamp};
 
 use crate::{Attribute, BufferGeometry, IndexArray};
 
@@ -88,7 +88,10 @@ impl LatheGeometry {
             parameters.phi_start,
             parameters.phi_length,
         );
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -279,11 +282,14 @@ mod tests {
     #[test]
     fn test_lathe_default_parameters() {
         let p = default_params();
-        assert_eq!(p.points, vec![
-            Vector2::new(0.0, -0.5),
-            Vector2::new(0.5, 0.0),
-            Vector2::new(0.0, 0.5),
-        ]);
+        assert_eq!(
+            p.points,
+            vec![
+                Vector2::new(0.0, -0.5),
+                Vector2::new(0.5, 0.0),
+                Vector2::new(0.0, 0.5),
+            ]
+        );
         assert_eq!(p.segments, 12);
         assert_eq!(p.phi_start, 0.0);
         assert!(approx(p.phi_length, PI * 2.0));
@@ -355,10 +361,13 @@ mod tests {
         });
         assert_eq!(
             f32_array(&zero, "position"),
-            f32_array(&LatheGeometry::new(LatheParameters {
-                phi_length: 0.0,
-                ..default_params()
-            }), "position")
+            f32_array(
+                &LatheGeometry::new(LatheParameters {
+                    phi_length: 0.0,
+                    ..default_params()
+                }),
+                "position"
+            )
         );
     }
 
@@ -456,7 +465,10 @@ mod tests {
     fn test_lathe_geometry_index_uint16() {
         let geometry = LatheGeometry::default();
         assert!(matches!(geometry.index(), Some(IndexArray::U16(_))));
-        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
+        assert!(matches!(
+            IndexArray::from_vec(vec![0, 1, 65535]),
+            IndexArray::U32(_)
+        ));
     }
 
     #[test]

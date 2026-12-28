@@ -62,7 +62,10 @@ impl WireframeGeometry {
     /// Constructs a new wireframe geometry from `parameters`.
     pub fn new(parameters: WireframeGeometryParameters) -> Self {
         let geometry = build_wireframe_geometry(&parameters.geometry);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Constructs a new wireframe geometry from a source geometry.
@@ -247,11 +250,7 @@ fn index_count(index: &IndexArray) -> u32 {
 /// Returns the `i`-th index.
 fn index_get(index: &IndexArray, i: u32) -> u32 {
     match index {
-        IndexArray::U16(array) => array
-            .array
-            .get(i as usize)
-            .copied()
-            .map_or(0, u32::from),
+        IndexArray::U16(array) => array.array.get(i as usize).copied().map_or(0, u32::from),
         IndexArray::U32(array) => array.array.get(i as usize).copied().unwrap_or(0),
     }
 }
@@ -392,10 +391,7 @@ mod tests {
 
     #[test]
     fn edge_hash_format() {
-        let hash = edge_hash(
-            Vector3::new(1.0, 2.0, 3.0),
-            Vector3::new(4.0, 5.0, 6.0),
-        );
+        let hash = edge_hash(Vector3::new(1.0, 2.0, 3.0), Vector3::new(4.0, 5.0, 6.0));
         assert_eq!(hash, "1,2,3-4,5,6");
     }
 }

@@ -1,4 +1,4 @@
-﻿//! `PlaneGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/PlaneGeometry.js`.
+//! `PlaneGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/PlaneGeometry.js`.
 //!
 //! A plane in the XY plane, centred on the origin, facing +Z. The vertex grid
 //! is generated row by row (`iy` outer, `ix` inner) exactly like upstream, and
@@ -13,8 +13,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use crate::box_geometry::{build_primitive_geometry, PrimitiveBuffers};
 use crate::BufferGeometry;
+use crate::box_geometry::{PrimitiveBuffers, build_primitive_geometry};
 
 /// Parameters for [`PlaneGeometry`].
 ///
@@ -43,7 +43,12 @@ impl PlaneGeometryParameters {
     /// arguments; Rust has no default arguments, so this constructor provides
     /// them explicitly.
     pub fn new() -> Self {
-        Self { width: 1.0, height: 1.0, width_segments: 1, height_segments: 1 }
+        Self {
+            width: 1.0,
+            height: 1.0,
+            width_segments: 1,
+            height_segments: 1,
+        }
     }
 }
 
@@ -86,10 +91,9 @@ impl PlaneGeometry {
 
                 buffers.positions.push([x, -y, 0.0]);
                 buffers.normals.push([0.0, 0.0, 1.0]);
-                buffers.uvs.push([
-                    ix as f32 / grid_x as f32,
-                    1.0 - iy as f32 / grid_y as f32,
-                ]);
+                buffers
+                    .uvs
+                    .push([ix as f32 / grid_x as f32, 1.0 - iy as f32 / grid_y as f32]);
             }
         }
 
@@ -110,7 +114,10 @@ impl PlaneGeometry {
         }
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -228,13 +235,18 @@ mod tests {
 
     #[test]
     fn plane_geometry_bounding_sphere() {
-        let mut geometry = PlaneGeometry::new(PlaneGeometryParameters::new()).into_buffer_geometry();
+        let mut geometry =
+            PlaneGeometry::new(PlaneGeometryParameters::new()).into_buffer_geometry();
         geometry.compute_bounding_sphere();
         let sphere = geometry
             .bounding_sphere
             .as_ref()
             .expect("bounding sphere must be computed");
-        assert_close(sphere.radius, std::f32::consts::FRAC_1_SQRT_2, "unit plane bounding radius");
+        assert_close(
+            sphere.radius,
+            std::f32::consts::FRAC_1_SQRT_2,
+            "unit plane bounding radius",
+        );
         assert_close(sphere.center.x, 0.0, "center x");
         assert_close(sphere.center.y, 0.0, "center y");
         assert_close(sphere.center.z, 0.0, "center z");

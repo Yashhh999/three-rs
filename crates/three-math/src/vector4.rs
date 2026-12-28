@@ -27,7 +27,8 @@
 #![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit, not `hypot`.
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
 #![allow(clippy::op_ref)] // Reference operator overloads are intentional.
-#![allow(clippy::approx_constant)] // `0.707106781` is the exact upstream literal.
+#![allow(clippy::approx_constant)]
+// `0.707106781` is the exact upstream literal.
 
 // Clippy allows for the 1:1 Three.js port. These idioms are intentional and
 // must not be "fixed":
@@ -53,16 +54,12 @@
 #![allow(clippy::bool_assert_comparison)]
 
 use std::f32::consts::PI;
-use std::ops::{
-    Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign,
-};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec4;
 
-use crate::math_utils::{
-    clamp, js_max, js_min, or_one, rand_float, BufferAttributeView,
-};
+use crate::math_utils::{BufferAttributeView, clamp, js_max, js_min, or_one, rand_float};
 use crate::matrix4::Matrix4;
 use crate::quaternion::Quaternion;
 
@@ -121,9 +118,15 @@ impl Vector4 {
     /// A vector with all components `NaN`.
     pub const NAN: Vector4 = Vector4::new(f32::NAN, f32::NAN, f32::NAN, f32::NAN);
     /// A vector with all components positive infinity.
-    pub const INFINITY: Vector4 = Vector4::new(f32::INFINITY, f32::INFINITY, f32::INFINITY, f32::INFINITY);
+    pub const INFINITY: Vector4 =
+        Vector4::new(f32::INFINITY, f32::INFINITY, f32::INFINITY, f32::INFINITY);
     /// A vector with all components negative infinity.
-    pub const NEG_INFINITY: Vector4 = Vector4::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    pub const NEG_INFINITY: Vector4 = Vector4::new(
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
 
     /// Constructs a new 4D vector.
     ///
@@ -137,7 +140,12 @@ impl Vector4 {
     ///
     /// Extension: Three.js has no `Vector4.newScalar` constructor.
     pub const fn new_scalar(scalar: f32) -> Self {
-        Self { x: scalar, y: scalar, z: scalar, w: scalar }
+        Self {
+            x: scalar,
+            y: scalar,
+            z: scalar,
+            w: scalar,
+        }
     }
 
     /// Constructs a vector from the first four values of `array`.
@@ -554,10 +562,9 @@ impl Vector4 {
         }
 
         // as we have reached here there are no singularities so we can handle normally
-        let mut s = ((m32 - m23) * (m32 - m23)
-            + (m13 - m31) * (m13 - m31)
-            + (m21 - m12) * (m21 - m12))
-            .sqrt();
+        let mut s =
+            ((m32 - m23) * (m32 - m23) + (m13 - m31) * (m13 - m31) + (m21 - m12) * (m21 - m12))
+                .sqrt();
         if s.abs() < 0.001 {
             s = 1.0;
         }
@@ -1111,9 +1118,15 @@ mod tests {
         assert_eq!(a.clone().sub(&b), Vector4::new(-4.0, -4.0, -4.0, -4.0));
         assert_eq!(a.clone().sub_scalar(1.0), Vector4::new(0.0, 1.0, 2.0, 3.0));
         assert_eq!(a.clone().multiply(&b), Vector4::new(5.0, 12.0, 21.0, 32.0));
-        assert_eq!(a.clone().multiply_scalar(3.0), Vector4::new(3.0, 6.0, 9.0, 12.0));
+        assert_eq!(
+            a.clone().multiply_scalar(3.0),
+            Vector4::new(3.0, 6.0, 9.0, 12.0)
+        );
         assert_eq!(b.clone().divide(&a), Vector4::new(5.0, 3.0, 7.0 / 3.0, 2.0));
-        assert_eq!(a.clone().divide_scalar(2.0), Vector4::new(0.5, 1.0, 1.5, 2.0));
+        assert_eq!(
+            a.clone().divide_scalar(2.0),
+            Vector4::new(0.5, 1.0, 1.5, 2.0)
+        );
         assert_eq!(a.clone().negate(), Vector4::new(-1.0, -2.0, -3.0, -4.0));
 
         assert_eq!(a + b, Vector4::new(6.0, 8.0, 10.0, 12.0));
@@ -1310,7 +1323,8 @@ mod tests {
         assert!(!Vector4::new(1.0, 2.0, 3.0, 4.0).equals(&Vector4::new(1.0, 2.0, 3.0, 5.0)));
 
         let mut v = Vector4::ZERO;
-        v = v.set_component(0, 1.0)
+        v = v
+            .set_component(0, 1.0)
             .set_component(1, 2.0)
             .set_component(2, 3.0)
             .set_component(3, 4.0);
@@ -1327,7 +1341,11 @@ mod tests {
         v = v.lerp(&Vector4::new(3.0, 4.0, 5.0, 6.0), 0.5);
         assert_eq!(v, Vector4::new(2.0, 3.0, 4.0, 5.0));
         let mut v = Vector4::ZERO;
-        v = v.lerp_vectors(&Vector4::new(0.0, 0.0, 0.0, 0.0), &Vector4::new(10.0, 20.0, 30.0, 40.0), 0.5);
+        v = v.lerp_vectors(
+            &Vector4::new(0.0, 0.0, 0.0, 0.0),
+            &Vector4::new(10.0, 20.0, 30.0, 40.0),
+            0.5,
+        );
         assert_eq!(v, Vector4::new(5.0, 10.0, 15.0, 20.0));
 
         assert_eq!(Vector4::new_scalar(3.0), Vector4::new(3.0, 3.0, 3.0, 3.0));

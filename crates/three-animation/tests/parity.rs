@@ -108,7 +108,10 @@ fn skeleton_update() {
     let mut skeleton = Skeleton::new(vec![handle]);
     skeleton.init(&world);
     skeleton.update(&world);
-    assert!(matrix_approx(skeleton.bone_matrices[0], Matrix4::identity()));
+    assert!(matrix_approx(
+        skeleton.bone_matrices[0],
+        Matrix4::identity()
+    ));
 
     // Translate the bone by (2, 0, 0): the offset becomes T(2).
     let node = world.object_mut(handle).expect("bone");
@@ -141,7 +144,9 @@ fn skeleton_pose() {
     child.position = Vector3::new(0.0, 2.0, 0.0);
     child.update_matrix();
     child.parent = Some(root_handle);
-    child.matrix_world.multiply_matrices(&root_matrix_world, &child.matrix);
+    child
+        .matrix_world
+        .multiply_matrices(&root_matrix_world, &child.matrix);
     let child_handle = world.insert_object(child);
 
     let mut skeleton = Skeleton::new(vec![root_handle, child_handle]);
@@ -159,7 +164,10 @@ fn skeleton_pose() {
 
     // World matrices restored to the bind pose.
     let root_world = world.object(root_handle).expect("root").matrix_world;
-    assert!(matrix_approx(root_world, Matrix4::make_translation(1.0, 0.0, 0.0)));
+    assert!(matrix_approx(
+        root_world,
+        Matrix4::make_translation(1.0, 0.0, 0.0)
+    ));
     let child = world.object(child_handle).expect("child");
     assert!(approx(child.position.y, 2.0));
     assert!(approx(child.position.x, 0.0));
@@ -184,7 +192,8 @@ fn skeleton_bone_matrices() {
 
     // bone_texture_size: 2 bones -> 4 (minimum), 16 bones -> 8.
     assert_eq!(skeleton.bone_texture_size(), 4);
-    let many: Vec<three_core::ObjectHandle> = (0..16).map(|_| three_core::ObjectHandle::NULL).collect();
+    let many: Vec<three_core::ObjectHandle> =
+        (0..16).map(|_| three_core::ObjectHandle::NULL).collect();
     assert_eq!(Skeleton::new(many).bone_texture_size(), 8);
 }
 
@@ -239,7 +248,10 @@ fn skinned_mesh_bind() {
     assert!(matrix_approx(mesh.mesh.bind_matrix, bind));
     let mut expected_inverse = bind;
     expected_inverse.invert();
-    assert!(matrix_approx(mesh.mesh.bind_matrix_inverse, expected_inverse));
+    assert!(matrix_approx(
+        mesh.mesh.bind_matrix_inverse,
+        expected_inverse
+    ));
 }
 
 #[test]
@@ -278,7 +290,13 @@ fn skinned_mesh_pose() {
     let object = world.insert_object(Object3D::new());
 
     let mut mesh = SkinnedMesh::new();
-    mesh.bind(object, skeleton_handle, Some(&Matrix4::identity()), &mut world, &mut store);
+    mesh.bind(
+        object,
+        skeleton_handle,
+        Some(&Matrix4::identity()),
+        &mut world,
+        &mut store,
+    );
 
     // Deform the bone, then pose() restores it.
     {
@@ -307,7 +325,13 @@ fn skinned_mesh_apply_bone_transform() {
     let object = world.insert_object(Object3D::new());
 
     let mut mesh = SkinnedMesh::new();
-    mesh.bind(object, skeleton_handle, Some(&Matrix4::identity()), &mut world, &mut store);
+    mesh.bind(
+        object,
+        skeleton_handle,
+        Some(&Matrix4::identity()),
+        &mut world,
+        &mut store,
+    );
     mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
     mesh.skin_weights = vec![Vector4::new(1.0, 0.0, 0.0, 0.0)];
 
@@ -397,7 +421,13 @@ fn skinned_mesh_apply_bone_transform_vec4_preserves_w() {
     let object = world.insert_object(Object3D::new());
 
     let mut mesh = SkinnedMesh::new();
-    mesh.bind(object, skeleton_handle, Some(&Matrix4::identity()), &mut world, &mut store);
+    mesh.bind(
+        object,
+        skeleton_handle,
+        Some(&Matrix4::identity()),
+        &mut world,
+        &mut store,
+    );
     mesh.skin_indices = vec![Vector4::new(0.0, 0.0, 0.0, 0.0)];
     mesh.skin_weights = vec![Vector4::new(1.0, 0.0, 0.0, 0.0)];
 
@@ -422,7 +452,13 @@ fn skinned_mesh_update_matrix_world() {
     let object = world.insert_object(Object3D::new());
 
     let mut mesh = SkinnedMesh::new();
-    mesh.bind(object, skeleton_handle, Some(&Matrix4::identity()), &mut world, &mut store);
+    mesh.bind(
+        object,
+        skeleton_handle,
+        Some(&Matrix4::identity()),
+        &mut world,
+        &mut store,
+    );
 
     // Attached mode: bindMatrixInverse tracks the world matrix.
     mesh.bind_mode = BindMode::Attached;
@@ -504,10 +540,7 @@ fn instanced_mesh_set_matrix_at() {
         &translation.elements
     );
     // Other instances untouched (identity).
-    assert_eq!(
-        &mesh.instance_matrix[0..16],
-        &Matrix4::identity().elements
-    );
+    assert_eq!(&mesh.instance_matrix[0..16], &Matrix4::identity().elements);
 
     let mut out = Matrix4::identity();
     mesh.get_matrix_at(1, &mut out);
@@ -657,7 +690,10 @@ fn line_compute_line_distances_parity() {
         Vector3::new(3.0, 0.0, 0.0),
         Vector3::new(3.0, 4.0, 0.0),
     ];
-    assert_eq!(Line::compute_line_distances(&positions), vec![0.0, 3.0, 7.0]);
+    assert_eq!(
+        Line::compute_line_distances(&positions),
+        vec![0.0, 3.0, 7.0]
+    );
 }
 
 #[test]

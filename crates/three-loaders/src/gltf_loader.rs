@@ -87,27 +87,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use three_animation::{
-    AnimationClip, InterpolateMode, KeyframeTrack, Skeleton, SkeletonStore,
-};
+use three_animation::{AnimationClip, InterpolateMode, KeyframeTrack, Skeleton, SkeletonStore};
 use three_core::{
-    object3d, Camera, CameraKind, GeometryHandle, Light, LightKind, MaterialHandle, Mesh,
-    MeshHandle, Object3D, ObjectHandle, ObjectKind, Scene, SkeletonHandle, TextureHandle, World,
+    Camera, CameraKind, GeometryHandle, Light, LightKind, MaterialHandle, Mesh, MeshHandle,
+    Object3D, ObjectHandle, ObjectKind, Scene, SkeletonHandle, TextureHandle, World, object3d,
 };
-use three_geometries::{
-    Attribute, BufferAttribute, BufferGeometry, IndexArray, Value as GeoValue,
-};
+use three_geometries::{Attribute, BufferAttribute, BufferGeometry, IndexArray, Value as GeoValue};
 use three_materials::{
-    LineBasicMaterial, LineBasicMaterialParameters, MeshBasicMaterial,
-    MeshBasicMaterialParameters, MeshPhysicalMaterial, MeshPhysicalMaterialParameters,
-    MeshStandardMaterial, MeshStandardMaterialParameters, PointsMaterial,
-    PointsMaterialParameters, Side, Texture, TextureData, TextureFilter, Wrapping,
+    LineBasicMaterial, LineBasicMaterialParameters, MeshBasicMaterial, MeshBasicMaterialParameters,
+    MeshPhysicalMaterial, MeshPhysicalMaterialParameters, MeshStandardMaterial,
+    MeshStandardMaterialParameters, PointsMaterial, PointsMaterialParameters, Side, Texture,
+    TextureData, TextureFilter, Wrapping,
 };
 use three_math::{Color, ColorSpace, Matrix4, Quaternion, Vector2, Vector3};
 
-use crate::loader::{
-    base64_decode, read_file, resolve_path, Loader, LoaderError, Result,
-};
+use crate::loader::{Loader, LoaderError, Result, base64_decode, read_file, resolve_path};
 
 // ---------------------------------------------------------------------------
 // Extension names
@@ -571,11 +565,7 @@ impl GltfLoader {
     }
 
     /// Parses an already-loaded glTF byte buffer with an explicit base path.
-    pub fn parse_with_base(
-        &self,
-        data: &[u8],
-        base: &Path,
-    ) -> Result<GltfDocument> {
+    pub fn parse_with_base(&self, data: &[u8], base: &Path) -> Result<GltfDocument> {
         let gltf = gltf::Gltf::from_slice_without_validation(data)?;
         let json = parse_json(data)?;
         let gltf::Gltf { document, blob } = gltf;
@@ -605,7 +595,10 @@ impl Loader<GltfDocument> for GltfLoader {
         GltfLoader::load(self, url)
     }
 
-    fn load_async(&self, url: &str) -> impl Future<Output = std::result::Result<GltfDocument, Self::Error>> {
+    fn load_async(
+        &self,
+        url: &str,
+    ) -> impl Future<Output = std::result::Result<GltfDocument, Self::Error>> {
         async move { GltfLoader::load(self, url) }
     }
 
@@ -682,7 +675,9 @@ fn load_images(
         match image.source() {
             gltf::image::Source::View { view, mime_type } => {
                 let buffer = buffers.get(view.buffer().index()).ok_or_else(|| {
-                    LoaderError::InvalidData("THREE.GLTFLoader: image buffer index out of range.".to_string())
+                    LoaderError::InvalidData(
+                        "THREE.GLTFLoader: image buffer index out of range.".to_string(),
+                    )
                 })?;
                 let start = view.offset();
                 let end = start + view.length();
@@ -698,11 +693,11 @@ fn load_images(
             }
             gltf::image::Source::Uri { uri, mime_type } => {
                 let bytes = read_uri_bytes(uri, base)?;
-                let mime = mime_type.map_or_else(
-                    || guess_mime_type(uri, &bytes),
-                    str::to_string,
-                );
-                images.push(GltfImage { bytes, mime_type: mime });
+                let mime = mime_type.map_or_else(|| guess_mime_type(uri, &bytes), str::to_string);
+                images.push(GltfImage {
+                    bytes,
+                    mime_type: mime,
+                });
             }
         }
     }
@@ -986,11 +981,7 @@ impl GltfParser {
 
         let cameras = self.build_cameras()?;
         let asset = self.asset()?;
-        let user_data = self
-            .json
-            .get("extras")
-            .cloned()
-            .unwrap_or(Value::Null);
+        let user_data = self.json.get("extras").cloned().unwrap_or(Value::Null);
 
         Ok(GltfDocument {
             scenes,
@@ -1016,7 +1007,11 @@ impl GltfParser {
         node_cache: &HashMap<usize, ObjectHandle>,
     ) -> Result<Vec<AnimationClip>> {
         let mut animations = Vec::new();
-        let count = self.json.get("animations").and_then(Value::as_array).map_or(0, Vec::len);
+        let count = self
+            .json
+            .get("animations")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
         for animation_index in 0..count {
             let animation = self.animation_def(animation_index)?;
             let name = animation
@@ -1025,10 +1020,12 @@ impl GltfParser {
             let mut tracks = Vec::new();
 
             for channel in &animation.channels {
-                let sampler = animation
-                    .samplers
-                    .get(channel.sampler)
-                    .ok_or_else(|| LoaderError::InvalidData(format!("animation sampler {} out of range", channel.sampler)))?;
+                let sampler = animation.samplers.get(channel.sampler).ok_or_else(|| {
+                    LoaderError::InvalidData(format!(
+                        "animation sampler {} out of range",
+                        channel.sampler
+                    ))
+                })?;
                 let times = self.accessor_f32(sampler.input)?;
                 let values = self.accessor_f32(sampler.output)?;
                 let item_size = self.accessor_multiplicity(sampler.output)?;
@@ -1038,10 +1035,7 @@ impl GltfParser {
                     values.len() / times.len()
                 };
                 let (values, value_size) = if sampler.interpolation == "CUBICSPLINE" {
-                    (
-                        extract_cubic_spline_vertices(&values, item_size),
-                        item_size,
-                    )
+                    (extract_cubic_spline_vertices(&values, item_size), item_size)
                 } else {
                     (values, raw_value_size)
                 };
@@ -1096,7 +1090,11 @@ impl GltfParser {
     /// Builds the camera payloads.
     fn build_cameras(&self) -> Result<Vec<Camera>> {
         let mut cameras = Vec::new();
-        let count = self.json.get("cameras").and_then(Value::as_array).map_or(0, Vec::len);
+        let count = self
+            .json
+            .get("cameras")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
         for index in 0..count {
             let camera = self.camera_def(index)?;
             let mut camera = match camera.projection {
@@ -1139,10 +1137,12 @@ impl GltfParser {
 
     /// Returns the asset metadata.
     fn asset(&self) -> Result<GltfAsset> {
-        let asset = self
-            .json
-            .get("asset")
-            .ok_or_else(|| LoaderError::InvalidData("THREE.GLTFLoader: Unsupported asset. glTF versions >=2.0 are supported.".to_string()))?;
+        let asset = self.json.get("asset").ok_or_else(|| {
+            LoaderError::InvalidData(
+                "THREE.GLTFLoader: Unsupported asset. glTF versions >=2.0 are supported."
+                    .to_string(),
+            )
+        })?;
         let version = asset
             .get("version")
             .and_then(Value::as_str)
@@ -1150,7 +1150,8 @@ impl GltfParser {
             .to_string();
         if version.is_empty() || version.chars().next().is_some_and(|c| c < '2') {
             return Err(LoaderError::InvalidData(
-                "THREE.GLTFLoader: Unsupported asset. glTF versions >=2.0 are supported.".to_string(),
+                "THREE.GLTFLoader: Unsupported asset. glTF versions >=2.0 are supported."
+                    .to_string(),
             ));
         }
         Ok(GltfAsset {
@@ -1183,14 +1184,32 @@ impl GltfParser {
             .and_then(|nodes| nodes.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("node {index} out of range")))?;
         let mut def = NodeDef::default();
-        def.name = value.get("name").and_then(Value::as_str).map(str::to_string);
-        def.mesh = value.get("mesh").and_then(Value::as_u64).map(|v| v as usize);
-        def.camera = value.get("camera").and_then(Value::as_u64).map(|v| v as usize);
-        def.skin = value.get("skin").and_then(Value::as_u64).map(|v| v as usize);
+        def.name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        def.mesh = value
+            .get("mesh")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
+        def.camera = value
+            .get("camera")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
+        def.skin = value
+            .get("skin")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
         def.children = value
             .get("children")
             .and_then(Value::as_array)
-            .map(|array| array.iter().filter_map(Value::as_u64).map(|v| v as usize).collect())
+            .map(|array| {
+                array
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .map(|v| v as usize)
+                    .collect()
+            })
             .unwrap_or_default();
         def.matrix = value
             .get("matrix")
@@ -1209,10 +1228,13 @@ impl GltfParser {
         def.translation = f32_array3(value.get("translation"));
         def.rotation = f32_array4(value.get("rotation"));
         def.scale = f32_array3(value.get("scale"));
-        def.weights = value
-            .get("weights")
-            .and_then(Value::as_array)
-            .map(|array| array.iter().filter_map(Value::as_f64).map(|v| v as f32).collect());
+        def.weights = value.get("weights").and_then(Value::as_array).map(|array| {
+            array
+                .iter()
+                .filter_map(Value::as_f64)
+                .map(|v| v as f32)
+                .collect()
+        });
         def.extras = value.get("extras").cloned();
         if let Some(light) = value
             .get("extensions")
@@ -1233,11 +1255,17 @@ impl GltfParser {
             .and_then(|meshes| meshes.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("mesh {index} out of range")))?;
         let mut def = MeshDef::default();
-        def.name = value.get("name").and_then(Value::as_str).map(str::to_string);
-        def.weights = value
-            .get("weights")
-            .and_then(Value::as_array)
-            .map(|array| array.iter().filter_map(Value::as_f64).map(|v| v as f32).collect());
+        def.name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        def.weights = value.get("weights").and_then(Value::as_array).map(|array| {
+            array
+                .iter()
+                .filter_map(Value::as_f64)
+                .map(|v| v as f32)
+                .collect()
+        });
         def.extras = value.get("extras").cloned();
         if let Some(primitives) = value.get("primitives").and_then(Value::as_array) {
             for primitive in primitives {
@@ -1256,8 +1284,14 @@ impl GltfParser {
                 }
             }
         }
-        def.indices = value.get("indices").and_then(Value::as_u64).map(|v| v as usize);
-        def.material = value.get("material").and_then(Value::as_u64).map(|v| v as usize);
+        def.indices = value
+            .get("indices")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
+        def.material = value
+            .get("material")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
         def.mode = value.get("mode").and_then(Value::as_u64).map(|v| v as u32);
         def.extras = value.get("extras").cloned();
         if let Some(targets) = value.get("targets").and_then(Value::as_array) {
@@ -1284,7 +1318,8 @@ impl GltfParser {
             if let Some(attributes) = draco.get("attributes").and_then(Value::as_object) {
                 for (semantic, accessor) in attributes {
                     if let Some(index) = accessor.as_u64() {
-                        def.draco_attributes.insert(semantic.clone(), index as usize);
+                        def.draco_attributes
+                            .insert(semantic.clone(), index as usize);
                     }
                 }
             }
@@ -1300,7 +1335,10 @@ impl GltfParser {
             .and_then(|materials| materials.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("material {index} out of range")))?;
         Ok(MaterialDef {
-            name: value.get("name").and_then(Value::as_str).map(str::to_string),
+            name: value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             json: value.clone(),
         })
     }
@@ -1312,14 +1350,19 @@ impl GltfParser {
             .and_then(Value::as_array)
             .and_then(|textures| textures.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("texture {index} out of range")))?;
-        let source = value
-            .get("source")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| LoaderError::InvalidData(format!("texture {index} is missing a source")))? as usize;
+        let source = value.get("source").and_then(Value::as_u64).ok_or_else(|| {
+            LoaderError::InvalidData(format!("texture {index} is missing a source"))
+        })? as usize;
         Ok(TextureDef {
-            name: value.get("name").and_then(Value::as_str).map(str::to_string),
+            name: value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             source,
-            sampler: value.get("sampler").and_then(Value::as_u64).map(|v| v as usize),
+            sampler: value
+                .get("sampler")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize),
         })
     }
 
@@ -1331,8 +1374,14 @@ impl GltfParser {
             .and_then(|samplers| samplers.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("sampler {index} out of range")))?;
         Ok(SamplerDef {
-            mag_filter: value.get("magFilter").and_then(Value::as_u64).map(|v| v as u32),
-            min_filter: value.get("minFilter").and_then(Value::as_u64).map(|v| v as u32),
+            mag_filter: value
+                .get("magFilter")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
+            min_filter: value
+                .get("minFilter")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
             wrap_s: value.get("wrapS").and_then(Value::as_u64).map(|v| v as u32),
             wrap_t: value.get("wrapT").and_then(Value::as_u64).map(|v| v as u32),
         })
@@ -1345,47 +1394,52 @@ impl GltfParser {
             .and_then(Value::as_array)
             .and_then(|cameras| cameras.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("camera {index} out of range")))?;
-        let name = value.get("name").and_then(Value::as_str).map(str::to_string);
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let type_ = value
             .get("type")
             .and_then(Value::as_str)
             .ok_or_else(|| LoaderError::InvalidData(format!("camera {index} is missing a type")))?;
         let projection = match type_ {
             "perspective" => {
-                let params = value
-                    .get("perspective")
-                    .ok_or_else(|| LoaderError::InvalidData(format!("camera {index} is missing perspective parameters")))?;
+                let params = value.get("perspective").ok_or_else(|| {
+                    LoaderError::InvalidData(format!(
+                        "camera {index} is missing perspective parameters"
+                    ))
+                })?;
                 CameraProjection::Perspective {
-                    yfov: params
-                        .get("yfov")
+                    yfov: params.get("yfov").and_then(Value::as_f64).ok_or_else(|| {
+                        LoaderError::InvalidData("perspective camera is missing yfov".to_string())
+                    })? as f32,
+                    aspect_ratio: params
+                        .get("aspectRatio")
                         .and_then(Value::as_f64)
-                        .ok_or_else(|| LoaderError::InvalidData("perspective camera is missing yfov".to_string()))? as f32,
-                    aspect_ratio: params.get("aspectRatio").and_then(Value::as_f64).map(|v| v as f32),
+                        .map(|v| v as f32),
                     znear: params.get("znear").and_then(Value::as_f64).unwrap_or(1.0) as f32,
                     zfar: params.get("zfar").and_then(Value::as_f64).map(|v| v as f32),
                 }
             }
             "orthographic" => {
-                let params = value
-                    .get("orthographic")
-                    .ok_or_else(|| LoaderError::InvalidData(format!("camera {index} is missing orthographic parameters")))?;
+                let params = value.get("orthographic").ok_or_else(|| {
+                    LoaderError::InvalidData(format!(
+                        "camera {index} is missing orthographic parameters"
+                    ))
+                })?;
                 CameraProjection::Orthographic {
-                    xmag: params
-                        .get("xmag")
-                        .and_then(Value::as_f64)
-                        .ok_or_else(|| LoaderError::InvalidData("orthographic camera is missing xmag".to_string()))? as f32,
-                    ymag: params
-                        .get("ymag")
-                        .and_then(Value::as_f64)
-                        .ok_or_else(|| LoaderError::InvalidData("orthographic camera is missing ymag".to_string()))? as f32,
-                    znear: params
-                        .get("znear")
-                        .and_then(Value::as_f64)
-                        .ok_or_else(|| LoaderError::InvalidData("orthographic camera is missing znear".to_string()))? as f32,
-                    zfar: params
-                        .get("zfar")
-                        .and_then(Value::as_f64)
-                        .ok_or_else(|| LoaderError::InvalidData("orthographic camera is missing zfar".to_string()))? as f32,
+                    xmag: params.get("xmag").and_then(Value::as_f64).ok_or_else(|| {
+                        LoaderError::InvalidData("orthographic camera is missing xmag".to_string())
+                    })? as f32,
+                    ymag: params.get("ymag").and_then(Value::as_f64).ok_or_else(|| {
+                        LoaderError::InvalidData("orthographic camera is missing ymag".to_string())
+                    })? as f32,
+                    znear: params.get("znear").and_then(Value::as_f64).ok_or_else(|| {
+                        LoaderError::InvalidData("orthographic camera is missing znear".to_string())
+                    })? as f32,
+                    zfar: params.get("zfar").and_then(Value::as_f64).ok_or_else(|| {
+                        LoaderError::InvalidData("orthographic camera is missing zfar".to_string())
+                    })? as f32,
                 }
             }
             other => {
@@ -1407,7 +1461,13 @@ impl GltfParser {
         let joints = value
             .get("joints")
             .and_then(Value::as_array)
-            .map(|array| array.iter().filter_map(Value::as_u64).map(|v| v as usize).collect())
+            .map(|array| {
+                array
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .map(|v| v as usize)
+                    .collect()
+            })
             .unwrap_or_default();
         let inverse_bind_matrices = value
             .get("inverseBindMatrices")
@@ -1427,18 +1487,29 @@ impl GltfParser {
             .and_then(|animations| animations.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("animation {index} out of range")))?;
         let mut def = AnimationDef::default();
-        def.name = value.get("name").and_then(Value::as_str).map(str::to_string);
+        def.name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if let Some(samplers) = value.get("samplers").and_then(Value::as_array) {
             for sampler in samplers {
                 def.samplers.push(AnimationSampler {
                     input: sampler
                         .get("input")
                         .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("animation sampler is missing input".to_string()))? as usize,
+                        .ok_or_else(|| {
+                            LoaderError::InvalidData(
+                                "animation sampler is missing input".to_string(),
+                            )
+                        })? as usize,
                     output: sampler
                         .get("output")
                         .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("animation sampler is missing output".to_string()))? as usize,
+                        .ok_or_else(|| {
+                            LoaderError::InvalidData(
+                                "animation sampler is missing output".to_string(),
+                            )
+                        })? as usize,
                     interpolation: sampler
                         .get("interpolation")
                         .and_then(Value::as_str)
@@ -1449,19 +1520,24 @@ impl GltfParser {
         }
         if let Some(channels) = value.get("channels").and_then(Value::as_array) {
             for channel in channels {
-                let target = channel
-                    .get("target")
-                    .ok_or_else(|| LoaderError::InvalidData("animation channel is missing target".to_string()))?;
+                let target = channel.get("target").ok_or_else(|| {
+                    LoaderError::InvalidData("animation channel is missing target".to_string())
+                })?;
                 def.channels.push(AnimationChannel {
                     sampler: channel
                         .get("sampler")
                         .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("animation channel is missing sampler".to_string()))? as usize,
+                        .ok_or_else(|| {
+                            LoaderError::InvalidData(
+                                "animation channel is missing sampler".to_string(),
+                            )
+                        })? as usize,
                     target: AnimationTarget {
-                        node: target
-                            .get("node")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| LoaderError::InvalidData("animation channel target is missing node".to_string()))? as usize,
+                        node: target.get("node").and_then(Value::as_u64).ok_or_else(|| {
+                            LoaderError::InvalidData(
+                                "animation channel target is missing node".to_string(),
+                            )
+                        })? as usize,
                         path: target
                             .get("path")
                             .and_then(Value::as_str)
@@ -1482,48 +1558,69 @@ impl GltfParser {
             .and_then(|accessors| accessors.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("accessor {index} out of range")))?;
         let mut def = AccessorDef::default();
-        def.buffer_view = value.get("bufferView").and_then(Value::as_u64).map(|v| v as usize);
+        def.buffer_view = value
+            .get("bufferView")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
         def.byte_offset = value.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
         def.component_type = value
             .get("componentType")
             .and_then(Value::as_u64)
-            .ok_or_else(|| LoaderError::InvalidData(format!("accessor {index} is missing componentType")))? as u32;
-        def.count = value
-            .get("count")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| LoaderError::InvalidData(format!("accessor {index} is missing count")))? as usize;
+            .ok_or_else(|| {
+                LoaderError::InvalidData(format!("accessor {index} is missing componentType"))
+            })? as u32;
+        def.count =
+            value.get("count").and_then(Value::as_u64).ok_or_else(|| {
+                LoaderError::InvalidData(format!("accessor {index} is missing count"))
+            })? as usize;
         def.type_ = value
             .get("type")
             .and_then(Value::as_str)
             .ok_or_else(|| LoaderError::InvalidData(format!("accessor {index} is missing type")))?
             .to_string();
-        def.normalized = value.get("normalized").and_then(Value::as_bool).unwrap_or(false);
+        def.normalized = value
+            .get("normalized")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if let Some(sparse) = value.get("sparse") {
-            let indices = sparse
-                .get("indices")
-                .ok_or_else(|| LoaderError::InvalidData(format!("accessor {index} sparse is missing indices")))?;
-            let values = sparse
-                .get("values")
-                .ok_or_else(|| LoaderError::InvalidData(format!("accessor {index} sparse is missing values")))?;
+            let indices = sparse.get("indices").ok_or_else(|| {
+                LoaderError::InvalidData(format!("accessor {index} sparse is missing indices"))
+            })?;
+            let values = sparse.get("values").ok_or_else(|| {
+                LoaderError::InvalidData(format!("accessor {index} sparse is missing values"))
+            })?;
             def.sparse = Some(SparseDef {
-                count: sparse
-                    .get("count")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize,
+                count: sparse.get("count").and_then(Value::as_u64).unwrap_or(0) as usize,
                 indices_buffer_view: indices
                     .get("bufferView")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| LoaderError::InvalidData("sparse indices are missing bufferView".to_string()))? as usize,
-                indices_byte_offset: indices.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize,
+                    .ok_or_else(|| {
+                        LoaderError::InvalidData(
+                            "sparse indices are missing bufferView".to_string(),
+                        )
+                    })? as usize,
+                indices_byte_offset: indices
+                    .get("byteOffset")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize,
                 indices_component_type: indices
                     .get("componentType")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| LoaderError::InvalidData("sparse indices are missing componentType".to_string()))? as u32,
+                    .ok_or_else(|| {
+                        LoaderError::InvalidData(
+                            "sparse indices are missing componentType".to_string(),
+                        )
+                    })? as u32,
                 values_buffer_view: values
                     .get("bufferView")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| LoaderError::InvalidData("sparse values are missing bufferView".to_string()))? as usize,
-                values_byte_offset: values.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize,
+                    .ok_or_else(|| {
+                        LoaderError::InvalidData("sparse values are missing bufferView".to_string())
+                    })? as usize,
+                values_byte_offset: values
+                    .get("byteOffset")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize,
             });
         }
         Ok(def)
@@ -1537,16 +1634,20 @@ impl GltfParser {
             .and_then(|views| views.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("bufferView {index} out of range")))?;
         Ok(BufferViewDef {
-            buffer: value
-                .get("buffer")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| LoaderError::InvalidData(format!("bufferView {index} is missing buffer")))? as usize,
+            buffer: value.get("buffer").and_then(Value::as_u64).ok_or_else(|| {
+                LoaderError::InvalidData(format!("bufferView {index} is missing buffer"))
+            })? as usize,
             byte_offset: value.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize,
             byte_length: value
                 .get("byteLength")
                 .and_then(Value::as_u64)
-                .ok_or_else(|| LoaderError::InvalidData(format!("bufferView {index} is missing byteLength")))? as usize,
-            byte_stride: value.get("byteStride").and_then(Value::as_u64).map(|v| v as usize),
+                .ok_or_else(|| {
+                    LoaderError::InvalidData(format!("bufferView {index} is missing byteLength"))
+                })? as usize,
+            byte_stride: value
+                .get("byteStride")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize),
         })
     }
 
@@ -1557,29 +1658,36 @@ impl GltfParser {
             .and_then(Value::as_array)
             .and_then(|views| views.get(index))
             .ok_or_else(|| LoaderError::InvalidData(format!("bufferView {index} out of range")))?;
-        for extension in [EXTENSION_EXT_MESHOPT_COMPRESSION, EXTENSION_KHR_MESHOPT_COMPRESSION] {
-            if let Some(ext) = value
-                .get("extensions")
-                .and_then(|ext| ext.get(extension))
-            {
+        for extension in [
+            EXTENSION_EXT_MESHOPT_COMPRESSION,
+            EXTENSION_KHR_MESHOPT_COMPRESSION,
+        ] {
+            if let Some(ext) = value.get("extensions").and_then(|ext| ext.get(extension)) {
                 return Ok(Some(MeshoptDef {
-                    buffer: ext
-                        .get("buffer")
-                        .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("meshopt extension is missing buffer".to_string()))? as usize,
-                    byte_offset: ext.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize,
+                    buffer: ext.get("buffer").and_then(Value::as_u64).ok_or_else(|| {
+                        LoaderError::InvalidData("meshopt extension is missing buffer".to_string())
+                    })? as usize,
+                    byte_offset: ext.get("byteOffset").and_then(Value::as_u64).unwrap_or(0)
+                        as usize,
                     byte_length: ext
                         .get("byteLength")
                         .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("meshopt extension is missing byteLength".to_string()))? as usize,
-                    count: ext
-                        .get("count")
-                        .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("meshopt extension is missing count".to_string()))? as usize,
+                        .ok_or_else(|| {
+                            LoaderError::InvalidData(
+                                "meshopt extension is missing byteLength".to_string(),
+                            )
+                        })? as usize,
+                    count: ext.get("count").and_then(Value::as_u64).ok_or_else(|| {
+                        LoaderError::InvalidData("meshopt extension is missing count".to_string())
+                    })? as usize,
                     byte_stride: ext
                         .get("byteStride")
                         .and_then(Value::as_u64)
-                        .ok_or_else(|| LoaderError::InvalidData("meshopt extension is missing byteStride".to_string()))? as usize,
+                        .ok_or_else(|| {
+                            LoaderError::InvalidData(
+                                "meshopt extension is missing byteStride".to_string(),
+                            )
+                        })? as usize,
                     mode: ext
                         .get("mode")
                         .and_then(Value::as_str)
@@ -1606,10 +1714,9 @@ impl GltfParser {
             let decoder = self.meshopt_decoder.as_ref().ok_or_else(|| {
                 LoaderError::UnsupportedFeature(EXTENSION_EXT_MESHOPT_COMPRESSION.to_string())
             })?;
-            let buffer = self
-                .buffers
-                .get(meshopt.buffer)
-                .ok_or_else(|| LoaderError::InvalidData(format!("meshopt buffer {} out of range", meshopt.buffer)))?;
+            let buffer = self.buffers.get(meshopt.buffer).ok_or_else(|| {
+                LoaderError::InvalidData(format!("meshopt buffer {} out of range", meshopt.buffer))
+            })?;
             let start = meshopt.byte_offset;
             let end = start + meshopt.byte_length;
             if end > buffer.len() {
@@ -1626,10 +1733,9 @@ impl GltfParser {
             )?;
             return Ok(Cow::Owned(decoded));
         }
-        let buffer = self
-            .buffers
-            .get(view.buffer)
-            .ok_or_else(|| LoaderError::InvalidData(format!("buffer {} out of range", view.buffer)))?;
+        let buffer = self.buffers.get(view.buffer).ok_or_else(|| {
+            LoaderError::InvalidData(format!("buffer {} out of range", view.buffer))
+        })?;
         let start = view.byte_offset;
         let end = start + view.byte_length;
         if end > buffer.len() {
@@ -1651,7 +1757,12 @@ impl GltfParser {
         let count = def.count;
 
         if def.buffer_view.is_none() && def.sparse.is_none() {
-            return Ok(zero_attribute(def.component_type, item_size, count, def.normalized));
+            return Ok(zero_attribute(
+                def.component_type,
+                item_size,
+                count,
+                def.normalized,
+            ));
         }
 
         let mut bytes = vec![0u8; count * element_size];
@@ -1700,7 +1811,12 @@ impl GltfParser {
             }
         }
 
-        Ok(bytes_to_attribute(&bytes, def.component_type, item_size, def.normalized))
+        Ok(bytes_to_attribute(
+            &bytes,
+            def.component_type,
+            item_size,
+            def.normalized,
+        ))
     }
 
     /// Reads the index buffer of a primitive.
@@ -1773,7 +1889,9 @@ impl GltfParser {
                 for i in 0..count {
                     let offset = start + i;
                     if offset >= data.len() {
-                        return Err(LoaderError::InvalidData("sparse indices out of range.".to_string()));
+                        return Err(LoaderError::InvalidData(
+                            "sparse indices out of range.".to_string(),
+                        ));
                     }
                     indices.push(data[offset] as usize);
                 }
@@ -1782,7 +1900,9 @@ impl GltfParser {
                 for i in 0..count {
                     let offset = start + i * 2;
                     if offset + 2 > data.len() {
-                        return Err(LoaderError::InvalidData("sparse indices out of range.".to_string()));
+                        return Err(LoaderError::InvalidData(
+                            "sparse indices out of range.".to_string(),
+                        ));
                     }
                     indices.push(u16::from_le_bytes([data[offset], data[offset + 1]]) as usize);
                 }
@@ -1791,7 +1911,9 @@ impl GltfParser {
                 for i in 0..count {
                     let offset = start + i * 4;
                     if offset + 4 > data.len() {
-                        return Err(LoaderError::InvalidData("sparse indices out of range.".to_string()));
+                        return Err(LoaderError::InvalidData(
+                            "sparse indices out of range.".to_string(),
+                        ));
                     }
                     indices.push(u32::from_le_bytes([
                         data[offset],
@@ -1966,7 +2088,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         let node_ids: Vec<usize> = scene_def
             .get("nodes")
             .and_then(Value::as_array)
-            .map(|nodes| nodes.iter().filter_map(Value::as_u64).map(|v| v as usize).collect())
+            .map(|nodes| {
+                nodes
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .map(|v| v as usize)
+                    .collect()
+            })
             .unwrap_or_default();
         for node_index in node_ids {
             let node = self.load_node(node_index)?;
@@ -2036,9 +2164,12 @@ impl<'p, 's> SceneBuilder<'p, 's> {
 
         let is_bone = self.bone_nodes.contains(&node_index);
         let handle = if is_bone {
-            self.world.insert_object(Object3D::with_kind(ObjectKind::Bone))
+            self.world
+                .insert_object(Object3D::with_kind(ObjectKind::Bone))
         } else if objects.len() > 1 {
-            let group = self.world.insert_object(Object3D::with_kind(ObjectKind::Group));
+            let group = self
+                .world
+                .insert_object(Object3D::with_kind(ObjectKind::Group));
             for object in &objects {
                 object3d::add(&mut self.world.objects, group, *object);
             }
@@ -2087,10 +2218,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             .world
             .object(clone)
             .map_or_else(String::new, |object| object.name.clone());
-        self.mesh_refs
-            .entry(mesh_index)
-            .or_insert((0, 0))
-            .1 += 1;
+        self.mesh_refs.entry(mesh_index).or_insert((0, 0)).1 += 1;
         if let Some(object) = self.world.object_mut(clone) {
             object.name = format!("{name}_instance_{uses}");
         }
@@ -2111,10 +2239,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             .world
             .object(clone)
             .map_or_else(String::new, |object| object.name.clone());
-        self.camera_refs
-            .entry(camera_index)
-            .or_insert((0, 0))
-            .1 += 1;
+        self.camera_refs.entry(camera_index).or_insert((0, 0)).1 += 1;
         if let Some(object) = self.world.object_mut(clone) {
             object.name = format!("{name}_instance_{uses}");
         }
@@ -2135,10 +2260,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             .world
             .object(clone)
             .map_or_else(String::new, |object| object.name.clone());
-        self.light_refs
-            .entry(light_index)
-            .or_insert((0, 0))
-            .1 += 1;
+        self.light_refs.entry(light_index).or_insert((0, 0)).1 += 1;
         if let Some(object) = self.world.object_mut(clone) {
             object.name = format!("{name}_instance_{uses}");
         }
@@ -2160,14 +2282,22 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 let geometry = self
                     .world
                     .geometry::<BufferGeometry>(geometry_handle)
-                    .ok_or_else(|| LoaderError::InvalidData("geometry handle is not a BufferGeometry".to_string()))?;
+                    .ok_or_else(|| {
+                        LoaderError::InvalidData(
+                            "geometry handle is not a BufferGeometry".to_string(),
+                        )
+                    })?;
                 MaterialFlags {
                     vertex_colors: geometry.has_attribute("color"),
                     flat_shading: !geometry.has_attribute("normal"),
                     derivative_tangents: !geometry.has_attribute("tangent"),
                 }
             };
-            let material = self.load_material(primitive.material, flags, MaterialKind::from_mode(primitive.mode))?;
+            let material = self.load_material(
+                primitive.material,
+                flags,
+                MaterialKind::from_mode(primitive.mode),
+            )?;
             let morph_count = self
                 .world
                 .geometry::<BufferGeometry>(geometry_handle)
@@ -2186,9 +2316,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     mesh.morph_target_influences.clone_from(weights);
                 }
                 if let Some(extras) = &mesh_def.extras {
-                    if let Some(target_names) = extras
-                        .get("targetNames")
-                        .and_then(Value::as_array)
+                    if let Some(target_names) = extras.get("targetNames").and_then(Value::as_array)
                     {
                         if target_names.len() == mesh.morph_target_influences.len() {
                             for (i, name) in target_names.iter().enumerate() {
@@ -2203,7 +2331,10 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             }
             if let Some(object) = self.world.object_mut(object) {
                 object.name = create_unique_name(
-                    mesh_def.name.as_deref().unwrap_or(&format!("mesh_{mesh_index}")),
+                    mesh_def
+                        .name
+                        .as_deref()
+                        .unwrap_or(&format!("mesh_{mesh_index}")),
                     &mut self.node_names_used,
                 );
             }
@@ -2213,7 +2344,9 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         let handle = if mesh_objects.len() == 1 {
             mesh_objects[0]
         } else {
-            let group = self.world.insert_object(Object3D::with_kind(ObjectKind::Group));
+            let group = self
+                .world
+                .insert_object(Object3D::with_kind(ObjectKind::Group));
             for object in &mesh_objects {
                 object3d::add(&mut self.world.objects, group, *object);
             }
@@ -2295,10 +2428,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         flags: MaterialFlags,
         kind: MaterialKind,
     ) -> Result<MaterialHandle> {
-        if let Some(&handle) = self
-            .material_cache
-            .get(&(material_index, flags, kind))
-        {
+        if let Some(&handle) = self.material_cache.get(&(material_index, flags, kind)) {
             return Ok(handle);
         }
         let handle = match kind {
@@ -2339,8 +2469,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     }
                 }
                 if let Some(texture) = pbr.get("baseColorTexture") {
-                    let handle = self
-                        .load_texture_handle(texture, Some(ColorSpace::Srgb))?;
+                    let handle = self.load_texture_handle(texture, Some(ColorSpace::Srgb))?;
                     parameters.map = Some(handle);
                 }
             }
@@ -2374,8 +2503,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     }
                 }
                 if let Some(texture) = pbr.get("baseColorTexture") {
-                    let handle = self
-                        .load_texture_handle(texture, Some(ColorSpace::Srgb))?;
+                    let handle = self.load_texture_handle(texture, Some(ColorSpace::Srgb))?;
                     parameters.map = Some(handle);
                 }
             }
@@ -2398,7 +2526,8 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             ..Default::default()
         };
         apply_material_flags(&mut parameters, flags);
-        self.world.insert_material(MeshStandardMaterial::new(parameters))
+        self.world
+            .insert_material(MeshStandardMaterial::new(parameters))
     }
 
     fn create_material(
@@ -2466,17 +2595,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         if let Some(pbr) = json.get("pbrMetallicRoughness") {
             if let Some(factor) = pbr.get("baseColorFactor").and_then(Value::as_array) {
                 if factor.len() >= 4 {
-                    parameters.color = Color::new_rgb(
-                        as_f32(&factor[0]),
-                        as_f32(&factor[1]),
-                        as_f32(&factor[2]),
-                    );
+                    parameters.color =
+                        Color::new_rgb(as_f32(&factor[0]), as_f32(&factor[1]), as_f32(&factor[2]));
                     parameters.opacity = as_f32(&factor[3]);
                 }
             }
             if let Some(texture) = pbr.get("baseColorTexture") {
-                let handle = self
-                    .load_texture_handle(texture, Some(ColorSpace::Srgb))?;
+                let handle = self.load_texture_handle(texture, Some(ColorSpace::Srgb))?;
                 parameters.map = Some(handle);
             }
         }
@@ -2501,11 +2626,8 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         if let Some(pbr) = json.get("pbrMetallicRoughness") {
             if let Some(factor) = pbr.get("baseColorFactor").and_then(Value::as_array) {
                 if factor.len() >= 4 {
-                    parameters.color = Color::new_rgb(
-                        as_f32(&factor[0]),
-                        as_f32(&factor[1]),
-                        as_f32(&factor[2]),
-                    );
+                    parameters.color =
+                        Color::new_rgb(as_f32(&factor[0]), as_f32(&factor[1]), as_f32(&factor[2]));
                     parameters.opacity = as_f32(&factor[3]);
                 }
             }
@@ -2526,7 +2648,11 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             }
         }
 
-        if json.get("doubleSided").and_then(Value::as_bool).unwrap_or(false) {
+        if json
+            .get("doubleSided")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             parameters.side = Side::Double;
         }
 
@@ -2612,11 +2738,8 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         if let Some(sheen) = extensions.get(EXTENSION_KHR_MATERIALS_SHEEN) {
             if let Some(factor) = sheen.get("sheenColorFactor").and_then(Value::as_array) {
                 if factor.len() >= 3 {
-                    parameters.sheen_color = Color::new_rgb(
-                        as_f32(&factor[0]),
-                        as_f32(&factor[1]),
-                        as_f32(&factor[2]),
-                    );
+                    parameters.sheen_color =
+                        Color::new_rgb(as_f32(&factor[0]), as_f32(&factor[1]), as_f32(&factor[2]));
                 }
             }
             if let Some(factor) = sheen.get("sheenColorFactor").and_then(Value::as_f64) {
@@ -2652,19 +2775,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             if let Some(texture) = volume.get("thicknessTexture") {
                 self.assign_texture(parameters, "thicknessMap", texture, None)?;
             }
-            if let Some(distance) = volume
-                .get("attenuationDistance")
-                .and_then(Value::as_f64)
-            {
+            if let Some(distance) = volume.get("attenuationDistance").and_then(Value::as_f64) {
                 parameters.attenuation_distance = distance as f32;
             }
             if let Some(color) = volume.get("attenuationColor").and_then(Value::as_array) {
                 if color.len() >= 3 {
-                    parameters.attenuation_color = Color::new_rgb(
-                        as_f32(&color[0]),
-                        as_f32(&color[1]),
-                        as_f32(&color[2]),
-                    );
+                    parameters.attenuation_color =
+                        Color::new_rgb(as_f32(&color[0]), as_f32(&color[1]), as_f32(&color[2]));
                 }
             }
         }
@@ -2676,10 +2793,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(specular) = extensions.get(EXTENSION_KHR_MATERIALS_SPECULAR) {
-            if let Some(factor) = specular
-                .get("specularFactor")
-                .and_then(Value::as_f64)
-            {
+            if let Some(factor) = specular.get("specularFactor").and_then(Value::as_f64) {
                 parameters.specular_intensity = factor as f32;
             }
             if let Some(texture) = specular.get("specularTexture") {
@@ -2690,32 +2804,28 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 .and_then(Value::as_array)
             {
                 if factor.len() >= 3 {
-                    parameters.specular_color = Color::new_rgb(
-                        as_f32(&factor[0]),
-                        as_f32(&factor[1]),
-                        as_f32(&factor[2]),
-                    );
+                    parameters.specular_color =
+                        Color::new_rgb(as_f32(&factor[0]), as_f32(&factor[1]), as_f32(&factor[2]));
                 }
             }
             if let Some(texture) = specular.get("specularColorTexture") {
-                self.assign_texture(parameters, "specularColorMap", texture, Some(ColorSpace::Srgb))?;
+                self.assign_texture(
+                    parameters,
+                    "specularColorMap",
+                    texture,
+                    Some(ColorSpace::Srgb),
+                )?;
             }
         }
 
         if let Some(emissive) = extensions.get(EXTENSION_KHR_MATERIALS_EMISSIVE_STRENGTH) {
-            if let Some(strength) = emissive
-                .get("emissiveStrength")
-                .and_then(Value::as_f64)
-            {
+            if let Some(strength) = emissive.get("emissiveStrength").and_then(Value::as_f64) {
                 parameters.emissive_intensity = strength as f32;
             }
         }
 
         if let Some(iridescence) = extensions.get(EXTENSION_KHR_MATERIALS_IRIDESCENCE) {
-            if let Some(factor) = iridescence
-                .get("iridescenceFactor")
-                .and_then(Value::as_f64)
-            {
+            if let Some(factor) = iridescence.get("iridescenceFactor").and_then(Value::as_f64) {
                 parameters.iridescence = factor as f32;
             }
             if let Some(texture) = iridescence.get("iridescenceTexture") {
@@ -2742,19 +2852,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(anisotropy) = extensions.get(EXTENSION_KHR_MATERIALS_ANISOTROPY) {
-            if let Some(factor) = anisotropy
-                .get("anisotropyFactor")
-                .and_then(Value::as_f64)
-            {
+            if let Some(factor) = anisotropy.get("anisotropyFactor").and_then(Value::as_f64) {
                 parameters.anisotropy = factor as f32;
             }
             if let Some(texture) = anisotropy.get("anisotropyTexture") {
                 self.assign_texture(parameters, "anisotropyMap", texture, None)?;
             }
-            if let Some(rotation) = anisotropy
-                .get("anisotropyRotation")
-                .and_then(Value::as_f64)
-            {
+            if let Some(rotation) = anisotropy.get("anisotropyRotation").and_then(Value::as_f64) {
                 parameters.anisotropy_rotation = rotation as f32;
             }
         }
@@ -2778,10 +2882,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(retro) = extensions.get(EXTENSION_KHR_MATERIALS_RETROREFLECTION) {
-            if let Some(factor) = retro
-                .get("retroreflectionFactor")
-                .and_then(Value::as_f64)
-            {
+            if let Some(factor) = retro.get("retroreflectionFactor").and_then(Value::as_f64) {
                 parameters.retroreflectivity = factor as f32;
             }
             if let Some(texture) = retro.get("retroreflectionTexture") {
@@ -2832,7 +2933,9 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                 let mut clone = self
                     .world
                     .texture::<Texture>(texture)
-                    .ok_or_else(|| LoaderError::InvalidData("texture handle is not a Texture".to_string()))?
+                    .ok_or_else(|| {
+                        LoaderError::InvalidData("texture handle is not a Texture".to_string())
+                    })?
                     .clone();
                 clone.channel = tex_coord as u32;
                 texture = self.world.insert_texture(clone);
@@ -2846,7 +2949,9 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             let mut clone = self
                 .world
                 .texture::<Texture>(texture)
-                .ok_or_else(|| LoaderError::InvalidData("texture handle is not a Texture".to_string()))?
+                .ok_or_else(|| {
+                    LoaderError::InvalidData("texture handle is not a Texture".to_string())
+                })?
                 .clone();
             if let Some(tex_coord) = transform.get("texCoord").and_then(Value::as_u64) {
                 clone.channel = tex_coord as u32;
@@ -2885,10 +2990,9 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         }
 
         if let Some(color_space) = color_space {
-            let texture = self
-                .world
-                .texture_mut::<Texture>(texture)
-                .ok_or_else(|| LoaderError::InvalidData("texture handle is not a Texture".to_string()))?;
+            let texture = self.world.texture_mut::<Texture>(texture).ok_or_else(|| {
+                LoaderError::InvalidData("texture handle is not a Texture".to_string())
+            })?;
             texture.color_space = color_space;
         }
 
@@ -2899,20 +3003,21 @@ impl<'p, 's> SceneBuilder<'p, 's> {
 
     fn load_texture(&mut self, texture_index: usize) -> Result<TextureHandle> {
         let texture_def = self.parser.texture_def(texture_index)?;
-        let cache_key = format!("{}:{}", texture_def.source, texture_def.sampler.unwrap_or(0));
+        let cache_key = format!(
+            "{}:{}",
+            texture_def.source,
+            texture_def.sampler.unwrap_or(0)
+        );
         if let Some(&handle) = self.texture_cache.get(&cache_key) {
             return Ok(handle);
         }
 
-        let image = self
-            .parser
-            .images
-            .get(texture_def.source)
-            .ok_or_else(|| LoaderError::InvalidData(format!("image {} out of range", texture_def.source)))?;
+        let image = self.parser.images.get(texture_def.source).ok_or_else(|| {
+            LoaderError::InvalidData(format!("image {} out of range", texture_def.source))
+        })?;
 
-        let (mag_filter, min_filter, wrap_s, wrap_t) = self
-            .parser
-            .sampler_params(texture_def.sampler)?;
+        let (mag_filter, min_filter, wrap_s, wrap_t) =
+            self.parser.sampler_params(texture_def.sampler)?;
 
         let mut texture = Texture::new();
         texture.flip_y = false;
@@ -3015,11 +3120,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             return Ok(handle);
         }
         let light_def = self.parser.light_def(light_index)?;
-        let color = Color::new_rgb(
-            light_def.color[0],
-            light_def.color[1],
-            light_def.color[2],
-        );
+        let color = Color::new_rgb(light_def.color[0], light_def.color[1], light_def.color[2]);
         let kind = match light_def.type_.as_str() {
             "directional" => LightKind::Directional,
             "point" => LightKind::Point,
@@ -3145,7 +3246,9 @@ impl GltfParser {
             .and_then(|ext| ext.get(EXTENSION_KHR_LIGHTS_PUNCTUAL))
             .and_then(|ext| ext.get("lights"))
             .and_then(Value::as_array)
-            .ok_or_else(|| LoaderError::InvalidData("KHR_lights_punctual lights array is missing".to_string()))?;
+            .ok_or_else(|| {
+                LoaderError::InvalidData("KHR_lights_punctual lights array is missing".to_string())
+            })?;
         let value = root
             .get(index)
             .ok_or_else(|| LoaderError::InvalidData(format!("light {index} out of range")))?;
@@ -3157,11 +3260,13 @@ impl GltfParser {
         let color = value
             .get("color")
             .and_then(Value::as_array)
-            .map_or([1.0, 1.0, 1.0], |array| [
-                array.first().and_then(Value::as_f64).unwrap_or(1.0) as f32,
-                array.get(1).and_then(Value::as_f64).unwrap_or(1.0) as f32,
-                array.get(2).and_then(Value::as_f64).unwrap_or(1.0) as f32,
-            ]);
+            .map_or([1.0, 1.0, 1.0], |array| {
+                [
+                    array.first().and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                    array.get(1).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                    array.get(2).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                ]
+            });
         let intensity = value
             .get("intensity")
             .and_then(Value::as_f64)
@@ -3177,7 +3282,10 @@ impl GltfParser {
             .and_then(Value::as_f64)
             .unwrap_or(std::f64::consts::FRAC_PI_4) as f32;
         Ok(LightDef {
-            name: value.get("name").and_then(Value::as_str).map(str::to_string),
+            name: value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             type_,
             color,
             intensity,
@@ -3403,7 +3511,9 @@ fn bytes_to_attribute(
                 .chunks_exact(4)
                 .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
                 .collect();
-            Attribute::F32(BufferAttribute::with_normalized(values, item_size, normalized))
+            Attribute::F32(BufferAttribute::with_normalized(
+                values, item_size, normalized,
+            ))
         }
         5121 => Attribute::U8(BufferAttribute::with_normalized(
             bytes.to_vec(),
@@ -3415,14 +3525,18 @@ fn bytes_to_attribute(
                 .chunks_exact(2)
                 .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
                 .collect();
-            Attribute::U16(BufferAttribute::with_normalized(values, item_size, normalized))
+            Attribute::U16(BufferAttribute::with_normalized(
+                values, item_size, normalized,
+            ))
         }
         5125 => {
             let values = bytes
                 .chunks_exact(4)
                 .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
                 .collect();
-            Attribute::U32(BufferAttribute::with_normalized(values, item_size, normalized))
+            Attribute::U32(BufferAttribute::with_normalized(
+                values, item_size, normalized,
+            ))
         }
         5120 => Attribute::I8(BufferAttribute::with_normalized(
             bytes.iter().map(|&byte| byte as i8).collect(),
@@ -3434,7 +3548,9 @@ fn bytes_to_attribute(
                 .chunks_exact(2)
                 .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
                 .collect();
-            Attribute::I16(BufferAttribute::with_normalized(values, item_size, normalized))
+            Attribute::I16(BufferAttribute::with_normalized(
+                values, item_size, normalized,
+            ))
         }
         _ => Attribute::F32(BufferAttribute::new(Vec::new(), item_size)),
     }
@@ -3556,7 +3672,9 @@ fn compute_bounds(
         .get("accessors")
         .and_then(Value::as_array)
         .and_then(|accessors| accessors.get(*position_index))
-        .ok_or_else(|| LoaderError::InvalidData(format!("accessor {position_index} out of range")))?;
+        .ok_or_else(|| {
+            LoaderError::InvalidData(format!("accessor {position_index} out of range"))
+        })?;
     let min = value.get("min").and_then(Value::as_array);
     let max = value.get("max").and_then(Value::as_array);
     let (Some(min), Some(max)) = (min, max) else {
@@ -3567,7 +3685,11 @@ fn compute_bounds(
     }
     let mut box_min = Vector3::new(as_f32(&min[0]), as_f32(&min[1]), as_f32(&min[2]));
     let mut box_max = Vector3::new(as_f32(&max[0]), as_f32(&max[1]), as_f32(&max[2]));
-    if value.get("normalized").and_then(Value::as_bool).unwrap_or(false) {
+    if value
+        .get("normalized")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         let component_type = value
             .get("componentType")
             .and_then(Value::as_u64)
@@ -3633,7 +3755,10 @@ fn compute_bounds(
         box_max.y + max_displacement.y,
         box_max.z + max_displacement.z,
     );
-    geometry.bounding_box = Some(three_math::Box3 { min: box_min, max: box_max });
+    geometry.bounding_box = Some(three_math::Box3 {
+        min: box_min,
+        max: box_max,
+    });
     let center = Vector3::new(
         (box_min.x + box_max.x) * 0.5,
         (box_min.y + box_max.y) * 0.5,
@@ -3683,19 +3808,25 @@ fn add_morph_targets(
             let accessor = if let Some(index) = target.get("NORMAL") {
                 parser.read_accessor(*index)?
             } else {
-                geometry
-                    .get_attribute("normal")
-                    .cloned()
-                    .ok_or_else(|| LoaderError::InvalidData("morph target is missing NORMAL and the geometry has no normal attribute".to_string()))?
+                geometry.get_attribute("normal").cloned().ok_or_else(|| {
+                    LoaderError::InvalidData(
+                        "morph target is missing NORMAL and the geometry has no normal attribute"
+                            .to_string(),
+                    )
+                })?
             };
             normals.push(accessor);
         }
     }
     if has_position {
-        geometry.morph_attributes.insert("position".to_string(), positions);
+        geometry
+            .morph_attributes
+            .insert("position".to_string(), positions);
     }
     if has_normal {
-        geometry.morph_attributes.insert("normal".to_string(), normals);
+        geometry
+            .morph_attributes
+            .insert("normal".to_string(), normals);
     }
     geometry.morph_targets_relative = true;
     Ok(())
@@ -3703,16 +3834,14 @@ fn add_morph_targets(
 
 /// Converts a triangle strip / fan geometry to triangles (1:1 with upstream
 /// `BufferGeometryUtils.toTrianglesDrawMode`).
-fn to_triangles_draw_mode(
-    geometry: &mut BufferGeometry,
-    triangle_fan: bool,
-) -> Result<()> {
+fn to_triangles_draw_mode(geometry: &mut BufferGeometry, triangle_fan: bool) -> Result<()> {
     let index = if let Some(index) = geometry.index.clone() {
         index
     } else {
         let Some(position) = geometry.get_attribute("position").cloned() else {
             return Err(LoaderError::InvalidData(
-                "THREE.GLTFLoader: Undefined position attribute. Processing not possible.".to_string(),
+                "THREE.GLTFLoader: Undefined position attribute. Processing not possible."
+                    .to_string(),
             ));
         };
         let values: Vec<u32> = (0..position.count()).collect();
@@ -3880,10 +4009,7 @@ fn apply_material_flags_basic(parameters: &mut MeshBasicMaterialParameters, flag
 }
 
 /// Applies the per-primitive material flags to points parameters.
-fn apply_material_flags_points(
-    parameters: &mut PointsMaterialParameters,
-    flags: MaterialFlags,
-) {
+fn apply_material_flags_points(parameters: &mut PointsMaterialParameters, flags: MaterialFlags) {
     if flags.vertex_colors {
         parameters.vertex_colors = true;
     }
@@ -3894,10 +4020,7 @@ fn apply_material_flags_points(
 }
 
 /// Applies the per-primitive material flags to line parameters.
-fn apply_material_flags_line(
-    parameters: &mut LineBasicMaterialParameters,
-    flags: MaterialFlags,
-) {
+fn apply_material_flags_line(parameters: &mut LineBasicMaterialParameters, flags: MaterialFlags) {
     if flags.vertex_colors {
         parameters.vertex_colors = true;
     }
@@ -3918,11 +4041,7 @@ fn f32_array3(value: Option<&Value>) -> Option<[f32; 3]> {
     if array.len() < 3 {
         return None;
     }
-    Some([
-        as_f32(&array[0]),
-        as_f32(&array[1]),
-        as_f32(&array[2]),
-    ])
+    Some([as_f32(&array[0]), as_f32(&array[1]), as_f32(&array[2])])
 }
 
 /// Reads a 4-element `f32` array from a JSON value.
@@ -4023,7 +4142,8 @@ mod tests {
 
     /// Encodes bytes as base64 (test-only).
     fn base64_encode(input: &[u8]) -> String {
-        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
         for chunk in input.chunks(3) {
             let b0 = chunk[0] as u32;
@@ -4125,10 +4245,7 @@ mod tests {
         assert_eq!(scene.object(root).children.len(), 1);
         let child = scene.object(root).children[0];
         assert_eq!(scene.object(child).name, "Triangle");
-        assert_eq!(
-            scene.object(child).position,
-            Vector3::new(1.0, 2.0, 3.0)
-        );
+        assert_eq!(scene.object(child).position, Vector3::new(1.0, 2.0, 3.0));
         assert_eq!(scene.object(child).parent, Some(root));
     }
 
@@ -4645,8 +4762,8 @@ mod tests {
         let output_start = bin.len();
         // CUBICSPLINE: 2 keyframes * 3 (in, vertex, out) * 3 components.
         for value in [
-            0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            0.0, 0.0,
+            0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0,
         ] {
             bin.extend_from_slice(&value.to_le_bytes());
         }
@@ -4905,16 +5022,14 @@ mod tests {
 
         // With a decoder registered, the hook is invoked.
         let mut loader = GltfLoader::new();
-        let _ = loader.set_draco_decoder(Some(
-            DracoDecoder::new().with_decode_fn(|_| {
-                let mut geometry = BufferGeometry::new();
-                geometry.set_attribute(
-                    "position",
-                    Attribute::F32(BufferAttribute::new(vec![0.0; 9], 3)),
-                );
-                Ok(geometry)
-            }),
-        ));
+        let _ = loader.set_draco_decoder(Some(DracoDecoder::new().with_decode_fn(|_| {
+            let mut geometry = BufferGeometry::new();
+            geometry.set_attribute(
+                "position",
+                Attribute::F32(BufferAttribute::new(vec![0.0; 9], 3)),
+            );
+            Ok(geometry)
+        })));
         let document = loader.parse(&bytes).unwrap();
         assert_eq!(document.scenes.len(), 1);
     }
@@ -4922,7 +5037,9 @@ mod tests {
     #[test]
     fn gltf_ktx2_hook() {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        let ktx2 = vec![0xABu8, 0x4B, 0x54, 0x58, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20];
+        let ktx2 = vec![
+            0xABu8, 0x4B, 0x54, 0x58, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
+        ];
         let mut bin = Vec::new();
         for value in positions {
             bin.extend_from_slice(&value.to_le_bytes());
@@ -4957,13 +5074,11 @@ mod tests {
         assert!(matches!(error, LoaderError::UnsupportedFeature(_)));
 
         let mut loader = GltfLoader::new();
-        let _ = loader.set_ktx2_decoder(Some(
-            Ktx2Decoder::new().with_decode_fn(|_| {
-                let mut texture = Texture::new();
-                texture.source.data = TextureData::Data(vec![0u8; 16]);
-                Ok(texture)
-            }),
-        ));
+        let _ = loader.set_ktx2_decoder(Some(Ktx2Decoder::new().with_decode_fn(|_| {
+            let mut texture = Texture::new();
+            texture.source.data = TextureData::Data(vec![0u8; 16]);
+            Ok(texture)
+        })));
         let document = loader.parse(&bytes).unwrap();
         assert_eq!(document.textures.len(), 1);
     }
@@ -5002,11 +5117,9 @@ mod tests {
 
         let mut loader = GltfLoader::new();
         let _ = loader.set_meshopt_decoder(Some(
-            MeshoptDecoder::new()
-                .with_supported(true)
-                .with_decode_fn(|count, stride, _source, _mode, _filter| {
-                    Ok(vec![0u8; count * stride])
-                }),
+            MeshoptDecoder::new().with_supported(true).with_decode_fn(
+                |count, stride, _source, _mode, _filter| Ok(vec![0u8; count * stride]),
+            ),
         ));
         let document = loader.parse(&bytes).unwrap();
         assert_eq!(document.scenes.len(), 1);
@@ -5173,8 +5286,8 @@ mod tests {
     fn test_extract_cubic_spline_vertices() {
         // 2 keyframes, value_size 3: [in0, vertex0, out0, in1, vertex1, out1]
         let values = vec![
-            0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0,
-            6.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0, 0.0, 0.0,
+            0.0,
         ];
         let vertices = extract_cubic_spline_vertices(&values, 3);
         assert_eq!(vertices, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
@@ -5211,10 +5324,7 @@ mod tests {
 
     #[test]
     fn test_bytes_to_attribute_u16() {
-        let bytes: Vec<u8> = [1u16, 2, 3]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let bytes: Vec<u8> = [1u16, 2, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
         let attribute = bytes_to_attribute(&bytes, 5123, 1, false);
         match attribute {
             Attribute::U16(a) => {
@@ -5284,7 +5394,9 @@ mod tests {
     fn test_sampler_params_defaults() {
         let parser = {
             let (json, _) = triangle_json();
-            let gltf = gltf::Gltf::from_slice_without_validation(&serde_json::to_vec(&json).unwrap()).unwrap();
+            let gltf =
+                gltf::Gltf::from_slice_without_validation(&serde_json::to_vec(&json).unwrap())
+                    .unwrap();
             let gltf::Gltf { document, blob } = gltf;
             let buffers = gltf::import_buffers(&document, None, blob).unwrap();
             let images = Vec::new();
@@ -5432,14 +5544,8 @@ mod tests {
         }
         let mut json = json;
         let object = json.as_object_mut().unwrap();
-        object.insert(
-            "asset".into(),
-            serde_json::json!({ "version": "2.0" }),
-        );
-        object.insert(
-            "scenes".into(),
-            serde_json::json!([{ "nodes": [0] }]),
-        );
+        object.insert("asset".into(), serde_json::json!({ "version": "2.0" }));
+        object.insert("scenes".into(), serde_json::json!([{ "nodes": [0] }]));
         object.insert(
             "accessors".into(),
             serde_json::json!([{
@@ -5467,9 +5573,7 @@ mod tests {
     #[test]
     fn gltf_interleaved_accessors() {
         // Two vertices, POSITION + NORMAL interleaved with byteStride 24.
-        let data: [f32; 12] = [
-            0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
-        ];
+        let data: [f32; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let mut bin = Vec::new();
         for value in data {
             bin.extend_from_slice(&value.to_le_bytes());
@@ -5552,7 +5656,10 @@ mod tests {
             Attribute::F32(attribute) => attribute,
             other => panic!("expected F32, got {other:?}"),
         };
-        assert_eq!(position.array, vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            position.array,
+            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0]
+        );
     }
 
     #[test]
@@ -5639,10 +5746,7 @@ mod tests {
             .parameters
             .map
             .expect("baseColorTexture should be assigned");
-        let texture = scene
-            .world
-            .texture::<Texture>(transformed)
-            .unwrap();
+        let texture = scene.world.texture::<Texture>(transformed).unwrap();
         assert!((texture.offset.x - 0.5).abs() < 1e-6);
         assert!((texture.offset.y - 0.25).abs() < 1e-6);
         assert!((texture.rotation - 0.5).abs() < 1e-6);
@@ -5719,8 +5823,14 @@ mod tests {
         let document = parse_value(json);
         assert_eq!(document.scenes.len(), 2);
         assert_eq!(document.scene, 1);
-        assert_eq!(document.scenes[0].object(document.scenes[0].root()).name, "First");
-        assert_eq!(document.scenes[1].object(document.scenes[1].root()).name, "Second");
+        assert_eq!(
+            document.scenes[0].object(document.scenes[0].root()).name,
+            "First"
+        );
+        assert_eq!(
+            document.scenes[1].object(document.scenes[1].root()).name,
+            "Second"
+        );
     }
 
     #[test]
@@ -5758,10 +5868,7 @@ mod tests {
             other => panic!("expected mesh, got {other:?}"),
         };
         // The geometry resource is shared between the instances.
-        assert_eq!(
-            scene.mesh(mesh0).geometry,
-            scene.mesh(mesh1).geometry
-        );
+        assert_eq!(scene.mesh(mesh0).geometry, scene.mesh(mesh1).geometry);
     }
 
     #[test]
@@ -5830,10 +5937,7 @@ mod tests {
         let scene = &document.scenes[0];
         let root = scene.root();
         let child = scene.object(root).children[0];
-        assert_eq!(
-            scene.object(child).position,
-            Vector3::new(5.0, 6.0, 7.0)
-        );
+        assert_eq!(scene.object(child).position, Vector3::new(5.0, 6.0, 7.0));
     }
 
     #[test]
@@ -5983,7 +6087,11 @@ mod tests {
             .get_mut(skeleton_handle)
             .unwrap()
             .calculate_inverses(world);
-        let inverse = document.skeletons.get(skeleton_handle).unwrap().bone_inverses[0];
+        let inverse = document
+            .skeletons
+            .get(skeleton_handle)
+            .unwrap()
+            .bone_inverses[0];
         assert!((inverse.elements[12] - -2.0).abs() < 1e-5);
     }
 }

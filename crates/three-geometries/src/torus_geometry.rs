@@ -156,7 +156,10 @@ impl TorusGeometry {
         geometry.set_attribute("normal", Attribute::f32(normals, COMPONENTS_3));
         geometry.set_attribute("uv", Attribute::f32(uvs, COMPONENTS_2));
 
-        Self { parameters, geometry }
+        Self {
+            parameters,
+            geometry,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -290,9 +293,18 @@ mod tests {
         let expected_indices = p.radial_segments * p.tubular_segments * 6;
         assert_eq!(geometry.vertex_count(), expected_vertices);
         assert_eq!(geometry.index_count(), expected_indices);
-        assert_eq!(f32_array(&geometry, "position").len() as u32, expected_vertices * 3);
-        assert_eq!(f32_array(&geometry, "normal").len() as u32, expected_vertices * 3);
-        assert_eq!(f32_array(&geometry, "uv").len() as u32, expected_vertices * 2);
+        assert_eq!(
+            f32_array(&geometry, "position").len() as u32,
+            expected_vertices * 3
+        );
+        assert_eq!(
+            f32_array(&geometry, "normal").len() as u32,
+            expected_vertices * 3
+        );
+        assert_eq!(
+            f32_array(&geometry, "uv").len() as u32,
+            expected_vertices * 2
+        );
     }
 
     #[test]
@@ -334,9 +346,18 @@ mod tests {
     #[test]
     fn test_torus_geometry_index_uint32_boundary() {
         // Upstream arrayNeedsUint32 uses >= 65535 (PRIMITIVE_RESTART_FIXED_INDEX).
-        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65534]), IndexArray::U16(_)));
-        assert!(matches!(IndexArray::from_vec(vec![0, 1, 65535]), IndexArray::U32(_)));
-        assert!(matches!(IndexArray::from_vec(vec![0, 1, 70000]), IndexArray::U32(_)));
+        assert!(matches!(
+            IndexArray::from_vec(vec![0, 1, 65534]),
+            IndexArray::U16(_)
+        ));
+        assert!(matches!(
+            IndexArray::from_vec(vec![0, 1, 65535]),
+            IndexArray::U32(_)
+        ));
+        assert!(matches!(
+            IndexArray::from_vec(vec![0, 1, 70000]),
+            IndexArray::U32(_)
+        ));
     }
 
     #[test]

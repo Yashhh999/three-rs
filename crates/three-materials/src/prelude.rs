@@ -116,7 +116,7 @@ pub use crate::texture_source::*;
 pub use crate::video_texture::*;
 
 use image::DynamicImage;
-use image::imageops::{resize, FilterType};
+use image::imageops::{FilterType, resize};
 
 // NOTE: `DataTexture`, `Mipmap`, `PixelFormat`, `PixelType`, `Texture` and
 // `TextureData` are already in scope through the `pub use crate::...::*;`
@@ -149,9 +149,9 @@ pub fn pixel_format_for_image(image: &DynamicImage) -> PixelFormat {
         image::ColorType::Rgb8 | image::ColorType::Rgb16 | image::ColorType::Rgb32F => {
             PixelFormat::Rgb
         }
-        image::ColorType::Rgba8
-        | image::ColorType::Rgba16
-        | image::ColorType::Rgba32F => PixelFormat::Rgba,
+        image::ColorType::Rgba8 | image::ColorType::Rgba16 | image::ColorType::Rgba32F => {
+            PixelFormat::Rgba
+        }
         _ => PixelFormat::Rgba,
     }
 }
@@ -238,18 +238,18 @@ fn halve_mipmap(level: &DynamicImage) -> DynamicImage {
         DynamicImage::ImageLumaA8(image) => {
             DynamicImage::ImageLumaA8(resize(image, next_width, next_height, FilterType::Triangle))
         }
-        DynamicImage::ImageRgba16(image) => DynamicImage::ImageRgba16(
-            resize(image, next_width, next_height, FilterType::Triangle),
-        ),
-        DynamicImage::ImageLuma16(image) => DynamicImage::ImageLuma16(
-            resize(image, next_width, next_height, FilterType::Triangle),
-        ),
-        DynamicImage::ImageRgba32F(image) => DynamicImage::ImageRgba32F(
-            resize(image, next_width, next_height, FilterType::Triangle),
-        ),
-        DynamicImage::ImageRgb32F(image) => DynamicImage::ImageRgb32F(
-            resize(image, next_width, next_height, FilterType::Triangle),
-        ),
+        DynamicImage::ImageRgba16(image) => {
+            DynamicImage::ImageRgba16(resize(image, next_width, next_height, FilterType::Triangle))
+        }
+        DynamicImage::ImageLuma16(image) => {
+            DynamicImage::ImageLuma16(resize(image, next_width, next_height, FilterType::Triangle))
+        }
+        DynamicImage::ImageRgba32F(image) => {
+            DynamicImage::ImageRgba32F(resize(image, next_width, next_height, FilterType::Triangle))
+        }
+        DynamicImage::ImageRgb32F(image) => {
+            DynamicImage::ImageRgb32F(resize(image, next_width, next_height, FilterType::Triangle))
+        }
         _ => DynamicImage::ImageRgba8(resize(level, next_width, next_height, FilterType::Triangle)),
     }
 }

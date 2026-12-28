@@ -101,10 +101,9 @@ impl InterpolateMode {
         match self {
             Self::Discrete => 2300,
             Self::Linear => 2301,
-            Self::Cubic
-            | Self::CubicCentripetal
-            | Self::CubicChordal
-            | Self::CubicCatmullRom => 2302,
+            Self::Cubic | Self::CubicCentripetal | Self::CubicChordal | Self::CubicCatmullRom => {
+                2302
+            }
         }
     }
 
@@ -155,7 +154,9 @@ pub enum KeyframeTrackError {
     #[error("THREE.KeyframeTrack: no keyframes in track named {0}")]
     NoKeyframes(String),
     /// Upstream: `times.length * valueSize !== values.length`.
-    #[error("THREE.KeyframeTrack: times.len() * value_size ({0}) != values.len() ({1}) in track named {2}")]
+    #[error(
+        "THREE.KeyframeTrack: times.len() * value_size ({0}) != values.len() ({1}) in track named {2}"
+    )]
     ValueSizeMismatch(usize, usize, String),
     /// Upstream: `unsupported interpolation for {0} keyframe track named {1}`.
     #[error("THREE.KeyframeTrack: unsupported interpolation for {0} keyframe track named {1}")]
@@ -356,7 +357,11 @@ impl KeyframeInterpolant {
 
 impl BooleanInterpolant {
     fn new(times: Vec<f32>, values: Vec<bool>) -> Self {
-        Self { times, values, cached_index: 0 }
+        Self {
+            times,
+            values,
+            cached_index: 0,
+        }
     }
 
     fn evaluate(&mut self, t: f32) -> bool {
@@ -367,7 +372,11 @@ impl BooleanInterpolant {
 
 impl StringInterpolant {
     fn new(times: Vec<f32>, values: Vec<String>) -> Self {
-        Self { times, values, cached_index: 0 }
+        Self {
+            times,
+            values,
+            cached_index: 0,
+        }
     }
 
     fn evaluate(&mut self, t: f32) -> &str {
@@ -431,7 +440,9 @@ fn optimize_slice<T: PartialEq + Clone>(
                 let offset = i * stride;
                 for j in 0..stride {
                     let value = &values[offset + j];
-                    if *value != values[offset - stride + j] || *value != values[offset + stride + j] {
+                    if *value != values[offset - stride + j]
+                        || *value != values[offset + stride + j]
+                    {
                         keep = true;
                         break;
                     }
@@ -480,11 +491,7 @@ fn sort_keyframes_generic<T: Clone>(times: &mut [f32], values: &mut [T], stride:
         return;
     }
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| {
-        times[a]
-            .partial_cmp(&times[b])
-            .unwrap_or(Ordering::Equal)
-    });
+    order.sort_by(|&a, &b| times[a].partial_cmp(&times[b]).unwrap_or(Ordering::Equal));
     let old_times = times.to_vec();
     let old_values = values.to_vec();
     for (dst, &src) in order.iter().enumerate() {
@@ -918,7 +925,11 @@ impl BooleanKeyframeTrack {
     /// # Errors
     /// Returns [`KeyframeTrackError::NoKeyframes`] when `times` is empty and
     /// [`KeyframeTrackError::ValueSizeMismatch`] when `times.len() != values.len()`.
-    pub fn try_new(name: &str, times: Vec<f32>, values: Vec<bool>) -> Result<Self, KeyframeTrackError> {
+    pub fn try_new(
+        name: &str,
+        times: Vec<f32>,
+        values: Vec<bool>,
+    ) -> Result<Self, KeyframeTrackError> {
         let track = Self {
             name: name.to_string(),
             times,
@@ -962,7 +973,11 @@ impl BooleanKeyframeTrack {
     /// Returns the number of values per keyframe (`1`).
     #[must_use]
     pub fn value_size(&self) -> usize {
-        if self.times.is_empty() { 0 } else { self.values.len() / self.times.len() }
+        if self.times.is_empty() {
+            0
+        } else {
+            self.values.len() / self.times.len()
+        }
     }
 
     /// Returns the interpolation mode (always [`InterpolateMode::Discrete`]).
@@ -1009,7 +1024,13 @@ impl BooleanKeyframeTrack {
     /// Removes keyframes outside `[start_time, end_time]`.
     pub fn trim(&mut self, start_time: f32, end_time: f32) -> &mut Self {
         let stride = self.value_size();
-        trim_times(&mut self.times, &mut self.values, stride, start_time, end_time);
+        trim_times(
+            &mut self.times,
+            &mut self.values,
+            stride,
+            start_time,
+            end_time,
+        );
         self
     }
 
@@ -1120,7 +1141,11 @@ impl StringKeyframeTrack {
     /// # Errors
     /// Returns [`KeyframeTrackError::NoKeyframes`] when `times` is empty and
     /// [`KeyframeTrackError::ValueSizeMismatch`] when `times.len() != values.len()`.
-    pub fn try_new(name: &str, times: Vec<f32>, values: Vec<String>) -> Result<Self, KeyframeTrackError> {
+    pub fn try_new(
+        name: &str,
+        times: Vec<f32>,
+        values: Vec<String>,
+    ) -> Result<Self, KeyframeTrackError> {
         let track = Self {
             name: name.to_string(),
             times,
@@ -1164,7 +1189,11 @@ impl StringKeyframeTrack {
     /// Returns the number of values per keyframe (`1`).
     #[must_use]
     pub fn value_size(&self) -> usize {
-        if self.times.is_empty() { 0 } else { self.values.len() / self.times.len() }
+        if self.times.is_empty() {
+            0
+        } else {
+            self.values.len() / self.times.len()
+        }
     }
 
     /// Returns the interpolation mode (always [`InterpolateMode::Discrete`]).
@@ -1211,7 +1240,13 @@ impl StringKeyframeTrack {
     /// Removes keyframes outside `[start_time, end_time]`.
     pub fn trim(&mut self, start_time: f32, end_time: f32) -> &mut Self {
         let stride = self.value_size();
-        trim_times(&mut self.times, &mut self.values, stride, start_time, end_time);
+        trim_times(
+            &mut self.times,
+            &mut self.values,
+            stride,
+            start_time,
+            end_time,
+        );
         self
     }
 
@@ -1250,10 +1285,7 @@ impl StringKeyframeTrack {
     #[must_use]
     pub fn evaluate(&self, time: f32) -> String {
         let mut interpolant = self.create_interpolant();
-        interpolant
-            .evaluate_string(time)
-            .unwrap_or("")
-            .to_string()
+        interpolant.evaluate_string(time).unwrap_or("").to_string()
     }
 
     /// Returns the sub-clip of this track between `start_frame` (inclusive)
@@ -1628,12 +1660,24 @@ impl KeyframeTrack {
     /// Moves all keyframes forward or backward in time.
     pub fn shift(&mut self, time_offset: f32) -> &mut Self {
         match self {
-            Self::Boolean(t) => { t.shift(time_offset); }
-            Self::Quaternion(t) => { t.shift(time_offset); }
-            Self::String(t) => { t.shift(time_offset); }
-            Self::Number(t) => { t.shift(time_offset); }
-            Self::Vector(t) => { t.shift(time_offset); }
-            Self::Color(t) => { t.shift(time_offset); }
+            Self::Boolean(t) => {
+                t.shift(time_offset);
+            }
+            Self::Quaternion(t) => {
+                t.shift(time_offset);
+            }
+            Self::String(t) => {
+                t.shift(time_offset);
+            }
+            Self::Number(t) => {
+                t.shift(time_offset);
+            }
+            Self::Vector(t) => {
+                t.shift(time_offset);
+            }
+            Self::Color(t) => {
+                t.shift(time_offset);
+            }
         }
         self
     }
@@ -1641,12 +1685,24 @@ impl KeyframeTrack {
     /// Scales all keyframe times by `time_scale`.
     pub fn scale(&mut self, time_scale: f32) -> &mut Self {
         match self {
-            Self::Boolean(t) => { t.scale(time_scale); }
-            Self::Quaternion(t) => { t.scale(time_scale); }
-            Self::String(t) => { t.scale(time_scale); }
-            Self::Number(t) => { t.scale(time_scale); }
-            Self::Vector(t) => { t.scale(time_scale); }
-            Self::Color(t) => { t.scale(time_scale); }
+            Self::Boolean(t) => {
+                t.scale(time_scale);
+            }
+            Self::Quaternion(t) => {
+                t.scale(time_scale);
+            }
+            Self::String(t) => {
+                t.scale(time_scale);
+            }
+            Self::Number(t) => {
+                t.scale(time_scale);
+            }
+            Self::Vector(t) => {
+                t.scale(time_scale);
+            }
+            Self::Color(t) => {
+                t.scale(time_scale);
+            }
         }
         self
     }
@@ -1654,12 +1710,24 @@ impl KeyframeTrack {
     /// Removes keyframes outside `[start_time, end_time]`.
     pub fn trim(&mut self, start_time: f32, end_time: f32) -> &mut Self {
         match self {
-            Self::Boolean(t) => { t.trim(start_time, end_time); }
-            Self::Quaternion(t) => { t.trim(start_time, end_time); }
-            Self::String(t) => { t.trim(start_time, end_time); }
-            Self::Number(t) => { t.trim(start_time, end_time); }
-            Self::Vector(t) => { t.trim(start_time, end_time); }
-            Self::Color(t) => { t.trim(start_time, end_time); }
+            Self::Boolean(t) => {
+                t.trim(start_time, end_time);
+            }
+            Self::Quaternion(t) => {
+                t.trim(start_time, end_time);
+            }
+            Self::String(t) => {
+                t.trim(start_time, end_time);
+            }
+            Self::Number(t) => {
+                t.trim(start_time, end_time);
+            }
+            Self::Vector(t) => {
+                t.trim(start_time, end_time);
+            }
+            Self::Color(t) => {
+                t.trim(start_time, end_time);
+            }
         }
         self
     }
@@ -1680,12 +1748,24 @@ impl KeyframeTrack {
     /// Optimizes the track by removing equivalent sequential keys.
     pub fn optimize(&mut self) -> &mut Self {
         match self {
-            Self::Boolean(t) => { t.optimize(); }
-            Self::Quaternion(t) => { t.optimize(); }
-            Self::String(t) => { t.optimize(); }
-            Self::Number(t) => { t.optimize(); }
-            Self::Vector(t) => { t.optimize(); }
-            Self::Color(t) => { t.optimize(); }
+            Self::Boolean(t) => {
+                t.optimize();
+            }
+            Self::Quaternion(t) => {
+                t.optimize();
+            }
+            Self::String(t) => {
+                t.optimize();
+            }
+            Self::Number(t) => {
+                t.optimize();
+            }
+            Self::Vector(t) => {
+                t.optimize();
+            }
+            Self::Color(t) => {
+                t.optimize();
+            }
         }
         self
     }
@@ -1939,7 +2019,10 @@ impl PropertyBinding {
     /// # Errors
     /// Returns [`PropertyBindingError::UnparsableTrackName`] when the path does
     /// not match the upstream track-name grammar.
-    pub fn create(root_node: Option<ObjectHandle>, path: &str) -> Result<Self, PropertyBindingError> {
+    pub fn create(
+        root_node: Option<ObjectHandle>,
+        path: &str,
+    ) -> Result<Self, PropertyBindingError> {
         let mut binding = Self::new(path)?;
         binding.root_node = root_node;
         Ok(binding)
@@ -2046,20 +2129,14 @@ const fn is_js_line_terminator(c: char) -> bool {
 const fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
-        ' ' | '\t'
-            | '\n'
-            | '\r'
-            | '\u{000B}'
-            | '\u{000C}'
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
+        ' ' | '\t' | '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
     )
 }
 
@@ -2104,7 +2181,10 @@ fn node_ends(chars: &[char], start: usize) -> Vec<usize> {
 ///
 /// Yields the accessor variants (greedy `.+`, longest first), then the
 /// no-accessor variant, then the empty match.
-fn object_alternatives(chars: &[char], start: usize) -> Vec<Option<(usize, String, Option<String>)>> {
+fn object_alternatives(
+    chars: &[char],
+    start: usize,
+) -> Vec<Option<(usize, String, Option<String>)>> {
     let n = chars.len();
     let mut results = Vec::new();
     if start < n && chars[start] == '.' {
@@ -2183,7 +2263,9 @@ fn parse_track_name_inner(track_name: &str) -> Result<ParsedTrackName, PropertyB
                     None => (node_end, None, None),
                 };
 
-                if let Some((prop_end, property_name, property_index)) = property_match(&chars, object_end) {
+                if let Some((prop_end, property_name, property_index)) =
+                    property_match(&chars, object_end)
+                {
                     if prop_end != n {
                         continue;
                     }
@@ -2218,7 +2300,9 @@ fn parse_track_name_inner(track_name: &str) -> Result<ParsedTrackName, PropertyB
         }
     }
 
-    Err(PropertyBindingError::UnparsableTrackName(track_name.to_string()))
+    Err(PropertyBindingError::UnparsableTrackName(
+        track_name.to_string(),
+    ))
 }
 
 #[cfg(test)]
@@ -2261,7 +2345,8 @@ mod tests {
         );
 
         assert!(QuaternionKeyframeTrack::try_new("q", vec![0.0], vec![0.0, 0.0, 0.0, 1.0]).is_ok());
-        let err = QuaternionKeyframeTrack::try_new("q", vec![0.0], vec![0.0, 0.0, 0.0]).unwrap_err();
+        let err =
+            QuaternionKeyframeTrack::try_new("q", vec![0.0], vec![0.0, 0.0, 0.0]).unwrap_err();
         assert_eq!(
             err,
             KeyframeTrackError::ValueSizeMismatch(4, 3, "q".to_string())
@@ -2274,7 +2359,10 @@ mod tests {
 
         assert!(BooleanKeyframeTrack::try_new("b", vec![0.0], vec![true]).is_ok());
         let err = BooleanKeyframeTrack::try_new("b", vec![0.0], vec![]).unwrap_err();
-        assert_eq!(err, KeyframeTrackError::ValueSizeMismatch(1, 0, "b".to_string()));
+        assert_eq!(
+            err,
+            KeyframeTrackError::ValueSizeMismatch(1, 0, "b".to_string())
+        );
 
         assert!(StringKeyframeTrack::try_new("s", vec![0.0], vec!["a".to_string()]).is_ok());
     }
@@ -2312,21 +2400,44 @@ mod tests {
 
     #[test]
     fn keyframe_track_new_infers_variant() {
-        let track = KeyframeTrack::new("t", vec![0.0, 1.0], vec![0.0, 1.0], 1, InterpolateMode::Linear);
+        let track = KeyframeTrack::new(
+            "t",
+            vec![0.0, 1.0],
+            vec![0.0, 1.0],
+            1,
+            InterpolateMode::Linear,
+        );
         assert!(matches!(track, KeyframeTrack::Number(_)));
 
-        let track = KeyframeTrack::new("t", vec![0.0], vec![0.0, 0.0, 0.0, 1.0], 4, InterpolateMode::Linear);
+        let track = KeyframeTrack::new(
+            "t",
+            vec![0.0],
+            vec![0.0, 0.0, 0.0, 1.0],
+            4,
+            InterpolateMode::Linear,
+        );
         assert!(matches!(track, KeyframeTrack::Quaternion(_)));
 
-        let track = KeyframeTrack::new("t", vec![0.0], vec![1.0, 0.0, 0.0], 3, InterpolateMode::Linear);
+        let track = KeyframeTrack::new(
+            "t",
+            vec![0.0],
+            vec![1.0, 0.0, 0.0],
+            3,
+            InterpolateMode::Linear,
+        );
         assert!(matches!(track, KeyframeTrack::Color(_)));
 
         let track = KeyframeTrack::new("t", vec![0.0], vec![1.0, 2.0], 2, InterpolateMode::Linear);
         assert!(matches!(track, KeyframeTrack::Vector(_)));
 
-        let err = KeyframeTrack::try_new("t", vec![0.0], vec![1.0], 2, InterpolateMode::Linear).unwrap_err();
-        assert_eq!(err, KeyframeTrackError::ValueSizeMismatch(2, 1, "t".to_string()));
-        let err = KeyframeTrack::try_new("t", vec![], vec![], 1, InterpolateMode::Linear).unwrap_err();
+        let err = KeyframeTrack::try_new("t", vec![0.0], vec![1.0], 2, InterpolateMode::Linear)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            KeyframeTrackError::ValueSizeMismatch(2, 1, "t".to_string())
+        );
+        let err =
+            KeyframeTrack::try_new("t", vec![], vec![], 1, InterpolateMode::Linear).unwrap_err();
         assert_eq!(err, KeyframeTrackError::NoKeyframes("t".to_string()));
     }
 
@@ -2339,10 +2450,22 @@ mod tests {
         assert_eq!(BooleanKeyframeTrack::value_type_name(), "bool");
         assert_eq!(StringKeyframeTrack::value_type_name(), "string");
 
-        assert_eq!(NumberKeyframeTrack::default_interpolation(), InterpolateMode::Linear);
-        assert_eq!(QuaternionKeyframeTrack::default_interpolation(), InterpolateMode::Linear);
-        assert_eq!(BooleanKeyframeTrack::default_interpolation(), InterpolateMode::Discrete);
-        assert_eq!(StringKeyframeTrack::default_interpolation(), InterpolateMode::Discrete);
+        assert_eq!(
+            NumberKeyframeTrack::default_interpolation(),
+            InterpolateMode::Linear
+        );
+        assert_eq!(
+            QuaternionKeyframeTrack::default_interpolation(),
+            InterpolateMode::Linear
+        );
+        assert_eq!(
+            BooleanKeyframeTrack::default_interpolation(),
+            InterpolateMode::Discrete
+        );
+        assert_eq!(
+            StringKeyframeTrack::default_interpolation(),
+            InterpolateMode::Discrete
+        );
     }
 
     #[test]
@@ -2358,8 +2481,15 @@ mod tests {
         for mode in modes {
             assert_eq!(mode.to_string(), mode.as_str());
         }
-        for mode in [InterpolateMode::Linear, InterpolateMode::Discrete, InterpolateMode::Cubic] {
-            assert_eq!(InterpolateMode::from_upstream(mode.as_upstream()), Some(mode));
+        for mode in [
+            InterpolateMode::Linear,
+            InterpolateMode::Discrete,
+            InterpolateMode::Cubic,
+        ] {
+            assert_eq!(
+                InterpolateMode::from_upstream(mode.as_upstream()),
+                Some(mode)
+            );
         }
         // The cubic variants are many-to-one with the upstream Smooth constant.
         for mode in [
@@ -2368,7 +2498,10 @@ mod tests {
             InterpolateMode::CubicCatmullRom,
         ] {
             assert_eq!(mode.as_upstream(), 2302);
-            assert_eq!(InterpolateMode::from_upstream(mode.as_upstream()), Some(InterpolateMode::Cubic));
+            assert_eq!(
+                InterpolateMode::from_upstream(mode.as_upstream()),
+                Some(InterpolateMode::Cubic)
+            );
         }
         assert_eq!(InterpolateMode::Linear.as_upstream(), 2301);
         assert_eq!(InterpolateMode::Discrete.as_upstream(), 2300);
@@ -2390,13 +2523,31 @@ mod tests {
     fn number_track_evaluate() {
         let track = number_track(&[0.0, 1.0], &[0.0, 10.0]);
         assert_eq!(track.value_size(), 1);
-        assert!(approx(evaluate_f32(&KeyframeTrack::Number(track.clone()), 0.0)[0], 0.0));
-        assert!(approx(evaluate_f32(&KeyframeTrack::Number(track.clone()), 0.25)[0], 2.5));
-        assert!(approx(evaluate_f32(&KeyframeTrack::Number(track.clone()), 0.5)[0], 5.0));
-        assert!(approx(evaluate_f32(&KeyframeTrack::Number(track.clone()), 1.0)[0], 10.0));
+        assert!(approx(
+            evaluate_f32(&KeyframeTrack::Number(track.clone()), 0.0)[0],
+            0.0
+        ));
+        assert!(approx(
+            evaluate_f32(&KeyframeTrack::Number(track.clone()), 0.25)[0],
+            2.5
+        ));
+        assert!(approx(
+            evaluate_f32(&KeyframeTrack::Number(track.clone()), 0.5)[0],
+            5.0
+        ));
+        assert!(approx(
+            evaluate_f32(&KeyframeTrack::Number(track.clone()), 1.0)[0],
+            10.0
+        ));
         // Out-of-range clamps to the first / last sample.
-        assert!(approx(evaluate_f32(&KeyframeTrack::Number(track.clone()), -1.0)[0], 0.0));
-        assert!(approx(evaluate_f32(&KeyframeTrack::Number(track), 2.0)[0], 10.0));
+        assert!(approx(
+            evaluate_f32(&KeyframeTrack::Number(track.clone()), -1.0)[0],
+            0.0
+        ));
+        assert!(approx(
+            evaluate_f32(&KeyframeTrack::Number(track), 2.0)[0],
+            10.0
+        ));
     }
 
     #[test]
@@ -2423,8 +2574,14 @@ mod tests {
             "q",
             vec![0.0, 1.0],
             vec![
-                0.0, 0.0, 0.0, 1.0, //
-                0.0, 0.0, -0.707_106_78, -0.707_106_78,
+                0.0,
+                0.0,
+                0.0,
+                1.0, //
+                0.0,
+                0.0,
+                -0.707_106_78,
+                -0.707_106_78,
             ],
         );
         let result = evaluate_f32(&KeyframeTrack::Quaternion(track), 0.5);
@@ -2437,22 +2594,16 @@ mod tests {
 
     #[test]
     fn vector_track_evaluate() {
-        let track = VectorKeyframeTrack::new(
-            "v",
-            vec![0.0, 1.0],
-            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0],
-        );
+        let track =
+            VectorKeyframeTrack::new("v", vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
         let result = evaluate_f32(&KeyframeTrack::Vector(track), 0.5);
         assert!(approx_slice(&result, &[0.5, 1.0, 1.5]));
     }
 
     #[test]
     fn color_track_evaluate() {
-        let track = ColorKeyframeTrack::new(
-            "c",
-            vec![0.0, 1.0],
-            vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        );
+        let track =
+            ColorKeyframeTrack::new("c", vec![0.0, 1.0], vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
         let result = evaluate_f32(&KeyframeTrack::Color(track), 0.5);
         assert!(approx_slice(&result, &[0.5, 0.0, 0.5]));
     }
@@ -2490,15 +2641,19 @@ mod tests {
         assert_eq!(number.evaluate_bool(0.5), None);
         assert_eq!(number.evaluate_string(0.5), None);
 
-        let boolean = KeyframeTrack::Boolean(
-            BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]),
-        );
+        let boolean = KeyframeTrack::Boolean(BooleanKeyframeTrack::new(
+            "b",
+            vec![0.0, 1.0],
+            vec![true, false],
+        ));
         assert_eq!(boolean.evaluate_bool(0.5), Some(true));
         assert!(boolean.evaluate(0.5, &mut [0.0]).is_err());
 
-        let string = KeyframeTrack::String(
-            StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]),
-        );
+        let string = KeyframeTrack::String(StringKeyframeTrack::new(
+            "s",
+            vec![0.0, 1.0],
+            vec!["a".to_string(), "b".to_string()],
+        ));
         assert_eq!(string.evaluate_string(0.5), Some("a".to_string()));
     }
 
@@ -2508,7 +2663,10 @@ mod tests {
         let err = track.evaluate(0.5, &mut []).unwrap_err();
         assert_eq!(
             err,
-            KeyframeTrackError::ResultBufferTooSmall { expected: 1, got: 0 }
+            KeyframeTrackError::ResultBufferTooSmall {
+                expected: 1,
+                got: 0
+            }
         );
     }
 
@@ -2562,7 +2720,8 @@ mod tests {
         assert_eq!(interpolant.evaluate_bool(0.5), Some(true));
         assert_eq!(interpolant.evaluate(0.5), None);
 
-        let string = StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]);
+        let string =
+            StringKeyframeTrack::new("s", vec![0.0, 1.0], vec!["a".to_string(), "b".to_string()]);
         let mut interpolant = string.create_interpolant();
         assert!(interpolant.is_string());
         assert_eq!(interpolant.evaluate_string(0.5), Some("a"));
@@ -2693,7 +2852,9 @@ mod tests {
     fn track_optimize_removes_equivalent_keys() {
         // (0,0,0,0,1,1,1,0,0,0,0,0,0,0) -> (0,0,1,1,0,0)
         let times: Vec<f32> = (0..14).map(|i| i as f32 * 0.1).collect();
-        let values: Vec<f32> = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let values: Vec<f32> = vec![
+            0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
         let mut track = number_track(&times, &values);
         track.optimize();
         assert_eq!(track.times.len(), 6);
@@ -2736,11 +2897,8 @@ mod tests {
 
     #[test]
     fn track_sort_keyframes_vector_stride() {
-        let mut track = VectorKeyframeTrack::new(
-            "v",
-            vec![2.0, 0.0],
-            vec![20.0, 21.0, 22.0, 0.0, 1.0, 2.0],
-        );
+        let mut track =
+            VectorKeyframeTrack::new("v", vec![2.0, 0.0], vec![20.0, 21.0, 22.0, 0.0, 1.0, 2.0]);
         track.sort_keyframes();
         assert_eq!(track.times, vec![0.0, 2.0]);
         assert_eq!(track.values, vec![0.0, 1.0, 2.0, 20.0, 21.0, 22.0]);
@@ -2752,10 +2910,8 @@ mod tests {
         assert!(!number_track(&[1.0, 0.0], &[0.0, 1.0]).validate());
         assert!(!number_track(&[0.0, f32::NAN], &[0.0, 1.0]).validate());
         assert!(!number_track(&[0.0, 1.0], &[0.0, f32::NAN]).validate());
-        assert!(BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false])
-            .validate());
-        assert!(!BooleanKeyframeTrack::new("b", vec![1.0, 0.0], vec![true, false])
-            .validate());
+        assert!(BooleanKeyframeTrack::new("b", vec![0.0, 1.0], vec![true, false]).validate());
+        assert!(!BooleanKeyframeTrack::new("b", vec![1.0, 0.0], vec![true, false]).validate());
     }
 
     #[test]
@@ -2809,12 +2965,18 @@ mod tests {
     #[test]
     fn track_subclip() {
         let track = number_track(&[0.0, 1.0, 2.0, 3.0], &[0.0, 1.0, 2.0, 3.0]);
-        let sub = KeyframeTrack::Number(track).subclip(1.0, 3.0, 1.0).expect("subclip");
+        let sub = KeyframeTrack::Number(track)
+            .subclip(1.0, 3.0, 1.0)
+            .expect("subclip");
         assert_eq!(sub.times(), &[1.0, 2.0]);
         assert_eq!(sub.values_f32(), Some(&[1.0, 2.0][..]));
 
         let track = number_track(&[0.0, 1.0], &[0.0, 1.0]);
-        assert!(KeyframeTrack::Number(track).subclip(5.0, 6.0, 1.0).is_none());
+        assert!(
+            KeyframeTrack::Number(track)
+                .subclip(5.0, 6.0, 1.0)
+                .is_none()
+        );
     }
 
     // ------------------------------------------------------------------
@@ -2845,7 +3007,9 @@ mod tests {
         assert_eq!(parsed.object_index, Some("Armature.DEF_cog".to_string()));
         assert_eq!(parsed.property_name, "position");
 
-        let parsed = PropertyBinding::parse_track_name("scene:helium_balloon_model:helium_balloon_model.position");
+        let parsed = PropertyBinding::parse_track_name(
+            "scene:helium_balloon_model:helium_balloon_model.position",
+        );
         assert_eq!(parsed.node_name, Some("helium_balloon_model".to_string()));
         assert_eq!(parsed.property_name, "position");
 
@@ -2882,7 +3046,9 @@ mod tests {
         // match the track-name grammar.
         assert_eq!(
             PropertyBinding::try_parse_track_name("position"),
-            Err(PropertyBindingError::UnparsableTrackName("position".to_string()))
+            Err(PropertyBindingError::UnparsableTrackName(
+                "position".to_string()
+            ))
         );
         assert_eq!(
             PropertyBinding::try_parse_track_name(""),
@@ -2927,7 +3093,10 @@ mod tests {
 
     #[test]
     fn property_binding_sanitize_node_name() {
-        assert_eq!(PropertyBinding::sanitize_node_name("Armature.DEF_cog"), "ArmatureDEF_cog");
+        assert_eq!(
+            PropertyBinding::sanitize_node_name("Armature.DEF_cog"),
+            "ArmatureDEF_cog"
+        );
         assert_eq!(PropertyBinding::sanitize_node_name("my node"), "my_node");
         assert_eq!(PropertyBinding::sanitize_node_name("a[b]/c:d"), "abcd");
         assert_eq!(PropertyBinding::sanitize_node_name("tab\there"), "tab_here");

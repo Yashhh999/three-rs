@@ -35,7 +35,10 @@
 
 // 1:1 Three.js parity requires exact float comparisons (upstream uses
 // `light.distance || camera.far` and `fov !== camera.fov`).
-#![allow(clippy::float_cmp, reason = "1:1 Three.js parity requires exact float comparisons")]
+#![allow(
+    clippy::float_cmp,
+    reason = "1:1 Three.js parity requires exact float comparisons"
+)]
 
 use std::ops::{Deref, DerefMut};
 
@@ -149,7 +152,11 @@ impl SpotLightShadow {
         // aspect = (mapSize.width / mapSize.height) * aspect
         let aspect = (self.base.map_size.x / self.base.map_size.y) * self.aspect;
         // far = light.distance || camera.far
-        let far = if distance == 0.0 { self.camera.far } else { distance };
+        let far = if distance == 0.0 {
+            self.camera.far
+        } else {
+            distance
+        };
 
         if fov != self.camera.fov || aspect != self.camera.aspect || far != self.camera.far {
             self.camera.fov = fov;
@@ -260,12 +267,21 @@ mod tests {
 
         // focus = 0.5 halves the fov.
         shadow.focus = 0.5;
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_2, 0.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_2,
+            0.0,
+        );
         // angle = PI/2 (90 deg) * 2 * 0.5 = 90 deg.
         assert_near(shadow.camera.fov, 90.0, 1e-4);
 
         // fov_for_angle matches the applied fov.
-        assert_near(shadow.fov_for_angle(std::f32::consts::FRAC_PI_2), 90.0, 1e-4);
+        assert_near(
+            shadow.fov_for_angle(std::f32::consts::FRAC_PI_2),
+            90.0,
+            1e-4,
+        );
     }
 
     #[test]
@@ -276,13 +292,23 @@ mod tests {
 
         // A 2:1 map makes the camera aspect 2.
         shadow.map_size = Vector2::new(1024.0, 512.0);
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_3, 0.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_3,
+            0.0,
+        );
         assert_near(shadow.camera.aspect, 2.0, 1e-5);
         assert_near(shadow.computed_aspect(), 2.0, 1e-5);
 
         // The aspect multiplier stacks on top.
         shadow.aspect = 0.5;
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_3, 0.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_3,
+            0.0,
+        );
         assert_near(shadow.camera.aspect, 1.0, 1e-5);
     }
 
@@ -293,11 +319,21 @@ mod tests {
         let target_world = translation(0.0, 0.0, 0.0);
 
         // distance = 0 keeps the camera far plane.
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_3, 0.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_3,
+            0.0,
+        );
         assert_eq!(shadow.camera.far, 500.0);
 
         // distance > 0 overrides the far plane.
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_3, 50.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_3,
+            50.0,
+        );
         assert_eq!(shadow.camera.far, 50.0);
     }
 
@@ -316,7 +352,12 @@ mod tests {
         assert_eq!(shadow.camera.projection_matrix, projection);
 
         // A changed angle must refresh it.
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_4, 0.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_4,
+            0.0,
+        );
         assert_ne!(shadow.camera.projection_matrix, projection);
     }
 
@@ -343,7 +384,12 @@ mod tests {
         shadow.camera.coordinate_system = CoordinateSystem::WebGpu;
         let light_world = translation(0.0, 0.0, 5.0);
         let target_world = translation(0.0, 0.0, 0.0);
-        shadow.update_matrices(&light_world, &target_world, std::f32::consts::FRAC_PI_3, 0.0);
+        shadow.update_matrices(
+            &light_world,
+            &target_world,
+            std::f32::consts::FRAC_PI_3,
+            0.0,
+        );
         // The coordinate system is not clobbered by the update.
         assert_eq!(shadow.camera.coordinate_system, CoordinateSystem::WebGpu);
     }

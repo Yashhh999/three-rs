@@ -1,4 +1,4 @@
-﻿//! `CapsuleGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/CapsuleGeometry.js`.
+//! `CapsuleGeometry` â€” 1:1 Rust port of Three.js r188 `src/geometries/CapsuleGeometry.js`.
 //!
 //! A capsule (a cylinder with hemispherical caps) centred on the origin along
 //! the Y axis. r188 generates the surface directly as a
@@ -22,8 +22,8 @@
 use std::f32::consts::PI;
 use std::ops::{Deref, DerefMut};
 
-use crate::box_geometry::{build_primitive_geometry, normalize_vec3, PrimitiveBuffers};
 use crate::BufferGeometry;
+use crate::box_geometry::{PrimitiveBuffers, build_primitive_geometry, normalize_vec3};
 
 /// Parameters for [`CapsuleGeometry`].
 ///
@@ -59,7 +59,13 @@ impl CapsuleGeometryParameters {
     /// arguments; Rust has no default arguments, so this constructor provides
     /// them explicitly.
     pub fn new() -> Self {
-        Self { radius: 1.0, length: 1.0, cap_segments: 4, radial_segments: 8, height_segments: 1 }
+        Self {
+            radius: 1.0,
+            length: 1.0,
+            cap_segments: 4,
+            radial_segments: 8,
+            height_segments: 1,
+        }
     }
 }
 
@@ -99,37 +105,52 @@ impl CapsuleGeometry {
             // Each branch computes the profile point and the arc length at the
             // start of the row. The four values are always assigned, so they
             // are produced by a single if/else expression.
-            let (current_arc_length, profile_y, profile_radius, normal_y_component) =
-                if iy <= cap_segments {
-                    // bottom cap
-                    let segment_progress = iy as f32 / cap_segments as f32;
-                    let angle = (segment_progress * PI) / 2.0;
-                    let profile_y = -half_height - radius * angle.cos();
-                    let profile_radius = radius * angle.sin();
-                    let normal_y_component = -radius * angle.cos();
-                    let current_arc_length = segment_progress * cap_arc_length;
-                    (current_arc_length, profile_y, profile_radius, normal_y_component)
-                } else if iy <= cap_segments + height_segments {
-                    // middle section
-                    let segment_progress =
-                        (iy - cap_segments) as f32 / height_segments as f32;
-                    let profile_y = -half_height + segment_progress * length;
-                    let profile_radius = radius;
-                    let normal_y_component = 0.0;
-                    let current_arc_length = cap_arc_length + segment_progress * cylinder_part_length;
-                    (current_arc_length, profile_y, profile_radius, normal_y_component)
-                } else {
-                    // top cap
-                    let segment_progress = (iy - cap_segments - height_segments) as f32
-                        / cap_segments as f32;
-                    let angle = (segment_progress * PI) / 2.0;
-                    let profile_y = half_height + radius * angle.sin();
-                    let profile_radius = radius * angle.cos();
-                    let normal_y_component = radius * angle.sin();
-                    let current_arc_length =
-                        cap_arc_length + cylinder_part_length + segment_progress * cap_arc_length;
-                    (current_arc_length, profile_y, profile_radius, normal_y_component)
-                };
+            let (current_arc_length, profile_y, profile_radius, normal_y_component) = if iy
+                <= cap_segments
+            {
+                // bottom cap
+                let segment_progress = iy as f32 / cap_segments as f32;
+                let angle = (segment_progress * PI) / 2.0;
+                let profile_y = -half_height - radius * angle.cos();
+                let profile_radius = radius * angle.sin();
+                let normal_y_component = -radius * angle.cos();
+                let current_arc_length = segment_progress * cap_arc_length;
+                (
+                    current_arc_length,
+                    profile_y,
+                    profile_radius,
+                    normal_y_component,
+                )
+            } else if iy <= cap_segments + height_segments {
+                // middle section
+                let segment_progress = (iy - cap_segments) as f32 / height_segments as f32;
+                let profile_y = -half_height + segment_progress * length;
+                let profile_radius = radius;
+                let normal_y_component = 0.0;
+                let current_arc_length = cap_arc_length + segment_progress * cylinder_part_length;
+                (
+                    current_arc_length,
+                    profile_y,
+                    profile_radius,
+                    normal_y_component,
+                )
+            } else {
+                // top cap
+                let segment_progress =
+                    (iy - cap_segments - height_segments) as f32 / cap_segments as f32;
+                let angle = (segment_progress * PI) / 2.0;
+                let profile_y = half_height + radius * angle.sin();
+                let profile_radius = radius * angle.cos();
+                let normal_y_component = radius * angle.sin();
+                let current_arc_length =
+                    cap_arc_length + cylinder_part_length + segment_progress * cap_arc_length;
+                (
+                    current_arc_length,
+                    profile_y,
+                    profile_radius,
+                    normal_y_component,
+                )
+            };
 
             let v = (current_arc_length / total_arc_length).clamp(0.0, 1.0);
 
@@ -192,7 +213,10 @@ impl CapsuleGeometry {
         }
 
         let geometry = build_primitive_geometry(buffers);
-        Self { geometry, parameters }
+        Self {
+            geometry,
+            parameters,
+        }
     }
 
     /// Consumes the geometry and returns the underlying [`BufferGeometry`].
@@ -272,7 +296,10 @@ mod tests {
             });
             let rows = (cap_segments * 2 + 1) + 1;
             assert_eq!(positions(&geometry).len(), rows as usize * 9);
-            assert_eq!(indices(&geometry).len(), (cap_segments * 2 + 1) as usize * 8 * 6);
+            assert_eq!(
+                indices(&geometry).len(),
+                (cap_segments * 2 + 1) as usize * 8 * 6
+            );
         }
     }
 
@@ -311,8 +338,8 @@ mod tests {
     fn capsule_geometry_normals_are_unit() {
         let geometry = CapsuleGeometry::new(CapsuleGeometryParameters::new());
         for normal in normals(&geometry) {
-            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
-                .sqrt();
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
             assert_close(length, 1.0, "capsule normal length");
         }
     }
@@ -326,7 +353,10 @@ mod tests {
         // v is arc-length parameterised: 0 at the bottom pole, 1 at the top.
         assert_close(uv[0][1], 0.0, "v at bottom pole");
         assert_close(uv[uv.len() - 1][1], 1.0, "v at top pole");
-        assert!(uv[row][1] > 0.0 && uv[row][1] < 1.0, "v is monotonic inside");
+        assert!(
+            uv[row][1] > 0.0 && uv[row][1] < 1.0,
+            "v is monotonic inside"
+        );
     }
 
     #[test]
@@ -348,8 +378,8 @@ mod tests {
 
     #[test]
     fn capsule_geometry_bounding_sphere() {
-        let mut geometry = CapsuleGeometry::new(CapsuleGeometryParameters::new())
-            .into_buffer_geometry();
+        let mut geometry =
+            CapsuleGeometry::new(CapsuleGeometryParameters::new()).into_buffer_geometry();
         geometry.compute_bounding_sphere();
         let sphere = geometry
             .bounding_sphere

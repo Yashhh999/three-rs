@@ -32,7 +32,8 @@
 #![allow(clippy::float_cmp)] // 1:1 JS parity requires exact `== 0.0` comparisons.
 #![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit, not `hypot`.
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
-#![allow(clippy::op_ref)] // Reference operator overloads are intentional.
+#![allow(clippy::op_ref)]
+// Reference operator overloads are intentional.
 
 // Clippy allows for the 1:1 Three.js port. These idioms are intentional and
 // must not be "fixed":
@@ -58,9 +59,7 @@
 #![allow(clippy::bool_assert_comparison)]
 
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::ops::{
-    Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign,
-};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -68,9 +67,7 @@ use glam::Vec3;
 use crate::color::Color;
 use crate::cylindrical::Cylindrical;
 use crate::euler::Euler;
-use crate::math_utils::{
-    clamp, js_max, js_min, or_one, rand_float, BufferAttributeView,
-};
+use crate::math_utils::{BufferAttributeView, clamp, js_max, js_min, or_one, rand_float};
 use crate::matrix3::Matrix3;
 use crate::matrix4::Matrix4;
 use crate::quaternion::Quaternion;
@@ -127,7 +124,8 @@ impl Vector3 {
     /// A vector with all components positive infinity.
     pub const INFINITY: Vector3 = Vector3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
     /// A vector with all components negative infinity.
-    pub const NEG_INFINITY: Vector3 = Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    pub const NEG_INFINITY: Vector3 =
+        Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
 
     /// Constructs a new 3D vector.
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
@@ -138,7 +136,11 @@ impl Vector3 {
     ///
     /// Extension: Three.js has no `Vector3.newScalar` constructor.
     pub const fn new_scalar(scalar: f32) -> Self {
-        Self { x: scalar, y: scalar, z: scalar }
+        Self {
+            x: scalar,
+            y: scalar,
+            z: scalar,
+        }
     }
 
     /// Constructs a vector from the first three values of `array`.
@@ -514,11 +516,7 @@ impl Vector3 {
     ///
     /// `projection_matrix_inverse` is `camera.projectionMatrixInverse` and
     /// `matrix_world` is `camera.matrixWorld`.
-    pub fn unproject(
-        self,
-        projection_matrix_inverse: &Matrix4,
-        matrix_world: &Matrix4,
-    ) -> Self {
+    pub fn unproject(self, projection_matrix_inverse: &Matrix4, matrix_world: &Matrix4) -> Self {
         self.apply_matrix4_perspective(projection_matrix_inverse)
             .apply_matrix4_perspective(matrix_world)
     }
@@ -1341,8 +1339,14 @@ mod tests {
         assert!(approx(a.distance_sq_to(&b), 27.0));
         assert!(approx(a.manhattan_distance_to(&b), 9.0));
         assert!(approx(a.angle_to(&a), 0.0));
-        assert!(approx(a.angle_to(&b), (a.dot(&b) / (a.length() * b.length())).acos()));
-        assert!(approx(a.clone().normalize().angle_to(&b.clone().normalize()), a.angle_to(&b)));
+        assert!(approx(
+            a.angle_to(&b),
+            (a.dot(&b) / (a.length() * b.length())).acos()
+        ));
+        assert!(approx(
+            a.clone().normalize().angle_to(&b.clone().normalize()),
+            a.angle_to(&b)
+        ));
 
         // Zero-length angle.
         assert_eq!(Vector3::ZERO.angle_to(&Vector3::ZERO), FRAC_PI_2);
@@ -1355,7 +1359,10 @@ mod tests {
 
         assert!(approx_vec(a.clone().lerp(&b, 0.0), a));
         assert!(approx_vec(a.clone().lerp(&b, 1.0), b));
-        assert!(approx_vec(a.clone().lerp(&b, 0.5), Vector3::new(5.0, 10.0, 15.0)));
+        assert!(approx_vec(
+            a.clone().lerp(&b, 0.5),
+            Vector3::new(5.0, 10.0, 15.0)
+        ));
         assert!(approx_vec(
             Vector3::ZERO.clone().lerp_vectors(&a, &b, 0.25),
             Vector3::new(2.5, 5.0, 7.5)
@@ -1405,7 +1412,10 @@ mod tests {
         let b = Vector3::new(0.0, 1.0, 0.0);
         let mut s = a.clone().slerp(&b, 0.5);
         assert!(approx(s.length(), 1.0));
-        assert!(approx_vec(s, Vector3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0)));
+        assert!(approx_vec(
+            s,
+            Vector3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0)
+        ));
         s = Vector3::ZERO.clone().slerp_vectors(&a, &b, 0.0);
         assert!(approx_vec(s, a));
         s = Vector3::ZERO.clone().slerp_vectors(&a, &b, 1.0);
@@ -1560,7 +1570,10 @@ mod tests {
 
         // set_component / get_component
         let mut v = Vector3::ZERO;
-        v = v.set_component(0, 1.0).set_component(1, 2.0).set_component(2, 3.0);
+        v = v
+            .set_component(0, 1.0)
+            .set_component(1, 2.0)
+            .set_component(2, 3.0);
         assert_eq!(v.get_component(0), 1.0);
         assert_eq!(v.get_component(1), 2.0);
         assert_eq!(v.get_component(2), 3.0);

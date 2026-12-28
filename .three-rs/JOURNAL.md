@@ -554,6 +554,21 @@ trailer to every future commit automatically. Verified via `gh api`.
 76. `fbx_loader.rs` (agent 46) has 3 failing tests: `test_fbx_animations_full_pipeline`,
     `test_fbx_ascii_parse_objects`, `test_fbx_meshes_quad`.
 
+**Loaders (from agent 46) — `three-loaders` is now GREEN: 307/307 tests**
+77. Per-module error types (`FbxError`/`HdrError`/`ExrError`) vs `LoaderError`
+    (agent 44) — add `From` impls or unify.
+78. `HdrLoader` shape: `{ data_type }` + `HdrDocument { width, height, data,
+    header, gamma, exposure, data_type }` (contract sketched `{data,width,height}`).
+79. EXR deep data rejected (`exr` crate `no_deep_data()`); mixed pixel types
+    converted per-channel.
+80. FBX limitations: NURBS is a self-contained Cox–de Boor evaluator;
+    orthographic cameras fall back to Object3D; multi-material meshes keep the
+    first material; light angle/penumbra/distance parsed but not stored;
+    morph-target names in `geometry.user_data["morphTargets"]`; `load_async` is
+    `std::future::ready`.
+81. **No workspace zlib crate** — FBX binary parser carries its own
+    RFC 1950/1951 zlib/DEFLATE decompressor (`mod zlib`, ~470 LoC, tested).
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

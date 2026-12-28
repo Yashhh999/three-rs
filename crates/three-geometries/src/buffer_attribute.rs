@@ -34,9 +34,7 @@
 use std::ops::{Deref, DerefMut};
 
 use bytemuck::Pod;
-use three_math::{
-    BufferAttributeView, ComponentType, Matrix3, Matrix4, denormalize, normalize,
-};
+use three_math::{BufferAttributeView, ComponentType, Matrix3, Matrix4, denormalize, normalize};
 
 /// The intended usage pattern of a buffer's data store.
 ///
@@ -478,7 +476,10 @@ impl<T: Pod> BufferAttribute<T> {
         self.update_range = Some(match self.update_range {
             Some((prev_start, prev_count)) => {
                 let prev_end = prev_start.saturating_add(prev_count);
-                (prev_start.min(start), prev_end.max(end) - prev_start.min(start))
+                (
+                    prev_start.min(start),
+                    prev_end.max(end) - prev_start.min(start),
+                )
             }
             None => (start, count),
         });
@@ -589,9 +590,7 @@ pub(crate) fn normal_matrix_from_matrix4(m: &Matrix4) -> Matrix3 {
     let t13 = n23 * n12 - n22 * n13;
     let det = n11 * t11 + n21 * t12 + n31 * t13;
     if det == 0.0 {
-        return Matrix3 {
-            elements: [0.0; 9],
-        };
+        return Matrix3 { elements: [0.0; 9] };
     }
     let det_inv = 1.0 / det;
     te[0] = t11 * det_inv;
@@ -1060,7 +1059,10 @@ mod tests {
 
         attr.set(1, &[1.0, 2.0, 3.0]);
         assert_eq!(attr.get(1), vec![1.0, 2.0, 3.0]);
-        assert_eq!(attr.array, vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            attr.array,
+            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0]
+        );
 
         // item_size == 0 guards the division.
         let empty = BufferAttribute::<f32>::new(Vec::new(), 0);
@@ -1275,7 +1277,10 @@ mod tests {
         assert!((attr.get_x(0) - -1.0).abs() < 1e-6);
         assert!((attr.get_y(0)).abs() < 1e-6);
         // Direction vectors are normalized.
-        assert!((attr.get_x(0).powi(2) + attr.get_y(0).powi(2) + attr.get_z(0).powi(2) - 1.0).abs() < 1e-6);
+        assert!(
+            (attr.get_x(0).powi(2) + attr.get_y(0).powi(2) + attr.get_z(0).powi(2) - 1.0).abs()
+                < 1e-6
+        );
     }
 
     #[test]
@@ -1322,7 +1327,8 @@ mod tests {
         let inner = attr.into_attribute();
         assert_eq!(inner.array, [5.0, 6.0, 7.0, 4.0]);
 
-        let mut normalized = InstancedBufferAttribute::<u8>::with_normalized(vec![0u8; 2], 1, true, 1);
+        let mut normalized =
+            InstancedBufferAttribute::<u8>::with_normalized(vec![0u8; 2], 1, true, 1);
         normalized.set_component(0, 0, 1.0);
         assert_eq!(normalized.array[0], 255);
     }

@@ -50,9 +50,7 @@
 #![allow(clippy::float_cmp)] // exact `==` comparisons mirror the JS source
 
 use crate::animation_clip::{AnimationBlendMode, AnimationClip};
-use crate::interpolant::{
-    Ending, InterpolantSettings, LinearInterpolant,
-};
+use crate::interpolant::{Ending, InterpolantSettings, LinearInterpolant};
 use crate::keyframe_track::{KeyframeInterpolant, KeyframeTrack};
 use three_core::ObjectHandle;
 
@@ -472,12 +470,7 @@ impl AnimationAction {
     /// Changes the playback speed, within the passed time interval, by
     /// modifying [`time_scale`](Self::time_scale) gradually from
     /// `start_time_scale` to `end_time_scale`.
-    pub fn warp(
-        &mut self,
-        start_time_scale: f32,
-        end_time_scale: f32,
-        duration: f32,
-    ) -> &mut Self {
+    pub fn warp(&mut self, start_time_scale: f32, end_time_scale: f32, duration: f32) -> &mut Self {
         let now = self.mixer_time;
         let time_scale = self.time_scale;
         self.time_scale_interpolant = Some(LinearInterpolant::new(
@@ -982,7 +975,8 @@ mod tests {
 
     /// Builds a clip with one linear number track spanning `[0, duration]`.
     fn test_clip(duration: f32) -> AnimationClip {
-        let track = NumberKeyframeTrack::new(".position[x]".into(), vec![0.0, duration], vec![0.0, 1.0]);
+        let track =
+            NumberKeyframeTrack::new(".position[x]".into(), vec![0.0, duration], vec![0.0, 1.0]);
         let mut clip = AnimationClip::new("test").with_track(KeyframeTrack::Number(track));
         clip.reset_duration();
         clip

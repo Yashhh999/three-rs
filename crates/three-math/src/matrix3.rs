@@ -28,10 +28,10 @@
 // `#[derive(Pod, Zeroable)]`; see the SAFETY comment on each impl.
 #![allow(unsafe_code)]
 
-use bytemuck::{Pod, Zeroable};
 use crate::matrix4::Matrix4;
 use crate::vector2::Vector2;
 use crate::vector3::Vector3;
+use bytemuck::{Pod, Zeroable};
 
 /// A 3x3 matrix stored in column-major order.
 ///
@@ -57,7 +57,9 @@ unsafe impl Pod for Matrix3 {}
 
 impl Matrix3 {
     /// The 3x3 identity matrix.
-    pub const IDENTITY: Self = Self { elements: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+    pub const IDENTITY: Self = Self {
+        elements: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+    };
 
     /// Creates a new identity matrix, matching `new Matrix3()` with no
     /// arguments.
@@ -85,7 +87,18 @@ impl Matrix3 {
     ///
     /// The arguments are in **row-major** order; the storage is column-major.
     /// Three.js parity: `m.set(n11, n12, n13, n21, n22, n23, n31, n32, n33)`.
-    pub fn set(&mut self, n11: f32, n12: f32, n13: f32, n21: f32, n22: f32, n23: f32, n31: f32, n32: f32, n33: f32) {
+    pub fn set(
+        &mut self,
+        n11: f32,
+        n12: f32,
+        n13: f32,
+        n21: f32,
+        n22: f32,
+        n23: f32,
+        n31: f32,
+        n32: f32,
+        n33: f32,
+    ) {
         let te = &mut self.elements;
         te[0] = n11;
         te[1] = n21;
@@ -122,9 +135,7 @@ impl Matrix3 {
     pub fn set_from_matrix4(&mut self, m: &Matrix4) {
         let me = &m.elements;
         self.set(
-            me[0], me[4], me[8],
-            me[1], me[5], me[9],
-            me[2], me[6], me[10],
+            me[0], me[4], me[8], me[1], me[5], me[9], me[2], me[6], me[10],
         );
     }
 
@@ -314,7 +325,16 @@ impl Matrix3 {
     /// Sets the UV transform matrix from offset, repeat, rotation and center.
     ///
     /// Three.js parity: `m.setUvTransform(tx, ty, sx, sy, rotation, cx, cy)`.
-    pub fn set_uv_transform(&mut self, tx: f32, ty: f32, sx: f32, sy: f32, rotation: f32, cx: f32, cy: f32) {
+    pub fn set_uv_transform(
+        &mut self,
+        tx: f32,
+        ty: f32,
+        sx: f32,
+        sy: f32,
+        rotation: f32,
+        cx: f32,
+        cy: f32,
+    ) {
         let c = rotation.cos();
         let s = rotation.sin();
 
@@ -517,7 +537,9 @@ impl From<Matrix3> for glam::Mat3 {
 impl From<glam::Mat3> for Matrix3 {
     /// Converts a `glam::Mat3` into a `Matrix3` (both are column-major).
     fn from(m: glam::Mat3) -> Self {
-        Self { elements: m.to_cols_array() }
+        Self {
+            elements: m.to_cols_array(),
+        }
     }
 }
 
@@ -564,7 +586,10 @@ mod tests {
         // JS: m.set(11,12,13, 21,22,23, 31,32,33) -> column-major storage
         let mut m = Matrix3::new();
         m.set(11.0, 12.0, 13.0, 21.0, 22.0, 23.0, 31.0, 32.0, 33.0);
-        assert_eq!(m.elements, [11.0, 21.0, 31.0, 12.0, 22.0, 32.0, 13.0, 23.0, 33.0]);
+        assert_eq!(
+            m.elements,
+            [11.0, 21.0, 31.0, 12.0, 22.0, 32.0, 13.0, 23.0, 33.0]
+        );
     }
 
     #[test]
@@ -583,10 +608,7 @@ mod tests {
     fn matrix3_set_from_matrix4() {
         let mut m4 = Matrix4::identity();
         m4.set(
-            1.0, 2.0, 3.0, 4.0,
-            5.0, 6.0, 7.0, 8.0,
-            9.0, 10.0, 11.0, 12.0,
-            13.0, 14.0, 15.0, 16.0,
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0,
         );
         let mut m3 = Matrix3::new();
         m3.set_from_matrix4(&m4);
@@ -605,7 +627,8 @@ mod tests {
         // from_array is column-major, so a has rows [1,4,7; 2,5,8; 3,6,9]
         // and b has rows [9,6,3; 8,5,2; 7,4,1]. a*b (row-major) is:
         // row0 = [90, 54, 18], row1 = [114, 69, 24], row2 = [138, 84, 30]
-        let expected = Matrix3::from_array(&[90.0, 114.0, 138.0, 54.0, 69.0, 84.0, 18.0, 24.0, 30.0]);
+        let expected =
+            Matrix3::from_array(&[90.0, 114.0, 138.0, 54.0, 69.0, 84.0, 18.0, 24.0, 30.0]);
         assert_eq!(ab, expected);
 
         // b * a is different (non-commutative)
@@ -706,7 +729,10 @@ mod tests {
         let m4 = Matrix4::make_scale(2.0, 1.0, 1.0);
         let mut n = Matrix3::new();
         n.get_normal_matrix(&m4);
-        assert_close(&n, &Matrix3::from_array(&[0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
+        assert_close(
+            &n,
+            &Matrix3::from_array(&[0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+        );
 
         // pure rotation: normal matrix == the rotation itself ((R^-1)^T == R)
         let m4 = Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -719,7 +745,8 @@ mod tests {
 
         // rotation * non-uniform scale: M = R*S, normal = R * S^-1
         // R = rotZ90, S = diag(2,1,1) -> normal = [0,-1,0; 0.5,0,0; 0,0,1]
-        let q = Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let q =
+            Quaternion::from_axis_angle(&Vector3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
         let m4 = Matrix4::compose(
             &Vector3::new(0.0, 0.0, 0.0),
             &q,
@@ -916,7 +943,10 @@ mod tests {
         let gab: glam::Mat3 = ga * gb;
         let expected = Matrix3::from(gab);
         for i in 0..9 {
-            let scale = ab.elements[i].abs().max(expected.elements[i].abs()).max(1.0);
+            let scale = ab.elements[i]
+                .abs()
+                .max(expected.elements[i].abs())
+                .max(1.0);
             assert!(
                 (ab.elements[i] - expected.elements[i]).abs() <= 1e-5 * scale,
                 "element {i} differs: {ab:?} vs {expected:?}"
@@ -926,7 +956,10 @@ mod tests {
         // determinant parity
         let det = a.determinant();
         let gdet = ga.determinant();
-        assert!((det - gdet).abs() <= 1e-4 * gdet.abs(), "det {det} vs {gdet}");
+        assert!(
+            (det - gdet).abs() <= 1e-4 * gdet.abs(),
+            "det {det} vs {gdet}"
+        );
 
         // invert parity
         let mut inv = a;
@@ -934,7 +967,10 @@ mod tests {
         let ginv = ga.inverse();
         let expected = Matrix3::from(ginv);
         for i in 0..9 {
-            let scale = inv.elements[i].abs().max(expected.elements[i].abs()).max(1.0);
+            let scale = inv.elements[i]
+                .abs()
+                .max(expected.elements[i].abs())
+                .max(1.0);
             assert!(
                 (inv.elements[i] - expected.elements[i]).abs() <= 1e-4 * scale,
                 "inv element {i} differs"

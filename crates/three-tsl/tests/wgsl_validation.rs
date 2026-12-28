@@ -21,7 +21,7 @@
     clippy::float_cmp,
     clippy::items_after_statements,
     unused_results,
-    unused_qualifications,
+    unused_qualifications
 )]
 
 use std::collections::HashSet;
@@ -36,7 +36,9 @@ use three_tsl::prelude::*;
 /// Compiles a two-stage shader.
 fn compile(name: &str, vertex: NodeId, fragment: NodeId, arena: NodeArena) -> String {
     let shader = Shader::new(name.to_owned(), vertex, fragment, arena);
-    shader.compile_to_wgsl().unwrap_or_else(|error| panic!("{name}: {error}"))
+    shader
+        .compile_to_wgsl()
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
 /// Parses `wgsl` with naga, panicking with the source on failure.
@@ -52,7 +54,9 @@ fn extract_locations(section: &str) -> Vec<u32> {
     while let Some(index) = rest.find("@location") {
         let after = &rest[index + "@location".len()..];
         let Some(open) = after.find('(') else { break };
-        let Some(close_rel) = after[open..].find(')') else { break };
+        let Some(close_rel) = after[open..].find(')') else {
+            break;
+        };
         let number = &after[open + 1..open + close_rel];
         if let Ok(location) = number.trim().parse::<u32>() {
             locations.push(location);
@@ -90,14 +94,19 @@ fn assert_no_duplicate_bindings(wgsl: &str) {
     // function signature (up to the opening brace) for `@location(N)`.
     let mut section_start = 0;
     let mut sections: Vec<(&str, usize)> = Vec::new();
-    for (index, matched) in wgsl.match_indices("@vertex").chain(wgsl.match_indices("@fragment")) {
+    for (index, matched) in wgsl
+        .match_indices("@vertex")
+        .chain(wgsl.match_indices("@fragment"))
+    {
         let _ = matched;
         sections.push((&wgsl[section_start..index], section_start));
         section_start = index;
     }
     sections.push((&wgsl[section_start..], section_start));
     for (section, _) in sections {
-        let Some(brace) = section.find('{') else { continue };
+        let Some(brace) = section.find('{') else {
+            continue;
+        };
         let signature = &section[..brace];
         let locations = extract_locations(signature);
         let mut seen: HashSet<u32> = HashSet::new();
@@ -175,7 +184,11 @@ fn texture_shader() -> String {
     let uv = uv(&mut arena);
     // Textures are registered as uniforms; the node is a placeholder handle.
     let texture = arena.insert(Node::Vec4([0.0; 4]));
-    let sample = arena.insert(Node::TextureSample { texture, uv, sampler: None });
+    let sample = arena.insert(Node::TextureSample {
+        texture,
+        uv,
+        sampler: None,
+    });
     let shader = Shader::new("texture".to_owned(), position(&mut arena), sample, arena);
     let mut builder = NodeBuilder::new(&shader.arena);
     builder
@@ -215,7 +228,10 @@ fn wgsl_validation_all_shaders() {
         // Phase 1: source-level parse + validate.
         let validated = validate_wgsl(&wgsl)
             .unwrap_or_else(|error| panic!("{name}: {error}\n--- source ---\n{wgsl}"));
-        assert!(validated.entry_point_count() >= 1, "{name}: no entry points");
+        assert!(
+            validated.entry_point_count() >= 1,
+            "{name}: no entry points"
+        );
         assert_eq!(validated.source, wgsl, "{name}: source must be preserved");
 
         // Phase 2: module-level validate (the second half of the contract).
@@ -256,7 +272,9 @@ fn main() -> Out {
 
     // `is_valid_wgsl` convenience wrapper.
     assert!(!is_valid_wgsl("garbage"));
-    assert!(is_valid_wgsl("@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }"));
+    assert!(is_valid_wgsl(
+        "@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }"
+    ));
 }
 
 #[test]
@@ -277,25 +295,37 @@ fn wgsl_validation_deterministic() {
     let first = pbr_shader();
     for iteration in 0..5 {
         let again = pbr_shader();
-        assert_eq!(first, again, "iteration {iteration}: PBR output must be deterministic");
+        assert_eq!(
+            first, again,
+            "iteration {iteration}: PBR output must be deterministic"
+        );
     }
 
     let fog = fog_tonemapping_shader();
     for iteration in 0..5 {
         let again = fog_tonemapping_shader();
-        assert_eq!(fog, again, "iteration {iteration}: fog output must be deterministic");
+        assert_eq!(
+            fog, again,
+            "iteration {iteration}: fog output must be deterministic"
+        );
     }
 
     let skin = skinning_shader();
     for iteration in 0..5 {
         let again = skinning_shader();
-        assert_eq!(skin, again, "iteration {iteration}: skinning output must be deterministic");
+        assert_eq!(
+            skin, again,
+            "iteration {iteration}: skinning output must be deterministic"
+        );
     }
 
     let texture = texture_shader();
     for iteration in 0..5 {
         let again = texture_shader();
-        assert_eq!(texture, again, "iteration {iteration}: texture output must be deterministic");
+        assert_eq!(
+            texture, again,
+            "iteration {iteration}: texture output must be deterministic"
+        );
     }
 }
 
@@ -319,7 +349,10 @@ fn wgsl_validation_deterministic_across_uniform_order() {
 
     let out_a = shader_a.compile_to_wgsl().expect("a");
     let out_b = shader_b.compile_to_wgsl().expect("b");
-    assert_eq!(out_a, out_b, "uniform insertion order must not affect output");
+    assert_eq!(
+        out_a, out_b,
+        "uniform insertion order must not affect output"
+    );
 }
 
 #[test]
@@ -444,7 +477,11 @@ fn main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let module = parse_module(&emitted);
     for (_, variable) in module.global_variables.iter() {
         if let Some(binding) = variable.binding {
-            assert!(binding.group <= 2, "unexpected bind group {}", binding.group);
+            assert!(
+                binding.group <= 2,
+                "unexpected bind group {}",
+                binding.group
+            );
         }
     }
 }

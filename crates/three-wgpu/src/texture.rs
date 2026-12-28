@@ -75,8 +75,7 @@ use wgpu::{
     PrimitiveTopology, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor,
     SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderStages, StoreOp,
     TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureDimension, TextureFormat,
-    TextureSampleType, TextureUsages, TextureViewDescriptor, TextureViewDimension,
-    VertexState,
+    TextureSampleType, TextureUsages, TextureViewDescriptor, TextureViewDimension, VertexState,
 };
 
 use crate::buffer::{GpuBuffer, GpuBufferDescriptor};
@@ -167,11 +166,7 @@ impl TextureSize {
     /// Converts to a `three_math::Vector3` (upstream `getSize` return type).
     #[must_use]
     pub fn to_vector3(&self) -> three_math::Vector3 {
-        three_math::Vector3::new(
-            self.width as f32,
-            self.height as f32,
-            self.depth as f32,
-        )
+        three_math::Vector3::new(self.width as f32, self.height as f32, self.depth as f32)
     }
 
     /// Converts to a [`wgpu::Extent3d`].
@@ -220,7 +215,10 @@ impl TextureKind {
     pub fn from_texture(texture: &Texture) -> Self {
         if texture.is_array_texture {
             TextureKind::Texture2DArray
-        } else if matches!(texture.format, PixelFormat::Depth | PixelFormat::DepthStencil) {
+        } else if matches!(
+            texture.format,
+            PixelFormat::Depth | PixelFormat::DepthStencil
+        ) {
             TextureKind::Depth
         } else {
             TextureKind::Texture2D
@@ -306,13 +304,11 @@ pub fn texture_format_with(
             }),
             PixelType::UnsignedInt => Ok(TextureFormat::Rgba32Uint),
             PixelType::Int => Ok(TextureFormat::Rgba32Sint),
-            PixelType::UnsignedByte => {
-                Ok(if srgb {
-                    TextureFormat::Rgba8UnormSrgb
-                } else {
-                    TextureFormat::Rgba8Unorm
-                })
-            }
+            PixelType::UnsignedByte => Ok(if srgb {
+                TextureFormat::Rgba8UnormSrgb
+            } else {
+                TextureFormat::Rgba8Unorm
+            }),
             PixelType::HalfFloat => Ok(TextureFormat::Rgba16Float),
             PixelType::Float => Ok(TextureFormat::Rgba32Float),
             _ => Err(TextureError::UnsupportedType(format, type_)),
@@ -418,7 +414,10 @@ pub fn bytes_per_texel(format: TextureFormat) -> Option<u32> {
     // 8-bit formats
     if matches!(
         format,
-        TextureFormat::R8Unorm | TextureFormat::R8Snorm | TextureFormat::R8Uint | TextureFormat::R8Sint
+        TextureFormat::R8Unorm
+            | TextureFormat::R8Snorm
+            | TextureFormat::R8Uint
+            | TextureFormat::R8Sint
     ) {
         return Some(1);
     }
@@ -480,7 +479,10 @@ pub fn bytes_per_texel(format: TextureFormat) -> Option<u32> {
         return Some(8);
     }
     // 128-bit formats
-    if matches!(format, TextureFormat::Rgba32Uint | TextureFormat::Rgba32Sint | TextureFormat::Rgba32Float) {
+    if matches!(
+        format,
+        TextureFormat::Rgba32Uint | TextureFormat::Rgba32Sint | TextureFormat::Rgba32Float
+    ) {
         return Some(16);
     }
     None
@@ -494,13 +496,29 @@ pub fn bytes_per_texel(format: TextureFormat) -> Option<u32> {
 #[must_use]
 pub fn format_sample_type(format: TextureFormat) -> TextureSampleType {
     match format {
-        TextureFormat::R8Uint | TextureFormat::Rg8Uint | TextureFormat::Rgba8Uint | TextureFormat::R16Uint | TextureFormat::Rg16Uint | TextureFormat::Rgba16Uint | TextureFormat::R32Uint | TextureFormat::Rg32Uint
+        TextureFormat::R8Uint
+        | TextureFormat::Rg8Uint
+        | TextureFormat::Rgba8Uint
+        | TextureFormat::R16Uint
+        | TextureFormat::Rg16Uint
+        | TextureFormat::Rgba16Uint
+        | TextureFormat::R32Uint
+        | TextureFormat::Rg32Uint
         | TextureFormat::Rgba32Uint => TextureSampleType::Uint,
-        TextureFormat::R8Sint | TextureFormat::Rg8Sint | TextureFormat::Rgba8Sint | TextureFormat::R16Sint | TextureFormat::Rg16Sint | TextureFormat::Rgba16Sint | TextureFormat::R32Sint | TextureFormat::Rg32Sint
+        TextureFormat::R8Sint
+        | TextureFormat::Rg8Sint
+        | TextureFormat::Rgba8Sint
+        | TextureFormat::R16Sint
+        | TextureFormat::Rg16Sint
+        | TextureFormat::Rgba16Sint
+        | TextureFormat::R32Sint
+        | TextureFormat::Rg32Sint
         | TextureFormat::Rgba32Sint => TextureSampleType::Sint,
-        TextureFormat::Depth16Unorm | TextureFormat::Depth24Plus | TextureFormat::Depth32Float | TextureFormat::Depth24PlusStencil8 | TextureFormat::Depth32FloatStencil8 => {
-            TextureSampleType::Depth
-        }
+        TextureFormat::Depth16Unorm
+        | TextureFormat::Depth24Plus
+        | TextureFormat::Depth32Float
+        | TextureFormat::Depth24PlusStencil8
+        | TextureFormat::Depth32FloatStencil8 => TextureSampleType::Depth,
         _ => TextureSampleType::Float { filterable: true },
     }
 }
@@ -571,7 +589,9 @@ impl GpuTextureDescriptor {
             sample_count: 1,
             dimension: TextureDimension::D2,
             format,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
             view_formats: Vec::new(),
             texture_binding_view_dimension: None,
         }
@@ -698,14 +718,13 @@ impl GpuTexture {
     pub fn new(device: &wgpu::Device, descriptor: &GpuTextureDescriptor) -> Self {
         let texture = device.create_texture(&descriptor.to_wgpu());
         let view = texture.create_view(&TextureViewDescriptor::default());
-        let view_dimension = descriptor.texture_binding_view_dimension.unwrap_or(match (
-            descriptor.dimension,
-            descriptor.size.depth,
-        ) {
-            (TextureDimension::D3, _) => TextureViewDimension::D3,
-            (_, depth) if depth > 1 => TextureViewDimension::D2Array,
-            _ => TextureViewDimension::D2,
-        });
+        let view_dimension = descriptor.texture_binding_view_dimension.unwrap_or(
+            match (descriptor.dimension, descriptor.size.depth) {
+                (TextureDimension::D3, _) => TextureViewDimension::D3,
+                (_, depth) if depth > 1 => TextureViewDimension::D2Array,
+                _ => TextureViewDimension::D2,
+            },
+        );
         Self {
             view_dimension,
             format: descriptor.format,
@@ -795,11 +814,7 @@ impl GpuTexture {
     /// # Errors
     ///
     /// Returns [`TextureError::Resize`] when the new texture cannot be created.
-    pub fn resize(
-        &mut self,
-        device: &wgpu::Device,
-        size: TextureSize,
-    ) -> Result<(), TextureError> {
+    pub fn resize(&mut self, device: &wgpu::Device, size: TextureSize) -> Result<(), TextureError> {
         if size == self.size && self.mip_level_count > 0 {
             return Ok(());
         }
@@ -814,8 +829,7 @@ impl GpuTexture {
             view_formats: Vec::new(),
             texture_binding_view_dimension: Some(self.view_dimension),
         };
-        let texture = device
-            .create_texture(&descriptor.to_wgpu());
+        let texture = device.create_texture(&descriptor.to_wgpu());
         let view = texture.create_view(&TextureViewDescriptor::default());
         self.texture.destroy();
         self.texture = texture;
@@ -906,9 +920,7 @@ impl GpuTexture {
         mip_level: u32,
         origin_z: u32,
     ) -> Result<(), TextureError> {
-        let expected = width
-            .saturating_mul(height)
-            .saturating_mul(4) as usize;
+        let expected = width.saturating_mul(height).saturating_mul(4) as usize;
         if data.len() < expected {
             return Err(TextureError::DataLengthMismatch {
                 actual: data.len(),
@@ -970,7 +982,10 @@ impl GpuTexture {
         if flip_y {
             bytes = flip_rows_rgba8(&bytes, width, height);
         }
-        if matches!(self.format, TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb) {
+        if matches!(
+            self.format,
+            TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb
+        ) {
             swap_r_b(&mut bytes);
         }
         self.write_rgba8(queue, &bytes, width, height, false, mip_level, origin_z)
@@ -992,8 +1007,8 @@ impl GpuTexture {
         mipmaps: &[Mipmap],
         flip_y: bool,
     ) -> Result<(), TextureError> {
-        let bytes_per_texel = bytes_per_texel(self.format)
-            .ok_or(TextureError::UnsupportedFormat(self.format))?;
+        let bytes_per_texel =
+            bytes_per_texel(self.format).ok_or(TextureError::UnsupportedFormat(self.format))?;
         for (level, mipmap) in mipmaps.iter().enumerate() {
             let level = u32::try_from(level).unwrap_or(u32::MAX);
             let bytes_per_row = mipmap.width.saturating_mul(bytes_per_texel);
@@ -1092,8 +1107,8 @@ impl GpuTexture {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<Vec<u8>, TextureError> {
-        let bytes_per_texel = bytes_per_texel(self.format)
-            .ok_or(TextureError::UnsupportedFormat(self.format))?;
+        let bytes_per_texel =
+            bytes_per_texel(self.format).ok_or(TextureError::UnsupportedFormat(self.format))?;
         let width = self.size.width;
         let height = self.size.height;
         let unpadded_bytes_per_row = width.saturating_mul(bytes_per_texel);
@@ -1147,11 +1162,7 @@ impl GpuTexture {
 /// Returns `value >> level`, clamped to a minimum of 1 (const-friendly `max`).
 const fn shift_max(value: u32, level: u32) -> u32 {
     let shifted = value >> level;
-    if shifted == 0 {
-        1
-    } else {
-        shifted
-    }
+    if shifted == 0 { 1 } else { shifted }
 }
 
 /// Returns `true` for 8-bit RGBA / BGRA color formats.
@@ -1349,8 +1360,8 @@ pub fn sampler_descriptor(texture: &Texture) -> SamplerDescriptor<'_> {
         && descriptor.min_filter == wgpu::FilterMode::Linear
         && descriptor.mipmap_filter == wgpu::MipmapFilterMode::Linear
     {
-        descriptor.anisotropy_clamp = u16::try_from(texture.anisotropy.max(1.0) as u32)
-            .unwrap_or(u16::MAX);
+        descriptor.anisotropy_clamp =
+            u16::try_from(texture.anisotropy.max(1.0) as u32).unwrap_or(u16::MAX);
     }
     descriptor
 }
@@ -2035,8 +2046,8 @@ impl Textures {
         let kind = TextureKind::from_texture(texture);
         let mut gpu = build_gpu_texture(device, texture, size, kind)?;
         if texture.mipmaps.is_empty() {
-            let bytes_per_texel = bytes_per_texel(gpu.format)
-                .ok_or(TextureError::UnsupportedFormat(gpu.format))?;
+            let bytes_per_texel =
+                bytes_per_texel(gpu.format).ok_or(TextureError::UnsupportedFormat(gpu.format))?;
             let bytes_per_row = data_texture.width.saturating_mul(bytes_per_texel);
             let extent = Extent3d {
                 width: data_texture.width,
@@ -2135,11 +2146,7 @@ impl Textures {
     /// Default textures are created once per format and cloned (the underlying
     /// GPU texture is shared).
     #[must_use]
-    pub fn default_texture(
-        &mut self,
-        device: &wgpu::Device,
-        format: TextureFormat,
-    ) -> GpuTexture {
+    pub fn default_texture(&mut self, device: &wgpu::Device, format: TextureFormat) -> GpuTexture {
         self.defaults
             .entry(format)
             .or_insert_with(|| {
@@ -2163,12 +2170,9 @@ impl Textures {
         self.cube_defaults
             .entry(format)
             .or_insert_with(|| {
-                let descriptor = GpuTextureDescriptor::new(
-                    format,
-                    TextureSize::new(1, 1, 6),
-                )
-                .with_label("default-cube-texture")
-                .with_binding_view_dimension(TextureViewDimension::Cube);
+                let descriptor = GpuTextureDescriptor::new(format, TextureSize::new(1, 1, 6))
+                    .with_label("default-cube-texture")
+                    .with_binding_view_dimension(TextureViewDimension::Cube);
                 let mut texture = GpuTexture::new(device, &descriptor);
                 texture.is_default = true;
                 texture
@@ -2188,9 +2192,7 @@ impl Textures {
         texture: &Texture,
     ) -> (String, wgpu::Sampler) {
         let key = sampler_key(texture);
-        let gpu_sampler = self
-            .sampler_cache
-            .get_or_create(device, &key, texture);
+        let gpu_sampler = self.sampler_cache.get_or_create(device, &key, texture);
         sampler.set_sampler_key(&key);
         sampler.generation = Some(texture.version);
         (key, gpu_sampler)
@@ -2230,7 +2232,10 @@ impl Default for Textures {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the counts are the useful ones")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "wgpu handles are opaque; the counts are the useful ones"
+)]
 impl std::fmt::Debug for Textures {
     /// Formats the texture manager without the GPU handles.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2268,7 +2273,8 @@ fn build_gpu_texture(
     if kind == TextureKind::Cube && !texture.mipmaps.is_empty() {
         levels = levels.saturating_add(1);
     }
-    let mut usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC;
+    let mut usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC;
     if kind == TextureKind::Storage {
         usage |= TextureUsages::STORAGE_BINDING;
     }
@@ -2731,19 +2737,41 @@ mod tests {
         let size = TextureSize::from_texture(&texture);
         assert_eq!(size, TextureSize::new(64, 32, 1));
         assert_eq!(size.to_vector3(), three_math::Vector3::new(64.0, 32.0, 1.0));
-        assert_eq!(size.to_extent3d(), Extent3d { width: 64, height: 32, depth_or_array_layers: 1 });
+        assert_eq!(
+            size.to_extent3d(),
+            Extent3d {
+                width: 64,
+                height: 32,
+                depth_or_array_layers: 1
+            }
+        );
         // No image -> 1x1x1 (upstream `image.width || 1`).
-        assert_eq!(TextureSize::from_texture(&Texture::new()), TextureSize::one());
-        assert_eq!(TextureSize::from_texture(&Texture::with_data(TextureData::Data(vec![0u8; 4]))), TextureSize::one());
+        assert_eq!(
+            TextureSize::from_texture(&Texture::new()),
+            TextureSize::one()
+        );
+        assert_eq!(
+            TextureSize::from_texture(&Texture::with_data(TextureData::Data(vec![0u8; 4]))),
+            TextureSize::one()
+        );
         // Data textures carry their dimensions on the wrapper.
         let data_texture = DataTexture::new(vec![0u8; 16], 4, 4);
-        assert_eq!(TextureSize::from_data_texture(&data_texture), TextureSize::new(4, 4, 1));
+        assert_eq!(
+            TextureSize::from_data_texture(&data_texture),
+            TextureSize::new(4, 4, 1)
+        );
         // Cube textures have depth 6.
         let faces: Vec<DynamicImage> = (0..6).map(|_| rgba(8, 8)).collect();
         let cube = CubeTexture::with_images(faces);
-        assert_eq!(TextureSize::from_cube_texture(&cube), TextureSize::new(8, 8, 6));
+        assert_eq!(
+            TextureSize::from_cube_texture(&cube),
+            TextureSize::new(8, 8, 6)
+        );
         let empty_cube = CubeTexture::new();
-        assert_eq!(TextureSize::from_cube_texture(&empty_cube), TextureSize::new(1, 1, 6));
+        assert_eq!(
+            TextureSize::from_cube_texture(&empty_cube),
+            TextureSize::new(1, 1, 6)
+        );
     }
 
     #[test]
@@ -2762,12 +2790,18 @@ mod tests {
         let mut texture = Texture::with_image(rgba(128, 64));
         texture.name = "albedo".to_string();
         texture.mark_needs_update();
-        assert_eq!(TextureSize::from_texture(&texture), TextureSize::new(128, 64, 1));
+        assert_eq!(
+            TextureSize::from_texture(&texture),
+            TextureSize::new(128, 64, 1)
+        );
         assert_eq!(texture.image().as_image().unwrap().width(), 128);
         assert_eq!(texture.version, 1);
         // Cloning keeps the image.
         let cloned = texture.clone();
-        assert_eq!(TextureSize::from_texture(&cloned), TextureSize::new(128, 64, 1));
+        assert_eq!(
+            TextureSize::from_texture(&cloned),
+            TextureSize::new(128, 64, 1)
+        );
         // A texture without an image falls back to 1x1x1.
         let empty = Texture::new();
         assert_eq!(TextureSize::from_texture(&empty), TextureSize::one());
@@ -2777,19 +2811,34 @@ mod tests {
     fn texture_kind_inference() {
         let texture = Texture::new();
         assert_eq!(TextureKind::from_texture(&texture), TextureKind::Texture2D);
-        assert_eq!(TextureKind::from_texture(&texture).dimension(), TextureDimension::D2);
-        assert_eq!(TextureKind::from_texture(&texture).view_dimension(), TextureViewDimension::D2);
+        assert_eq!(
+            TextureKind::from_texture(&texture).dimension(),
+            TextureDimension::D2
+        );
+        assert_eq!(
+            TextureKind::from_texture(&texture).view_dimension(),
+            TextureViewDimension::D2
+        );
         let mut array = Texture::new();
         array.is_array_texture = true;
-        assert_eq!(TextureKind::from_texture(&array), TextureKind::Texture2DArray);
-        assert_eq!(TextureKind::from_texture(&array).view_dimension(), TextureViewDimension::D2Array);
+        assert_eq!(
+            TextureKind::from_texture(&array),
+            TextureKind::Texture2DArray
+        );
+        assert_eq!(
+            TextureKind::from_texture(&array).view_dimension(),
+            TextureViewDimension::D2Array
+        );
         let mut depth = Texture::new();
         depth.format = PixelFormat::Depth;
         assert_eq!(TextureKind::from_texture(&depth), TextureKind::Depth);
         assert!(TextureKind::Cube.is_cube());
         assert!(TextureKind::Depth.is_depth());
         assert_eq!(TextureKind::Texture3D.dimension(), TextureDimension::D3);
-        assert_eq!(TextureKind::Texture3D.view_dimension(), TextureViewDimension::D3);
+        assert_eq!(
+            TextureKind::Texture3D.view_dimension(),
+            TextureViewDimension::D3
+        );
     }
 
     #[test]
@@ -2798,32 +2847,110 @@ mod tests {
         use three_materials::PixelType::*;
         let srgb = ColorSpace::Srgb;
         let linear = ColorSpace::LinearSrgb;
-        assert_eq!(texture_format(Rgba, UnsignedByte, srgb).unwrap(), TextureFormat::Rgba8UnormSrgb);
-        assert_eq!(texture_format(Rgba, UnsignedByte, linear).unwrap(), TextureFormat::Rgba8Unorm);
-        assert_eq!(texture_format(Rgba, Float, linear).unwrap(), TextureFormat::Rgba32Float);
-        assert_eq!(texture_format(Rgba, HalfFloat, linear).unwrap(), TextureFormat::Rgba16Float);
-        assert_eq!(texture_format(Rgba, Byte, linear).unwrap(), TextureFormat::Rgba8Snorm);
-        assert_eq!(texture_format(Rgba, Int, linear).unwrap(), TextureFormat::Rgba32Sint);
-        assert_eq!(texture_format(Rgba, UnsignedInt, linear).unwrap(), TextureFormat::Rgba32Uint);
-        assert_eq!(texture_format(Rgba, UnsignedShort, linear).unwrap(), TextureFormat::Rgba16Uint);
-        assert_eq!(texture_format_with(Rgba, UnsignedShort, linear, true, true).unwrap(), TextureFormat::Rgba16Unorm);
-        assert_eq!(texture_format(Rgba, Short, linear).unwrap(), TextureFormat::Rgba16Sint);
-        assert_eq!(texture_format_with(Rgba, Short, linear, true, true).unwrap(), TextureFormat::Rgba16Snorm);
-        assert_eq!(texture_format(Red, UnsignedByte, linear).unwrap(), TextureFormat::R8Unorm);
-        assert_eq!(texture_format(Red, Float, linear).unwrap(), TextureFormat::R32Float);
-        assert_eq!(texture_format(Rg, UnsignedByte, linear).unwrap(), TextureFormat::Rg8Unorm);
-        assert_eq!(texture_format(Rg, Float, linear).unwrap(), TextureFormat::Rg32Float);
-        assert_eq!(texture_format(Rgb, UnsignedInt5999, linear).unwrap(), TextureFormat::Rgb9e5Ufloat);
-        assert_eq!(texture_format(Rgb, UnsignedInt101111, linear).unwrap(), TextureFormat::Rg11b10Ufloat);
-        assert_eq!(texture_format(Depth, UnsignedShort, linear).unwrap(), TextureFormat::Depth16Unorm);
-        assert_eq!(texture_format(Depth, UnsignedInt, linear).unwrap(), TextureFormat::Depth24Plus);
-        assert_eq!(texture_format(Depth, Float, linear).unwrap(), TextureFormat::Depth32Float);
-        assert_eq!(texture_format(DepthStencil, UnsignedInt248, linear).unwrap(), TextureFormat::Depth24PlusStencil8);
-        assert_eq!(texture_format(DepthStencil, Float, linear).unwrap(), TextureFormat::Depth32FloatStencil8);
-        assert_eq!(texture_format(RedInteger, Int, linear).unwrap(), TextureFormat::R32Sint);
-        assert_eq!(texture_format(RedInteger, UnsignedInt, linear).unwrap(), TextureFormat::R32Uint);
-        assert_eq!(texture_format(RgInteger, Int, linear).unwrap(), TextureFormat::Rg32Sint);
-        assert_eq!(texture_format(RgbaInteger, UnsignedInt, linear).unwrap(), TextureFormat::Rgba32Uint);
+        assert_eq!(
+            texture_format(Rgba, UnsignedByte, srgb).unwrap(),
+            TextureFormat::Rgba8UnormSrgb
+        );
+        assert_eq!(
+            texture_format(Rgba, UnsignedByte, linear).unwrap(),
+            TextureFormat::Rgba8Unorm
+        );
+        assert_eq!(
+            texture_format(Rgba, Float, linear).unwrap(),
+            TextureFormat::Rgba32Float
+        );
+        assert_eq!(
+            texture_format(Rgba, HalfFloat, linear).unwrap(),
+            TextureFormat::Rgba16Float
+        );
+        assert_eq!(
+            texture_format(Rgba, Byte, linear).unwrap(),
+            TextureFormat::Rgba8Snorm
+        );
+        assert_eq!(
+            texture_format(Rgba, Int, linear).unwrap(),
+            TextureFormat::Rgba32Sint
+        );
+        assert_eq!(
+            texture_format(Rgba, UnsignedInt, linear).unwrap(),
+            TextureFormat::Rgba32Uint
+        );
+        assert_eq!(
+            texture_format(Rgba, UnsignedShort, linear).unwrap(),
+            TextureFormat::Rgba16Uint
+        );
+        assert_eq!(
+            texture_format_with(Rgba, UnsignedShort, linear, true, true).unwrap(),
+            TextureFormat::Rgba16Unorm
+        );
+        assert_eq!(
+            texture_format(Rgba, Short, linear).unwrap(),
+            TextureFormat::Rgba16Sint
+        );
+        assert_eq!(
+            texture_format_with(Rgba, Short, linear, true, true).unwrap(),
+            TextureFormat::Rgba16Snorm
+        );
+        assert_eq!(
+            texture_format(Red, UnsignedByte, linear).unwrap(),
+            TextureFormat::R8Unorm
+        );
+        assert_eq!(
+            texture_format(Red, Float, linear).unwrap(),
+            TextureFormat::R32Float
+        );
+        assert_eq!(
+            texture_format(Rg, UnsignedByte, linear).unwrap(),
+            TextureFormat::Rg8Unorm
+        );
+        assert_eq!(
+            texture_format(Rg, Float, linear).unwrap(),
+            TextureFormat::Rg32Float
+        );
+        assert_eq!(
+            texture_format(Rgb, UnsignedInt5999, linear).unwrap(),
+            TextureFormat::Rgb9e5Ufloat
+        );
+        assert_eq!(
+            texture_format(Rgb, UnsignedInt101111, linear).unwrap(),
+            TextureFormat::Rg11b10Ufloat
+        );
+        assert_eq!(
+            texture_format(Depth, UnsignedShort, linear).unwrap(),
+            TextureFormat::Depth16Unorm
+        );
+        assert_eq!(
+            texture_format(Depth, UnsignedInt, linear).unwrap(),
+            TextureFormat::Depth24Plus
+        );
+        assert_eq!(
+            texture_format(Depth, Float, linear).unwrap(),
+            TextureFormat::Depth32Float
+        );
+        assert_eq!(
+            texture_format(DepthStencil, UnsignedInt248, linear).unwrap(),
+            TextureFormat::Depth24PlusStencil8
+        );
+        assert_eq!(
+            texture_format(DepthStencil, Float, linear).unwrap(),
+            TextureFormat::Depth32FloatStencil8
+        );
+        assert_eq!(
+            texture_format(RedInteger, Int, linear).unwrap(),
+            TextureFormat::R32Sint
+        );
+        assert_eq!(
+            texture_format(RedInteger, UnsignedInt, linear).unwrap(),
+            TextureFormat::R32Uint
+        );
+        assert_eq!(
+            texture_format(RgInteger, Int, linear).unwrap(),
+            TextureFormat::Rg32Sint
+        );
+        assert_eq!(
+            texture_format(RgbaInteger, UnsignedInt, linear).unwrap(),
+            TextureFormat::Rgba32Uint
+        );
         // Unsupported combinations.
         assert!(texture_format(Alpha, UnsignedByte, linear).is_err());
         assert!(texture_format(Rgba, UnsignedShort4444, linear).is_err());
@@ -2845,31 +2972,56 @@ mod tests {
 
     #[test]
     fn format_sample_type_parity() {
-        assert_eq!(format_sample_type(TextureFormat::Rgba8Unorm), TextureSampleType::Float { filterable: true });
-        assert_eq!(format_sample_type(TextureFormat::Rgba8Uint), TextureSampleType::Uint);
-        assert_eq!(format_sample_type(TextureFormat::Rgba32Sint), TextureSampleType::Sint);
-        assert_eq!(format_sample_type(TextureFormat::Depth24Plus), TextureSampleType::Depth);
-        assert_eq!(sampler_binding_type(TextureSampleType::Float { filterable: true }), SamplerBindingType::Filtering);
-        assert_eq!(sampler_binding_type(TextureSampleType::Float { filterable: false }), SamplerBindingType::NonFiltering);
-        assert_eq!(sampler_binding_type(TextureSampleType::Uint), SamplerBindingType::NonFiltering);
+        assert_eq!(
+            format_sample_type(TextureFormat::Rgba8Unorm),
+            TextureSampleType::Float { filterable: true }
+        );
+        assert_eq!(
+            format_sample_type(TextureFormat::Rgba8Uint),
+            TextureSampleType::Uint
+        );
+        assert_eq!(
+            format_sample_type(TextureFormat::Rgba32Sint),
+            TextureSampleType::Sint
+        );
+        assert_eq!(
+            format_sample_type(TextureFormat::Depth24Plus),
+            TextureSampleType::Depth
+        );
+        assert_eq!(
+            sampler_binding_type(TextureSampleType::Float { filterable: true }),
+            SamplerBindingType::Filtering
+        );
+        assert_eq!(
+            sampler_binding_type(TextureSampleType::Float { filterable: false }),
+            SamplerBindingType::NonFiltering
+        );
+        assert_eq!(
+            sampler_binding_type(TextureSampleType::Uint),
+            SamplerBindingType::NonFiltering
+        );
     }
 
     #[test]
     fn gpu_texture_descriptor_builder() {
-        let descriptor = GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::new(256, 256, 1))
-            .with_label("albedo")
-            .with_mipmaps(9)
-            .with_samples(4)
-            .with_dimension(TextureDimension::D2)
-            .with_usage(TextureUsages::TEXTURE_BINDING)
-            .with_view_formats(vec![TextureFormat::Rgba8UnormSrgb])
-            .with_binding_view_dimension(TextureViewDimension::D2);
+        let descriptor =
+            GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::new(256, 256, 1))
+                .with_label("albedo")
+                .with_mipmaps(9)
+                .with_samples(4)
+                .with_dimension(TextureDimension::D2)
+                .with_usage(TextureUsages::TEXTURE_BINDING)
+                .with_view_formats(vec![TextureFormat::Rgba8UnormSrgb])
+                .with_binding_view_dimension(TextureViewDimension::D2);
         assert_eq!(descriptor.label, "albedo");
         assert_eq!(descriptor.mip_level_count, 9);
         assert_eq!(descriptor.sample_count, 4);
         assert_eq!(descriptor.usage, TextureUsages::TEXTURE_BINDING);
         assert_eq!(descriptor.view_formats, vec![TextureFormat::Rgba8UnormSrgb]);
-        assert_eq!(descriptor.texture_binding_view_dimension, Some(TextureViewDimension::D2));
+        assert_eq!(
+            descriptor.texture_binding_view_dimension,
+            Some(TextureViewDimension::D2)
+        );
         let wgpu_descriptor = descriptor.to_wgpu();
         assert_eq!(wgpu_descriptor.size.width, 256);
         assert_eq!(wgpu_descriptor.mip_level_count, 9);
@@ -2890,8 +3042,16 @@ mod tests {
         assert_eq!(get_mip_levels(&[], 0, 0), 1);
         assert_eq!(get_mip_levels(&[], 512, 1), 10);
         let mipmaps = vec![
-            Mipmap { width: 2, height: 2, data: vec![0u8; 16] },
-            Mipmap { width: 1, height: 1, data: vec![0u8; 4] },
+            Mipmap {
+                width: 2,
+                height: 2,
+                data: vec![0u8; 16],
+            },
+            Mipmap {
+                width: 1,
+                height: 1,
+                data: vec![0u8; 4],
+            },
         ];
         assert_eq!(get_mip_levels(&mipmaps, 256, 256), 2);
     }
@@ -2903,7 +3063,11 @@ mod tests {
         assert!(needs_mipmaps(&texture));
         texture.generate_mipmaps = false;
         assert!(!needs_mipmaps(&texture));
-        texture.mipmaps.push(Mipmap { width: 1, height: 1, data: vec![0u8; 4] });
+        texture.mipmaps.push(Mipmap {
+            width: 1,
+            height: 1,
+            data: vec![0u8; 4],
+        });
         assert!(needs_mipmaps(&texture));
     }
 
@@ -2969,18 +3133,51 @@ mod tests {
     #[test]
     fn address_mode_and_filter_conversion() {
         assert_eq!(address_mode(Wrapping::Repeat), wgpu::AddressMode::Repeat);
-        assert_eq!(address_mode(Wrapping::ClampToEdge), wgpu::AddressMode::ClampToEdge);
-        assert_eq!(address_mode(Wrapping::MirroredRepeat), wgpu::AddressMode::MirrorRepeat);
-        assert_eq!(filter_mode(TextureFilter::Nearest), wgpu::FilterMode::Nearest);
-        assert_eq!(filter_mode(TextureFilter::NearestMipmapNearest), wgpu::FilterMode::Nearest);
-        assert_eq!(filter_mode(TextureFilter::NearestMipmapLinear), wgpu::FilterMode::Nearest);
+        assert_eq!(
+            address_mode(Wrapping::ClampToEdge),
+            wgpu::AddressMode::ClampToEdge
+        );
+        assert_eq!(
+            address_mode(Wrapping::MirroredRepeat),
+            wgpu::AddressMode::MirrorRepeat
+        );
+        assert_eq!(
+            filter_mode(TextureFilter::Nearest),
+            wgpu::FilterMode::Nearest
+        );
+        assert_eq!(
+            filter_mode(TextureFilter::NearestMipmapNearest),
+            wgpu::FilterMode::Nearest
+        );
+        assert_eq!(
+            filter_mode(TextureFilter::NearestMipmapLinear),
+            wgpu::FilterMode::Nearest
+        );
         assert_eq!(filter_mode(TextureFilter::Linear), wgpu::FilterMode::Linear);
-        assert_eq!(filter_mode(TextureFilter::LinearMipmapNearest), wgpu::FilterMode::Linear);
-        assert_eq!(filter_mode(TextureFilter::LinearMipmapLinear), wgpu::FilterMode::Linear);
-        assert_eq!(mipmap_filter_mode(TextureFilter::NearestMipmapLinear), wgpu::MipmapFilterMode::Linear);
-        assert_eq!(mipmap_filter_mode(TextureFilter::LinearMipmapLinear), wgpu::MipmapFilterMode::Linear);
-        assert_eq!(mipmap_filter_mode(TextureFilter::Linear), wgpu::MipmapFilterMode::Nearest);
-        assert_eq!(mipmap_filter_mode(TextureFilter::Nearest), wgpu::MipmapFilterMode::Nearest);
+        assert_eq!(
+            filter_mode(TextureFilter::LinearMipmapNearest),
+            wgpu::FilterMode::Linear
+        );
+        assert_eq!(
+            filter_mode(TextureFilter::LinearMipmapLinear),
+            wgpu::FilterMode::Linear
+        );
+        assert_eq!(
+            mipmap_filter_mode(TextureFilter::NearestMipmapLinear),
+            wgpu::MipmapFilterMode::Linear
+        );
+        assert_eq!(
+            mipmap_filter_mode(TextureFilter::LinearMipmapLinear),
+            wgpu::MipmapFilterMode::Linear
+        );
+        assert_eq!(
+            mipmap_filter_mode(TextureFilter::Linear),
+            wgpu::MipmapFilterMode::Nearest
+        );
+        assert_eq!(
+            mipmap_filter_mode(TextureFilter::Nearest),
+            wgpu::MipmapFilterMode::Nearest
+        );
     }
 
     #[test]
@@ -3009,7 +3206,10 @@ mod tests {
         // set_visibility accumulates.
         sampler.set_visibility(ShaderStages::FRAGMENT);
         sampler.set_visibility(ShaderStages::VERTEX);
-        assert_eq!(sampler.visibility(), ShaderStages::FRAGMENT | ShaderStages::VERTEX);
+        assert_eq!(
+            sampler.visibility(),
+            ShaderStages::FRAGMENT | ShaderStages::VERTEX
+        );
         // reset / release.
         sampler.reset();
         assert_eq!(sampler.version(), -1);
@@ -3145,7 +3345,12 @@ mod tests {
         assert_eq!(bytes.len(), 4 * 4 * 4);
         let pixel = |x: u32, y: u32| -> [u8; 4] {
             let offset = ((y * 4 + x) * 4) as usize;
-            [bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]]
+            [
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ]
         };
         assert_eq!(pixel(0, 0), [255, 0, 0, 255]);
         assert_eq!(pixel(3, 3), [0, 255, 0, 255]);
@@ -3185,7 +3390,12 @@ mod tests {
         let bytes = gpu.read_bytes(&device, &queue).unwrap();
         let pixel = |x: u32, y: u32| -> [u8; 4] {
             let offset = ((y * 4 + x) * 4) as usize;
-            [bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]]
+            [
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ]
         };
         // flip_y=true inverts the rows.
         assert_eq!(pixel(0, 0), [0, 0, 255, 255]);
@@ -3205,8 +3415,16 @@ mod tests {
         texture.generate_mipmaps = false;
         texture.flip_y = false;
         texture.mipmaps = vec![
-            Mipmap { width: 4, height: 4, data: vec![1u8; 64] },
-            Mipmap { width: 2, height: 2, data: vec![2u8; 16] },
+            Mipmap {
+                width: 4,
+                height: 4,
+                data: vec![1u8; 64],
+            },
+            Mipmap {
+                width: 2,
+                height: 2,
+                data: vec![2u8; 16],
+            },
         ];
         texture.mark_needs_update();
         let mut textures = Textures::new();
@@ -3275,8 +3493,16 @@ mod tests {
         let mut depth_texture = Texture::new();
         depth_texture.format = PixelFormat::Depth;
         depth_texture.type_ = PixelType::UnsignedInt;
-        assert_eq!(TextureKind::from_texture(&depth_texture), TextureKind::Depth);
-        let format = texture_format(PixelFormat::Depth, PixelType::UnsignedInt, ColorSpace::NoColorSpace).unwrap();
+        assert_eq!(
+            TextureKind::from_texture(&depth_texture),
+            TextureKind::Depth
+        );
+        let format = texture_format(
+            PixelFormat::Depth,
+            PixelType::UnsignedInt,
+            ColorSpace::NoColorSpace,
+        )
+        .unwrap();
         assert_eq!(format, TextureFormat::Depth24Plus);
         textures.dispose();
     }
@@ -3370,7 +3596,9 @@ mod tests {
     #[test]
     fn texture_write_texture_length_validation() {
         let Some((device, queue)) = test_device() else {
-            eprintln!("texture_write_texture_length_validation: no wgpu adapter available, skipping");
+            eprintln!(
+                "texture_write_texture_length_validation: no wgpu adapter available, skipping"
+            );
             return;
         };
         let texture = GpuTexture::new(
@@ -3381,15 +3609,29 @@ mod tests {
         let result = texture.write_texture(
             &queue,
             &[0u8; 4],
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16), rows_per_image: None },
-            Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(16),
+                rows_per_image: None,
+            },
+            Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
             0,
             0,
         );
-        assert!(matches!(result, Err(TextureError::DataLengthMismatch { .. })));
+        assert!(matches!(
+            result,
+            Err(TextureError::DataLengthMismatch { .. })
+        ));
         // write_rgba8 validates too.
         let result = texture.write_rgba8(&queue, &[0u8; 4], 4, 4, false, 0, 0);
-        assert!(matches!(result, Err(TextureError::DataLengthMismatch { .. })));
+        assert!(matches!(
+            result,
+            Err(TextureError::DataLengthMismatch { .. })
+        ));
     }
 
     #[test]
@@ -3398,18 +3640,16 @@ mod tests {
             eprintln!("texture_generate_mipmaps: no wgpu adapter available, skipping");
             return;
         };
-        let descriptor = GpuTextureDescriptor::new(
-            TextureFormat::Rgba8Unorm,
-            TextureSize::new(4, 4, 1),
-        )
-        .with_mipmaps(3)
-        .with_usage(
-            TextureUsages::TEXTURE_BINDING
-                | TextureUsages::COPY_DST
-                | TextureUsages::COPY_SRC
-                | TextureUsages::RENDER_ATTACHMENT,
-        )
-        .with_label("mipmap-test");
+        let descriptor =
+            GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::new(4, 4, 1))
+                .with_mipmaps(3)
+                .with_usage(
+                    TextureUsages::TEXTURE_BINDING
+                        | TextureUsages::COPY_DST
+                        | TextureUsages::COPY_SRC
+                        | TextureUsages::RENDER_ATTACHMENT,
+                )
+                .with_label("mipmap-test");
         let texture = GpuTexture::new(&device, &descriptor);
         let mut generator = MipmapGenerator::new(device.clone(), &queue);
         generator.generate_mipmaps(&queue, &texture).unwrap();
@@ -3441,8 +3681,7 @@ mod tests {
             mipmap_source_cube(),
         ];
         for source in sources {
-            let module = naga::front::wgsl::parse_str(&source)
-                .expect("mipmap WGSL must parse");
+            let module = naga::front::wgsl::parse_str(&source).expect("mipmap WGSL must parse");
             let mut validator = naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
                 naga::valid::Capabilities::all(),

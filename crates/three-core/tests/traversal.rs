@@ -247,7 +247,11 @@ fn integration_update_matrix_world_deep_hierarchy() {
     // The deepest world position is exactly (1000, 0, 0): f32 can represent
     // every integer up to 2^24, so this must be exact.
     let world = scene.object(deepest).matrix_world;
-    assert!((world.elements[12] - 1000.0).abs() < EPS, "x = {}", world.elements[12]);
+    assert!(
+        (world.elements[12] - 1000.0).abs() < EPS,
+        "x = {}",
+        world.elements[12]
+    );
     assert!(world.elements[13].abs() < EPS);
     assert!(world.elements[14].abs() < EPS);
 
@@ -288,7 +292,11 @@ fn integration_update_matrix_world_deep_hierarchy() {
     scene.object_mut(deepest).position = Vector3::new(2.0, 0.0, 0.0);
     scene.update_matrix_world(true);
     let world = scene.object(deepest).matrix_world;
-    assert!((world.elements[12] - 1001.0).abs() < EPS, "x = {}", world.elements[12]);
+    assert!(
+        (world.elements[12] - 1001.0).abs() < EPS,
+        "x = {}",
+        world.elements[12]
+    );
 }
 
 /// Collecting handles during traversal and removing them afterwards must not
@@ -384,7 +392,10 @@ fn integration_soa_arrays_consistent() {
     // SoA arrays are indexed by the dense `ObjectHandle::index()`.
     for (index, obj) in world.objects.iter() {
         let index = usize::try_from(index).expect("dense index fits in usize");
-        assert_eq!(world.visible[index], obj.visible, "visible mismatch at {index}");
+        assert_eq!(
+            world.visible[index], obj.visible,
+            "visible mismatch at {index}"
+        );
         assert!(
             world.dirty[index].contains(DirtyFlags::LOCAL),
             "dirty flags missing LOCAL at {index}"
@@ -398,7 +409,10 @@ fn integration_soa_arrays_consistent() {
     // seeded from the object at insertion time.
     let root_index = root.get().index();
     assert!(world.visible[root_index]);
-    assert_eq!(world.world_matrices[root_index], scene.object(root).matrix_world);
+    assert_eq!(
+        world.world_matrices[root_index],
+        scene.object(root).matrix_world
+    );
 }
 
 /// Projecting a world point to NDC and unprojecting it must round-trip.
@@ -454,8 +468,7 @@ fn integration_camera_projection_roundtrip() {
     let bottom = -0.5 * height;
     let expected_projection = perspective_matrix(left, right, top, bottom, near, far);
     let expected_inverse = perspective_inverse(left, right, top, bottom, near, far);
-    let expected_make_perspective =
-        Matrix4::make_perspective(left, right, top, bottom, near, far);
+    let expected_make_perspective = Matrix4::make_perspective(left, right, top, bottom, near, far);
 
     let (projection, projection_inverse, camera_world_inverse) = {
         let cam = scene
@@ -463,7 +476,11 @@ fn integration_camera_projection_roundtrip() {
             .cameras
             .get(camera_index)
             .expect("camera must still exist");
-        for (x, y) in cam.projection_matrix.elements.iter().zip(expected_projection.elements.iter())
+        for (x, y) in cam
+            .projection_matrix
+            .elements
+            .iter()
+            .zip(expected_projection.elements.iter())
         {
             assert!((x - y).abs() < EPS, "projection mismatch: {x} != {y}");
         }
@@ -506,12 +523,7 @@ fn integration_camera_projection_roundtrip() {
         let view = mat4_mul_vec4(&camera_world_inverse, [point.x, point.y, point.z, 1.0]);
         let clip = mat4_mul_vec4(&projection, view);
         assert!(clip[3] > 0.0, "point behind camera: {point:?}");
-        let ndc = [
-            clip[0] / clip[3],
-            clip[1] / clip[3],
-            clip[2] / clip[3],
-            1.0,
-        ];
+        let ndc = [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3], 1.0];
 
         // NDC -> clip -> view -> world.
         let view2 = mat4_mul_vec4(&projection_inverse, ndc);
@@ -526,9 +538,24 @@ fn integration_camera_projection_roundtrip() {
             ],
         );
 
-        assert!((world[0] - point.x).abs() < 1e-3, "x: {} != {}", world[0], point.x);
-        assert!((world[1] - point.y).abs() < 1e-3, "y: {} != {}", world[1], point.y);
-        assert!((world[2] - point.z).abs() < 1e-3, "z: {} != {}", world[2], point.z);
+        assert!(
+            (world[0] - point.x).abs() < 1e-3,
+            "x: {} != {}",
+            world[0],
+            point.x
+        );
+        assert!(
+            (world[1] - point.y).abs() < 1e-3,
+            "y: {} != {}",
+            world[1],
+            point.y
+        );
+        assert!(
+            (world[2] - point.z).abs() < 1e-3,
+            "z: {} != {}",
+            world[2],
+            point.z
+        );
     }
 }
 
@@ -611,7 +638,10 @@ fn integration_raycaster_hits_mesh() {
     if scene.world.bounding_spheres.len() <= index {
         scene.world.bounding_spheres.resize(
             index + 1,
-            Sphere { center: Vector3::ZERO, radius: 0.0 },
+            Sphere {
+                center: Vector3::ZERO,
+                radius: 0.0,
+            },
         );
     }
     scene.world.bounding_spheres[index] = Sphere {
@@ -626,8 +656,16 @@ fn integration_raycaster_hits_mesh() {
     let hits = raycast(&raycaster, &scene, mesh_object, true);
     assert_ne!(hits, [], "ray must hit the mesh bounding sphere");
     assert_eq!(hits[0].object, mesh_object);
-    assert!((hits[0].distance - 4.0).abs() < 1e-3, "distance = {}", hits[0].distance);
-    assert!((hits[0].point.z - 1.0).abs() < 1e-3, "point = {:?}", hits[0].point);
+    assert!(
+        (hits[0].distance - 4.0).abs() < 1e-3,
+        "distance = {}",
+        hits[0].distance
+    );
+    assert!(
+        (hits[0].point.z - 1.0).abs() < 1e-3,
+        "point = {:?}",
+        hits[0].point
+    );
 
     // A ray pointing away must miss.
     let mut away = Raycaster::new();

@@ -56,8 +56,8 @@
 use std::any::Any;
 use std::num::NonZeroU64;
 use std::ops::RangeBounds;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use bytemuck::{Pod, bytes_of, cast_slice};
 use three_geometries::BufferAttribute;
@@ -385,7 +385,10 @@ impl Buffer for StorageBuffer {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "the byte buffer is intentionally omitted")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "the byte buffer is intentionally omitted"
+)]
 impl std::fmt::Debug for StorageBuffer {
     /// Formats the storage buffer without dumping its byte contents.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -608,8 +611,11 @@ impl GpuBuffer {
         })?;
         let staging = GpuBuffer::new(
             device,
-            &GpuBufferDescriptor::new(readback_size as u64, BufferUsages::COPY_DST | BufferUsages::MAP_READ)
-                .with_label(format!("{}-readback", self.label)),
+            &GpuBufferDescriptor::new(
+                readback_size as u64,
+                BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            )
+            .with_label(format!("{}-readback", self.label)),
         );
         let copy_size = self.size.min(staging.size);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -627,9 +633,10 @@ impl GpuBuffer {
         let mapped_len = self.size - (self.size % 4);
         let state = Arc::new(AtomicU8::new(0));
         let callback_state = Arc::clone(&state);
-        self.buffer.map_async(MapMode::Read, 0..mapped_len, move |result| {
-            callback_state.store(if result.is_ok() { 1 } else { 2 }, Ordering::SeqCst);
-        });
+        self.buffer
+            .map_async(MapMode::Read, 0..mapped_len, move |result| {
+                callback_state.store(if result.is_ok() { 1 } else { 2 }, Ordering::SeqCst);
+            });
         device
             .poll(PollType::wait_indefinitely())
             .map_err(|error| BufferError::PollFailed(error.to_string()))?;
@@ -727,7 +734,10 @@ impl GpuBuffer {
     }
 }
 
-#[allow(clippy::missing_fields_in_debug, reason = "wgpu handles are opaque; the metadata fields are the useful ones")]
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "wgpu handles are opaque; the metadata fields are the useful ones"
+)]
 impl std::fmt::Debug for GpuBuffer {
     /// Formats the GPU buffer without the wgpu handle.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -779,16 +789,13 @@ pub(crate) mod test_utils {
     /// themselves when it returns `None`.
     pub(crate) fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions::default(),
-        ))
-        .ok()?;
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("three-wgpu-test"),
-                ..Default::default()
-            },
-        ))
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .ok()?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("three-wgpu-test"),
+            ..Default::default()
+        }))
         .ok()?;
         Some((device, queue))
     }
@@ -912,11 +919,8 @@ mod tests {
         };
         let buffer = GpuBuffer::new(
             &device,
-            &GpuBufferDescriptor::new(
-                256,
-                BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            )
-            .with_label("readback"),
+            &GpuBufferDescriptor::new(256, BufferUsages::MAP_READ | BufferUsages::COPY_DST)
+                .with_label("readback"),
         );
         assert_eq!(buffer.size, 256);
         assert!(buffer.usage.contains(BufferUsages::MAP_READ));
@@ -936,11 +940,8 @@ mod tests {
         };
         let buffer = GpuBuffer::new(
             &device,
-            &GpuBufferDescriptor::new(
-                256,
-                BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            )
-            .with_label("update"),
+            &GpuBufferDescriptor::new(256, BufferUsages::MAP_READ | BufferUsages::COPY_DST)
+                .with_label("update"),
         );
         buffer.write_slice(&queue, 0, &[1.0f32, 2.0, 3.0, 4.0]);
         // Partial update: overwrite elements 2 and 3.
@@ -1021,11 +1022,8 @@ mod tests {
         };
         let mut buffer = GpuBuffer::new(
             &device,
-            &GpuBufferDescriptor::new(
-                256,
-                BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
-            )
-            .with_label("resize"),
+            &GpuBufferDescriptor::new(256, BufferUsages::COPY_SRC | BufferUsages::COPY_DST)
+                .with_label("resize"),
         );
         buffer.write_slice(&queue, 0, &[1.0f32, 2.0, 3.0, 4.0]);
         buffer.resize(&device, &queue, 512).unwrap();

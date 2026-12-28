@@ -24,7 +24,8 @@
 #![allow(clippy::float_cmp)] // 1:1 JS parity requires exact `== 0.0` comparisons.
 #![allow(clippy::imprecise_flops)] // `sqrt(x*x + y*y)` must match JS bit-for-bit, not `hypot`.
 #![allow(clippy::suboptimal_flops)] // `2.0 * x` etc. mirror the JS source.
-#![allow(clippy::op_ref)] // Reference operator overloads are intentional.
+#![allow(clippy::op_ref)]
+// Reference operator overloads are intentional.
 
 // Clippy allows for the 1:1 Three.js port. These idioms are intentional and
 // must not be "fixed":
@@ -50,16 +51,12 @@
 #![allow(clippy::bool_assert_comparison)]
 
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::ops::{
-    Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign,
-};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 
-use crate::math_utils::{
-    clamp, js_max, js_min, or_one, rand_float, BufferAttributeView,
-};
+use crate::math_utils::{BufferAttributeView, clamp, js_max, js_min, or_one, rand_float};
 use crate::matrix3::Matrix3;
 
 /// A 2D vector.
@@ -118,7 +115,10 @@ impl Vector2 {
     ///
     /// Extension: Three.js has no `Vector2.newScalar` constructor.
     pub const fn new_scalar(scalar: f32) -> Self {
-        Self { x: scalar, y: scalar }
+        Self {
+            x: scalar,
+            y: scalar,
+        }
     }
 
     /// Constructs a vector from the first two values of `array`.
@@ -1017,9 +1017,7 @@ mod tests {
     #[test]
     fn vector2_apply_matrix3() {
         // Column-major 3x3: x' = e0*x + e3*y + e6, y' = e1*x + e4*y + e7.
-        let m = Matrix3::from_array(&[
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 20.0, 1.0,
-        ]);
+        let m = Matrix3::from_array(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 20.0, 1.0]);
         let v = Vector2::new(1.0, 2.0).apply_matrix3(&m);
         assert_eq!(v, Vector2::new(11.0, 22.0));
     }

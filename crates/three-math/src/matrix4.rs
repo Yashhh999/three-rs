@@ -40,7 +40,6 @@
 // `#[derive(Pod, Zeroable)]`; see the SAFETY comment on each impl.
 #![allow(unsafe_code)]
 
-use bytemuck::{Pod, Zeroable};
 use crate::box3::Box3;
 use crate::euler::Euler;
 use crate::euler::EulerOrder;
@@ -49,6 +48,7 @@ use crate::quaternion::Quaternion;
 use crate::ray::Ray;
 use crate::sphere::Sphere;
 use crate::vector3::Vector3;
+use bytemuck::{Pod, Zeroable};
 
 /// The clip-space / NDC convention a projection matrix targets.
 ///
@@ -90,10 +90,7 @@ impl Matrix4 {
     /// The 4x4 identity matrix.
     pub const IDENTITY: Self = Self {
         elements: [
-            1.0, 0.0, 0.0, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ],
     };
 
@@ -130,10 +127,22 @@ impl Matrix4 {
     /// Three.js parity: `m.set(n11, ..., n44)`.
     pub fn set(
         &mut self,
-        n11: f32, n12: f32, n13: f32, n14: f32,
-        n21: f32, n22: f32, n23: f32, n24: f32,
-        n31: f32, n32: f32, n33: f32, n34: f32,
-        n41: f32, n42: f32, n43: f32, n44: f32,
+        n11: f32,
+        n12: f32,
+        n13: f32,
+        n14: f32,
+        n21: f32,
+        n22: f32,
+        n23: f32,
+        n24: f32,
+        n31: f32,
+        n32: f32,
+        n33: f32,
+        n34: f32,
+        n41: f32,
+        n42: f32,
+        n43: f32,
+        n44: f32,
     ) {
         let te = &mut self.elements;
         te[0] = n11;
@@ -181,10 +190,8 @@ impl Matrix4 {
     pub fn set_from_matrix3(&mut self, m: &Matrix3) {
         let me = &m.elements;
         self.set(
-            me[0], me[3], me[6], 0.0,
-            me[1], me[4], me[7], 0.0,
-            me[2], me[5], me[8], 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            me[0], me[3], me[6], 0.0, me[1], me[4], me[7], 0.0, me[2], me[5], me[8], 0.0, 0.0, 0.0,
+            0.0, 1.0,
         );
     }
 
@@ -212,7 +219,10 @@ impl Matrix4 {
     ///
     /// The array holds the four column components `[x, y, z, w]`.
     pub fn set_column(&mut self, index: usize, column: &[f32; 4]) {
-        assert!(index < 4, "Matrix4::set_column: index {index} out of range 0..4");
+        assert!(
+            index < 4,
+            "Matrix4::set_column: index {index} out of range 0..4"
+        );
         let te = &mut self.elements;
         te[index * 4] = column[0];
         te[index * 4 + 1] = column[1];
@@ -224,7 +234,10 @@ impl Matrix4 {
     ///
     /// The array holds the four row components `[x, y, z, w]`.
     pub fn set_row(&mut self, index: usize, row: &[f32; 4]) {
-        assert!(index < 4, "Matrix4::set_row: index {index} out of range 0..4");
+        assert!(
+            index < 4,
+            "Matrix4::set_row: index {index} out of range 0..4"
+        );
         let te = &mut self.elements;
         te[index] = row[0];
         te[4 + index] = row[1];
@@ -257,10 +270,8 @@ impl Matrix4 {
     pub fn make_basis(x_axis: &Vector3, y_axis: &Vector3, z_axis: &Vector3) -> Self {
         let mut m = Self::IDENTITY;
         m.set(
-            x_axis.x, y_axis.x, z_axis.x, 0.0,
-            x_axis.y, y_axis.y, z_axis.y, 0.0,
-            x_axis.z, y_axis.z, z_axis.z, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            x_axis.x, y_axis.x, z_axis.x, 0.0, x_axis.y, y_axis.y, z_axis.y, 0.0, x_axis.z,
+            y_axis.z, z_axis.z, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -466,7 +477,11 @@ impl Matrix4 {
     ///
     /// Three.js parity: `m.makeRotationFromQuaternion(q)`.
     pub fn make_rotation_from_quaternion(q: &Quaternion) -> Self {
-        Self::compose(&Vector3::new(0.0, 0.0, 0.0), q, &Vector3::new(1.0, 1.0, 1.0))
+        Self::compose(
+            &Vector3::new(0.0, 0.0, 0.0),
+            q,
+            &Vector3::new(1.0, 1.0, 1.0),
+        )
     }
 
     /// Sets the rotation component of the transformation matrix, looking from
@@ -721,8 +736,7 @@ impl Matrix4 {
         let t22 = n21 * n33 - n23 * n31;
         let t23 = n21 * n32 - n22 * n31;
 
-        n11 * (n42 * t11 - n43 * t12 + n44 * t13)
-            - n12 * (n41 * t11 - n43 * t21 + n44 * t22)
+        n11 * (n42 * t11 - n43 * t12 + n44 * t13) - n12 * (n41 * t11 - n43 * t21 + n44 * t22)
             + n13 * (n41 * t12 - n42 * t21 + n44 * t23)
             - n14 * (n41 * t13 - n42 * t22 + n43 * t23)
     }
@@ -744,8 +758,7 @@ impl Matrix4 {
         let n32 = te[6];
         let n33 = te[10];
 
-        n11 * (n22 * n33 - n23 * n32)
-            - n12 * (n21 * n33 - n23 * n31)
+        n11 * (n22 * n33 - n23 * n32) - n12 * (n21 * n33 - n23 * n31)
             + n13 * (n21 * n32 - n22 * n31)
     }
 
@@ -892,10 +905,7 @@ impl Matrix4 {
     pub fn make_translation(x: f32, y: f32, z: f32) -> Self {
         let mut m = Self::IDENTITY;
         m.set(
-            1.0, 0.0, 0.0, x,
-            0.0, 1.0, 0.0, y,
-            0.0, 0.0, 1.0, z,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -917,10 +927,7 @@ impl Matrix4 {
         let s = theta.sin();
         let mut m = Self::IDENTITY;
         m.set(
-            1.0, 0.0, 0.0, 0.0,
-            0.0, c, -s, 0.0,
-            0.0, s, c, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0, 0.0, 0.0, c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -934,10 +941,7 @@ impl Matrix4 {
         let s = theta.sin();
         let mut m = Self::IDENTITY;
         m.set(
-            c, 0.0, s, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            -s, 0.0, c, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            c, 0.0, s, 0.0, 0.0, 1.0, 0.0, 0.0, -s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -951,10 +955,7 @@ impl Matrix4 {
         let s = theta.sin();
         let mut m = Self::IDENTITY;
         m.set(
-            c, -s, 0.0, 0.0,
-            s, c, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -976,10 +977,22 @@ impl Matrix4 {
 
         let mut m = Self::IDENTITY;
         m.set(
-            tx * x + c, tx * y - s * z, tx * z + s * y, 0.0,
-            tx * y + s * z, ty * y + c, ty * z - s * x, 0.0,
-            tx * z - s * y, ty * z + s * x, t * z * z + c, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            tx * x + c,
+            tx * y - s * z,
+            tx * z + s * y,
+            0.0,
+            tx * y + s * z,
+            ty * y + c,
+            ty * z - s * x,
+            0.0,
+            tx * z - s * y,
+            ty * z + s * x,
+            t * z * z + c,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
         );
         m
     }
@@ -990,10 +1003,7 @@ impl Matrix4 {
     pub fn make_scale(x: f32, y: f32, z: f32) -> Self {
         let mut m = Self::IDENTITY;
         m.set(
-            x, 0.0, 0.0, 0.0,
-            0.0, y, 0.0, 0.0,
-            0.0, 0.0, z, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -1004,10 +1014,7 @@ impl Matrix4 {
     pub fn make_shear(xy: f32, xz: f32, yx: f32, yz: f32, zx: f32, zy: f32) -> Self {
         let mut m = Self::IDENTITY;
         m.set(
-            1.0, yx, zx, 0.0,
-            xy, 1.0, zy, 0.0,
-            xz, yz, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, yx, zx, 0.0, xy, 1.0, zy, 0.0, xz, yz, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
         m
     }
@@ -1075,7 +1082,12 @@ impl Matrix4 {
     /// `m.decompose(position, quaternion, scale)` — scale is extracted from
     /// the column lengths (with the sign flip for negative determinants),
     /// then the rotation is extracted from the scale-normalized matrix.
-    pub fn decompose(&self, position: &mut Vector3, quaternion: &mut Quaternion, scale: &mut Vector3) {
+    pub fn decompose(
+        &self,
+        position: &mut Vector3,
+        quaternion: &mut Quaternion,
+        scale: &mut Vector3,
+    ) {
         let te = &self.elements;
 
         position.x = te[12];
@@ -1130,8 +1142,24 @@ impl Matrix4 {
     ///
     /// Three.js parity: `m.makePerspective(left, right, top, bottom, near, far)`.
     /// Note that `far == near` yields infinities, exactly as in JS.
-    pub fn make_perspective(left: f32, right: f32, top: f32, bottom: f32, near: f32, far: f32) -> Self {
-        Self::make_perspective_with(left, right, top, bottom, near, far, CoordinateSystem::WebGl, false)
+    pub fn make_perspective(
+        left: f32,
+        right: f32,
+        top: f32,
+        bottom: f32,
+        near: f32,
+        far: f32,
+    ) -> Self {
+        Self::make_perspective_with(
+            left,
+            right,
+            top,
+            bottom,
+            near,
+            far,
+            CoordinateSystem::WebGl,
+            false,
+        )
     }
 
     /// Creates a perspective projection matrix with an explicit coordinate
@@ -1150,7 +1178,16 @@ impl Matrix4 {
         reversed_depth: bool,
     ) -> Self {
         let mut m = Self::IDENTITY;
-        m.make_perspective_mut(left, right, top, bottom, near, far, coordinate_system, reversed_depth);
+        m.make_perspective_mut(
+            left,
+            right,
+            top,
+            bottom,
+            near,
+            far,
+            coordinate_system,
+            reversed_depth,
+        );
         m
     }
 
@@ -1215,8 +1252,24 @@ impl Matrix4 {
     /// standard depth).
     ///
     /// Three.js parity: `m.makeOrthographic(left, right, top, bottom, near, far)`.
-    pub fn make_orthographic(left: f32, right: f32, top: f32, bottom: f32, near: f32, far: f32) -> Self {
-        Self::make_orthographic_with(left, right, top, bottom, near, far, CoordinateSystem::WebGl, false)
+    pub fn make_orthographic(
+        left: f32,
+        right: f32,
+        top: f32,
+        bottom: f32,
+        near: f32,
+        far: f32,
+    ) -> Self {
+        Self::make_orthographic_with(
+            left,
+            right,
+            top,
+            bottom,
+            near,
+            far,
+            CoordinateSystem::WebGl,
+            false,
+        )
     }
 
     /// Creates an orthographic projection matrix with an explicit coordinate
@@ -1235,7 +1288,16 @@ impl Matrix4 {
         reversed_depth: bool,
     ) -> Self {
         let mut m = Self::IDENTITY;
-        m.make_orthographic_mut(left, right, top, bottom, near, far, coordinate_system, reversed_depth);
+        m.make_orthographic_mut(
+            left,
+            right,
+            top,
+            bottom,
+            near,
+            far,
+            coordinate_system,
+            reversed_depth,
+        );
         m
     }
 
@@ -1337,7 +1399,12 @@ impl Matrix4 {
     ///
     /// Columns 0..3 get `w = 0`; the fourth column (`w_axis`) gets
     /// `w = 1`, so passing the translation as `w_axis` builds a transform.
-    pub fn from_cols(x_axis: &Vector3, y_axis: &Vector3, z_axis: &Vector3, w_axis: &Vector3) -> Self {
+    pub fn from_cols(
+        x_axis: &Vector3,
+        y_axis: &Vector3,
+        z_axis: &Vector3,
+        w_axis: &Vector3,
+    ) -> Self {
         let mut m = Self::IDENTITY;
         m.set_column(0, &[x_axis.x, x_axis.y, x_axis.z, 0.0]);
         m.set_column(1, &[y_axis.x, y_axis.y, y_axis.z, 0.0]);
@@ -1442,7 +1509,11 @@ impl Matrix4 {
     /// too short.
     pub fn transform_vector3_array(&self, array: &mut [f32], offset: usize, length: usize) {
         let e = &self.elements;
-        let len = if length == 0 { array.len() - offset } else { length };
+        let len = if length == 0 {
+            array.len() - offset
+        } else {
+            length
+        };
         assert!(
             offset + len <= array.len(),
             "Matrix4::transform_vector3_array: range out of bounds"
@@ -1469,7 +1540,11 @@ impl Matrix4 {
     /// linear map in Three.js).
     pub fn transform_vector4_array(&self, array: &mut [f32], offset: usize, length: usize) {
         let e = &self.elements;
-        let len = if length == 0 { array.len() - offset } else { length };
+        let len = if length == 0 {
+            array.len() - offset
+        } else {
+            length
+        };
         assert!(
             offset + len <= array.len(),
             "Matrix4::transform_vector4_array: range out of bounds"
@@ -1643,7 +1718,9 @@ impl From<Matrix4> for glam::Mat4 {
 impl From<glam::Mat4> for Matrix4 {
     /// Converts a `glam::Mat4` into a `Matrix4` (both are column-major).
     fn from(m: glam::Mat4) -> Self {
-        Self { elements: m.to_cols_array() }
+        Self {
+            elements: m.to_cols_array(),
+        }
     }
 }
 
@@ -1655,7 +1732,10 @@ impl From<glam::Mat4> for Matrix4 {
 #[inline]
 fn column_length(elements: &[f32; 16], col: usize) -> f32 {
     let i = col * 4;
-    (elements[i] * elements[i] + elements[i + 1] * elements[i + 1] + elements[i + 2] * elements[i + 2]).sqrt()
+    (elements[i] * elements[i]
+        + elements[i + 1] * elements[i + 1]
+        + elements[i + 2] * elements[i + 2])
+        .sqrt()
 }
 
 /// Determinant of the 3x3 minor obtained by removing `row` and `col`.
@@ -1675,7 +1755,8 @@ fn minor3(te: &[f32; 16], row: usize, col: usize) -> f32 {
         }
     }
     // m is row-major 3x3
-    m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6])
+    m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+        + m[2] * (m[3] * m[7] - m[4] * m[6])
 }
 
 /// Normalizes a plane `[nx, ny, nz, c]` to unit length (JS `Plane.normalize`).
@@ -1720,7 +1801,9 @@ mod tests {
 
     /// All-zero matrix (test helper).
     fn zeroed() -> Matrix4 {
-        Matrix4 { elements: [0.0; 16] }
+        Matrix4 {
+            elements: [0.0; 16],
+        }
     }
 
     /// Asserts every element of two matrices is within 1e-6.
@@ -1752,21 +1835,27 @@ mod tests {
         assert_eq!(m, Matrix4::default());
         assert_eq!(Matrix4::identity(), Matrix4::IDENTITY);
         // column-major identity
-        assert_eq!(m.elements, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            m.elements,
+            [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0
+            ]
+        );
     }
 
     #[test]
     fn matrix4_set_row_major_storage() {
         let mut m = Matrix4::new();
         m.set(
-            11.0, 12.0, 13.0, 14.0,
-            21.0, 22.0, 23.0, 24.0,
-            31.0, 32.0, 33.0, 34.0,
-            41.0, 42.0, 43.0, 44.0,
+            11.0, 12.0, 13.0, 14.0, 21.0, 22.0, 23.0, 24.0, 31.0, 32.0, 33.0, 34.0, 41.0, 42.0,
+            43.0, 44.0,
         );
         assert_eq!(
             m.elements,
-            [11.0, 21.0, 31.0, 41.0, 12.0, 22.0, 32.0, 42.0, 13.0, 23.0, 33.0, 43.0, 14.0, 24.0, 34.0, 44.0]
+            [
+                11.0, 21.0, 31.0, 41.0, 12.0, 22.0, 32.0, 42.0, 13.0, 23.0, 33.0, 43.0, 14.0, 24.0,
+                34.0, 44.0
+            ]
         );
     }
 
@@ -1801,7 +1890,9 @@ mod tests {
         m4.set_from_matrix3(&m3);
         assert_eq!(
             m4.elements,
-            [1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0, 7.0, 8.0, 9.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+            [
+                1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0, 7.0, 8.0, 9.0, 0.0, 0.0, 0.0, 0.0, 1.0
+            ]
         );
     }
 
@@ -1833,7 +1924,9 @@ mod tests {
         let m = Matrix4::make_translation(1.0, 2.0, 3.0);
         assert_eq!(
             m.elements,
-            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 1.0]
+            [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 1.0
+            ]
         );
         let v = Matrix4::make_translation_vector(&Vector3::new(4.0, 5.0, 6.0));
         assert_eq!(v, Matrix4::make_translation(4.0, 5.0, 6.0));
@@ -1850,30 +1943,30 @@ mod tests {
 
         // X: [1,0,0; 0,c,-s; 0,s,c]
         let mx = Matrix4::make_rotation_x(std::f32::consts::FRAC_PI_2);
-        assert_close(&mx, &Matrix4::from_array(&[
-            1.0, 0.0, 0.0, 0.0,
-            0.0, c, s, 0.0,
-            0.0, -s, c, 0.0,
-            0.0, 0.0, 0.0, 1.0,
-        ]));
+        assert_close(
+            &mx,
+            &Matrix4::from_array(&[
+                1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ]),
+        );
 
         // Y: [c,0,s; 0,1,0; -s,0,c]
         let my = Matrix4::make_rotation_y(std::f32::consts::FRAC_PI_2);
-        assert_close(&my, &Matrix4::from_array(&[
-            c, 0.0, -s, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            s, 0.0, c, 0.0,
-            0.0, 0.0, 0.0, 1.0,
-        ]));
+        assert_close(
+            &my,
+            &Matrix4::from_array(&[
+                c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ]),
+        );
 
         // Z: [c,-s,0; s,c,0; 0,0,1]
         let mz = Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2);
-        assert_close(&mz, &Matrix4::from_array(&[
-            c, s, 0.0, 0.0,
-            -s, c, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
-        ]));
+        assert_close(
+            &mz,
+            &Matrix4::from_array(&[
+                c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ]),
+        );
 
         // rotation of 0 is identity
         assert_eq!(Matrix4::make_rotation_x(0.0), Matrix4::IDENTITY);
@@ -1951,12 +2044,16 @@ mod tests {
 
     #[test]
     fn matrix4_make_rotation_from_quaternion() {
-        let q = Quaternion::from_axis_angle(&Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
+        let q =
+            Quaternion::from_axis_angle(&Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
         let m = Matrix4::make_rotation_from_quaternion(&q);
         assert_close(&m, &Matrix4::make_rotation_y(std::f32::consts::FRAC_PI_2));
 
         let q = Quaternion::IDENTITY;
-        assert_eq!(Matrix4::make_rotation_from_quaternion(&q), Matrix4::IDENTITY);
+        assert_eq!(
+            Matrix4::make_rotation_from_quaternion(&q),
+            Matrix4::IDENTITY
+        );
     }
 
     #[test]
@@ -1964,7 +2061,9 @@ mod tests {
         let m = Matrix4::make_scale(2.0, 3.0, 4.0);
         assert_eq!(
             m.elements,
-            [2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+            [
+                2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0
+            ]
         );
 
         // shear: the matrix is [1,yx,zx; xy,1,zy; xz,yz,1], so with xy=2, xz=3:
@@ -1985,7 +2084,9 @@ mod tests {
         let d = (-2.0 * 100.0 * 0.1) / (100.0 - 0.1);
         assert_close(
             &m,
-            &Matrix4::from_array(&[x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, a, b, c, -1.0, 0.0, 0.0, d, 0.0]),
+            &Matrix4::from_array(&[
+                x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, a, b, c, -1.0, 0.0, 0.0, d, 0.0,
+            ]),
         );
         assert_eq!(m.elements[11], -1.0);
         assert_eq!(m.elements[15], 0.0);
@@ -2008,8 +2109,14 @@ mod tests {
     fn matrix4_make_perspective_webgpu_and_reversed() {
         let webgl = Matrix4::make_perspective(-1.0, 1.0, 1.0, -1.0, 0.1, 100.0);
         let webgpu = Matrix4::make_perspective_with(
-            -1.0, 1.0, 1.0, -1.0, 0.1, 100.0,
-            CoordinateSystem::WebGpu, false,
+            -1.0,
+            1.0,
+            1.0,
+            -1.0,
+            0.1,
+            100.0,
+            CoordinateSystem::WebGpu,
+            false,
         );
         // WebGPU: c = -far/(far-near), d = -far*near/(far-near)
         assert!(close(webgpu.elements[10], -100.0 / 99.9));
@@ -2017,8 +2124,14 @@ mod tests {
         assert!(close(webgl.elements[10], -(100.0 + 0.1) / 99.9));
 
         let rev = Matrix4::make_perspective_with(
-            -1.0, 1.0, 1.0, -1.0, 0.1, 100.0,
-            CoordinateSystem::WebGl, true,
+            -1.0,
+            1.0,
+            1.0,
+            -1.0,
+            0.1,
+            100.0,
+            CoordinateSystem::WebGl,
+            true,
         );
         // reversed depth: c = near/(far-near), d = far*near/(far-near)
         assert!(close(rev.elements[10], 0.1 / 99.9));
@@ -2036,7 +2149,9 @@ mod tests {
         let d = -(100.0 + 0.1) / (100.0 - 0.1);
         assert_close(
             &m,
-            &Matrix4::from_array(&[x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, c, 0.0, a, b, d, 1.0]),
+            &Matrix4::from_array(&[
+                x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, c, 0.0, a, b, d, 1.0,
+            ]),
         );
         assert_eq!(m.elements[15], 1.0);
         assert_eq!(m.elements[11], 0.0);
@@ -2051,14 +2166,26 @@ mod tests {
 
         // WebGPU + reversed variants
         let webgpu = Matrix4::make_orthographic_with(
-            -1.0, 1.0, 1.0, -1.0, 0.1, 100.0,
-            CoordinateSystem::WebGpu, false,
+            -1.0,
+            1.0,
+            1.0,
+            -1.0,
+            0.1,
+            100.0,
+            CoordinateSystem::WebGpu,
+            false,
         );
         assert!(close(webgpu.elements[10], -1.0 / 99.9));
         assert!(close(webgpu.elements[14], -0.1 / 99.9));
         let rev = Matrix4::make_orthographic_with(
-            -1.0, 1.0, 1.0, -1.0, 0.1, 100.0,
-            CoordinateSystem::WebGl, true,
+            -1.0,
+            1.0,
+            1.0,
+            -1.0,
+            0.1,
+            100.0,
+            CoordinateSystem::WebGl,
+            true,
         );
         assert!(close(rev.elements[10], 1.0 / 99.9));
         assert!(close(rev.elements[14], 100.0 / 99.9));
@@ -2083,10 +2210,7 @@ mod tests {
         assert_close(
             &m,
             &Matrix4::from_array(&[
-                0.0, 0.0, -1.0, 0.0,
-                0.0, 1.0, 0.0, 0.0,
-                1.0, 0.0, 0.0, 0.0,
-                0.0, 0.0, 0.0, 1.0,
+                0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
             ]),
         );
 
@@ -2108,7 +2232,9 @@ mod tests {
             assert!(e.is_finite());
         }
         // x axis should be ~ (0, 1, 0)
-        assert!(close(m.elements[0], 0.0) && close(m.elements[1], 1.0) && close(m.elements[2], 0.0));
+        assert!(
+            close(m.elements[0], 0.0) && close(m.elements[1], 1.0) && close(m.elements[2], 0.0)
+        );
 
         // look_at (mutating) preserves the translation
         let mut m = Matrix4::make_translation(9.0, 9.0, 9.0);
@@ -2165,10 +2291,7 @@ mod tests {
         m4.multiply_matrix3(&m3);
         // columns 0..2 scaled, column 3 (translation) preserved
         let expected = Matrix4::from_array(&[
-            2.0, 0.0, 0.0, 0.0,
-            0.0, 3.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            1.0, 1.0, 1.0, 1.0,
+            2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
         ]);
         assert_close(&m4, &expected);
     }
@@ -2203,17 +2326,17 @@ mod tests {
     fn matrix4_transpose() {
         let mut m = Matrix4::new();
         m.set(
-            1.0, 2.0, 3.0, 4.0,
-            5.0, 6.0, 7.0, 8.0,
-            9.0, 10.0, 11.0, 12.0,
-            13.0, 14.0, 15.0, 16.0,
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0,
         );
         m.transpose();
         // original row-major M = [1..4; 5..8; 9..12; 13..16]; M^T stored
         // column-major is [1,2,3,4, 5,6,7,8, 9,10,11,12, 13,14,15,16]
         assert_eq!(
             m.elements,
-            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0]
+            [
+                1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0,
+                16.0
+            ]
         );
 
         let t = Matrix4::new();
@@ -2292,10 +2415,7 @@ mod tests {
         prod.multiply_matrices(&m, &adj);
         let det = m.determinant();
         let expected = Matrix4::from_array(&[
-            det, 0.0, 0.0, 0.0,
-            0.0, det, 0.0, 0.0,
-            0.0, 0.0, det, 0.0,
-            0.0, 0.0, 0.0, det,
+            det, 0.0, 0.0, 0.0, 0.0, det, 0.0, 0.0, 0.0, 0.0, det, 0.0, 0.0, 0.0, 0.0, det,
         ]);
         assert_close(&prod, &expected);
 
@@ -2314,7 +2434,8 @@ mod tests {
     #[test]
     fn matrix4_decompose_compose_roundtrip() {
         let position = Vector3::new(1.0, 2.0, 3.0);
-        let quaternion = Quaternion::from_axis_angle(&normalize_v3(Vector3::new(1.0, 1.0, 0.0)), 0.7);
+        let quaternion =
+            Quaternion::from_axis_angle(&normalize_v3(Vector3::new(1.0, 1.0, 0.0)), 0.7);
         let scale = Vector3::new(2.0, 3.0, 4.0);
 
         let m = Matrix4::compose(&position, &quaternion, &scale);
@@ -2329,7 +2450,12 @@ mod tests {
         assert!(close(s.x, scale.x) && close(s.y, scale.y) && close(s.z, scale.z));
         // quaternion may differ by sign (same rotation)
         let same = q.equals(&quaternion)
-            || q.equals(&Quaternion::new(-quaternion.x, -quaternion.y, -quaternion.z, -quaternion.w));
+            || q.equals(&Quaternion::new(
+                -quaternion.x,
+                -quaternion.y,
+                -quaternion.z,
+                -quaternion.w,
+            ));
         assert!(same, "quaternion mismatch: {q:?} vs {quaternion:?}");
 
         // recomposing gives the same matrix
@@ -2545,16 +2671,10 @@ mod tests {
         // inverse check (the first three rows of the old candidate were
         // linearly dependent, i.e. singular).
         let a = Matrix4::from_array(&[
-            2.0, 0.0, 1.0, 3.0,
-            1.0, 4.0, 0.0, 2.0,
-            3.0, 1.0, 5.0, 0.0,
-            0.0, 2.0, 1.0, 4.0,
+            2.0, 0.0, 1.0, 3.0, 1.0, 4.0, 0.0, 2.0, 3.0, 1.0, 5.0, 0.0, 0.0, 2.0, 1.0, 4.0,
         ]);
         let b = Matrix4::from_array(&[
-            0.5, -1.0, 2.0, 0.0,
-            3.0, 0.25, -2.0, 1.0,
-            -1.0, 4.0, 0.5, 2.0,
-            2.0, 0.0, -3.0, 1.0,
+            0.5, -1.0, 2.0, 0.0, 3.0, 0.25, -2.0, 1.0, -1.0, 4.0, 0.5, 2.0, 2.0, 0.0, -3.0, 1.0,
         ]);
 
         let mut ab = Matrix4::new();
@@ -2567,7 +2687,10 @@ mod tests {
         // determinant parity (relative tolerance: values are large)
         let det = a.determinant();
         let gdet = ga.determinant();
-        assert!((det - gdet).abs() <= 1e-4 * gdet.abs(), "det {det} vs {gdet}");
+        assert!(
+            (det - gdet).abs() <= 1e-4 * gdet.abs(),
+            "det {det} vs {gdet}"
+        );
 
         // inverse parity on an invertible matrix
         let mut inv = a;
@@ -2586,20 +2709,14 @@ mod tests {
     fn matrix4_adjoint_general() {
         // m * adjoint(m) == det(m) * I for a general matrix
         let m = Matrix4::from_array(&[
-            2.0, 0.0, 1.0, 3.0,
-            1.0, 4.0, 0.0, 2.0,
-            3.0, 1.0, 5.0, 0.0,
-            0.0, 2.0, 1.0, 4.0,
+            2.0, 0.0, 1.0, 3.0, 1.0, 4.0, 0.0, 2.0, 3.0, 1.0, 5.0, 0.0, 0.0, 2.0, 1.0, 4.0,
         ]);
         let adj = m.adjoint();
         let mut prod = Matrix4::new();
         prod.multiply_matrices(&m, &adj);
         let det = m.determinant();
         let expected = Matrix4::from_array(&[
-            det, 0.0, 0.0, 0.0,
-            0.0, det, 0.0, 0.0,
-            0.0, 0.0, det, 0.0,
-            0.0, 0.0, 0.0, det,
+            det, 0.0, 0.0, 0.0, 0.0, det, 0.0, 0.0, 0.0, 0.0, det, 0.0, 0.0, 0.0, 0.0, det,
         ]);
         assert_close(&prod, &expected);
 
@@ -2627,11 +2744,14 @@ mod tests {
             &Vector3::new(0.0, 0.0, 4.0),
             &Vector3::new(1.0, 2.0, 3.0),
         );
-        assert_eq!(m, Matrix4::compose(
-            &Vector3::new(1.0, 2.0, 3.0),
-            &Quaternion::IDENTITY,
-            &Vector3::new(2.0, 3.0, 4.0),
-        ));
+        assert_eq!(
+            m,
+            Matrix4::compose(
+                &Vector3::new(1.0, 2.0, 3.0),
+                &Quaternion::IDENTITY,
+                &Vector3::new(2.0, 3.0, 4.0),
+            )
+        );
     }
 
     #[test]
@@ -2707,7 +2827,10 @@ mod tests {
         let box_ = Box3::new(Vector3::new(-0.1, -0.1, -1.1), Vector3::new(0.1, 0.1, -0.9));
         assert!(vp.intersects_box(&box_));
         // box outside
-        let box_ = Box3::new(Vector3::new(10.0, 10.0, 10.0), Vector3::new(11.0, 11.0, 11.0));
+        let box_ = Box3::new(
+            Vector3::new(10.0, 10.0, 10.0),
+            Vector3::new(11.0, 11.0, 11.0),
+        );
         assert!(!vp.intersects_box(&box_));
 
         // ray from the camera into the scene intersects

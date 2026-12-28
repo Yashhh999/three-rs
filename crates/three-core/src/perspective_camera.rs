@@ -22,9 +22,9 @@
 //! `matrix_world`.
 
 use crate::camera::{
-    apply_matrix4_to_vector3, compose_matrix4, film_height, film_width, invert_matrix4,
-    matrix_position, perspective_projection, quaternion_from_rotation_matrix, CoordinateSystem,
-    Camera, CameraKind, ViewOffset, DEG2RAD, RAD2DEG,
+    Camera, CameraKind, CoordinateSystem, DEG2RAD, RAD2DEG, ViewOffset, apply_matrix4_to_vector3,
+    compose_matrix4, film_height, film_width, invert_matrix4, matrix_position,
+    perspective_projection, quaternion_from_rotation_matrix,
 };
 use crate::layers::Layers;
 use three_math::{Matrix4, Vector2, Vector3};
@@ -247,10 +247,7 @@ impl PerspectiveCamera {
     #[must_use]
     pub fn get_view_size(&self, distance: f32) -> Vector2 {
         let (min_target, max_target) = self.get_view_bounds(distance);
-        Vector2::new(
-            max_target.x - min_target.x,
-            max_target.y - min_target.y,
-        )
+        Vector2::new(max_target.x - min_target.x, max_target.y - min_target.y)
     }
 
     /// Sets an offset in a larger frustum (multi-window / multi-monitor /
@@ -398,8 +395,8 @@ mod tests {
     #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
 
     use super::*;
-    use crate::camera::multiply_matrices4;
     use crate::CameraKind;
+    use crate::camera::multiply_matrices4;
 
     /// Asserts two floats are within `eps` (absolute).
     fn assert_near(actual: f32, expected: f32, eps: f32) {
@@ -413,10 +410,7 @@ mod tests {
     fn assert_elements(actual: &[f32; 16], expected: &[f32; 16]) {
         for (i, (a, e)) in actual.iter().zip(expected.iter()).enumerate() {
             let eps = 1e-5 * e.abs().max(1.0);
-            assert!(
-                (a - e).abs() <= eps,
-                "element[{i}] expected {e}, got {a}"
-            );
+            assert!((a - e).abs() <= eps, "element[{i}] expected {e}, got {a}");
         }
     }
 
@@ -438,15 +432,27 @@ mod tests {
         assert_elements(
             &camera.projection_matrix.elements,
             &[
-                2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-                -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+                2.1445069205095586,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                2.1445069205095586,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                -1.00010000500025,
+                -1.0,
+                0.0,
+                0.0,
+                -0.200010000500025,
+                0.0,
             ],
         );
         // projection_matrix_inverse is the exact inverse.
-        let product = multiply_matrices4(
-            &camera.projection_matrix,
-            &camera.projection_matrix_inverse,
-        );
+        let product =
+            multiply_matrices4(&camera.projection_matrix, &camera.projection_matrix_inverse);
         assert_elements(&product.elements, &Matrix4::identity().elements);
     }
 
@@ -455,16 +461,44 @@ mod tests {
         // Parity values generated from upstream PerspectiveCamera.js (node).
         let camera = PerspectiveCamera::new(50.0, 1.0, 0.1, 2000.0);
         let expected = [
-            2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-            -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
         // fov 90, aspect 2, near 1, far 100.
         let camera = PerspectiveCamera::new(90.0, 2.0, 1.0, 100.0);
         let expected = [
-            0.5000000000000001, 0.0, 0.0, 0.0, 0.0, 1.0000000000000002, 0.0, 0.0, 0.0, 0.0,
-            -1.02020202020202, -1.0, 0.0, 0.0, -2.0202020202020203, 0.0,
+            0.5000000000000001,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0000000000000002,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.02020202020202,
+            -1.0,
+            0.0,
+            0.0,
+            -2.0202020202020203,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -473,8 +507,22 @@ mod tests {
         camera.coordinate_system = CoordinateSystem::WebGpu;
         camera.update_projection_matrix();
         let expected = [
-            2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-            -1.0000500025001249, -1.0, 0.0, 0.0, -0.1000050002500125, 0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.0000500025001249,
+            -1.0,
+            0.0,
+            0.0,
+            -0.1000050002500125,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -483,8 +531,22 @@ mod tests {
         camera.reversed_depth = true;
         camera.update_projection_matrix();
         let expected = [
-            2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-            0.00005000250012500625, -1.0, 0.0, 0.0, 0.1000050002500125, 0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.00005000250012500625,
+            -1.0,
+            0.0,
+            0.0,
+            0.1000050002500125,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -496,8 +558,22 @@ mod tests {
         assert_elements(
             &camera.projection_matrix.elements,
             &[
-                2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-                0.00005000250012500625, -1.0, 0.0, 0.0, 0.1000050002500125, 0.0,
+                2.1445069205095586,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                2.1445069205095586,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.00005000250012500625,
+                -1.0,
+                0.0,
+                0.0,
+                0.1000050002500125,
+                0.0,
             ],
         );
     }
@@ -510,8 +586,22 @@ mod tests {
         camera.zoom = 2.0;
         camera.update_projection_matrix();
         let expected = [
-            4.289013841019117, 0.0, 0.0, 0.0, 0.0, 4.289013841019117, 0.0, 0.0, 0.0, 0.0,
-            -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            4.289013841019117,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            4.289013841019117,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -541,8 +631,22 @@ mod tests {
         camera.set_focal_length(50.0);
         assert_near(camera.fov, 38.58009243837747, 1e-4);
         let expected = [
-            2.857142857142857, 0.0, 0.0, 0.0, 0.0, 2.857142857142857, 0.0, 0.0, 0.0, 0.0,
-            -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            2.857142857142857,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.857142857142857,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -582,8 +686,22 @@ mod tests {
         camera.film_offset = 5.0;
         camera.update_projection_matrix();
         let expected = [
-            2.1445069205095586, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0,
-            0.3063581315013655, 0.0, -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.3063581315013655,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -601,8 +719,22 @@ mod tests {
         camera.set_view_offset(1920.0, 1080.0, 0.0, 0.0, 640.0, 1080.0);
         assert_near(camera.aspect, 1.7777777777777777, 1e-6);
         let expected = [
-            3.6188554283598804, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0,
-            -2.0000000000000004, 0.0, -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            3.6188554283598804,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            -2.0000000000000004,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -611,8 +743,22 @@ mod tests {
         assert!(!camera.view.expect("view must exist").enabled);
         assert_near(camera.aspect, 1.7777777777777777, 1e-6);
         let expected = [
-            1.2062851427866268, 0.0, 0.0, 0.0, 0.0, 2.1445069205095586, 0.0, 0.0, 0.0, 0.0,
-            -1.00010000500025, -1.0, 0.0, 0.0, -0.200010000500025, 0.0,
+            1.2062851427866268,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            2.1445069205095586,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -1.00010000500025,
+            -1.0,
+            0.0,
+            0.0,
+            -0.200010000500025,
+            0.0,
         ];
         assert_elements(&camera.projection_matrix.elements, &expected);
 
@@ -620,7 +766,11 @@ mod tests {
         let mut camera = PerspectiveCamera::new(50.0, 1.0, 0.1, 2000.0);
         camera.set_view_offset(1920.0, 1080.0, 640.0, 0.0, 640.0, 1080.0);
         assert_near(camera.projection_matrix.elements[8], 0.0, 1e-5);
-        assert_near(camera.projection_matrix.elements[0], 3.6188554283598804, 1e-6);
+        assert_near(
+            camera.projection_matrix.elements[0],
+            3.6188554283598804,
+            1e-6,
+        );
     }
 
     #[test]
@@ -673,10 +823,7 @@ mod tests {
         assert_eq!(arena.far, 500.0);
         assert!(arena.view.is_some());
         assert_eq!(arena.projection_matrix, standalone.projection_matrix);
-        assert_eq!(
-            arena.matrix_world_inverse,
-            standalone.matrix_world_inverse
-        );
+        assert_eq!(arena.matrix_world_inverse, standalone.matrix_world_inverse);
 
         let recovered = PerspectiveCamera::from_camera(&arena).expect("perspective kind");
         assert_eq!(recovered.fov, 60.0);
@@ -713,7 +860,9 @@ mod tests {
         camera.matrix_world.elements[13] = 2.0;
         camera.matrix_world.elements[14] = 3.0;
         camera.update_matrix_world_inverse();
-        let expected = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, -3.0, 1.0];
+        let expected = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, -3.0, 1.0,
+        ];
         assert_elements(&camera.matrix_world_inverse.elements, &expected);
 
         // Uniform scale 2 is excluded (glTF conform).
@@ -722,10 +871,7 @@ mod tests {
         scaled.matrix_world.elements[5] = 2.0;
         scaled.matrix_world.elements[10] = 2.0;
         scaled.update_matrix_world_inverse();
-        assert_elements(
-            &scaled.matrix_world_inverse.elements,
-            &expected,
-        );
+        assert_elements(&scaled.matrix_world_inverse.elements, &expected);
     }
 
     #[test]

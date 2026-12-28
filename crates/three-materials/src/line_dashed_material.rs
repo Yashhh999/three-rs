@@ -50,8 +50,8 @@ use three_math::{Color, Plane};
 
 use crate::line_material::{LineCap, LineJoin};
 use crate::material::{
-    copy_accessors, impl_material, ref_accessors, Blending, BlendingEquation, BlendingFactor,
-    DepthFunc, Material, Precision, Side, StencilFunc, StencilOp, Uuid,
+    Blending, BlendingEquation, BlendingFactor, DepthFunc, Material, Precision, Side, StencilFunc,
+    StencilOp, Uuid, copy_accessors, impl_material, ref_accessors,
 };
 use crate::points_material::material_parameters;
 

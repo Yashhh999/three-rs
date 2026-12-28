@@ -43,9 +43,7 @@
 
 #![allow(clippy::missing_const_for_fn)] // const-ness depends on dependency crates
 
-use wgpu::{
-    Adapter, Device, MultisampleState, TextureFormat, TextureFormatFeatureFlags,
-};
+use wgpu::{Adapter, Device, MultisampleState, TextureFormat, TextureFormatFeatureFlags};
 
 /// The default colour format used for MSAA capability queries.
 ///
@@ -262,8 +260,8 @@ mod tests {
     /// adapter is available in the test environment.
     fn test_device() -> Option<(Device, wgpu::Queue)> {
         let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default()))
-            .ok()?;
+        let adapter =
+            pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
         let _ = Backends::all();
@@ -322,7 +320,10 @@ mod tests {
         assert_eq!(normalize_samples(0), crate::render_target::clamp_samples(0));
         assert_eq!(normalize_samples(3), crate::render_target::clamp_samples(3));
         assert_eq!(normalize_samples(4), crate::render_target::clamp_samples(4));
-        assert_eq!(normalize_samples(16), crate::render_target::clamp_samples(16));
+        assert_eq!(
+            normalize_samples(16),
+            crate::render_target::clamp_samples(16)
+        );
     }
 
     #[test]
@@ -345,10 +346,7 @@ mod tests {
         assert_eq!(Msaa::max_supported_sample_count(x2 | x4 | x8), 8);
         assert_eq!(Msaa::max_supported_sample_count(x2 | x4 | x8 | x16), 16);
         // Unrelated flags do not change the result.
-        assert_eq!(
-            Msaa::max_supported_sample_count(x4 | Flags::FILTERABLE),
-            4
-        );
+        assert_eq!(Msaa::max_supported_sample_count(x4 | Flags::FILTERABLE), 4);
     }
 
     #[test]
