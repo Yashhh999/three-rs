@@ -148,7 +148,7 @@
     },
     "three-wgpu": {
       "status": "in_progress",
-      "loc": 23757,
+      "loc": 23764,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -164,7 +164,7 @@
     },
     "three-loaders": {
       "status": "pending",
-      "loc": 24652,
+      "loc": 24660,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -173,7 +173,7 @@
         46,
         47
       ],
-      "test_loc": 12806
+      "test_loc": 12814
     },
     "three-addons": {
       "status": "pending",
@@ -225,9 +225,9 @@
     }
   },
   "storage": {
-    "source_loc": 179726,
-    "source_code_loc": 129433,
-    "test_loc": 64193,
+    "source_loc": 179741,
+    "source_code_loc": 129446,
+    "test_loc": 64201,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T16:10:00Z"

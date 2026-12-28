@@ -1554,16 +1554,23 @@ impl WebGpuRenderer {
         );
         self.queue.submit(Some(encoder.finish()));
 
-        // Map and read.
+        // Map and read. `PollType::wait_indefinitely` blocks until the
+        // submission completes *and* the mapping callback fires; a plain
+        // `Poll` would return immediately and `recv()` would then deadlock.
         let buffer_slice = buffer.slice(..);
         let (sender, receiver) = std::sync::mpsc::channel();
         buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-        self.device.poll();
-        pollster::block_on(async {
-            let _ = receiver.recv();
-        });
+        let _ = self
+            .device
+            .inner
+            .poll(wgpu::PollType::wait_indefinitely());
+        let map_result = receiver
+            .recv()
+            .map_err(|_| RendererError::Gpu("map callback channel closed".to_string()))?;
+        map_result
+            .map_err(|error| RendererError::Gpu(format!("buffer map failed: {error}")))?;
 
         let data = {
             let view = buffer_slice

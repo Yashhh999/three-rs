@@ -525,6 +525,22 @@ trailer to every future commit automatically. Verified via `gh api`.
 64. `Node` is `Copy` despite node.rs docs saying "Clone (not Copy)" — doc fix
     needed in agent 29's file.
 
+**TSL (from agent 31)**
+65. Operator overloading (`impl Add for NodeId`) cannot take an arena — uses a
+    thread-local global arena (`with_global_arena()`, `drain_global_arena()`).
+    Mixing local-arena handles with operators is a documented footgun.
+66. `Node` enum gaps: no comparison/bit/`dFdx`/`all`/`any`/`mat3`-inverse
+    variants. Composable ops were composed; truly-native ops omitted.
+67. Emitter gaps (agent 30): `Node::Refract`, `Node::ConstructMat3/4`,
+    `SwizzleMask::Custom` are not emitted by `wgsl.rs`.
+68. Hallucinated upstream refs: `NoiseNode.js`, `HashNode.js`, `MatrixNode.js`,
+    `VectorNode.js`, `NormalNode.js`, `TangentNode.js`, `BitangentNode.js` do
+    NOT exist in r188. Real sources: `MathNode.js`, `OperatorNode.js`,
+    `ConditionalNode.js`, `Hash.js`, `TriNoise3D.js`, `MathUtils.js`,
+    `curlNoise.js`, `ImprovedNoise.js`, `accessors/{Normal,Tangent,Bitangent}.js`.
+69. Perlin noise: `ImprovedNoise.js` uses a random permutation table (not
+    expressible in the AST) — implemented hash-based continuous-gradient Perlin.
+
 **Addons** — pending agents 49/50.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)

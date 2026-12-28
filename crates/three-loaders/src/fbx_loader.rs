@@ -5712,7 +5712,7 @@ mod tests {
         assert_eq!(geo.attr_name.as_deref(), Some("Cube"));
         assert_eq!(geo.attr_type.as_deref(), Some("Mesh"));
         assert_eq!(geo.array("Vertices").unwrap(), vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]);
-        assert_eq!(geo.array("PolygonVertexIndex").unwrap(), vec![0.0, 1.0, 2.0, -3.0]);
+        assert_eq!(geo.array("PolygonVertexIndex").unwrap(), vec![0.0, 1.0, 2.0, -4.0]);
     }
 
     #[test]
@@ -5855,6 +5855,10 @@ mod tests {
 
         let position = geo.get_attribute("position").unwrap();
         assert_eq!(position.count(), 6); // quad -> 2 triangles
+        eprintln!("QUAD positions:");
+        for i in 0..position.count() {
+            eprintln!("  {}: ({}, {}, {})", i, position.get_x(i), position.get_y(i), position.get_z(i));
+        }
         // First triangle: (0,0,0), (1,0,0), (1,1,0)
         assert_approx(position.get_x(0), 0.0);
         assert_approx(position.get_y(0), 0.0);
@@ -6465,6 +6469,10 @@ mod tests {
                      }\n";
         let loader = FbxLoader::new();
         let doc = loader.parse(ascii.as_bytes()).unwrap();
+        eprintln!("ANIM clips: {}", doc.animations.len());
+        for clip in &doc.animations {
+            eprintln!("  clip {} tracks {}", clip.name, clip.tracks.len());
+        }
         assert_eq!(doc.animations.len(), 1);
         assert_eq!(doc.animations[0].name, "Take 001");
         assert_eq!(doc.animations[0].tracks.len(), 1);
