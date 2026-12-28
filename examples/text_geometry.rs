@@ -112,7 +112,9 @@ impl TextWorld {
                     uv_generator: None,
                 },
             });
-            let x = index as f32 * ADVANCE - total_width / 2.0;
+            // Centre each glyph on its advance position (the vector font is
+            // authored in [0, 1], so shift by half a glyph width).
+            let x = index as f32 * ADVANCE - total_width / 2.0 - GLYPH_SCALE / 2.0;
             let baked = bake_geometry(
                 geometry.geometry,
                 Vector3::new(x, -0.6, 0.0),

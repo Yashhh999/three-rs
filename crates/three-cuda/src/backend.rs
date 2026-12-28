@@ -66,8 +66,7 @@ impl CudaBackend {
 /// never panic.
 #[cfg(feature = "cuda")]
 fn cuda_available() -> bool {
-    cudarc::driver::CudaContext::device_count()
-        .map_or(false, |count| count > 0)
+    cudarc::driver::CudaContext::device_count().is_ok_and(|count| count > 0)
 }
 
 /// A detected CUDA device descriptor.

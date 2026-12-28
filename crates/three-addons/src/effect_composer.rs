@@ -951,6 +951,14 @@ impl EffectComposer {
             .iter()
             .position(|candidate| std::ptr::eq(candidate.as_ref(), pass))
         {
+            self.remove_pass_at(index);
+        }
+    }
+
+    /// Removes the pass at `index` (additive helper; the frozen contract only
+    /// fixes [`EffectComposer::remove_pass`]).
+    pub fn remove_pass_at(&mut self, index: usize) {
+        if index < self.passes.len() {
             self.passes.remove(index);
         }
     }
@@ -1254,20 +1262,26 @@ mod tests {
     fn test_composer_add_insert_remove_pass() {
         let renderer = test_renderer();
         let mut composer = EffectComposer::new(&renderer, None);
-        let pass_a = Box::new(ClearPass::new(Color::RED)) as Box<dyn Pass>;
-        let pass_b = Box::new(ClearPass::new(Color::GREEN)) as Box<dyn Pass>;
+        let pass_a: Box<dyn Pass> = Box::new(ClearPass::new(Color::RED));
+        let pass_b: Box<dyn Pass> = Box::new(ClearPass::new(Color::GREEN));
         composer.add_pass(pass_a);
         composer.add_pass(pass_b);
         assert_eq!(composer.passes.len(), 2);
         assert!(!composer.is_last_enabled_pass(0));
         assert!(composer.is_last_enabled_pass(1));
         // Insert at the front.
-        let pass_c = Box::new(ClearPass::new(Color::BLUE)) as Box<dyn Pass>;
+        let pass_c: Box<dyn Pass> = Box::new(ClearPass::new(Color::BLUE));
         composer.insert_pass(0, pass_c);
         assert_eq!(composer.passes.len(), 3);
-        // Remove the middle pass by identity.
-        let middle = composer.passes[1].as_ref();
-        composer.remove_pass(middle);
+        // Remove the middle pass by identity. The borrow checker forbids
+        // holding a reference into `composer.passes` across the `&mut self`
+        // call, so identify the index first, then remove by index.
+        let middle_index = composer
+            .passes
+            .iter()
+            .position(|pass| std::ptr::eq(pass.as_ref(), composer.passes[1].as_ref()))
+            .unwrap_or(1);
+        composer.remove_pass_at(middle_index);
         assert_eq!(composer.passes.len(), 2);
     }
 

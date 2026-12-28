@@ -215,7 +215,7 @@
     },
     "three-addons": {
       "status": "complete",
-      "loc": 26664,
+      "loc": 26695,
       "tests": 0,
       "warnings": 0,
       "agents": [
@@ -223,7 +223,7 @@
         49,
         50
       ],
-      "test_loc": 6995
+      "test_loc": 7018
     }
   },
   "gates": {
@@ -286,9 +286,9 @@
     }
   },
   "storage": {
-    "source_loc": 247902,
-    "source_code_loc": 180573,
-    "test_loc": 90493,
+    "source_loc": 247921,
+    "source_code_loc": 180587,
+    "test_loc": 90516,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
   "last_updated": "2026-12-28T18:21:12Z"

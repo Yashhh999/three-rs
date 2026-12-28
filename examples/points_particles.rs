@@ -723,6 +723,7 @@ impl ApplicationHandler for InteractiveApp {
                     winit::event::MouseScrollDelta::PixelDelta(position) => {
                         if position.y > 0.0 { 0.9 } else { 1.1 }
                     }
+                    _ => 1.0,
                 };
                 if let Some(world) = self.world.as_mut() {
                     world.zoom(factor);

@@ -313,8 +313,8 @@ pub fn build_environment(scene: &mut Scene) -> three_core::TextureHandle {
     let mut data = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
-            let v = f32::from(y) / f32::from(height - 1);
-            let u = f32::from(x) / f32::from(width - 1);
+            let v = y as f32 / (height - 1) as f32;
+            let u = x as f32 / (width - 1) as f32;
             let (r, g, b) = if v < 0.5 {
                 let t = v * 2.0;
                 (
@@ -1096,9 +1096,12 @@ impl ApplicationHandler for InteractiveApp {
                                 world.orbit_pitch(-0.1);
                             }
                         }
-                        Key::Character("r") | Key::Character("R") => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.reset_view();
+                        Key::Character(c) => {
+                            let key = c.as_str();
+                            if key == "r" || key == "R" {
+                                if let Some(world) = self.world.as_mut() {
+                                    world.reset_view();
+                                }
                             }
                         }
                         _ => {}

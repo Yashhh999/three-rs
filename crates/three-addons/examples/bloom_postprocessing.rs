@@ -1023,6 +1023,24 @@ mod tests {
             }
             count += 1;
         });
+        println!("DEBUG camera inverse: {:?}", bundle.camera.matrix_world_inverse.elements);
+        let mut geo_debug = 0;
+        bundle.scene.traverse(bundle.scene.root(), &mut |object| {
+            if let three_core::ObjectKind::Mesh(handle) = object.kind {
+                let mesh = bundle.scene.mesh(handle);
+                if let Some(geo) = bundle.scene.world.geometry::<three_geometries::BufferGeometry>(mesh.geometry) {
+                    if geo_debug < 3 {
+                        let pos = geo.get_attribute("position");
+                        let count = pos.as_ref().map_or(0, |p| p.count());
+                        let first = pos.as_ref().and_then(|p| {
+                            if count > 0 { Some((p.get_x(0), p.get_y(0), p.get_z(0))) } else { None }
+                        });
+                        println!("DEBUG geo count={} first={:?}", count, first);
+                    }
+                }
+                geo_debug += 1;
+            }
+        });
         let mut renderer = make_renderer(320, 180)?;
         renderer.render(&bundle.scene, &bundle.camera)?;
         println!("DEBUG render_list opaque={} transparent={}", renderer.render_list.opaque.len(), renderer.render_list.transparent.len());
@@ -1034,6 +1052,9 @@ mod tests {
             println!("DEBUG draw obj={:?} geo_bounds={:?} mat={:?}", obj.name, geo.and_then(|g| g.bounding_sphere.clone()), mat_color);
         }
         let base = renderer.capture_frame()?;
+        println!("DEBUG raw top-left: {:?}", &base.rgba[..16]);
+        println!("DEBUG raw center: {:?}", &base.rgba[(90 * 320 + 160) * 4..(90 * 320 + 160) * 4 + 4]);
+        println!("DEBUG raw bottom: {:?}", &base.rgba[((179 * 320) + 160) * 4..((179 * 320) + 160) * 4 + 4]);
         let max_pixel = base.rgba.chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).max().unwrap_or(0);
         let bright = base.rgba.chunks_exact(4).filter(|p| {
             let l = luminance([p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]);

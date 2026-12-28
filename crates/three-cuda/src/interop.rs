@@ -681,7 +681,6 @@ impl ExternalMemoryProperties {
 
     /// Convert to `ash::vk::ExternalMemoryProperties`.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub const fn to_vk(self) -> ash::vk::ExternalMemoryProperties {
         ash::vk::ExternalMemoryProperties {
             external_memory_features: self.external_memory_features.into_vk(),
@@ -764,7 +763,6 @@ impl MemoryRequirements {
 
     /// Convert to `ash::vk::MemoryRequirements`.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub const fn to_vk(self) -> ash::vk::MemoryRequirements {
         ash::vk::MemoryRequirements {
             size: self.size,
@@ -1430,7 +1428,6 @@ impl ExternalBufferConfig {
 
     /// Build `VkExternalMemoryBufferCreateInfo`.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_external_memory_buffer_create_info(
         &self,
     ) -> ash::vk::ExternalMemoryBufferCreateInfo<'static> {
@@ -1443,7 +1440,6 @@ impl ExternalBufferConfig {
     ///
     /// `external` must outlive the returned info.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_buffer_create_info<'a>(
         &self,
         external: &'a mut ash::vk::ExternalMemoryBufferCreateInfo<'_>,
@@ -1457,7 +1453,6 @@ impl ExternalBufferConfig {
 
     /// Build `VkExportMemoryAllocateInfo`.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_export_memory_allocate_info(&self) -> ash::vk::ExportMemoryAllocateInfo<'static> {
         ash::vk::ExportMemoryAllocateInfo::default().handle_types(
             ExternalMemoryHandleTypeFlags::from_handle_type(self.handle_type).into_vk(),
@@ -1468,7 +1463,6 @@ impl ExternalBufferConfig {
     ///
     /// `export` must outlive the returned info.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_memory_allocate_info<'a>(
         &self,
         requirements: MemoryRequirements,
@@ -1630,7 +1624,6 @@ impl ExternalSemaphoreConfig {
 
     /// Build `VkExportSemaphoreCreateInfo`.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_export_semaphore_create_info(
         &self,
     ) -> ash::vk::ExportSemaphoreCreateInfo<'static> {
@@ -1641,7 +1634,6 @@ impl ExternalSemaphoreConfig {
 
     /// Build `VkSemaphoreTypeCreateInfo` for a timeline semaphore.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_semaphore_type_create_info(&self) -> ash::vk::SemaphoreTypeCreateInfo<'static> {
         ash::vk::SemaphoreTypeCreateInfo::default()
             .semaphore_type(if self.timeline {
@@ -1656,7 +1648,6 @@ impl ExternalSemaphoreConfig {
     ///
     /// `export` must outlive the returned info.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_semaphore_create_info<'a>(
         &self,
         export: &'a mut ash::vk::ExportSemaphoreCreateInfo<'_>,
@@ -1668,7 +1659,6 @@ impl ExternalSemaphoreConfig {
     ///
     /// `semaphore_type` must outlive the returned info.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_timeline_semaphore_create_info<'a>(
         &self,
         semaphore_type: &'a mut ash::vk::SemaphoreTypeCreateInfo<'_>,
@@ -1684,7 +1674,6 @@ impl ExternalSemaphoreConfig {
     /// allows `VkSemaphoreTypeCreateInfo` to follow `VkExportSemaphoreCreateInfo`
     /// in the same chain, so the link is made manually.
     #[cfg(feature = "cuda")]
-    #[must_use]
     pub fn vk_export_timeline_semaphore_create_info<'a>(
         &self,
         export: &'a mut ash::vk::ExportSemaphoreCreateInfo<'_>,

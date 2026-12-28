@@ -781,12 +781,12 @@ mod tests {
     #[test]
     fn parity_lerp_bloom_factor() {
         // lerpBloomFactor(f) = mix(f, 1.2 - f, radius).
-        let factor = 0.8;
+        let factor = 0.8f32;
         let mirror = 1.2 - factor;
-        let radius = 0.0;
+        let radius = 0.0f32;
         let expected = factor + (mirror - factor) * radius;
         assert!((expected - 0.8).abs() < 1e-6);
-        let radius = 1.0;
+        let radius = 1.0f32;
         let expected = factor + (mirror - factor) * radius;
         assert!((expected - 0.4).abs() < 1e-6);
     }
@@ -904,7 +904,7 @@ mod tests {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("fill pass"),
                 });
-            let mut render_pass = crate::effect_composer::begin_color_pass(
+            drop(crate::effect_composer::begin_color_pass(
                 &mut encoder,
                 &target,
                 "fill pass",
@@ -914,8 +914,7 @@ mod tests {
                     b: f64::from(self.color[2]),
                     a: f64::from(self.color[3]),
                 }),
-            );
-            render_pass.end();
+            ));
             renderer.queue.submit(Some(encoder.finish()));
             Ok(())
         }

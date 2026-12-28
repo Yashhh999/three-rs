@@ -1348,7 +1348,7 @@ mod tests {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("fill pass"),
                 });
-            let mut render_pass = begin_color_pass(
+            drop(begin_color_pass(
                 &mut encoder,
                 &target,
                 "fill pass",
@@ -1358,8 +1358,7 @@ mod tests {
                     b: f64::from(self.color[2]),
                     a: f64::from(self.color[3]),
                 }),
-            );
-            render_pass.end();
+            ));
             renderer.queue.submit(Some(encoder.finish()));
             Ok(())
         }

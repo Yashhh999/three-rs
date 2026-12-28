@@ -1271,7 +1271,7 @@ impl SSAOPass {
             dest.sample_count,
             None,
         );
-        let mut render_pass = begin_color_pass(
+        drop(begin_color_pass(
             encoder,
             dest,
             "three-rs ssao",
@@ -1635,8 +1635,7 @@ mod tests {
                     b: f64::from(self.color[2]),
                     a: f64::from(self.color[3]),
                 }),
-            );
-            render_pass.end();
+            ));
             renderer.queue.submit(Some(encoder.finish()));
             Ok(())
         }

@@ -122,22 +122,8 @@ impl PickingWorld {
         });
         let material_handle = scene.world.insert_material(material);
 
-        // Ground plane (baked at y = -0.6, identity transform).
-        let ground = PlaneGeometry::new(PlaneGeometryParameters {
-            width: 30.0,
-            height: 30.0,
-            ..PlaneGeometryParameters::new()
-        });
-        let ground_geometry = bake_geometry(
-            ground.into_buffer_geometry(),
-            Vector3::new(0.0, -0.6, 0.0),
-            1.0,
-        );
-        let ground_handle = scene.world.insert_geometry(ground_geometry);
-        let ground_mesh = scene.create_mesh(ground_handle, material_handle);
-        scene.add(ground_mesh);
-
-        // Cube grid.
+        // Cube grid (no ground plane: with one shared material a ground plane
+        // would be indistinguishable from the cubes).
         let mut cubes = Vec::new();
         let half = (GRID as f32 - 1.0) * SPACING / 2.0;
         for z in 0..GRID {

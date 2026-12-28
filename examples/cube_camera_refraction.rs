@@ -335,7 +335,7 @@ pub fn park_face(face: usize, size: u32) -> image::DynamicImage {
     let size = size.max(2);
     // Per-face base hues (sRGB 0..1). The four walls are tinted differently
     // so a cube-camera capture is recognisably oriented.
-    let (top, bottom) = match face {
+    let (top, bottom): ([f32; 3], [f32; 3]) = match face {
         0 => ([0.45, 0.62, 0.85], [0.55, 0.48, 0.35]), // +X: blue wall
         1 => ([0.50, 0.70, 0.55], [0.40, 0.42, 0.30]), // -X: green wall
         2 => ([0.30, 0.50, 0.90], [0.80, 0.88, 0.95]), // +Y: sky
@@ -343,7 +343,7 @@ pub fn park_face(face: usize, size: u32) -> image::DynamicImage {
         4 => ([0.85, 0.60, 0.40], [0.45, 0.35, 0.25]), // +Z: warm wall
         _ => ([0.60, 0.45, 0.70], [0.30, 0.25, 0.35]), // -Z: violet wall
     };
-    let sun_center = match face {
+    let sun_center: (f32, f32) = match face {
         0 => (0.70, 0.30),
         1 => (0.30, 0.35),
         2 => (0.25, 0.22),
@@ -352,8 +352,8 @@ pub fn park_face(face: usize, size: u32) -> image::DynamicImage {
         _ => (0.40, 0.32),
     };
     let image = image::RgbaImage::from_fn(size, size, |x, y| {
-        let u = f32::from(x) / f32::from(size - 1);
-        let v = f32::from(y) / f32::from(size - 1);
+        let u = x as f32 / (size - 1) as f32;
+        let v = y as f32 / (size - 1) as f32;
         let t = v.clamp(0.0, 1.0);
         let mut r = top[0] * (1.0 - t) + bottom[0] * t;
         let mut g = top[1] * (1.0 - t) + bottom[1] * t;
@@ -504,7 +504,7 @@ pub fn render_frame(
     world.update_matrix_world();
     let camera = match world.view_face {
         Some(face) => cube_face_camera(world, face),
-        None => world.scene.camera(world.camera),
+        None => *world.scene.camera(world.camera),
     };
     renderer.render(&world.scene, &camera)?;
     renderer.capture_frame()
@@ -960,15 +960,17 @@ impl ApplicationHandler for InteractiveApp {
                                 world.orbit_pitch(-0.1);
                             }
                         }
-                        Key::Character("0") => {
-                            if let Some(world) = self.world.as_mut() {
-                                world.set_view_face(None);
-                            }
-                        }
-                        Key::Character(c) if c >= "1" && c <= "6" => {
-                            if let Some(world) = self.world.as_mut() {
-                                let face = c.as_bytes().first().map_or(0, |b| usize::from(*b - b'1'));
-                                world.set_view_face(Some(face));
+                        Key::Character(c) => {
+                            let key = c.as_str();
+                            if key == "0" {
+                                if let Some(world) = self.world.as_mut() {
+                                    world.set_view_face(None);
+                                }
+                            } else if key.len() == 1 && key >= "1" && key <= "6" {
+                                if let Some(world) = self.world.as_mut() {
+                                    let digit = key.as_bytes()[0];
+                                    world.set_view_face(Some(usize::from(digit - b'1')));
+                                }
                             }
                         }
                         _ => {}
