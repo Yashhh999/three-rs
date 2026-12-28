@@ -584,6 +584,98 @@ trailer to every future commit automatically. Verified via `gh api`.
 
 **Addons** — pending agents 49/50.
 
+---
+
+## 2026-12-28 — WAVE 4 COMPLETE — v0.1.0 RELEASED
+
+### Final verification
+```
+Gate 0:  cargo check --workspace                          exit 0, 0 warnings
+Gate 1:  cargo test -p three-math ... -p three-animation  1,770 passed, 0 failed
+Gate 2:  cargo test -p three-tsl -p three-wgpu              909 passed, 0 failed
+Gate 3:  cargo test --workspace --all-targets             2,939 passed, 0 failed
+Gate 3b: cargo clippy --workspace --all-targets -D warnings  exit 0, 0 warnings
+```
+
+### Final metrics
+| Metric | Value |
+| --- | --- |
+| Crates | 10 |
+| Lines of code | **183,508** |
+| Code / comment / blank / test | 133,312 / 32,358 / 17,838 / 67,254 |
+| Tests | **2,939** |
+| Test failures | **0** |
+| Compiler warnings | **0** |
+| Clippy warnings | **0** |
+| Commits | 35 |
+| Subagents | 50 (all complete) |
+
+### Per-crate final
+| Crate | LoC | Tests |
+| --- | ---: | ---: |
+| three-math | 24,227 | 349 |
+| three-core | 15,703 | 252 |
+| three-geometries | 20,108 | 337 |
+| three-materials | 17,073 | 392 |
+| three-lights | 5,715 | 141 |
+| three-animation | 14,446 | 297 |
+| three-tsl | 30,832 | 425 |
+| three-wgpu | 23,182 | 368 |
+| three-loaders | 25,357 | 335 |
+| three-addons | 6,865 | 91 |
+
+### Release
+* Tag: **v0.1.0** (pushed)
+* GitHub Release: https://github.com/Yashhh999/three-rs/releases/tag/v0.1.0
+* Repository: https://github.com/Yashhh999/three-rs (public, 35 commits)
+* Every commit co-authored by **Yash Gupta <Yashhh999@users.noreply.github.com>**
+  (history rewritten with `git commit-tree` + `git update-ref`; a
+  `prepare-commit-msg` hook adds the trailer to all future commits).
+
+### Orchestrator decisions (D-001 .. D-022)
+* D-001 Custom generational `Arena<T>` (dense SoA indices, not slotmap).
+* D-002 Type-erased resources via `trait Resource { as_any }`.
+* D-003 AoS object graph + SoA hot arrays.
+* D-004 Native `three-math` types with glam interop.
+* D-005 `#[allow(unused_imports)]` on frozen re-exports (Wave 0 only).
+* D-006 `unused_dependencies = "allow"` (Wave 0 only).
+* D-007 edition 2024, resolver 3, rust-version 1.85.
+* D-008 Headless-first renderer (no winit).
+* D-009 Flat modules + `environments/` directory module.
+* D-010 PowerShell 5.1 constraints (ASCII scripts, `-ExecutionPolicy Bypass`).
+* D-011 Wave 1 staged into 1a/1b/1c by dependency order.
+* D-012 Decoupled `three-materials` from `three-tsl`.
+* D-013 `Uuid` centralized in `three-core`.
+* D-014 Functional math style frozen.
+* D-015 `unused_results` lint removed.
+* D-016 Clippy 1.100 infra fixes.
+* D-017 SoA `world_matrices` write-through.
+* D-018 `index_count()` = 0 for non-indexed; `draw_count()` added.
+* D-019 `BoxGeometryParameters::default()` = upstream defaults.
+* D-020 Corrected two parity-test expectations.
+* D-021 Loaders dispatched early.
+* D-022 Author attribution via history rewrite + git hook.
+
+### Known limitations (documented for v0.2.0)
+1. `AnimationClip.uuid` / `Skeleton` use `String`, not `three_core::Uuid`.
+2. `AnimationMixer` is `Rc<RefCell<MixerInner>>`-backed (not `Send + Sync`).
+3. `MeshDepthMaterial::depth_packing` defaults to `RGBADepthPacking` (upstream:
+   `BasicDepthPacking`).
+4. `ShadowMaterial` opacity defaults to 0.2 (upstream: 1.0).
+5. `normal_map_type` is `u32` in Standard/Physical but `NormalMapType` enum
+   elsewhere.
+6. `InterpolateMode` vs `InterpolationMode` naming split.
+7. `Material::clone_box` shares the UUID (derived Clone).
+8. TSL `Lighting`/`Pbr`/`Fog`/`ToneMapping`/`Skinning`/`Morph` emitters are
+   first-pass polyfills.
+9. No windowed rendering (headless only).
+10. No CUDA compute accelerator (`three-cuda` feature not implemented).
+
+### Storage
+* Reference clone: `C:\Users\gupta\AppData\Local\Temp\threejs-ref` (~6,077 files).
+* Workspace: `C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs`.
+* `target/` git-ignored; ~2.9 MB repo size on GitHub.
+
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
 ```
 $ cargo check --workspace
@@ -679,6 +771,18 @@ exit=0 warnings=0 tests_passed=2939 tests_failed=0 tests_ignored=0
 ```
 
 ### Gate result — gate3b (2026-12-28T18:18:41Z)
+```
+$ cargo clippy --workspace --all-targets -- -D warnings
+exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
+```
+
+### Gate result — gate3 (2026-12-28T18:21:12Z)
+```
+$ cargo test --workspace --all-targets
+exit=0 warnings=0 tests_passed=2939 tests_failed=0 tests_ignored=0
+```
+
+### Gate result — gate3b (2026-12-28T18:21:12Z)
 ```
 $ cargo clippy --workspace --all-targets -- -D warnings
 exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0

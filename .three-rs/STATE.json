@@ -249,7 +249,9 @@
       "warnings": 0,
       "tests_passed": 2939,
       "tests_failed": 0,
-      "completed_at": "2026-12-28T18:17:53Z"
+      "tests_ignored": 0,
+      "log": ".three-rs\\logs\\gate3-2026-12-28T182102Z.log",
+      "completed_at": "2026-12-28T18:21:12Z"
     },
     "gate4": {
       "passed": false,
@@ -260,7 +262,11 @@
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
       "exit_code": 0,
       "warnings": 0,
-      "completed_at": "2026-12-28T18:18:41Z"
+      "tests_passed": 0,
+      "tests_failed": 0,
+      "tests_ignored": 0,
+      "log": ".three-rs\\logs\\gate3b-2026-12-28T182112Z.log",
+      "completed_at": "2026-12-28T18:21:12Z"
     }
   },
   "storage": {
@@ -269,5 +275,5 @@
     "test_loc": 67254,
     "notes": "Updated by .three-rs/tools/loc.py"
   },
-  "last_updated": "2026-12-28T18:18:41Z"
+  "last_updated": "2026-12-28T18:21:12Z"
 }
