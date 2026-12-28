@@ -27,15 +27,16 @@
 //!
 //! * [`cache`] — [`Cache`], the process-wide cache singleton and its
 //!   free-function API.
-//! * [`file_loader`] — [`FileLoader`], [`LoaderUtils`], [`LoaderConfig`],
-//!   [`LoaderError`], [`RequestPriority`], [`HttpCacheMode`],
-//!   [`ResponseType`], [`extract_url_base`], [`resolve_url`].
+//! * [`file_loader`] — [`FileLoader`], [`LoaderConfig`], [`RequestPriority`],
+//!   [`HttpCacheMode`], [`ResponseType`].
 //! * [`image_loader`] — [`ImageLoader`].
 //! * [`texture_loader`] — [`TextureLoader`].
-//! * [`loader`] — the `Loader<T>` trait and shared loader plumbing (owned by
-//!   the GLTF loader agent).
+//! * [`loader`] — the [`Loader`] trait, [`LoaderError`], [`LoaderUtils`],
+//!   [`Result`], [`base64_decode`], [`percent_decode`], [`read_file`],
+//!   [`resolve_path`].
 //! * [`obj_loader`], [`stl_loader`], [`ply_loader`], [`fbx_loader`],
-//!   [`hdr_loader`], [`exr_loader`] — the format-specific loaders.
+//!   [`hdr_loader`], [`exr_loader`], [`gltf_loader`] — the format-specific
+//!   loaders.
 //!
 //! # Image conversion
 //!
@@ -74,6 +75,7 @@ pub use crate::cache::*;
 pub use crate::exr_loader::*;
 pub use crate::fbx_loader::*;
 pub use crate::file_loader::*;
+pub use crate::gltf_loader::*;
 pub use crate::hdr_loader::*;
 pub use crate::image_loader::*;
 pub use crate::loader::*;

@@ -1,8 +1,8 @@
-﻿//! # three-tsl `pbr_nodes` â€” physically based rendering nodes
+//! # three-tsl `pbr_nodes` — physically based rendering nodes
 //!
 //! A 1:1 Rust port of the PBR half of Three.js **r188**'s TSL node library.
 //! Every function mirrors the JavaScript source operation-for-operation,
-//! including its floating-point quirks (see `.three-rs/CONTRACTS.md` Â§0.5).
+//! including its floating-point quirks (see `.three-rs/CONTRACTS.md` §0.5).
 //!
 //! ## Upstream map (r188)
 //!
@@ -38,31 +38,36 @@
 //!
 //! ## Layers
 //!
-//! * **Pure math** â€” [`brdf`], [`ibl`], [`pmrem`], [`environment`], [`lobes`],
+//! * **Pure math** — [`brdf`], [`ibl`], [`pmrem`], [`environment`], [`lobes`],
 //!   [`physical`]. These are `#[inline]`-friendly free functions over `glam`
 //!   types with no arena / AST dependency, so they can be unit-tested on the
 //!   CPU and used as a reference implementation for the WGSL emitter.
-//! * **Node builders** â€” [`pbr`] / [`PbrBuilder`] / [`PbrNode`] and
+//! * **Node builders** — [`pbr`] / [`PbrBuilder`] / [`PbrNode`] and
 //!   [`lighting`] / [`LightingBuilder`] / [`LightingNode`] collect the
 //!   material-expression [`NodeId`]s that the AST backend materialises.
-//! * **Node math** â€” [`node_math`] mirrors the pure math on `NodeId`s using
-//!   only the frozen `math_nodes` surface of CONTRACTS.md Â§9.2.
+//! * **Node math** — [`node_math`] mirrors the pure math on `NodeId`s using
+//!   only the frozen `math_nodes` surface of CONTRACTS.md §9.2.
 //!
 //! [`NodeId`]: crate::node::NodeId
 
 use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 
-/// Mathematical constant Ï€, matching `Math.PI`.
+// The PBR constants below are transcribed 1:1 from the JavaScript source, which
+// uses f64 literals. Clippy's `excessive_precision` lint fires on every one of
+// them even though they are the exact upstream values (CONTRACTS.md §0.5).
+#![allow(clippy::excessive_precision)]
+
+/// Mathematical constant π, matching `Math.PI`.
 pub const PI: f32 = std::f32::consts::PI;
 /// `1 / Math.PI`, the punctual-light Lambert factor.
 pub const RECIPROCAL_PI: f32 = 1.0 / PI;
-/// `MathNode.EPSILON` â€” the upstream `1e-6` guard.
+/// `MathNode.EPSILON` — the upstream `1e-6` guard.
 pub const EPSILON: f32 = 1e-6;
 /// EON rough-diffuse epsilon (`BRDF_EON.js`).
 pub const EON_EPSILON: f32 = 1e-7;
-/// EON `FON_A_COEFFICIENT = 0.5 - 2 / (3Ï€)`.
+/// EON `FON_A_COEFFICIENT = 0.5 - 2 / (3π)`.
 pub const FON_A_COEFFICIENT: f32 = 0.5 - 2.0 / (3.0 * PI);
-/// EON `FON_AVERAGE_ALBEDO_COEFFICIENT = 2/3 - 28 / (15Ï€)`.
+/// EON `FON_AVERAGE_ALBEDO_COEFFICIENT = 2/3 - 28 / (15π)`.
 pub const FON_AVERAGE_ALBEDO_COEFFICIENT: f32 = 2.0 / 3.0 - 28.0 / (15.0 * PI);
 /// Golden angle used by the PMREM Gaussian blur spiral.
 pub const GOLDEN_ANGLE: f32 = 2.399963229728653;
@@ -70,7 +75,7 @@ pub const GOLDEN_ANGLE: f32 = 2.399963229728653;
 pub const CLEARCOAT_F0: Vec3 = Vec3::splat(0.04);
 /// Clearcoat Fresnel F90 (`clearcoatF90 = float(1)`).
 pub const CLEARCOAT_F90: f32 = 1.0;
-/// XYZ â†’ linear-sRGB matrix, column-major (Three.js `Matrix3` row-major args).
+/// XYZ → linear-sRGB matrix, column-major (Three.js `Matrix3` row-major args).
 pub const XYZ_TO_REC709: Mat3 = Mat3::from_cols(
     Vec3::new(3.2404542, -0.9692660, 0.0556434),
     Vec3::new(-1.5371385, 1.8760108, -0.2040259),
@@ -89,13 +94,13 @@ pub const fn one_minus(x: f32) -> f32 {
     1.0 - x
 }
 
-/// Component-wise `xÂ²`.
+/// Component-wise `x²`.
 #[inline]
 pub const fn pow2(x: f32) -> f32 {
     x * x
 }
 
-/// Component-wise `xâ´`.
+/// Component-wise `x⁴`.
 #[inline]
 pub const fn pow4(x: f32) -> f32 {
     let x2 = x * x;
@@ -133,13 +138,13 @@ pub fn one_minus_vec3(v: Vec3) -> Vec3 {
     Vec3::ONE - v
 }
 
-/// Component-wise `vÂ²` for `Vec3`.
+/// Component-wise `v²` for `Vec3`.
 #[inline]
 pub fn pow2_vec3(v: Vec3) -> Vec3 {
     v * v
 }
 
-/// Component-wise `vâ´` for `Vec3`.
+/// Component-wise `v⁴` for `Vec3`.
 #[inline]
 pub fn pow4_vec3(v: Vec3) -> Vec3 {
     let v2 = v * v;
@@ -152,7 +157,7 @@ pub fn reciprocal_vec3(v: Vec3) -> Vec3 {
     Vec3::ONE / v
 }
 
-/// IEEE-754 binary16 â†’ binary32 conversion (no `unsafe`, no external crate).
+/// IEEE-754 binary16 → binary32 conversion (no `unsafe`, no external crate).
 ///
 /// Mirrors the `HalfFloatType` decoding performed by the GPU when the DFG LUT
 /// (`DFGLUT.js`) is sampled. Subnormals, infinities and NaNs are handled.
@@ -185,14 +190,14 @@ pub const fn half_to_f32(h: u16) -> f32 {
 }
 
 // ============================================================================
-// BRDF â€” `src/nodes/functions/BSDF/*`, `PhongLightingModel.js`
+// BRDF — `src/nodes/functions/BSDF/*`, `PhongLightingModel.js`
 // ============================================================================
 
 /// Microfacet BRDFs: Lambert, GGX, EON, sheen and Blinn-Phong.
 pub mod brdf {
     use super::*;
 
-    /// `BRDF_Lambert(diffuseColor) = diffuseColor / Ï€` (punctual light).
+    /// `BRDF_Lambert(diffuseColor) = diffuseColor / π` (punctual light).
     ///
     /// Upstream: `functions/BSDF/BRDF_Lambert.js`.
     #[inline]
@@ -203,9 +208,9 @@ pub mod brdf {
     /// GGX normal-distribution function `D_GGX(alpha, dotNH)`.
     ///
     /// ```text
-    /// a2    = alphaÂ²
-    /// denom = 1 - dotNHÂ² * (1 - a2)
-    /// D     = a2 / denomÂ² * 1/Ï€
+    /// a2    = alpha²
+    /// denom = 1 - dotNH² * (1 - a2)
+    /// D     = a2 / denom² * 1/π
     /// ```
     ///
     /// Upstream: `functions/BSDF/D_GGX.js` (equation 33 of Walter et al. 2007).
@@ -314,7 +319,7 @@ pub mod brdf {
         pub roughness: f32,
         /// View-space geometric normal.
         pub normal_view: Vec3,
-        /// View direction (surface â†’ camera).
+        /// View direction (surface → camera).
         pub view_direction: Vec3,
         /// Enable the iridescence Fresnel mix (`USE_IRIDESCENCE`).
         pub use_iridescence: bool,
@@ -541,17 +546,17 @@ pub mod brdf {
 }
 
 // ============================================================================
-// IBL â€” `DFGLUT.js`, `EnvironmentBRDF.js`, `getRoughness.js`, `PhysicalLightingModel.js`
+// IBL — `DFGLUT.js`, `EnvironmentBRDF.js`, `getRoughness.js`, `PhysicalLightingModel.js`
 // ============================================================================
 
 /// Image-based lighting: DFG LUT, environment BRDF, sheen albedo, occlusion.
 pub mod ibl {
     use super::*;
 
-    /// Resolution of the precomputed DFG LUT (`DFGLUT.js`: 16Ã—16, RG16F).
+    /// Resolution of the precomputed DFG LUT (`DFGLUT.js`: 16×16, RG16F).
     pub const DFG_LUT_SIZE: usize = 16;
 
-    /// Precomputed DFG LUT, 16Ã—16 texels, two half-floats per texel (R = scale,
+    /// Precomputed DFG LUT, 16×16 texels, two half-floats per texel (R = scale,
     /// G = bias). Transcribed 1:1 from `functions/BSDF/DFGLUT.js` (`DATA`).
     pub const DFG_LUT_DATA: [u16; 512] = [
         0x30b5, 0x3ad1, 0x314c, 0x3a4d, 0x33d2, 0x391c, 0x35ef, 0x3828, 0x37f3, 0x36a6, 0x38d1, 0x3539, 0x3979, 0x3410, 0x39f8, 0x3252,
@@ -588,7 +593,7 @@ pub mod ibl {
         0x3b1d, 0x05d4, 0x3aa0, 0x06d5, 0x3a08, 0x075a, 0x395d, 0x075e, 0x38aa, 0x06f7, 0x37f4, 0x0648, 0x36ac, 0x0576, 0x3586, 0x049f,
     ];
 
-    /// Bilinearly sample the 16Ã—16 DFG LUT with clamp-to-edge, exactly like
+    /// Bilinearly sample the 16×16 DFG LUT with clamp-to-edge, exactly like
     /// `texture( lut, vec2( roughness, dotNV ) ).level( 0 ).rg`.
     ///
     /// Upstream: `functions/BSDF/DFGLUT.js`.
@@ -639,7 +644,7 @@ pub mod ibl {
         specular_color * fab.x + specular_f90 * fab.y
     }
 
-    /// Multi-scattering energy-compensated environment BRDF (Fdez-AgÃ¼era 2019).
+    /// Multi-scattering energy-compensated environment BRDF (Fdez-Agüera 2019).
     ///
     /// Upstream: `functions/BSDF/EnvironmentBRDF.js`
     /// (`EnvironmentBRDF_MultiScattering`).
@@ -726,12 +731,12 @@ pub mod ibl {
 }
 
 // ============================================================================
-// PMREM â€” `src/nodes/pmrem/PMREMUtils.js`
+// PMREM — `src/nodes/pmrem/PMREMUtils.js`
 // ============================================================================
 
 /// Pre-filtered environment map (PMREM) utilities.
 ///
-/// Upstream: `src/nodes/pmrem/PMREMUtils.js`. The roughnessâ†’mip mapping is the
+/// Upstream: `src/nodes/pmrem/PMREMUtils.js`. The roughness→mip mapping is the
 /// inverse of `PMREMGenerator.lodToRoughness()`; the convolution kernels are
 /// CPU mirrors of the WGSL functions used to build the PMREM atlas.
 pub mod pmrem {
@@ -757,7 +762,7 @@ pub mod pmrem {
     #[inline]
     pub fn radical_inverse_vdc(bits: u32) -> f32 {
         let mut bits = bits;
-        bits = (bits << 16) | (bits >> 16);
+        bits = bits.rotate_left(16);
         bits = ((bits & 0x5555_5555) << 1) | ((bits & 0xaaaa_aaaa) >> 1);
         bits = ((bits & 0x3333_3333) << 2) | ((bits & 0xcccc_cccc) >> 2);
         bits = ((bits & 0x0f0f_0f0f) << 4) | ((bits & 0xf0f0_f0f0) >> 4);
@@ -919,14 +924,14 @@ pub mod pmrem {
 }
 
 // ============================================================================
-// Environment â€” `EnvironmentNode.js`, `AccessorsUtils.js`, `getShIrradianceAt.js`
+// Environment — `EnvironmentNode.js`, `AccessorsUtils.js`, `getShIrradianceAt.js`
 // ============================================================================
 
 /// Environment / IBL sampling directions and irradiance helpers.
 pub mod environment {
     use super::*;
 
-    /// Applies an upper-3Ã—3 matrix to a direction and normalises the result
+    /// Applies an upper-3×3 matrix to a direction and normalises the result
     /// (Three.js `Vector3.transformDirection`).
     #[inline]
     pub fn transform_direction(v: Vec3, m: &Mat4) -> Vec3 {
@@ -942,7 +947,7 @@ pub mod environment {
     /// Radiance lookup direction for a pre-reflected vector:
     ///
     /// ```text
-    /// dir = normalize( mix(reflectVec, normal, roughnessâ´) )
+    /// dir = normalize( mix(reflectVec, normal, roughness⁴) )
     /// dir = transformDirection(dir, cameraWorldMatrix)
     /// ```
     ///
@@ -1002,7 +1007,7 @@ pub mod environment {
     ///
     /// ```text
     /// bent = normalize(cross(cross(anisotropyB, V), anisotropyB))
-    /// t    = (1 - anisotropy * (1 - roughness))Â²Â²
+    /// t    = (1 - anisotropy * (1 - roughness))²²
     /// return normalize(mix(bent, normal, t))
     /// ```
     ///
@@ -1064,7 +1069,7 @@ pub mod environment {
 }
 
 // ============================================================================
-// Lobes â€” iridescence, anisotropy, transmission, LTC, sheen energy
+// Lobes — iridescence, anisotropy, transmission, LTC, sheen energy
 // ============================================================================
 
 /// Physical material lobes: clearcoat, sheen, iridescence, anisotropy,
@@ -1088,7 +1093,7 @@ pub mod lobes {
         (Vec3::ONE + sqrt_f0) / (Vec3::ONE - sqrt_f0)
     }
 
-    /// `IorToFresnel0(transmittedIor, incidentIor) = ((t - i) / (t + i))Â²`.
+    /// `IorToFresnel0(transmittedIor, incidentIor) = ((t - i) / (t + i))²`.
     ///
     /// Upstream: `PhysicalLightingModel.js` (`IorToFresnel0`).
     #[inline]
@@ -1237,7 +1242,7 @@ pub mod lobes {
             let attenuation_coefficient = -attenuation_color.ln() / attenuation_distance;
             (-attenuation_coefficient * transmission_distance).exp()
         } else {
-            // Attenuation distance is +âˆž, i.e. no attenuation at all.
+            // Attenuation distance is +∞, i.e. no attenuation at all.
             Vec3::ONE
         }
     }
@@ -1371,7 +1376,7 @@ pub mod lobes {
     }
 
     /// Edge vector form factor (rational polynomial approximation of
-    /// `theta / sin(theta) / 2Ï€`).
+    /// `theta / sin(theta) / 2π`).
     ///
     /// Upstream: `functions/BSDF/LTC.js` (`LTC_EdgeVectorFormFactor`).
     pub fn ltc_edge_vector_form_factor(v1: Vec3, v2: Vec3) -> Vec3 {
@@ -1460,7 +1465,7 @@ pub mod lobes {
 }
 
 // ============================================================================
-// Physical lighting model â€” `src/nodes/functions/PhysicalLightingModel.js`
+// Physical lighting model — `src/nodes/functions/PhysicalLightingModel.js`
 // ============================================================================
 
 /// The physical (PBR) lighting model: a CPU mirror of the upstream
@@ -2046,6 +2051,7 @@ pub mod physical {
         /// Upstream: `PhysicalLightingModel.indirectRadiance`.
         ///
         /// `radiance_at(direction, roughness)` returns the prefiltered radiance.
+        #[allow(clippy::trivially_copy_pass_by_ref)]
         pub fn indirect_radiance(
             &self,
             material: &PhysicalMaterial,
@@ -2105,7 +2111,7 @@ pub mod physical {
 }
 
 // ============================================================================
-// Node builders â€” CONTRACTS.md Â§9.2 (`pbr()`, `lighting()`)
+// Node builders — CONTRACTS.md §9.2 (`pbr()`, `lighting()`)
 // ============================================================================
 
 use crate::node::{Node, NodeArena, NodeId};
@@ -2137,7 +2143,7 @@ pub struct PbrNode {
     pub roughness: Option<NodeId>,
     /// Surface normal (vec3).
     pub normal: Option<NodeId>,
-    /// View direction, surface â†’ camera (vec3).
+    /// View direction, surface → camera (vec3).
     pub view_direction: Option<NodeId>,
     /// Emissive colour (vec3).
     pub emissive: Option<NodeId>,
@@ -2325,7 +2331,7 @@ impl PbrBuilder {
     }
 }
 
-/// Creates a [`PbrBuilder`] (CONTRACTS.md Â§9.2).
+/// Creates a [`PbrBuilder`] (CONTRACTS.md §9.2).
 #[must_use]
 pub fn pbr() -> PbrBuilder {
     PbrBuilder::new()
@@ -2358,7 +2364,7 @@ pub struct LightingNode {
     pub specular: Option<NodeId>,
     /// Surface normal (vec3).
     pub normal: Option<NodeId>,
-    /// View direction, surface â†’ camera (vec3).
+    /// View direction, surface → camera (vec3).
     pub view_direction: Option<NodeId>,
     /// Light inputs: pairs of (direction, colour) or single colour nodes.
     pub lights: Vec<NodeId>,
@@ -2463,7 +2469,7 @@ impl LightingBuilder {
     }
 }
 
-/// Creates a [`LightingBuilder`] (CONTRACTS.md Â§9.2).
+/// Creates a [`LightingBuilder`] (CONTRACTS.md §9.2).
 #[must_use]
 pub fn lighting() -> LightingBuilder {
     LightingBuilder::new()
@@ -2473,7 +2479,7 @@ pub fn lighting() -> LightingBuilder {
 /// Arena-passing node expressions mirroring the pure PBR math.
 ///
 /// Every function takes `&mut NodeArena` as its first argument and composes the
-/// frozen [`crate::node::Node`] variants of CONTRACTS.md Â§9.1 through
+/// frozen [`crate::node::Node`] variants of CONTRACTS.md §9.1 through
 /// [`crate::math_nodes`]. The pure-math functions in [`brdf`], [`ibl`],
 /// [`environment`], [`lobes`] and [`pmrem`] are the CPU reference for these node
 /// forms.
@@ -3230,6 +3236,7 @@ pub mod node_math {
 // ============================================================================
 
 #[cfg(test)]
+#[allow(clippy::float_cmp, clippy::excessive_precision)]
 mod tests {
     use super::*;
     use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
@@ -3517,7 +3524,7 @@ mod tests {
             1e-6,
             "Schlick_to_F0(dotVH=1)",
         );
-        // Round-trip through F_Schlick at normal incidence (F_Schlick(1) ≈ F0).
+        // Round-trip through F_Schlick at normal incidence (F_Schlick(1) � F0).
         let f0 = brdf::schlick_to_f0(brdf::f_schlick(f, 1.0, 1.0), 1.0, 1.0);
         assert_v3(f0, f, 1e-3, "round trip");
     }
@@ -3674,7 +3681,7 @@ mod tests {
         assert_f32(a0, 0.15627, 1e-3, "IBL sheen dotNV=0 r=0");
         for &r in &[0.0f32, 0.25, 0.5, 0.75, 1.0] {
             let a = ibl::ibl_sheen_brdf(Vec3::Z, Vec3::X, r);
-            assert!(a >= 0.0 && a <= 1.0, "IBL sheen in [0,1] at r={r}: {a}");
+            assert!((0.0..=1.0).contains(&a), "IBL sheen in [0,1] at r={r}: {a}");
         }
     }
 
@@ -3934,7 +3941,7 @@ mod tests {
 
     #[test]
     fn pbr_iridescence_sensitivity() {
-        // At OPD = 0 the Fourier integral reduces to the XYZ→sRGB matrix applied
+        // At OPD = 0 the Fourier integral reduces to the XYZ?sRGB matrix applied
         // to ~(1, 1, 1), i.e. the first row of XYZ_TO_REC709.
         let s = lobes::eval_sensitivity(0.0, Vec3::ZERO);
         assert_v3_finite(s, "sensitivity(0)");
@@ -4026,7 +4033,12 @@ mod tests {
     fn pbr_transmission_attenuation() {
         // Beer's law: exp(ln(0.5) * d / dist).
         let a = lobes::volume_attenuation(1.0, Vec3::splat(0.5), 2.0);
-        assert_v3(a, Vec3::splat(0.70710678), 1e-6, "volume attenuation");
+        assert_v3(
+            a,
+            Vec3::splat(std::f32::consts::FRAC_1_SQRT_2),
+            1e-6,
+            "volume attenuation",
+        );
         assert_v3(
             lobes::volume_attenuation(1.0, Vec3::splat(0.5), 0.0),
             Vec3::ONE,
@@ -4635,7 +4647,7 @@ mod tests {
             ("eval_sensitivity", Box::new(|ar| node_math::eval_sensitivity_node(ar, a, va))),
             ("fresnel0_to_ior", Box::new(|ar| node_math::fresnel0_to_ior_node(ar, a))),
             ("ior_to_fresnel0", Box::new(|ar| node_math::ior_to_fresnel0_node(ar, a, b))),
-            ("xyz_to_rec709", Box::new(|ar| node_math::xyz_to_rec709_node(ar))),
+            ("xyz_to_rec709", Box::new(node_math::xyz_to_rec709_node)),
         ];
 
         for (name, call) in calls {

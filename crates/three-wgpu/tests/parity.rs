@@ -300,7 +300,7 @@ fn parity_scene_js_fog() {
     assert_eq!(linear.color, expected);
     assert!((linear.color.r - 0.057_805_43).abs() < 1e-6);
     assert!((linear.color.g - 0.057_805_43).abs() < 1e-6);
-    assert!((linear.color.b - 0.13286832155381798).abs() < 1e-6);
+    assert!((linear.color.b - 0.132_868_32).abs() < 1e-6);
     // sRGB round-trip.
     assert_eq!(linear.color.get_hex(), 0x444466);
 }
@@ -315,7 +315,7 @@ fn parity_scene_js_background_color() {
     assert_eq!(background.get_hex_string(), "444466");
     // Linear working-space components (sRGB 0x44/0x44/0x66 converted).
     assert!((background.r - 0.057_805_43).abs() < 1e-6);
-    assert!((background.b - 0.13286832155381798).abs() < 1e-6);
+    assert!((background.b - 0.132_868_32).abs() < 1e-6);
 }
 
 /// The 100-mesh scatter loop:
@@ -369,7 +369,7 @@ fn parity_scene_js_mesh_scatter() {
     // Mesh 0 uses the first four PRNG draws (hard-coded from the JS run).
     let mesh0 = &meshes[0];
     assert_eq!(mesh0.material_index, 0);
-    assert!((mesh0.position[0] - 41.969615792913828).abs() < 1e-9);
+    assert!((mesh0.position[0] - 41.969_615_792_913_83).abs() < 1e-9);
     assert!((mesh0.position[1] - 94.85365136351902).abs() < 1e-9);
     assert!((mesh0.position[2] - (-59.983880265554035)).abs() < 1e-9);
     assert!((mesh0.scale - 1.9750469207183414).abs() < 1e-9);
@@ -379,7 +379,7 @@ fn parity_scene_js_mesh_scatter() {
     assert_eq!(mesh1.material_index, 1);
     assert!((mesh1.position[0] - 51.450673723229556).abs() < 1e-9);
     assert!((mesh1.position[1] - 69.0036021483138).abs() < 1e-9);
-    assert!((mesh1.position[2] - 73.197437578164681).abs() < 1e-9);
+    assert!((mesh1.position[2] - 73.197_437_578_164_68).abs() < 1e-9);
     assert!((mesh1.scale - 1.5824662338181952).abs() < 1e-9);
 
     // The f32 `Vector3` representation is the same point up to f32 precision.

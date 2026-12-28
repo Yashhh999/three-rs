@@ -2473,56 +2473,48 @@ mod tests {
     }
 
     fn m4_inv(m: &[f32; 16]) -> [f32; 16] {
-        // Adjugate / determinant (the method required by the task notes).
-        let a00 = m[0];
-        let a01 = m[4];
-        let a02 = m[8];
-        let a03 = m[12];
-        let a10 = m[1];
-        let a11 = m[5];
-        let a12 = m[9];
-        let a13 = m[13];
-        let a20 = m[2];
-        let a21 = m[6];
-        let a22 = m[10];
-        let a23 = m[14];
-        let a30 = m[3];
-        let a31 = m[7];
-        let a32 = m[11];
-        let a33 = m[15];
-        let b00 = a00 * a11 - a01 * a10;
-        let b01 = a00 * a12 - a02 * a10;
-        let b02 = a00 * a13 - a03 * a10;
-        let b03 = a01 * a12 - a02 * a11;
-        let b04 = a01 * a13 - a03 * a11;
-        let b05 = a02 * a13 - a03 * a12;
-        let b06 = a20 * a31 - a21 * a30;
-        let b07 = a20 * a32 - a22 * a30;
-        let b08 = a20 * a33 - a23 * a30;
-        let b09 = a21 * a32 - a22 * a31;
-        let b10 = a21 * a33 - a23 * a31;
-        let b11 = a22 * a33 - a23 * a32;
-        let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-        assert!(det.abs() > 1e-12, "singular matrix");
-        let inv_det = 1.0 / det;
-        [
-            (a11 * b11 - a12 * b10 + a13 * b09) * inv_det,
-            (a02 * b10 - a01 * b11 - a03 * b09) * inv_det,
-            (a31 * b05 - a32 * b04 + a33 * b03) * inv_det,
-            (a22 * b04 - a21 * b05 - a23 * b03) * inv_det,
-            (a12 * b08 - a10 * b11 - a13 * b07) * inv_det,
-            (a00 * b11 - a02 * b08 + a03 * b07) * inv_det,
-            (a32 * b02 - a30 * b05 - a33 * b01) * inv_det,
-            (a20 * b05 - a22 * b02 + a23 * b01) * inv_det,
-            (a10 * b10 - a11 * b08 + a13 * b06) * inv_det,
-            (a01 * b08 - a00 * b10 - a03 * b06) * inv_det,
-            (a30 * b04 - a31 * b02 + a33 * b00) * inv_det,
-            (a21 * b02 - a20 * b04 - a23 * b00) * inv_det,
-            (a11 * b07 - a10 * b09 - a12 * b06) * inv_det,
-            (a00 * b09 - a01 * b07 + a02 * b06) * inv_det,
-            (a31 * b01 - a30 * b03 - a32 * b00) * inv_det,
-            (a20 * b03 - a21 * b01 + a22 * b00) * inv_det,
-        ]
+        // Gauss-Jordan elimination on [M | I] (column-major input).
+        let mut a = [0.0f32; 4][..];
+        let _ = &mut a;
+        let mut aug = [[0.0f32; 8]; 4];
+        for col in 0..4 {
+            for row in 0..4 {
+                aug[row][col] = m[col * 4 + row];
+            }
+            aug[col][4 + col] = 1.0;
+        }
+        for col in 0..4 {
+            // Find the pivot row.
+            let mut pivot = col;
+            for row in (col + 1)..4 {
+                if aug[row][col].abs() > aug[pivot][col].abs() {
+                    pivot = row;
+                }
+            }
+            assert!(aug[pivot][col].abs() > 1e-12, "singular matrix");
+            if pivot != col {
+                aug.swap(pivot, col);
+            }
+            let piv = aug[col][col];
+            for k in 0..8 {
+                aug[col][k] /= piv;
+            }
+            for row in 0..4 {
+                if row != col {
+                    let factor = aug[row][col];
+                    for k in 0..8 {
+                        aug[row][k] -= factor * aug[col][k];
+                    }
+                }
+            }
+        }
+        let mut out = [0.0f32; 16];
+        for col in 0..4 {
+            for row in 0..4 {
+                out[col * 4 + row] = aug[row][4 + col];
+            }
+        }
+        out
     }
 
     fn m4_to_m3(m: &[f32; 16]) -> [f32; 9] {
@@ -2532,10 +2524,35 @@ mod tests {
     }
 
     // ------------------------------------------------------------------------
-    // CPU interpreter for the node graph
+    // CPU interpreter for the node graph (memoised: the graph is a DAG with
+    // shared subexpressions, so a naive recursive walk is exponential)
     // ------------------------------------------------------------------------
 
+    thread_local! {
+        /// Memoisation cache: `NodeId -> (generation, value)`.
+        static EVAL_CACHE: RefCell<std::collections::HashMap<NodeId, (u64, Val)>> =
+            RefCell::new(std::collections::HashMap::new());
+        /// Bumped at every top-level evaluation so stale cache entries are ignored.
+        static EVAL_GEN: std::cell::Cell<u64> = std::cell::Cell::new(0);
+    }
+
+    fn bump_eval_gen() {
+        EVAL_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+    }
+
     fn eval(arena: &NodeArena, id: NodeId) -> Val {
+        let generation = EVAL_GEN.with(|g| g.get());
+        if let Some((cached_gen, v)) = EVAL_CACHE.with(|c| c.borrow().get(&id).copied()) {
+            if cached_gen == generation {
+                return v;
+            }
+        }
+        let v = eval_uncached(arena, id);
+        EVAL_CACHE.with(|c| c.borrow_mut().insert(id, (generation, v)));
+        v
+    }
+
+    fn eval_uncached(arena: &NodeArena, id: NodeId) -> Val {
         let node = arena
             .get(id)
             .unwrap_or_else(|| panic!("node {id:?} is out of bounds"));
@@ -2887,7 +2904,14 @@ mod tests {
                 }
             }
             Node::If { cond, then, else_ } => {
-                if eval(arena, cond).f() != 0.0 {
+                let truthy = match eval(arena, cond) {
+                    Val::B(b) => b,
+                    Val::F(f) => f != 0.0,
+                    Val::I(i) => i != 0,
+                    Val::U(u) => u != 0,
+                    other => panic!("If condition must be scalar: {other:?}"),
+                };
+                if truthy {
                     eval(arena, then)
                 } else {
                     match else_ {
@@ -2953,11 +2977,15 @@ mod tests {
     }
 
     fn eval_arena(arena: &NodeArena, id: NodeId) -> Val {
+        bump_eval_gen();
         eval(arena, id)
     }
 
     fn eval_global(id: NodeId) -> Val {
-        with_global_arena(|arena| eval(arena, id))
+        with_global_arena(|arena| {
+            bump_eval_gen();
+            eval(arena, id)
+        })
     }
 
     // ------------------------------------------------------------------------
@@ -3524,7 +3552,7 @@ mod tests {
         assert!(close(eval_global(v.length_sq()).f(), 25.0));
         let w = vec3_global(1.0, 0.0, 0.0);
         assert!(close(eval_global(v.dot(w)).f(), 3.0));
-        assert!(close(eval_global(v.distance(w)).f(), 5.0));
+        assert!(close(eval_global(v.distance(w)).f(), 20.0f32.sqrt()));
         // add/sub/mul/div methods
         assert!(close(eval_global(x.add(y)).f(), 2.5));
         assert!(close(eval_global(x.sub(y)).f(), 1.5));

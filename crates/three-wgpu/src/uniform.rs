@@ -44,7 +44,7 @@
 //! [`UniformBufferCache::upload`].
 //!
 //! ```
-//! use three_wgpu::{Uniform, UniformBinding, UniformBuffer, UniformsGroup};
+//! use three_wgpu::{Buffer, Uniform, UniformBinding, UniformBuffer, UniformsGroup};
 //! use three_math::Vector3;
 //!
 //! let mut buffer = UniformBuffer::new("camera");
@@ -138,8 +138,9 @@ pub const fn std140_next_offset(offset: u64, alignment: u64) -> u64 {
 ///
 /// ```
 /// use three_wgpu::std140_offsets;
-/// // float, vec3, float -> 0, 16, 32 (vec3 forces 16-byte alignment)
-/// assert_eq!(std140_offsets(&[4, 12, 4]), vec![0, 16, 32]);
+/// // float, vec3, float -> 0, 16, 28 (vec3 forces 16-byte alignment but
+/// // only consumes 12 bytes; the trailing float is 4-aligned at 28).
+/// assert_eq!(std140_offsets(&[4, 12, 4]), vec![0, 16, 28]);
 /// ```
 #[must_use]
 pub fn std140_offsets(sizes: &[u64]) -> Vec<u64> {
@@ -161,7 +162,7 @@ pub fn std140_offsets(sizes: &[u64]) -> Vec<u64> {
 /// [`UniformBuffer::byte_length`] is always a multiple of 256.
 ///
 /// ```
-/// use three_wgpu::UniformBuffer;
+/// use three_wgpu::{Buffer, UniformBuffer};
 ///
 /// let mut buffer = UniformBuffer::new("object");
 /// buffer.write_pod(&1.0f32).unwrap();

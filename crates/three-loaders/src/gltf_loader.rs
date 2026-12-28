@@ -2297,7 +2297,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             MaterialKind::Point => self.create_point_material(material_index, flags),
             MaterialKind::Line => self.create_line_material(material_index, flags),
             MaterialKind::Triangle => match material_index {
-                None => self.create_default_material(flags),
+                None => Ok(self.create_default_material(flags)),
                 Some(index) => self.create_material(index, flags),
             },
         }?;
@@ -2378,10 +2378,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         Ok(self.world.insert_material(material))
     }
 
-    fn create_default_material(
-        &mut self,
-        flags: MaterialFlags,
-    ) -> Result<MaterialHandle> {
+    fn create_default_material(&mut self, flags: MaterialFlags) -> MaterialHandle {
         let mut parameters = MeshStandardMaterialParameters {
             color: Color::WHITE,
             emissive: Color::BLACK,
@@ -2393,7 +2390,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             ..Default::default()
         };
         apply_material_flags(&mut parameters, flags);
-        Ok(self.world.insert_material(MeshStandardMaterial::new(parameters)))
+        self.world.insert_material(MeshStandardMaterial::new(parameters))
     }
 
     fn create_material(
@@ -3496,35 +3493,33 @@ fn create_primitive_key(primitive: &PrimitiveDef) -> String {
         format!(
             "draco:{}:{}:{}",
             buffer_view,
-            primitive
-                .draco_attributes
-                .iter()
-                .map(|(k, v)| format!("{k}:{v};"))
-                .collect::<String>(),
-            primitive.attributes.iter().map(|(k, v)| format!("{k}:{v};")).collect::<String>()
+            attributes_key(&primitive.draco_attributes),
+            attributes_key(&primitive.attributes)
         )
     } else {
         format!(
             "{}:{}:{}",
             primitive.indices.unwrap_or(0),
-            primitive
-                .attributes
-                .iter()
-                .map(|(k, v)| format!("{k}:{v};"))
-                .collect::<String>(),
+            attributes_key(&primitive.attributes),
             primitive.mode.unwrap_or(4)
         )
     };
     for target in &primitive.targets {
         key.push(':');
-        key.push_str(
-            &target
-                .iter()
-                .map(|(k, v)| format!("{k}:{v};"))
-                .collect::<String>(),
-        );
+        key.push_str(&attributes_key(target));
     }
     key
+}
+
+/// Serializes an attribute map as `key:value;` pairs (1:1 with upstream
+/// `createAttributesKey`).
+fn attributes_key(attributes: &BTreeMap<String, usize>) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (key, value) in attributes {
+        let _ = write!(out, "{key}:{value};");
+    }
+    out
 }
 
 /// Computes the geometry bounds from the POSITION accessor min/max (1:1 with
@@ -3966,6 +3961,10 @@ fn json_to_geo_value(value: &Value) -> Option<GeoValue> {
 
 #[cfg(test)]
 mod tests {
+    // `assert!(x.is_empty())` is the idiomatic test assertion; clippy's
+    // preferred `assert_eq!(x, [])` is less readable here.
+    #![allow(clippy::assert_is_empty)]
+
     use super::*;
     use three_core::MeshHandle;
     use three_geometries::BufferGeometry;
@@ -4120,8 +4119,8 @@ mod tests {
         let scene = &document.scenes[0];
         let (_, mesh_handle) = first_mesh(scene);
         let mesh = scene.mesh(mesh_handle);
-        assert_eq!(mesh.geometry.is_null(), false);
-        assert_eq!(mesh.material.is_null(), false);
+        assert!(!mesh.geometry.is_null());
+        assert!(!mesh.material.is_null());
         let geometry = scene
             .world
             .geometry::<BufferGeometry>(mesh.geometry)
@@ -4429,12 +4428,12 @@ mod tests {
         png
     }
 
-    fn write_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    fn write_png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
         out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        out.extend_from_slice(kind);
+        out.extend_from_slice(&kind);
         out.extend_from_slice(data);
         let mut crc_input = Vec::with_capacity(4 + data.len());
-        crc_input.extend_from_slice(kind);
+        crc_input.extend_from_slice(&kind);
         crc_input.extend_from_slice(data);
         let crc = crc32(&crc_input);
         out.extend_from_slice(&crc.to_be_bytes());
@@ -4669,6 +4668,7 @@ mod tests {
 
     #[test]
     fn gltf_parse_cameras() {
+        let yfov = std::f32::consts::FRAC_PI_4;
         let json = serde_json::json!({
             "asset": { "version": "2.0" },
             "scenes": [{ "nodes": [0, 1] }],
@@ -4680,7 +4680,7 @@ mod tests {
                 {
                     "name": "MainCamera",
                     "type": "perspective",
-                    "perspective": { "yfov": 0.785398, "znear": 0.1, "zfar": 100.0, "aspectRatio": 1.5 }
+                    "perspective": { "yfov": yfov, "znear": 0.1, "zfar": 100.0, "aspectRatio": 1.5 }
                 },
                 {
                     "name": "OrthoCamera",

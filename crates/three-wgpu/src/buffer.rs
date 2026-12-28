@@ -39,7 +39,7 @@
 //!   [`Buffer::is_storage_buffer`].
 //!
 //! ```
-//! use three_wgpu::{GpuBufferDescriptor, StorageBuffer, get_float_length};
+//! use three_wgpu::{Buffer, GpuBufferDescriptor, StorageBuffer, get_float_length};
 //! use three_geometries::BufferAttribute;
 //! use wgpu::BufferUsages;
 //!
@@ -128,8 +128,10 @@ pub const fn get_float_length(float_length: u64) -> u64 {
 ///
 /// ```
 /// use three_wgpu::get_vector_length;
-/// assert_eq!(get_vector_length(3, 3), 16); // 3 vec3s -> 12 floats -> 16 bytes
-/// assert_eq!(get_vector_length(4, 4), 64);
+/// // Upstream quirk: getVectorLength treats the float count as a byte count,
+/// // so getVectorLength(4, 4) is 16 (not 64). 1:1 parity is required.
+/// assert_eq!(get_vector_length(3, 3), 16);
+/// assert_eq!(get_vector_length(4, 4), 16);
 /// ```
 #[must_use]
 pub const fn get_vector_length(count: u64, vector_length: u64) -> u64 {

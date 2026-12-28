@@ -2578,7 +2578,7 @@ impl<'a> FbxTreeParser<'a> {
         self.bind_skeleton(scene, skeletons, deformers, geometry_map, &model_map);
 
         // Animations.
-        let animations = self.parse_animations(scene, &model_map);
+        let animations = self.parse_animations(scene, &model_map, &transform_data);
 
         // Z-up correction.
         if let Some(global_settings) = self.tree.child("GlobalSettings") {
@@ -2886,6 +2886,34 @@ impl<'a> FbxTreeParser<'a> {
             }
         }
 
+        // Morph target dictionary (names are stored in geometry.user_data).
+        let morph_names = scene
+            .world
+            .geometry::<BufferGeometry>(geometry)
+            .and_then(|geo| match &geo.user_data {
+                three_geometries::Value::Object(map) => match map.get("morphTargets") {
+                    Some(three_geometries::Value::Array(names)) => Some(
+                        names
+                            .iter()
+                            .filter_map(|name| match name {
+                                three_geometries::Value::String(s) => Some(s.clone()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                },
+                _ => None,
+            });
+        if let Some(names) = morph_names {
+            if let Some(mesh) = scene.world.mesh_mut(mesh_handle) {
+                mesh.morph_target_influences = vec![0.0; names.len()];
+                for (index, name) in names.iter().enumerate() {
+                    mesh.morph_target_dictionary.insert(name.clone(), index as u32);
+                }
+            }
+        }
+
         mesh_handle
     }
 
@@ -3085,13 +3113,14 @@ impl<'a> FbxTreeParser<'a> {
         &self,
         scene: &Scene,
         model_map: &HashMap<i64, ObjectHandle>,
+        transform_data: &HashMap<ObjectHandle, TransformData>,
     ) -> Vec<AnimationClip> {
         let parser = AnimationParser {
             tree: self.tree,
             connections: &self.connections,
             trim_animation_clips: self.trim_animation_clips,
         };
-        parser.parse(scene, model_map)
+        parser.parse(scene, model_map, transform_data)
     }
 }
 
@@ -3165,4 +3194,2021 @@ fn collect_handles(scene: &Scene, root: ObjectHandle) -> Vec<ObjectHandle> {
         }
     }
     out
+}
+
+// ===========================================================================
+// Geometry parser
+// ===========================================================================
+
+/// The geometry parser (upstream `GeometryParser`).
+struct GeometryParser<'a> {
+    tree: &'a FbxNode,
+    connections: &'a HashMap<i64, Connections>,
+    negative_material_indices: bool,
+}
+
+impl<'a> GeometryParser<'a> {
+    /// Parses one geometry node (upstream `GeometryParser.parseGeometry`).
+    fn parse_geometry(
+        &mut self,
+        relationships: &Connections,
+        geo_node: &FbxNode,
+        deformers: &Deformers,
+    ) -> FbxResult<Option<BufferGeometry>> {
+        match geo_node.attr_type.as_deref() {
+            Some("Mesh") => Ok(Some(self.parse_mesh_geometry(relationships, geo_node, deformers)?)),
+            Some("NurbsCurve") => Ok(Some(self.parse_nurbs_geometry(geo_node))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Parses a mesh geometry node (upstream `parseMeshGeometry`).
+    fn parse_mesh_geometry(
+        &mut self,
+        relationships: &Connections,
+        geo_node: &FbxNode,
+        deformers: &Deformers,
+    ) -> FbxResult<BufferGeometry> {
+        let model_nodes: Vec<&FbxNode> = relationships
+            .parents
+            .iter()
+            .filter_map(|parent| {
+                self.tree
+                    .child("Objects")
+                    .and_then(|o| o.child("Model"))
+                    .and_then(|m| m.children.iter().find(|n| n.id == Some(parent.id)))
+            })
+            .collect();
+
+        // Don't create geometry if it is not associated with any models.
+        if model_nodes.is_empty() {
+            return Err(FbxError::Parse(
+                "geometry is not associated with any model".to_string(),
+            ));
+        }
+
+        let skeleton = relationships
+            .children
+            .iter()
+            .find_map(|child| deformers.skeletons.get(&child.id));
+        let morph_targets: Vec<&MorphTargetData> = relationships
+            .children
+            .iter()
+            .filter_map(|child| deformers.morph_targets.get(&child.id))
+            .collect();
+
+        // Assume one model and get the preRotation from that.
+        let model_node = model_nodes[0];
+        let mut transform_data = TransformData::default();
+        if let Some(value) = model_node.prop_value("RotationOrder") {
+            if let Some(order) = value.as_f64() {
+                transform_data.euler_order = get_euler_order(order as i32);
+            }
+        }
+        if let Some(value) = model_node.prop_value("InheritType") {
+            transform_data.inherit_type = value.as_f64().map(|v| v as i64);
+        }
+        transform_data.translation = model_node.array("GeometricTranslation");
+        transform_data.rotation = model_node.array("GeometricRotation");
+        transform_data.scale = model_node.array("GeometricScaling");
+        let transform = generate_transform(&transform_data);
+
+        Ok(self.gen_geometry(geo_node, skeleton, &morph_targets, &transform)?)
+    }
+
+    /// Generates a `BufferGeometry` from a geometry node (upstream `genGeometry`).
+    fn gen_geometry(
+        &mut self,
+        geo_node: &FbxNode,
+        skeleton: Option<&SkeletonData>,
+        morph_targets: &[&MorphTargetData],
+        pre_transform: &Matrix4,
+    ) -> FbxResult<BufferGeometry> {
+        let mut geo = BufferGeometry::new();
+        geo.name = geo_node.attr_name.clone().unwrap_or_default();
+
+        let geo_info = self.parse_geo_node(geo_node, skeleton);
+        let buffers = self.gen_buffers(&geo_info);
+
+        let mut position_attr = BufferAttribute::new(
+            buffers.vertex.iter().map(|&v| v as f32).collect(),
+            3,
+        );
+        position_attr.apply_matrix4(pre_transform);
+        geo.set_attribute("position", Attribute::F32(position_attr));
+
+        if !buffers.colors.is_empty() {
+            let color_attr =
+                BufferAttribute::new(buffers.colors.iter().map(|&v| v as f32).collect(), 3);
+            geo.set_attribute("color", Attribute::F32(color_attr));
+        }
+
+        if skeleton.is_some() {
+            let skin_index = BufferAttribute::new(buffers.weights_indices, 4);
+            geo.set_attribute("skinIndex", Attribute::U16(skin_index));
+            let skin_weight = BufferAttribute::new(
+                buffers.vertex_weights.iter().map(|&v| v as f32).collect(),
+                4,
+            );
+            geo.set_attribute("skinWeight", Attribute::F32(skin_weight));
+        }
+
+        if !buffers.normal.is_empty() {
+            let mut normal_matrix = Matrix3::new();
+            normal_matrix.get_normal_matrix(pre_transform);
+            let mut normal_attr = BufferAttribute::new(
+                buffers.normal.iter().map(|&v| v as f32).collect(),
+                3,
+            );
+            normal_attr.apply_normal_matrix(&normal_matrix);
+            geo.set_attribute("normal", Attribute::F32(normal_attr));
+        }
+
+        for (i, uv) in buffers.uvs.iter().enumerate() {
+            let name = if i == 0 { "uv".to_string() } else { format!("uv{i}") };
+            let attr = BufferAttribute::new(uv.iter().map(|&v| v as f32).collect(), 2);
+            geo.set_attribute(&name, Attribute::F32(attr));
+        }
+
+        if let Some(material) = &geo_info.material {
+            if material.mapping_type != "AllSame" {
+                let mut prev_material_index = buffers.material_index.first().copied().unwrap_or(0);
+                let mut start_index = 0u32;
+                for (i, &current_index) in buffers.material_index.iter().enumerate() {
+                    if current_index != prev_material_index {
+                        geo.add_group(
+                            start_index,
+                            i as u32 - start_index,
+                            prev_material_index.clamp(0, i32::MAX as i32) as u32,
+                        );
+                        prev_material_index = current_index;
+                        start_index = i as u32;
+                    }
+                }
+                if let Some(last_group) = geo.groups.last().copied() {
+                    let last_index = last_group.start + last_group.count;
+                    if last_index != buffers.material_index.len() as u32 {
+                        geo.add_group(
+                            last_index,
+                            buffers.material_index.len() as u32 - last_index,
+                            prev_material_index.clamp(0, i32::MAX as i32) as u32,
+                        );
+                    }
+                }
+                if geo.groups.is_empty() {
+                    geo.add_group(
+                        0,
+                        buffers.material_index.len() as u32,
+                        prev_material_index.clamp(0, i32::MAX as i32) as u32,
+                    );
+                }
+            }
+        }
+
+        self.add_morph_targets(&mut geo, geo_node, morph_targets, pre_transform)?;
+
+        Ok(geo)
+    }
+
+    /// Parses a geometry node into `GeoInfo` (upstream `parseGeoNode`).
+    fn parse_geo_node(
+        &self,
+        geo_node: &FbxNode,
+        skeleton: Option<&SkeletonData>,
+    ) -> GeoInfo {
+        let mut geo_info = GeoInfo {
+            vertex_positions: geo_node.array("Vertices").unwrap_or_default(),
+            vertex_indices: geo_node.array("PolygonVertexIndex").unwrap_or_default(),
+            ..Default::default()
+        };
+
+        if let Some(color_layer) = geo_node
+            .children
+            .iter()
+            .find(|n| n.name == "LayerElementColor")
+        {
+            if color_layer.child("Colors").is_some() {
+                geo_info.color = self.parse_vertex_colors(color_layer);
+            }
+        }
+
+        if let Some(material_layer) = geo_node
+            .children
+            .iter()
+            .find(|n| n.name == "LayerElementMaterial")
+        {
+            geo_info.material = self.parse_material_indices(material_layer);
+        }
+
+        if let Some(normal_layer) = geo_node
+            .children
+            .iter()
+            .find(|n| n.name == "LayerElementNormal")
+        {
+            geo_info.normal = self.parse_normals(normal_layer);
+        }
+
+        let uv_layers: Vec<&FbxNode> = geo_node
+            .children
+            .iter()
+            .filter(|n| n.name == "LayerElementUV")
+            .collect();
+        if !uv_layers.is_empty() {
+            for uv_layer in uv_layers {
+                if uv_layer.child("UV").is_some() {
+                    geo_info.uv.push(self.parse_uvs(uv_layer));
+                }
+            }
+        }
+
+        if let Some(skeleton) = skeleton {
+            for (i, raw_bone) in skeleton.raw_bones.iter().enumerate() {
+                for (j, &index) in raw_bone.indices.iter().enumerate() {
+                    let weight = raw_bone.weights.get(j).copied().unwrap_or(0.0);
+                    geo_info
+                        .weight_table
+                        .entry(index)
+                        .or_default()
+                        .push(WeightEntry { id: i, weight });
+                }
+            }
+        }
+
+        geo_info
+    }
+
+    /// Generates the per-face buffers (upstream `genBuffers`).
+    fn gen_buffers(&mut self, geo_info: &GeoInfo) -> Buffers {
+        let mut buffers = Buffers::default();
+
+        let mut polygon_index = 0usize;
+        let mut face_length = 0usize;
+        let mut displayed_weights_warning = false;
+
+        let mut face_position_indexes: Vec<usize> = Vec::new();
+        let mut face_normals: Vec<f64> = Vec::new();
+        let mut face_colors: Vec<f64> = Vec::new();
+        let mut face_uvs: Vec<Vec<f64>> = Vec::new();
+        let mut face_weights: Vec<f64> = Vec::new();
+        let mut face_weight_indices: Vec<u16> = Vec::new();
+
+        for (polygon_vertex_index, &raw_vertex_index) in
+            geo_info.vertex_indices.iter().enumerate()
+        {
+            let mut vertex_index = raw_vertex_index as i64;
+            let mut end_of_face = false;
+
+            // Negative numbers mark the end of a face; the last vertex index
+            // is recovered with `^ -1`.
+            if vertex_index < 0 {
+                vertex_index ^= -1;
+                end_of_face = true;
+            }
+            let vertex_index = vertex_index as usize;
+
+            let mut weight_indices: Vec<u16> = Vec::new();
+            let mut weights: Vec<f64> = Vec::new();
+
+            face_position_indexes.push(vertex_index * 3);
+            face_position_indexes.push(vertex_index * 3 + 1);
+            face_position_indexes.push(vertex_index * 3 + 2);
+
+            if let Some(color) = &geo_info.color {
+                let data = get_data(polygon_vertex_index, polygon_index, vertex_index, color);
+                face_colors.push(data[0]);
+                face_colors.push(data[1]);
+                face_colors.push(data[2]);
+            }
+
+            if geo_info.skeleton.is_some() {
+                if let Some(entries) = geo_info.weight_table.get(&(vertex_index as i64)) {
+                    for entry in entries {
+                        weights.push(entry.weight);
+                        weight_indices.push(entry.id as u16);
+                    }
+                }
+
+                if weights.len() > 4 {
+                    if !displayed_weights_warning {
+                        log::warn!(
+                            "THREE.FBXLoader: Vertex has more than 4 skinning weights assigned to vertex. \
+                             Deleting additional weights."
+                        );
+                        displayed_weights_warning = true;
+                    }
+                    // Keep the four largest weights (upstream insertion sort).
+                    let mut order: Vec<usize> = (0..weights.len()).collect();
+                    order.sort_by(|&a, &b| {
+                        weights[b]
+                            .partial_cmp(&weights[a])
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    order.truncate(4);
+                    let mut w_index = [0u16; 4];
+                    let mut weight_top4 = [0.0f64; 4];
+                    for (slot, &idx) in order.iter().enumerate() {
+                        w_index[slot] = weight_indices[idx];
+                        weight_top4[slot] = weights[idx];
+                    }
+                    weight_indices = w_index.to_vec();
+                    weights = weight_top4.to_vec();
+                }
+
+                while weights.len() < 4 {
+                    weights.push(0.0);
+                    weight_indices.push(0);
+                }
+
+                for i in 0..4 {
+                    face_weights.push(weights[i]);
+                    face_weight_indices.push(weight_indices[i]);
+                }
+            }
+
+            if let Some(normal) = &geo_info.normal {
+                let data = get_data(polygon_vertex_index, polygon_index, vertex_index, normal);
+                face_normals.push(data[0]);
+                face_normals.push(data[1]);
+                face_normals.push(data[2]);
+            }
+
+            let mut material_index = 0i64;
+            if let Some(material) = &geo_info.material {
+                if material.mapping_type != "AllSame" {
+                    material_index = get_data(polygon_vertex_index, polygon_index, vertex_index, material)[0] as i64;
+                    if material_index < 0 {
+                        self.negative_material_indices = true;
+                        material_index = 0;
+                    }
+                }
+            }
+
+            if !geo_info.uv.is_empty() {
+                for (i, uv) in geo_info.uv.iter().enumerate() {
+                    let data = get_data(polygon_vertex_index, polygon_index, vertex_index, uv);
+                    if face_uvs.len() <= i {
+                        face_uvs.resize(i + 1, Vec::new());
+                    }
+                    face_uvs[i].push(data[0]);
+                    face_uvs[i].push(data[1]);
+                }
+            }
+
+            face_length += 1;
+
+            if end_of_face {
+                self.gen_face(
+                    &mut buffers,
+                    geo_info,
+                    &face_position_indexes,
+                    material_index,
+                    &face_normals,
+                    &face_colors,
+                    &face_uvs,
+                    &face_weights,
+                    &face_weight_indices,
+                    face_length,
+                );
+
+                polygon_index += 1;
+                face_length = 0;
+
+                face_position_indexes = Vec::new();
+                face_normals = Vec::new();
+                face_colors = Vec::new();
+                face_uvs = Vec::new();
+                face_weights = Vec::new();
+                face_weight_indices = Vec::new();
+            }
+        }
+
+        buffers
+    }
+
+    /// Generates the data for a single face (upstream `genFace`).
+    #[allow(clippy::too_many_arguments)]
+    fn gen_face(
+        &self,
+        buffers: &mut Buffers,
+        geo_info: &GeoInfo,
+        face_position_indexes: &[usize],
+        material_index: i64,
+        face_normals: &[f64],
+        face_colors: &[f64],
+        face_uvs: &[Vec<f64>],
+        face_weights: &[f64],
+        face_weight_indices: &[u16],
+        face_length: usize,
+    ) {
+        let triangles: Vec<[u32; 3]> = if face_length > 3 {
+            // Triangulate the n-gon with earcut.
+            let positions = geo_info
+                .base_vertex_positions
+                .as_deref()
+                .unwrap_or(&geo_info.vertex_positions);
+            let mut vertices = Vec::new();
+            for i in (0..face_position_indexes.len()).step_by(3) {
+                vertices.push(Vector3::new(
+                    positions[face_position_indexes[i]] as f32,
+                    positions[face_position_indexes[i + 1]] as f32,
+                    positions[face_position_indexes[i + 2]] as f32,
+                ));
+            }
+            let (tangent, bitangent) = get_normal_tangent_and_bitangent(&vertices);
+            let triangulation_input: Vec<Vector2> = vertices
+                .iter()
+                .map(|vertex| flatten_vertex(vertex, &tangent, &bitangent))
+                .collect();
+            three_geometries::ShapeUtils::triangulate_shape(&triangulation_input, &[])
+        } else {
+            vec![[0, 1, 2]]
+        };
+
+        for [i0, i1, i2] in triangles {
+            for &i in &[i0, i1, i2] {
+                let i = i as usize;
+                buffers.vertex.push(geo_info.vertex_positions[face_position_indexes[i * 3]]);
+                buffers.vertex.push(geo_info.vertex_positions[face_position_indexes[i * 3 + 1]]);
+                buffers.vertex.push(geo_info.vertex_positions[face_position_indexes[i * 3 + 2]]);
+            }
+
+            if geo_info.skeleton.is_some() {
+                for &i in &[i0, i1, i2] {
+                    let i = i as usize;
+                    for k in 0..4 {
+                        buffers.vertex_weights.push(face_weights[i * 4 + k]);
+                    }
+                }
+                for &i in &[i0, i1, i2] {
+                    let i = i as usize;
+                    for k in 0..4 {
+                        buffers.weights_indices.push(face_weight_indices[i * 4 + k]);
+                    }
+                }
+            }
+
+            if geo_info.color.is_some() {
+                for &i in &[i0, i1, i2] {
+                    let i = i as usize;
+                    for k in 0..3 {
+                        buffers.colors.push(face_colors[i * 3 + k]);
+                    }
+                }
+            }
+
+            if let Some(material) = &geo_info.material {
+                if material.mapping_type != "AllSame" {
+                    for _ in 0..3 {
+                        buffers.material_index.push(material_index);
+                    }
+                }
+            }
+
+            if geo_info.normal.is_some() {
+                for &i in &[i0, i1, i2] {
+                    let i = i as usize;
+                    for k in 0..3 {
+                        buffers.normal.push(face_normals[i * 3 + k]);
+                    }
+                }
+            }
+
+            if !geo_info.uv.is_empty() {
+                for (j, _) in geo_info.uv.iter().enumerate() {
+                    if buffers.uvs.len() <= j {
+                        buffers.uvs.resize(j + 1, Vec::new());
+                    }
+                    for &i in &[i0, i1, i2] {
+                        let i = i as usize;
+                        buffers.uvs[j].push(face_uvs[j][i * 2]);
+                        buffers.uvs[j].push(face_uvs[j][i * 2 + 1]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds morph targets (upstream `addMorphTargets`).
+    fn add_morph_targets(
+        &self,
+        parent_geo: &mut BufferGeometry,
+        parent_geo_node: &FbxNode,
+        morph_targets: &[&MorphTargetData],
+        pre_transform: &Matrix4,
+    ) -> FbxResult<()> {
+        if morph_targets.is_empty() {
+            return Ok(());
+        }
+
+        parent_geo.morph_targets_relative = true;
+
+        // Morph positions are deltas: only rotation/scale of the geometric
+        // transform applies, not its translation.
+        let mut morph_pre_transform = *pre_transform;
+        morph_pre_transform.set_position(0.0, 0.0, 0.0);
+
+        // Store the morph target names so the caller can populate the mesh's
+        // morphTargetDictionary (BufferAttribute has no name field).
+        let mut names: Vec<three_geometries::Value> = Vec::new();
+        for morph_target in morph_targets {
+            for raw_target in &morph_target.raw_targets {
+                names.push(three_geometries::Value::String(raw_target.name.clone()));
+            }
+        }
+        if !names.is_empty() {
+            let mut user_data = parent_geo.user_data.clone();
+            if let three_geometries::Value::Object(map) = &mut user_data {
+                map.insert(
+                    "morphTargets".to_string(),
+                    three_geometries::Value::Array(names),
+                );
+            }
+            parent_geo.user_data = user_data;
+        }
+
+        for morph_target in morph_targets {
+            for raw_target in &morph_target.raw_targets {
+                let morph_geo_node = self
+                    .tree
+                    .child("Objects")
+                    .and_then(|o| o.child("Geometry"))
+                    .and_then(|g| g.children.iter().find(|n| n.id == Some(raw_target.geo_id)));
+                if let Some(morph_geo_node) = morph_geo_node {
+                    self.gen_morph_geometry(
+                        parent_geo,
+                        parent_geo_node,
+                        morph_geo_node,
+                        &morph_pre_transform,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Generates one morph target geometry (upstream `genMorphGeometry`).
+    fn gen_morph_geometry(
+        &self,
+        parent_geo: &mut BufferGeometry,
+        parent_geo_node: &FbxNode,
+        morph_geo_node: &FbxNode,
+        pre_transform: &Matrix4,
+    ) -> FbxResult<()> {
+        let base_positions = parent_geo_node.array("Vertices").unwrap_or_default();
+        let base_indices = parent_geo_node
+            .array("PolygonVertexIndex")
+            .unwrap_or_default();
+        let morph_positions_sparse = morph_geo_node.array("Vertices").unwrap_or_default();
+        let morph_indices = morph_geo_node.int_array("Indexes").unwrap_or_default();
+
+        let length = parent_geo
+            .attributes
+            .get("position")
+            .map(|attr| attr.count() as usize * 3)
+            .unwrap_or(0);
+        let mut morph_positions = vec![0.0f64; length];
+
+        for (i, &morph_index) in morph_indices.iter().enumerate() {
+            let morph_index = morph_index as usize * 3;
+            if morph_index + 2 < morph_positions.len() && i * 3 + 2 < morph_positions_sparse.len() {
+                morph_positions[morph_index] = morph_positions_sparse[i * 3];
+                morph_positions[morph_index + 1] = morph_positions_sparse[i * 3 + 1];
+                morph_positions[morph_index + 2] = morph_positions_sparse[i * 3 + 2];
+            }
+        }
+
+        let morph_geo_info = GeoInfo {
+            vertex_indices: base_indices,
+            vertex_positions: morph_positions,
+            base_vertex_positions: Some(base_positions),
+            ..Default::default()
+        };
+        let morph_buffers = self.gen_buffers(&morph_geo_info);
+
+        let mut position_attr = BufferAttribute::new(
+            morph_buffers.vertex.iter().map(|&v| v as f32).collect(),
+            3,
+        );
+        position_attr.apply_matrix4(pre_transform);
+
+        parent_geo
+            .morph_attributes
+            .entry("position".to_string())
+            .or_default()
+            .push(Attribute::F32(position_attr));
+        Ok(())
+    }
+
+    /// Parses normals (upstream `parseNormals`).
+    fn parse_normals(&self, normal_node: &FbxNode) -> LayerInfo {
+        let mapping_type = normal_node
+            .string("MappingInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let reference_type = normal_node
+            .string("ReferenceInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let buffer = normal_node.array("Normals").unwrap_or_default();
+        let mut index_buffer = Vec::new();
+        if reference_type == "IndexToDirect" {
+            if let Some(index) = normal_node.int_array("NormalIndex") {
+                index_buffer = index;
+            } else if let Some(index) = normal_node.int_array("NormalsIndex") {
+                index_buffer = index;
+            }
+        }
+        LayerInfo {
+            data_size: 3,
+            buffer,
+            indices: index_buffer.into_iter().map(|i| i as usize).collect(),
+            mapping_type,
+            reference_type,
+        }
+    }
+
+    /// Parses UVs (upstream `parseUVs`).
+    fn parse_uvs(&self, uv_node: &FbxNode) -> LayerInfo {
+        let mapping_type = uv_node
+            .string("MappingInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let reference_type = uv_node
+            .string("ReferenceInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let buffer = uv_node.array("UV").unwrap_or_default();
+        let mut index_buffer = Vec::new();
+        if reference_type == "IndexToDirect" {
+            if let Some(index) = uv_node.int_array("UVIndex") {
+                index_buffer = index;
+            }
+        }
+        LayerInfo {
+            data_size: 2,
+            buffer,
+            indices: index_buffer.into_iter().map(|i| i as usize).collect(),
+            mapping_type,
+            reference_type,
+        }
+    }
+
+    /// Parses vertex colors (upstream `parseVertexColors`).
+    fn parse_vertex_colors(&self, color_node: &FbxNode) -> LayerInfo {
+        let mapping_type = color_node
+            .string("MappingInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let reference_type = color_node
+            .string("ReferenceInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let mut buffer = color_node.array("Colors").unwrap_or_default();
+        let mut index_buffer = Vec::new();
+        if reference_type == "IndexToDirect" {
+            if let Some(index) = color_node.int_array("ColorIndex") {
+                index_buffer = index;
+            }
+        }
+
+        // sRGB -> working color space.
+        let mut i = 0usize;
+        while i + 3 < buffer.len() {
+            let mut color = Color::new();
+            color.set_rgb(buffer[i] as f32, buffer[i + 1] as f32, buffer[i + 2] as f32);
+            ColorManagement::to_working_color_space(&mut color, ColorSpace::Srgb);
+            buffer[i] = f64::from(color.r);
+            buffer[i + 1] = f64::from(color.g);
+            buffer[i + 2] = f64::from(color.b);
+            i += 4;
+        }
+
+        LayerInfo {
+            data_size: 4,
+            buffer,
+            indices: index_buffer.into_iter().map(|i| i as usize).collect(),
+            mapping_type,
+            reference_type,
+        }
+    }
+
+    /// Parses material indices (upstream `parseMaterialIndices`).
+    fn parse_material_indices(&self, material_node: &FbxNode) -> LayerInfo {
+        let mapping_type = material_node
+            .string("MappingInformationType")
+            .unwrap_or_default()
+            .to_string();
+        let reference_type = material_node
+            .string("ReferenceInformationType")
+            .unwrap_or_default()
+            .to_string();
+
+        if mapping_type == "NoMappingInformation" {
+            return LayerInfo {
+                data_size: 1,
+                buffer: vec![0.0],
+                indices: vec![0],
+                mapping_type: "AllSame".to_string(),
+                reference_type,
+            };
+        }
+
+        let material_index_buffer = material_node.array("Materials").unwrap_or_default();
+        let material_indices: Vec<usize> =
+            (0..material_index_buffer.len()).collect();
+
+        LayerInfo {
+            data_size: 1,
+            buffer: material_index_buffer,
+            indices: material_indices,
+            mapping_type,
+            reference_type,
+        }
+    }
+
+    /// Generates a NURBS geometry (upstream `parseNurbsGeometry`).
+    fn parse_nurbs_geometry(&self, geo_node: &FbxNode) -> BufferGeometry {
+        let order = geo_node.integer("Order");
+        let Some(order) = order else {
+            log::error!("THREE.FBXLoader: Invalid Order given for geometry ID");
+            return BufferGeometry::new();
+        };
+        let degree = (order - 1).max(0) as usize;
+
+        let knots = geo_node.array("KnotVector").unwrap_or_default();
+        let points_values = geo_node.array("Points").unwrap_or_default();
+        let mut control_points: Vec<Vector4> = Vec::new();
+        for chunk in points_values.chunks(4) {
+            if chunk.len() == 4 {
+                control_points.push(Vector4::new(
+                    chunk[0] as f32,
+                    chunk[1] as f32,
+                    chunk[2] as f32,
+                    chunk[3] as f32,
+                ));
+            }
+        }
+
+        let mut start_knot: Option<usize> = None;
+        let mut end_knot: Option<usize> = None;
+        if geo_node.string("Form") == Some("Closed") {
+            if let Some(first) = control_points.first().copied() {
+                control_points.push(first);
+            }
+        } else if geo_node.string("Form") == Some("Periodic") {
+            start_knot = Some(degree);
+            end_knot = Some(knots.len().saturating_sub(1 + degree));
+            for i in 0..degree {
+                if let Some(point) = control_points.get(i).copied() {
+                    control_points.push(point);
+                }
+            }
+        }
+
+        let points = nurbs_points(
+            degree,
+            &knots,
+            &control_points,
+            start_knot,
+            end_knot,
+            control_points.len() * 12,
+        );
+
+        let mut geometry = BufferGeometry::new();
+        geometry.set_from_points(&points);
+        geometry
+    }
+}
+
+/// Extracts the data for one polygon vertex (upstream `getData`).
+fn get_data(
+    polygon_vertex_index: usize,
+    polygon_index: usize,
+    vertex_index: usize,
+    info: &LayerInfo,
+) -> [f64; 4] {
+    let mut index = match info.mapping_type.as_str() {
+        "ByPolygonVertex" => polygon_vertex_index,
+        "ByPolygon" => polygon_index,
+        "ByVertice" => vertex_index,
+        "AllSame" => info.indices.first().copied().unwrap_or(0),
+        _ => {
+            log::warn!("THREE.FBXLoader: unknown attribute mapping type {}", info.mapping_type);
+            0
+        }
+    };
+
+    if info.reference_type == "IndexToDirect" {
+        index = info.indices.get(index).copied().unwrap_or(0);
+    }
+
+    let from = index * info.data_size;
+    let to = from + info.data_size;
+    let mut out = [0.0f64; 4];
+    for (slot, value) in out.iter_mut().zip(info.buffer.iter().take(to).skip(from)) {
+        *slot = *value;
+    }
+    out
+}
+
+/// Newell's method for the face normal (upstream `getNormalNewell`).
+fn get_normal_newell(vertices: &[Vector3]) -> Vector3 {
+    let mut normal = Vector3::new(0.0, 0.0, 0.0);
+    for (i, current) in vertices.iter().enumerate() {
+        let next = vertices[(i + 1) % vertices.len()];
+        normal.x += (current.y - next.y) * (current.z + next.z);
+        normal.y += (current.z - next.z) * (current.x + next.x);
+        normal.z += (current.x - next.x) * (current.y + next.y);
+    }
+    normal.normalize()
+}
+
+/// Computes the face normal, tangent and bitangent (upstream
+/// `getNormalTangentAndBitangent`).
+fn get_normal_tangent_and_bitangent(vertices: &[Vector3]) -> (Vector3, Vector3) {
+    let normal_vector = get_normal_newell(vertices);
+    // Avoid up being equal or almost equal to normalVector.
+    let up = if normal_vector.z.abs() > 0.5 {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else {
+        Vector3::new(0.0, 0.0, 1.0)
+    };
+    let tangent = up.cross(&normal_vector).normalize();
+    let bitangent = normal_vector.cross(&tangent).normalize();
+    (tangent, bitangent)
+}
+
+/// Flattens a vertex into the tangent/bitangent plane (upstream `flattenVertex`).
+fn flatten_vertex(vertex: &Vector3, normal_tangent: &Vector3, normal_bitangent: &Vector3) -> Vector2 {
+    Vector2::new(vertex.dot(normal_tangent), vertex.dot(normal_bitangent))
+}
+
+/// Evaluates a NURBS curve with Cox–de Boor recursion.
+///
+/// This is a self-contained replacement for the upstream `NURBSCurve.js`
+/// dependency.
+fn nurbs_points(
+    degree: usize,
+    knots: &[f64],
+    control_points: &[Vector4],
+    start_knot: Option<usize>,
+    end_knot: Option<usize>,
+    divisions: usize,
+) -> Vec<Vector3> {
+    if control_points.is_empty() || knots.len() < control_points.len() + degree + 1 {
+        return Vec::new();
+    }
+    let start = start_knot.unwrap_or(degree) as f64;
+    let end = end_knot
+        .unwrap_or(knots.len() - control_points.len() - 1)
+        as f64;
+    let mut points = Vec::with_capacity(divisions + 1);
+    for i in 0..=divisions {
+        let t = if divisions == 0 {
+            start
+        } else {
+            start + (end - start) * (i as f64 / divisions as f64)
+        };
+        points.push(nurbs_point(degree, knots, control_points, t));
+    }
+    points
+}
+
+/// Evaluates one NURBS point.
+fn nurbs_point(degree: usize, knots: &[f64], control_points: &[Vector4], t: f64) -> Vector3 {
+    let n = control_points.len();
+    let mut weights = vec![0.0f64; n];
+    for i in 0..n {
+        weights[i] = nurbs_basis(i, degree, t, knots);
+    }
+    let mut x = 0.0;
+    let mut y = 0.0;
+    let mut z = 0.0;
+    let mut w = 0.0;
+    for (i, point) in control_points.iter().enumerate() {
+        let weight = weights[i] * f64::from(point.w);
+        x += f64::from(point.x) * weight;
+        y += f64::from(point.y) * weight;
+        z += f64::from(point.z) * weight;
+        w += weight;
+    }
+    if w != 0.0 {
+        Vector3::new((x / w) as f32, (y / w) as f32, (z / w) as f32)
+    } else {
+        Vector3::new(x as f32, y as f32, z as f32)
+    }
+}
+
+/// Cox–de Boor basis function.
+fn nurbs_basis(i: usize, degree: usize, t: f64, knots: &[f64]) -> f64 {
+    if degree == 0 {
+        let left = knots.get(i).copied().unwrap_or(0.0);
+        let right = knots.get(i + 1).copied().unwrap_or(0.0);
+        if left <= t && t < right {
+            1.0
+        } else {
+            0.0
+        }
+    } else {
+        let mut result = 0.0;
+        let denom1 = knots.get(i + degree).copied().unwrap_or(0.0)
+            - knots.get(i).copied().unwrap_or(0.0);
+        if denom1 != 0.0 {
+            result += (t - knots.get(i).copied().unwrap_or(0.0)) / denom1
+                * nurbs_basis(i, degree - 1, t, knots);
+        }
+        let denom2 = knots.get(i + degree + 1).copied().unwrap_or(0.0)
+            - knots.get(i + 1).copied().unwrap_or(0.0);
+        if denom2 != 0.0 {
+            result += (knots.get(i + degree + 1).copied().unwrap_or(0.0) - t) / denom2
+                * nurbs_basis(i + 1, degree - 1, t, knots);
+        }
+        result
+    }
+}
+
+// ===========================================================================
+// Animation parser
+// ===========================================================================
+
+/// The animation parser (upstream `AnimationParser`).
+struct AnimationParser<'a> {
+    tree: &'a FbxNode,
+    connections: &'a HashMap<i64, Connections>,
+    trim_animation_clips: bool,
+}
+
+impl<'a> AnimationParser<'a> {
+    /// Parses all animation clips (upstream `AnimationParser.parse`).
+    fn parse(
+        &self,
+        scene: &Scene,
+        model_map: &HashMap<i64, ObjectHandle>,
+        transform_data: &HashMap<ObjectHandle, TransformData>,
+    ) -> Vec<AnimationClip> {
+        let mut clips = Vec::new();
+        if let Some(raw_clips) = self.parse_clips(scene, model_map, transform_data) {
+            for raw_clip in raw_clips.into_values() {
+                clips.push(self.add_clip(raw_clip, scene));
+            }
+        }
+        clips
+    }
+
+    /// Returns the raw clips, or `None` when there are no animation curves.
+    fn parse_clips(
+        &self,
+        scene: &Scene,
+        model_map: &HashMap<i64, ObjectHandle>,
+        transform_data: &HashMap<ObjectHandle, TransformData>,
+    ) -> Option<HashMap<i64, RawClip>> {
+        let objects = self.tree.child("Objects")?;
+        // Since the actual transformation data is stored in
+        // FBXTree.Objects.AnimationCurve, if this is undefined we can safely
+        // assume there are no animations.
+        if objects.child("AnimationCurve").is_none() {
+            return None;
+        }
+
+        let mut curve_nodes_map = self.parse_animation_curve_nodes();
+        self.parse_animation_curves(&mut curve_nodes_map);
+        let layers_map = self.parse_animation_layers(&curve_nodes_map, scene, model_map, transform_data);
+        Some(self.parse_anim_stacks(&layers_map))
+    }
+
+    /// Parses `FBXTree.Objects.AnimationCurveNode` (upstream
+    /// `parseAnimationCurveNodes`).
+    fn parse_animation_curve_nodes(&self) -> HashMap<i64, CurveNode> {
+        let mut map = HashMap::new();
+        let Some(objects) = self.tree.child("Objects") else {
+            return map;
+        };
+        let Some(raw_curve_nodes) = objects.child("AnimationCurveNode") else {
+            return map;
+        };
+
+        for raw_curve_node in &raw_curve_nodes.children {
+            let attr_name = raw_curve_node.attr_name.clone().unwrap_or_default();
+            if attr_name.contains('S')
+                || attr_name.contains('R')
+                || attr_name.contains('T')
+                || attr_name.contains("DeformPercent")
+            {
+                let curve_node = CurveNode {
+                    id: raw_curve_node.id.unwrap_or(0),
+                    attr: attr_name,
+                    curves: HashMap::new(),
+                };
+                map.insert(curve_node.id, curve_node);
+            }
+        }
+        map
+    }
+
+    /// Parses `FBXTree.Objects.AnimationCurve` (upstream `parseAnimationCurves`).
+    fn parse_animation_curves(&self, curve_nodes_map: &mut HashMap<i64, CurveNode>) {
+        let Some(objects) = self.tree.child("Objects") else {
+            return;
+        };
+        let Some(raw_curves) = objects.child("AnimationCurve") else {
+            return;
+        };
+
+        for raw_curve in &raw_curves.children {
+            let animation_curve = AnimationCurve {
+                id: raw_curve.id.unwrap_or(0),
+                times: raw_curve
+                    .array("KeyTime")
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|&time| convert_fbx_time_to_seconds(time) as f32)
+                    .collect(),
+                values: raw_curve
+                    .array("KeyValueFloat")
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|&value| value as f32)
+                    .collect(),
+            };
+
+            if let Some(relationships) = self.connections.get(&animation_curve.id) {
+                let Some(parent) = relationships.parents.first() else {
+                    continue;
+                };
+                let animation_curve_id = parent.id;
+                let animation_curve_relationship = parent.relationship.clone().unwrap_or_default();
+                if !curve_nodes_map.contains_key(&animation_curve_id) {
+                    continue;
+                }
+                let curve_node = curve_nodes_map.get_mut(&animation_curve_id).unwrap_or_else(|| {
+                    unreachable!("checked above")
+                });
+                if animation_curve_relationship.contains('X') {
+                    curve_node.curves.insert("x".to_string(), animation_curve);
+                } else if animation_curve_relationship.contains('Y') {
+                    curve_node.curves.insert("y".to_string(), animation_curve);
+                } else if animation_curve_relationship.contains('Z') {
+                    curve_node.curves.insert("z".to_string(), animation_curve);
+                } else if animation_curve_relationship.contains("DeformPercent") {
+                    curve_node.curves.insert("morph".to_string(), animation_curve);
+                }
+            }
+        }
+    }
+
+    /// Parses `FBXTree.Objects.AnimationLayer` (upstream `parseAnimationLayers`).
+    #[allow(clippy::too_many_arguments)]
+    fn parse_animation_layers(
+        &self,
+        curve_nodes_map: &HashMap<i64, CurveNode>,
+        scene: &Scene,
+        model_map: &HashMap<i64, ObjectHandle>,
+        transform_data: &HashMap<ObjectHandle, TransformData>,
+    ) -> HashMap<i64, Vec<LayerCurveNode>> {
+        let mut layers_map = HashMap::new();
+        let Some(objects) = self.tree.child("Objects") else {
+            return layers_map;
+        };
+        let Some(raw_layers) = objects.child("AnimationLayer") else {
+            return layers_map;
+        };
+
+        for raw_layer in &raw_layers.children {
+            let layer_id = raw_layer.id.unwrap_or(0);
+            let mut layer_curve_nodes: Vec<Option<LayerCurveNode>> = Vec::new();
+
+            if let Some(connection) = self.connections.get(&layer_id) {
+                for (i, child) in connection.children.iter().enumerate() {
+                    let Some(curve_node) = curve_nodes_map.get(&child.id) else {
+                        continue;
+                    };
+
+                    let has_xyz = curve_node.curves.contains_key("x")
+                        || curve_node.curves.contains_key("y")
+                        || curve_node.curves.contains_key("z");
+
+                    if has_xyz {
+                        if layer_curve_nodes.len() <= i {
+                            layer_curve_nodes.resize(i + 1, None);
+                        }
+                        if layer_curve_nodes[i].is_none() {
+                            let filtered_parents: Vec<Connection> = self
+                                .connections
+                                .get(&child.id)
+                                .map(|c| {
+                                    c.parents
+                                        .iter()
+                                        .filter(|parent| parent.relationship.is_some())
+                                        .cloned()
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if filtered_parents.is_empty() {
+                                continue;
+                            }
+                            let model_id = filtered_parents[0].id;
+                            let Some(raw_model) = self.model_node(model_id) else {
+                                log::warn!("THREE.FBXLoader: Encountered a unused curve.");
+                                continue;
+                            };
+                            let model_name = raw_model
+                                .attr_name
+                                .as_deref()
+                                .map(sanitize_node_name)
+                                .unwrap_or_default();
+                            let mut node = LayerCurveNode {
+                                model_name,
+                                id: raw_model.id.unwrap_or(0),
+                                initial_position: [0.0, 0.0, 0.0],
+                                initial_rotation: [0.0, 0.0, 0.0],
+                                initial_scale: [1.0, 1.0, 1.0],
+                                ..Default::default()
+                            };
+                            if let Some(handle) = model_map.get(&raw_model.id.unwrap_or(0)) {
+                                if let Some(object) = scene.world.object(*handle) {
+                                    node.transform = Some(object.matrix);
+                                    if let Some(data) = transform_data.get(handle) {
+                                        node.euler_order = Some(data.euler_order);
+                                        if let Some(rotation) = &data.rotation {
+                                            node.initial_rotation = [
+                                                rotation.first().copied().unwrap_or(0.0) as f32,
+                                                rotation.get(1).copied().unwrap_or(0.0) as f32,
+                                                rotation.get(2).copied().unwrap_or(0.0) as f32,
+                                            ];
+                                        }
+                                    }
+                                }
+                            }
+                            if node.transform.is_none() {
+                                node.transform = Some(Matrix4::new());
+                            }
+                            if let Some(pre) = raw_model.array("PreRotation") {
+                                node.pre_rotation = Some(pre);
+                            }
+                            if let Some(post) = raw_model.array("PostRotation") {
+                                node.post_rotation = Some(post);
+                            }
+                            layer_curve_nodes[i] = Some(node);
+                        }
+                        if let Some(node) = layer_curve_nodes[i].as_mut() {
+                            node.curves.insert(curve_node.attr.clone(), curve_node.clone());
+                        }
+                    } else if curve_node.curves.contains_key("morph") {
+                        if layer_curve_nodes.len() <= i {
+                            layer_curve_nodes.resize(i + 1, None);
+                        }
+                        if layer_curve_nodes[i].is_none() {
+                            let filtered_parents: Vec<Connection> = self
+                                .connections
+                                .get(&child.id)
+                                .map(|c| {
+                                    c.parents
+                                        .iter()
+                                        .filter(|parent| parent.relationship.is_some())
+                                        .cloned()
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if filtered_parents.is_empty() {
+                                continue;
+                            }
+                            let deformer_id = filtered_parents[0].id;
+                            let morpher_id = self
+                                .connections
+                                .get(&deformer_id)
+                                .and_then(|c| c.parents.first())
+                                .map(|p| p.id)
+                                .unwrap_or(0);
+                            let geo_id = self
+                                .connections
+                                .get(&morpher_id)
+                                .and_then(|c| c.parents.first())
+                                .map(|p| p.id)
+                                .unwrap_or(0);
+                            let model_id = self
+                                .connections
+                                .get(&geo_id)
+                                .and_then(|c| c.parents.first())
+                                .map(|p| p.id)
+                                .unwrap_or(0);
+                            if let Some(raw_model) = self.model_node(model_id) {
+                                let model_name = raw_model
+                                    .attr_name
+                                    .as_deref()
+                                    .map(sanitize_node_name)
+                                    .unwrap_or_default();
+                                let morph_name = objects
+                                    .child("Deformer")
+                                    .and_then(|d| d.children.iter().find(|n| n.id == Some(deformer_id)))
+                                    .and_then(|n| n.attr_name.clone())
+                                    .unwrap_or_default();
+                                layer_curve_nodes[i] = Some(LayerCurveNode {
+                                    model_name,
+                                    morph_name: Some(morph_name),
+                                    ..Default::default()
+                                });
+                            }
+                        }
+                        if let Some(node) = layer_curve_nodes[i].as_mut() {
+                            node.curves.insert(curve_node.attr.clone(), curve_node.clone());
+                        }
+                    }
+                }
+            }
+
+            layers_map.insert(
+                layer_id,
+                layer_curve_nodes.into_iter().flatten().collect(),
+            );
+        }
+
+        layers_map
+    }
+
+    /// Parses `FBXTree.Objects.AnimationStack` (upstream `parseAnimStacks`).
+    fn parse_anim_stacks(
+        &self,
+        layers_map: &HashMap<i64, Vec<LayerCurveNode>>,
+    ) -> HashMap<i64, RawClip> {
+        let mut raw_clips = HashMap::new();
+        let Some(objects) = self.tree.child("Objects") else {
+            return raw_clips;
+        };
+        let Some(raw_stacks) = objects.child("AnimationStack") else {
+            return raw_clips;
+        };
+
+        for raw_stack in &raw_stacks.children {
+            let node_id = raw_stack.id.unwrap_or(0);
+            let children = self
+                .connections
+                .get(&node_id)
+                .map(|c| c.children.clone())
+                .unwrap_or_default();
+            if children.len() > 1 {
+                log::warn!(
+                    "THREE.FBXLoader: Encountered an animation stack with multiple layers, \
+                     this is currently not supported. Ignoring subsequent layers."
+                );
+            }
+            let layer = children
+                .first()
+                .and_then(|child| layers_map.get(&child.id))
+                .cloned()
+                .unwrap_or_default();
+            raw_clips.insert(
+                node_id,
+                RawClip {
+                    name: raw_stack.attr_name.clone().unwrap_or_default(),
+                    layer,
+                    local_start: raw_stack
+                        .prop_value("LocalStart")
+                        .and_then(FbxValue::as_f64)
+                        .map(|v| convert_fbx_time_to_seconds(v) as f32)
+                        .unwrap_or(0.0),
+                    local_stop: raw_stack
+                        .prop_value("LocalStop")
+                        .and_then(FbxValue::as_f64)
+                        .map(|v| convert_fbx_time_to_seconds(v) as f32)
+                        .unwrap_or(0.0),
+                },
+            );
+        }
+        raw_clips
+    }
+
+    /// Builds one [`AnimationClip`] from a raw clip (upstream `addClip`).
+    fn add_clip(&self, raw_clip: RawClip, scene: &Scene) -> AnimationClip {
+        let mut tracks: Vec<KeyframeTrack> = Vec::new();
+        for raw_tracks in &raw_clip.layer {
+            tracks.extend(self.generate_tracks(raw_tracks, scene));
+        }
+
+        if self.trim_animation_clips && raw_clip.local_stop > raw_clip.local_start {
+            tracks = self.trim_tracks(tracks, raw_clip.local_start, raw_clip.local_stop);
+        }
+
+        AnimationClip::new(&raw_clip.name).with_tracks(tracks)
+    }
+
+    /// Trims tracks to `[start_time, end_time]` and shifts them to zero
+    /// (upstream `trimTracks`).
+    fn trim_tracks(
+        &self,
+        tracks: Vec<KeyframeTrack>,
+        start_time: f32,
+        end_time: f32,
+    ) -> Vec<KeyframeTrack> {
+        // Track times are stored as f32, so compare against f32 boundaries to
+        // keep keyframes lying exactly on the range limits.
+        let start = start_time;
+        let end = end_time;
+        let mut trimmed = Vec::new();
+
+        for track in tracks {
+            let stride = track.value_size();
+            let mut times = Vec::new();
+            let mut values = Vec::new();
+            for j in 0..track.times().len() {
+                let time = track.times()[j];
+                if time < start || time > end {
+                    continue;
+                }
+                times.push(time - start);
+                for k in 0..stride {
+                    values.push(track.values()[j * stride + k]);
+                }
+            }
+            if times.is_empty() {
+                continue;
+            }
+            // Rebuild the track with the trimmed arrays.
+            let trimmed_track = match track {
+                KeyframeTrack::Quaternion(_) => KeyframeTrack::Quaternion(
+                    QuaternionKeyframeTrack::new(track.name(), times, values),
+                ),
+                KeyframeTrack::Number(_) => {
+                    KeyframeTrack::Number(NumberKeyframeTrack::new(track.name(), times, values))
+                }
+                KeyframeTrack::Vector(_) | KeyframeTrack::Color(_) => {
+                    KeyframeTrack::Vector(VectorKeyframeTrack::new(track.name(), times, values))
+                }
+                KeyframeTrack::Boolean(_) | KeyframeTrack::String(_) => continue,
+            };
+            trimmed.push(trimmed_track);
+        }
+        trimmed
+    }
+
+    /// Generates the tracks of one layer curve node (upstream `generateTracks`).
+    fn generate_tracks(&self, raw_tracks: &LayerCurveNode, scene: &Scene) -> Vec<KeyframeTrack> {
+        let mut tracks = Vec::new();
+
+        let mut initial_position = Vector3::new(0.0, 0.0, 0.0);
+        let mut initial_scale = Vector3::new(0.0, 0.0, 0.0);
+        if let Some(transform) = raw_tracks.transform {
+            let mut quaternion = Quaternion::new(0.0, 0.0, 0.0, 1.0);
+            transform.decompose(&mut initial_position, &mut quaternion, &mut initial_scale);
+        }
+        let initial_position = initial_position.to_array();
+        let initial_scale = initial_scale.to_array();
+
+        if let Some(t) = raw_tracks.curves.get("T") {
+            if !t.curves.is_empty() {
+                if let Some(position_track) =
+                    self.generate_vector_track(&raw_tracks.model_name, t, &initial_position, "position")
+                {
+                    tracks.push(position_track);
+                }
+            }
+        }
+
+        if let Some(r) = raw_tracks.curves.get("R") {
+            if !r.curves.is_empty() {
+                if let Some(rotation_track) = self.generate_rotation_track(raw_tracks, r) {
+                    tracks.push(rotation_track);
+                }
+            }
+        }
+
+        if let Some(s) = raw_tracks.curves.get("S") {
+            if !s.curves.is_empty() {
+                if let Some(scale_track) =
+                    self.generate_vector_track(&raw_tracks.model_name, s, &initial_scale, "scale")
+                {
+                    tracks.push(scale_track);
+                }
+            }
+        }
+
+        if let Some(deform_percent) = raw_tracks.curves.get("DeformPercent") {
+            if let Some(morph_track) = self.generate_morph_track(raw_tracks, deform_percent, scene) {
+                tracks.push(morph_track);
+            }
+        }
+
+        tracks
+    }
+
+    /// Generates a vector track (upstream `generateVectorTrack`).
+    fn generate_vector_track(
+        &self,
+        model_name: &str,
+        curves: &CurveNode,
+        initial_value: &[f32],
+        type_: &str,
+    ) -> Option<KeyframeTrack> {
+        let times = get_times_for_all_axes(&curves.curves);
+        let values = get_keyframe_track_values(&times, &curves.curves, initial_value);
+        let name = format!("{model_name}.{type_}");
+        match VectorKeyframeTrack::try_new(&name, times, values) {
+            Ok(track) => Some(KeyframeTrack::Vector(track)),
+            Err(error) => {
+                log::warn!("THREE.FBXLoader: {error}");
+                None
+            }
+        }
+    }
+
+    /// Generates a rotation track (upstream `generateRotationTrack`).
+    fn generate_rotation_track(
+        &self,
+        raw_tracks: &LayerCurveNode,
+        curves: &CurveNode,
+    ) -> Option<KeyframeTrack> {
+        let mut times: Option<Vec<f32>> = None;
+        let mut values: Option<Vec<f32>> = None;
+
+        if curves.curves.contains_key("x")
+            || curves.curves.contains_key("y")
+            || curves.curves.contains_key("z")
+        {
+            let merged_times = get_times_for_all_axes(&curves.curves);
+            if !merged_times.is_empty() {
+                let initial_rot = raw_tracks.initial_rotation;
+                let sync_x = synchronize_curve(
+                    curves.curves.get("x"),
+                    &merged_times,
+                    initial_rot[0],
+                );
+                let sync_y = synchronize_curve(
+                    curves.curves.get("y"),
+                    &merged_times,
+                    initial_rot[1],
+                );
+                let sync_z = synchronize_curve(
+                    curves.curves.get("z"),
+                    &merged_times,
+                    initial_rot[2],
+                );
+                let euler_order = raw_tracks.euler_order.unwrap_or_else(|| get_euler_order(0));
+                let result = interpolate_rotations(&sync_x, &sync_y, &sync_z, euler_order);
+                times = Some(result.0);
+                values = Some(result.1);
+            }
+        }
+
+        // For Maya models using "Joint Orient", Euler order only applies to
+        // rotation, not pre/post-rotations.
+        let default_euler_order = get_euler_order(0);
+
+        let pre_rotation = raw_tracks.pre_rotation.as_ref().map(|pre_rotation| {
+            let euler = euler_from_degrees(pre_rotation, default_euler_order);
+            euler.to_quaternion()
+        });
+        let post_rotation = raw_tracks.post_rotation.as_ref().map(|post_rotation| {
+            let mut quaternion = euler_from_degrees(post_rotation, default_euler_order).to_quaternion();
+            quaternion.invert();
+            quaternion
+        });
+
+        let mut quaternion = Quaternion::new(0.0, 0.0, 0.0, 1.0);
+        let mut euler = Euler::new(0.0, 0.0, 0.0, default_euler_order);
+        let mut quaternion_values: Vec<f32> = Vec::new();
+
+        let times = times?;
+        let values = values?;
+
+        let euler_order = raw_tracks.euler_order.unwrap_or_else(|| get_euler_order(0));
+        for (i, chunk) in values.chunks_exact(3).enumerate() {
+            euler.set(chunk[0], chunk[1], chunk[2], Some(euler_order));
+            quaternion.set_from_euler(&euler);
+            if let Some(pre) = &pre_rotation {
+                quaternion.premultiply(pre);
+            }
+            if let Some(post) = &post_rotation {
+                quaternion.multiply(post);
+            }
+
+            // Check unroll.
+            if i > 0 {
+                let prev_quat = Quaternion::from_array(&quaternion_values[(i - 1) * 4..i * 4]);
+                if prev_quat.dot(&quaternion) < 0.0 {
+                    quaternion.set(
+                        -quaternion.x,
+                        -quaternion.y,
+                        -quaternion.z,
+                        -quaternion.w,
+                    );
+                }
+            }
+            quaternion_values.extend_from_slice(&quaternion.to_array());
+        }
+
+        let name = format!("{}.quaternion", raw_tracks.model_name);
+        match QuaternionKeyframeTrack::try_new(&name, times, quaternion_values) {
+            Ok(track) => Some(KeyframeTrack::Quaternion(track)),
+            Err(error) => {
+                log::warn!("THREE.FBXLoader: {error}");
+                None
+            }
+        }
+    }
+
+    /// Generates a morph track (upstream `generateMorphTrack`).
+    fn generate_morph_track(
+        &self,
+        raw_tracks: &LayerCurveNode,
+        deform_percent: &CurveNode,
+        scene: &Scene,
+    ) -> Option<KeyframeTrack> {
+        let curves = deform_percent.curves.get("morph")?;
+        let values: Vec<f32> = curves.values.iter().map(|&value| value / 100.0).collect();
+        let morph_name = raw_tracks.morph_name.as_deref()?;
+        let morph_num = morph_target_index(scene, &raw_tracks.model_name, morph_name)?;
+        let name = format!(
+            "{}.morphTargetInfluences[{}]",
+            raw_tracks.model_name, morph_num
+        );
+        match NumberKeyframeTrack::try_new(&name, curves.times.clone(), values) {
+            Ok(track) => Some(KeyframeTrack::Number(track)),
+            Err(error) => {
+                log::warn!("THREE.FBXLoader: {error}");
+                None
+            }
+        }
+    }
+}
+
+/// Returns the morph target dictionary index for a named morph target.
+fn morph_target_index(scene: &Scene, model_name: &str, morph_name: &str) -> Option<u32> {
+    let handle = scene.get_object_by_name(model_name)?;
+    let object = scene.world.object(handle)?;
+    if let ObjectKind::Mesh(mesh_handle) = object.kind {
+        let mesh = scene.world.mesh(mesh_handle)?;
+        mesh.morph_target_dictionary.get(morph_name).copied()
+    } else {
+        None
+    }
+}
+
+// ===========================================================================
+// Utilities
+// ===========================================================================
+
+/// Converts FBX ticks into seconds (upstream `convertFBXTimeToSeconds`).
+#[must_use]
+pub fn convert_fbx_time_to_seconds(time: f64) -> f64 {
+    time / 46186158000.0
+}
+
+/// Returns the three.js intrinsic Euler order for an FBX extrinsic order
+/// (upstream `getEulerOrder`).
+#[must_use]
+pub fn get_euler_order(order: i32) -> EulerOrder {
+    let order = if order == 0 { 0 } else { order };
+    let enums = [
+        EulerOrder::ZYX, // -> XYZ extrinsic
+        EulerOrder::YZX, // -> XZY extrinsic
+        EulerOrder::XZY, // -> YZX extrinsic
+        EulerOrder::ZXY, // -> YXZ extrinsic
+        EulerOrder::YXZ, // -> ZXY extrinsic
+        EulerOrder::XYZ, // -> ZYX extrinsic
+    ];
+    if order == 6 {
+        log::warn!(
+            "THREE.FBXLoader: unsupported Euler Order: Spherical XYZ. \
+             Animations and rotations may be incorrect."
+        );
+        return enums[0];
+    }
+    if order < 0 || order as usize >= enums.len() {
+        return enums[0];
+    }
+    enums[order as usize]
+}
+
+/// Sanitizes a node name (upstream `PropertyBinding.sanitizeNodeName`).
+#[must_use]
+pub fn sanitize_node_name(name: &str) -> String {
+    let mut result = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_whitespace() {
+            result.push('_');
+        } else if !matches!(c, '[' | ']' | '.' | ':' | '/') {
+            result.push(c);
+        }
+    }
+    result
+}
+
+/// Builds an Euler from degree values (upstream `Euler.fromArray` with a
+/// pushed order).
+fn euler_from_degrees(values: &[f64], order: EulerOrder) -> Euler {
+    Euler::new(
+        deg_to_rad(values.first().copied().unwrap_or(0.0) as f32),
+        deg_to_rad(values.get(1).copied().unwrap_or(0.0) as f32),
+        deg_to_rad(values.get(2).copied().unwrap_or(0.0) as f32),
+        order,
+    )
+}
+
+/// Generates the FBX transform matrix (upstream `generateTransform`).
+fn generate_transform(transform_data: &TransformData) -> Matrix4 {
+    let mut l_translation_m = Matrix4::new();
+    let mut l_pre_rotation_m = Matrix4::new();
+    let mut l_rotation_m = Matrix4::new();
+    let mut l_post_rotation_m = Matrix4::new();
+    let mut l_scaling_m = Matrix4::new();
+    let mut l_scaling_pivot_m = Matrix4::new();
+    let mut l_scaling_offset_m = Matrix4::new();
+    let mut l_rotation_offset_m = Matrix4::new();
+    let mut l_rotation_pivot_m = Matrix4::new();
+    let mut l_parent_gx = Matrix4::new();
+    let mut l_parent_lx = Matrix4::new();
+    let mut l_global_t = Matrix4::new();
+
+    let inherit_type = transform_data.inherit_type.unwrap_or(0);
+
+    if let Some(translation) = &transform_data.translation {
+        l_translation_m.set_position(
+            translation.first().copied().unwrap_or(0.0) as f32,
+            translation.get(1).copied().unwrap_or(0.0) as f32,
+            translation.get(2).copied().unwrap_or(0.0) as f32,
+        );
+    }
+
+    let default_euler_order = get_euler_order(0);
+
+    if let Some(pre_rotation) = &transform_data.pre_rotation {
+        l_pre_rotation_m = Matrix4::make_rotation_from_euler(&euler_from_degrees(
+            pre_rotation,
+            default_euler_order,
+        ));
+    }
+    if let Some(rotation) = &transform_data.rotation {
+        let order = transform_data.euler_order.unwrap_or(default_euler_order);
+        l_rotation_m = Matrix4::make_rotation_from_euler(&euler_from_degrees(rotation, order));
+    }
+    if let Some(post_rotation) = &transform_data.post_rotation {
+        l_post_rotation_m =
+            Matrix4::make_rotation_from_euler(&euler_from_degrees(post_rotation, default_euler_order));
+        l_post_rotation_m.invert();
+    }
+    if let Some(scale) = &transform_data.scale {
+        l_scaling_m.scale(&Vector3::new(
+            scale.first().copied().unwrap_or(1.0) as f32,
+            scale.get(1).copied().unwrap_or(1.0) as f32,
+            scale.get(2).copied().unwrap_or(1.0) as f32,
+        ));
+    }
+
+    if let Some(scaling_offset) = &transform_data.scaling_offset {
+        l_scaling_offset_m.set_position(
+            scaling_offset.first().copied().unwrap_or(0.0) as f32,
+            scaling_offset.get(1).copied().unwrap_or(0.0) as f32,
+            scaling_offset.get(2).copied().unwrap_or(0.0) as f32,
+        );
+    }
+    if let Some(scaling_pivot) = &transform_data.scaling_pivot {
+        l_scaling_pivot_m.set_position(
+            scaling_pivot.first().copied().unwrap_or(0.0) as f32,
+            scaling_pivot.get(1).copied().unwrap_or(0.0) as f32,
+            scaling_pivot.get(2).copied().unwrap_or(0.0) as f32,
+        );
+    }
+    if let Some(rotation_offset) = &transform_data.rotation_offset {
+        l_rotation_offset_m.set_position(
+            rotation_offset.first().copied().unwrap_or(0.0) as f32,
+            rotation_offset.get(1).copied().unwrap_or(0.0) as f32,
+            rotation_offset.get(2).copied().unwrap_or(0.0) as f32,
+        );
+    }
+    if let Some(rotation_pivot) = &transform_data.rotation_pivot {
+        l_rotation_pivot_m.set_position(
+            rotation_pivot.first().copied().unwrap_or(0.0) as f32,
+            rotation_pivot.get(1).copied().unwrap_or(0.0) as f32,
+            rotation_pivot.get(2).copied().unwrap_or(0.0) as f32,
+        );
+    }
+
+    if let (Some(parent_matrix), Some(parent_matrix_world)) = (
+        transform_data.parent_matrix,
+        transform_data.parent_matrix_world,
+    ) {
+        l_parent_lx = parent_matrix;
+        l_parent_gx = parent_matrix_world;
+    }
+
+    let mut l_lrm = l_pre_rotation_m;
+    l_lrm.multiply(&l_rotation_m);
+    l_lrm.multiply(&l_post_rotation_m);
+
+    let mut l_parent_grm = Matrix4::new();
+    l_parent_grm.extract_rotation(&l_parent_gx);
+
+    let mut l_parent_tm = Matrix4::new();
+    l_parent_tm.copy_position(&l_parent_gx);
+
+    let mut l_parent_grsm = l_parent_tm;
+    l_parent_grsm.invert();
+    l_parent_grsm.multiply(&l_parent_gx);
+
+    let mut l_parent_gsm = l_parent_grm;
+    l_parent_gsm.invert();
+    l_parent_gsm.multiply(&l_parent_grsm);
+    let l_lsm = l_scaling_m;
+
+    let mut l_global_rs = Matrix4::new();
+    if inherit_type == 0 {
+        l_global_rs = l_parent_grm;
+        l_global_rs.multiply(&l_lrm);
+        l_global_rs.multiply(&l_parent_gsm);
+        l_global_rs.multiply(&l_lsm);
+    } else if inherit_type == 1 {
+        l_global_rs = l_parent_grm;
+        l_global_rs.multiply(&l_parent_gsm);
+        l_global_rs.multiply(&l_lrm);
+        l_global_rs.multiply(&l_lsm);
+    } else {
+        let parent_scale = Vector3::new(
+            l_parent_lx.elements[0].abs(),
+            l_parent_lx.elements[5].abs(),
+            l_parent_lx.elements[10].abs(),
+        );
+        let mut l_parent_lsm = Matrix4::new();
+        l_parent_lsm.scale(&parent_scale);
+        let mut l_parent_lsm_inv = l_parent_lsm;
+        l_parent_lsm_inv.invert();
+        let mut l_parent_gsm_no_local = l_parent_gsm;
+        l_parent_gsm_no_local.multiply(&l_parent_lsm_inv);
+        l_global_rs = l_parent_grm;
+        l_global_rs.multiply(&l_lrm);
+        l_global_rs.multiply(&l_parent_gsm_no_local);
+        l_global_rs.multiply(&l_lsm);
+    }
+
+    let mut l_rotation_pivot_m_inv = l_rotation_pivot_m;
+    l_rotation_pivot_m_inv.invert();
+    let mut l_scaling_pivot_m_inv = l_scaling_pivot_m;
+    l_scaling_pivot_m_inv.invert();
+
+    let mut l_transform = l_translation_m;
+    l_transform.multiply(&l_rotation_offset_m);
+    l_transform.multiply(&l_rotation_pivot_m);
+    l_transform.multiply(&l_pre_rotation_m);
+    l_transform.multiply(&l_rotation_m);
+    l_transform.multiply(&l_post_rotation_m);
+    l_transform.multiply(&l_rotation_pivot_m_inv);
+    l_transform.multiply(&l_scaling_offset_m);
+    l_transform.multiply(&l_scaling_pivot_m);
+    l_transform.multiply(&l_scaling_m);
+    l_transform.multiply(&l_scaling_pivot_m_inv);
+
+    let mut l_local_t_with_all_pivot_and_offset_info = Matrix4::new();
+    l_local_t_with_all_pivot_and_offset_info.copy_position(&l_transform);
+
+    let mut l_global_translation = l_parent_gx;
+    l_global_translation.multiply(&l_local_t_with_all_pivot_and_offset_info);
+    l_global_t.copy_position(&l_global_translation);
+
+    l_transform = l_global_t;
+    l_transform.multiply(&l_global_rs);
+
+    // From global to local.
+    l_parent_gx.invert();
+    l_transform.premultiply(&l_parent_gx);
+
+    l_transform
+}
+
+/// Merges the times of all axes, sorted and deduplicated (upstream
+/// `getTimesForAllAxes`).
+fn get_times_for_all_axes(curves: &HashMap<String, AnimationCurve>) -> Vec<f32> {
+    let mut times: Vec<f32> = Vec::new();
+    if let Some(curve) = curves.get("x") {
+        times.extend_from_slice(&curve.times);
+    }
+    if let Some(curve) = curves.get("y") {
+        times.extend_from_slice(&curve.times);
+    }
+    if let Some(curve) = curves.get("z") {
+        times.extend_from_slice(&curve.times);
+    }
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    times.dedup();
+    times
+}
+
+/// Builds the keyframe values for the merged times (upstream
+/// `getKeyframeTrackValues`).
+fn get_keyframe_track_values(
+    times: &[f32],
+    curves: &HashMap<String, AnimationCurve>,
+    initial_value: &[f32],
+) -> Vec<f32> {
+    let mut prev_value = [
+        initial_value.first().copied().unwrap_or(0.0),
+        initial_value.get(1).copied().unwrap_or(0.0),
+        initial_value.get(2).copied().unwrap_or(0.0),
+    ];
+    let mut values = Vec::with_capacity(times.len() * 3);
+
+    for &time in times {
+        let x_index = curves.get("x").and_then(|c| c.times.iter().position(|&t| t == time));
+        let y_index = curves.get("y").and_then(|c| c.times.iter().position(|&t| t == time));
+        let z_index = curves.get("z").and_then(|c| c.times.iter().position(|&t| t == time));
+
+        if let Some(x_index) = x_index {
+            let x_value = curves.get("x").map(|c| c.values[x_index]).unwrap_or(0.0);
+            values.push(x_value);
+            prev_value[0] = x_value;
+        } else {
+            values.push(prev_value[0]);
+        }
+
+        if let Some(y_index) = y_index {
+            let y_value = curves.get("y").map(|c| c.values[y_index]).unwrap_or(0.0);
+            values.push(y_value);
+            prev_value[1] = y_value;
+        } else {
+            values.push(prev_value[1]);
+        }
+
+        if let Some(z_index) = z_index {
+            let z_value = curves.get("z").map(|c| c.values[z_index]).unwrap_or(0.0);
+            values.push(z_value);
+            prev_value[2] = z_value;
+        } else {
+            values.push(prev_value[2]);
+        }
+    }
+    values
+}
+
+/// A synchronized curve (upstream `synchronizeCurve` return value).
+struct SyncCurve {
+    times: Vec<f32>,
+    values: Vec<f32>,
+}
+
+/// Synchronizes a curve to a target time array (upstream `synchronizeCurve`).
+fn synchronize_curve(
+    curve: Option<&AnimationCurve>,
+    target_times: &[f32],
+    initial_value: f32,
+) -> SyncCurve {
+    let Some(curve) = curve else {
+        return SyncCurve {
+            times: target_times.to_vec(),
+            values: target_times.iter().map(|_| initial_value).collect(),
+        };
+    };
+
+    // If the curve already has the same number of keyframes as the target,
+    // assume the times match.
+    if curve.times.len() == target_times.len() {
+        return SyncCurve {
+            times: curve.times.clone(),
+            values: curve.values.clone(),
+        };
+    }
+
+    let values: Vec<f32> = target_times
+        .iter()
+        .map(|&time| sample_curve_value(curve, time, initial_value))
+        .collect();
+    SyncCurve {
+        times: target_times.to_vec(),
+        values,
+    }
+}
+
+/// Samples a curve at a given time using linear interpolation (upstream
+/// `sampleCurveValue`).
+fn sample_curve_value(curve: &AnimationCurve, time: f32, initial_value: f32) -> f32 {
+    let times = &curve.times;
+    let values = &curve.values;
+    if times.is_empty() || values.is_empty() {
+        return initial_value;
+    }
+
+    // Before first keyframe.
+    if time <= times[0] {
+        return values[0];
+    }
+    // After last keyframe.
+    if time >= times[times.len() - 1] {
+        return values[values.len() - 1];
+    }
+
+    for i in 0..times.len() - 1 {
+        if time >= times[i] && time <= times[i + 1] {
+            if times[i] == time {
+                return values[i];
+            }
+            let alpha = (time - times[i]) / (times[i + 1] - times[i]);
+            return values[i] * (1.0 - alpha) + values[i + 1] * alpha;
+        }
+    }
+    initial_value
+}
+
+/// Interpolates rotations, unrolling large Euler spans (upstream
+/// `interpolateRotations`).
+fn interpolate_rotations(
+    curvex: &SyncCurve,
+    curvey: &SyncCurve,
+    curvez: &SyncCurve,
+    euler_order: EulerOrder,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut times: Vec<f32> = Vec::new();
+    let mut values: Vec<f32> = Vec::new();
+
+    if curvex.values.is_empty() || curvey.values.is_empty() || curvez.values.is_empty() {
+        return (times, values);
+    }
+
+    // Add first frame.
+    times.push(curvex.times[0]);
+    values.push(deg_to_rad(curvex.values[0]));
+    values.push(deg_to_rad(curvey.values[0]));
+    values.push(deg_to_rad(curvez.values[0]));
+
+    for i in 1..curvex.values.len() {
+        let initial_value = [
+            curvex.values[i - 1],
+            curvey.values[i - 1],
+            curvez.values[i - 1],
+        ];
+        if initial_value.iter().any(|v| v.is_nan()) {
+            continue;
+        }
+        let initial_value_rad = [
+            deg_to_rad(initial_value[0]),
+            deg_to_rad(initial_value[1]),
+            deg_to_rad(initial_value[2]),
+        ];
+
+        let current_value = [
+            curvex.values[i],
+            curvey.values[i],
+            curvez.values[i],
+        ];
+        if current_value.iter().any(|v| v.is_nan()) {
+            continue;
+        }
+        let current_value_rad = [
+            deg_to_rad(current_value[0]),
+            deg_to_rad(current_value[1]),
+            deg_to_rad(current_value[2]),
+        ];
+
+        let values_span = [
+            current_value[0] - initial_value[0],
+            current_value[1] - initial_value[1],
+            current_value[2] - initial_value[2],
+        ];
+        let absolute_span = [
+            values_span[0].abs(),
+            values_span[1].abs(),
+            values_span[2].abs(),
+        ];
+
+        if absolute_span[0] >= 180.0 || absolute_span[1] >= 180.0 || absolute_span[2] >= 180.0 {
+            let max_abs_span = absolute_span[0].max(absolute_span[1]).max(absolute_span[2]);
+            let num_sub_intervals = max_abs_span / 180.0;
+
+            let e1 = Euler::new(
+                initial_value_rad[0],
+                initial_value_rad[1],
+                initial_value_rad[2],
+                euler_order,
+            );
+            let e2 = Euler::new(
+                current_value_rad[0],
+                current_value_rad[1],
+                current_value_rad[2],
+                euler_order,
+            );
+            let mut q1 = e1.to_quaternion();
+            let mut q2 = e2.to_quaternion();
+            if q1.dot(&q2) < 0.0 {
+                q2.set(-q2.x, -q2.y, -q2.z, -q2.w);
+            }
+
+            let initial_time = curvex.times[i - 1];
+            let time_span = curvex.times[i] - initial_time;
+
+            let mut t = 0.0f32;
+            while t < 1.0 {
+                let mut q = q1;
+                q.slerp(&q2, t);
+                times.push(initial_time + t * time_span);
+                let mut e = Euler::new(0.0, 0.0, 0.0, euler_order);
+                e.set_from_quaternion(&q, true);
+                values.push(e.x);
+                values.push(e.y);
+                values.push(e.z);
+                t += 1.0 / num_sub_intervals;
+            }
+        } else {
+            times.push(curvex.times[i]);
+            values.push(deg_to_rad(curvex.values[i]));
+            values.push(deg_to_rad(curvey.values[i]));
+            values.push(deg_to_rad(curvez.values[i]));
+        }
+    }
+
+    (times, values)
 }

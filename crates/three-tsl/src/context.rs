@@ -233,22 +233,22 @@ impl Interpolation {
 pub trait UniformTypeExt {
     /// Returns `true` for texture types.
     #[must_use]
-    fn is_texture(self) -> bool;
+    fn is_texture(&self) -> bool;
     /// Returns `true` for sampler types.
     #[must_use]
-    fn is_sampler(self) -> bool;
+    fn is_sampler(&self) -> bool;
     /// Returns `true` for matrix types.
     #[must_use]
-    fn is_matrix(self) -> bool;
+    fn is_matrix(&self) -> bool;
     /// Returns `true` for vector types (including [`UniformType::Color`]).
     #[must_use]
-    fn is_vector(self) -> bool;
+    fn is_vector(&self) -> bool;
     /// Returns `true` for scalar types.
     #[must_use]
-    fn is_scalar(self) -> bool;
+    fn is_scalar(&self) -> bool;
     /// Returns `true` for integer scalar or vector types.
     #[must_use]
-    fn is_integer(self) -> bool;
+    fn is_integer(&self) -> bool;
     /// Returns the component type of this type, or `None` for reference types.
     #[must_use]
     fn component_type(self) -> Option<UniformType>;
@@ -270,7 +270,7 @@ pub trait UniformTypeExt {
 }
 
 impl UniformTypeExt for UniformType {
-    fn is_texture(self) -> bool {
+    fn is_texture(&self) -> bool {
         matches!(
             self,
             UniformType::Texture2D
@@ -281,15 +281,15 @@ impl UniformTypeExt for UniformType {
         )
     }
 
-    fn is_sampler(self) -> bool {
+    fn is_sampler(&self) -> bool {
         matches!(self, UniformType::Sampler | UniformType::SamplerComparison)
     }
 
-    fn is_matrix(self) -> bool {
+    fn is_matrix(&self) -> bool {
         matches!(self, UniformType::Mat2 | UniformType::Mat3 | UniformType::Mat4)
     }
 
-    fn is_vector(self) -> bool {
+    fn is_vector(&self) -> bool {
         matches!(
             self,
             UniformType::Vec2
@@ -305,11 +305,11 @@ impl UniformTypeExt for UniformType {
         )
     }
 
-    fn is_scalar(self) -> bool {
+    fn is_scalar(&self) -> bool {
         matches!(self, UniformType::F32 | UniformType::I32 | UniformType::U32 | UniformType::Bool)
     }
 
-    fn is_integer(self) -> bool {
+    fn is_integer(&self) -> bool {
         matches!(
             self,
             UniformType::I32
@@ -473,7 +473,6 @@ impl VertexLayout {
     }
 
     /// Returns an iterator over the attributes.
-    #[must_use]
     pub fn iter(&self) -> impl Iterator<Item = &VertexAttribute> {
         self.attributes.iter()
     }

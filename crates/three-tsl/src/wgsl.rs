@@ -115,7 +115,7 @@ const POLYFILLS: &[(&str, &str)] = &[
     ),
     (
         "tsl_lighting",
-        r#"fn tsl_lighting( model : u32, diffuse : vec3f, specular : vec3f, normal : vec3f, view_direction : vec3f, l0 : vec3f, l1 : vec3f, l2 : vec3f, l3 : vec3f ) -> vec3f {
+        r"fn tsl_lighting( model : u32, diffuse : vec3f, specular : vec3f, normal : vec3f, view_direction : vec3f, l0 : vec3f, l1 : vec3f, l2 : vec3f, l3 : vec3f ) -> vec3f {
 	let n = normalize( normal );
 	let v = normalize( view_direction );
 	let irradiance = l0 + l1 + l2 + l3;
@@ -125,11 +125,11 @@ const POLYFILLS: &[(&str, &str)] = &[
 		result = result + specular * pow( max( dot( n, h ), 0.0 ), 32.0 );
 	}
 	return result;
-}"#,
+}",
     ),
     (
         "tsl_pbr",
-        r#"fn tsl_pbr( diffuse : vec3f, metalness : f32, roughness : f32, normal : vec3f, view_direction : vec3f, emissive : vec3f, environment : vec3f, occlusion : f32 ) -> vec3f {
+        r"fn tsl_pbr( diffuse : vec3f, metalness : f32, roughness : f32, normal : vec3f, view_direction : vec3f, emissive : vec3f, environment : vec3f, occlusion : f32 ) -> vec3f {
 	let n = normalize( normal );
 	let v = normalize( view_direction );
 	let f0 = mix( vec3f( 0.04 ), diffuse, metalness );
@@ -140,55 +140,55 @@ const POLYFILLS: &[(&str, &str)] = &[
 	let specular = fresnel * ggx * environment;
 	let diffuse_term = diffuse * ( vec3f( 1.0 ) - metalness ) * environment * occlusion;
 	return diffuse_term + specular + emissive;
-}"#,
+}",
     ),
     (
         "tsl_fog",
-        r#"fn tsl_fog( color : vec3f, density : f32, far : f32, depth : f32, exp2 : bool ) -> vec3f {
+        r"fn tsl_fog( color : vec3f, density : f32, far : f32, depth : f32, exp2 : bool ) -> vec3f {
 	let factor = select( clamp( depth / far, 0.0, 1.0 ), 1.0 - exp( -density * density * depth * depth ), exp2 );
 	return mix( color, vec3f( 1.0 ), factor );
-}"#,
+}",
     ),
     (
         "tsl_tone_mapping",
-        r#"fn tsl_tone_mapping( mode : u32, color : vec3f, exposure : f32 ) -> vec3f {
+        r"fn tsl_tone_mapping( mode : u32, color : vec3f, exposure : f32 ) -> vec3f {
 	let c = color * exposure;
 	if ( mode == 0u ) { return c; }
 	if ( mode == 1u ) { return c / ( vec3f( 1.0 ) + c ); }
 	if ( mode == 2u ) { return c * ( 3.0 * c + 0.15 ) / ( c * ( 5.0 * c + 0.5 ) + 0.15 ); }
 	let a = 2.51; let b = 0.03; let d = 2.43; let e = 0.59; let f = 0.14;
 	return clamp( ( c * ( a * c + b ) ) / ( c * ( d * c + e ) + f ), vec3f( 0.0 ), vec3f( 1.0 ) );
-}"#,
+}",
     ),
     (
         "tsl_skinning",
-        r#"fn tsl_skinning( bind_matrix : mat4x4<f32>, bind_matrix_inverse : mat4x4<f32>, bone_matrix : mat4x4<f32>, skin_weight : vec4f, skin_index : vec4f, input : vec3f, is_normal : bool ) -> vec3f {
+        r"fn tsl_skinning( bind_matrix : mat4x4<f32>, bind_matrix_inverse : mat4x4<f32>, bone_matrix : mat4x4<f32>, skin_weight : vec4f, skin_index : vec4f, input : vec3f, is_normal : bool ) -> vec3f {
 	let m = bone_matrix * skin_weight.x;
 	let skinned = bind_matrix_inverse * m * bind_matrix * vec4f( input, 1.0 );
 	return select( skinned.xyz, normalize( skinned.xyz ), is_normal );
-}"#,
+}",
     ),
     (
         "tsl_morph",
-        r#"fn tsl_morph( input : vec3f, influences : vec4f, t0 : vec3f, t1 : vec3f, t2 : vec3f, t3 : vec3f ) -> vec3f {
+        r"fn tsl_morph( input : vec3f, influences : vec4f, t0 : vec3f, t1 : vec3f, t2 : vec3f, t3 : vec3f ) -> vec3f {
 	return input + t0 * influences.x + t1 * influences.y + t2 * influences.z + t3 * influences.w;
-}"#,
+}",
     ),
     (
         "tsl_mat3",
-        r#"fn tsl_mat3( m0 : f32, m1 : f32, m2 : f32, m3 : f32, m4 : f32, m5 : f32, m6 : f32, m7 : f32, m8 : f32 ) -> mat3x3<f32> {
+        r"fn tsl_mat3( m0 : f32, m1 : f32, m2 : f32, m3 : f32, m4 : f32, m5 : f32, m6 : f32, m7 : f32, m8 : f32 ) -> mat3x3<f32> {
 	return mat3x3<f32>( m0, m1, m2, m3, m4, m5, m6, m7, m8 );
-}"#,
+}",
     ),
     (
         "tsl_mat4",
-        r#"fn tsl_mat4( m0 : f32, m1 : f32, m2 : f32, m3 : f32, m4 : f32, m5 : f32, m6 : f32, m7 : f32, m8 : f32, m9 : f32, m10 : f32, m11 : f32, m12 : f32, m13 : f32, m14 : f32, m15 : f32 ) -> mat4x4<f32> {
+        r"fn tsl_mat4( m0 : f32, m1 : f32, m2 : f32, m3 : f32, m4 : f32, m5 : f32, m6 : f32, m7 : f32, m8 : f32, m9 : f32, m10 : f32, m11 : f32, m12 : f32, m13 : f32, m14 : f32, m15 : f32 ) -> mat4x4<f32> {
 	return mat4x4<f32>( m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15 );
-}"#,
+}",
     ),
     (
         "tsl_inverse_mat4",
-        r#"fn tsl_inverse_mat4( m : mat4x4<f32> ) -> mat4x4<f32> {
+        r"fn tsl_inverse_mat4( m : mat4x4<f32> ) -> mat4x4<f32> {
 	let a00 = m[ 0 ][ 0 ]; let a01 = m[ 0 ][ 1 ]; let a02 = m[ 0 ][ 2 ]; let a03 = m[ 0 ][ 3 ];
 	let a10 = m[ 1 ][ 0 ]; let a11 = m[ 1 ][ 1 ]; let a12 = m[ 1 ][ 2 ]; let a13 = m[ 1 ][ 3 ];
 	let a20 = m[ 2 ][ 0 ]; let a21 = m[ 2 ][ 1 ]; let a22 = m[ 2 ][ 2 ]; let a23 = m[ 2 ][ 3 ];
@@ -224,7 +224,7 @@ const POLYFILLS: &[(&str, &str)] = &[
 		a31 * b01 - a30 * b03 - a32 * b00,
 		a20 * b03 - a21 * b01 + a22 * b00
 	) * ( 1.0 / det );
-}"#,
+}",
     ),
 ];
 
@@ -608,7 +608,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             ShaderStage::Vertex => {
                 if !result.is_empty() {
                     let ty = self.infer_type(root)?;
-                    let formatted = self.format(&result, ty, UniformType::Vec4);
+                    let formatted = Self::format(&result, ty, UniformType::Vec4);
                     self.add_line_flow_code(&format!("varyings.builtinClipSpace = {formatted}"));
                 }
                 self.add_line_flow_code("return varyings");
@@ -618,7 +618,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     return Err(TslError::VoidExpression(root));
                 }
                 let ty = self.infer_type(root)?;
-                let formatted = self.format(&result, ty, UniformType::Vec4);
+                let formatted = Self::format(&result, ty, UniformType::Vec4);
                 self.add_line_flow_code(&format!("return {formatted}"));
             }
             ShaderStage::Compute | ShaderStage::Any => {}
@@ -680,7 +680,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
     fn child_formatted(&mut self, node: NodeId, to: UniformType) -> Result<String> {
         let ty = self.infer_type(node)?;
         let snippet = self.child(node)?;
-        Ok(self.format(&snippet, ty, to))
+        Ok(Self::format(&snippet, ty, to))
     }
 
     /// Emits a node, caching the result.
@@ -897,7 +897,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
     }
 
     /// Formats a snippet from one type to another.
-    fn format(&self, snippet: &str, from: UniformType, to: UniformType) -> String {
+    fn format(snippet: &str, from: UniformType, to: UniformType) -> String {
         if from.is_matrix() || to.is_matrix() {
             return snippet.to_string();
         }
@@ -923,19 +923,19 @@ impl<'a, 'b> Emitter<'a, 'b> {
             };
             let component = from.component_type().unwrap_or(UniformType::F32);
             let from_ty = type_from_length(to_len, &component);
-            return self.format(&truncated, from_ty, to);
+            return Self::format(&truncated, from_ty, to);
         }
         if to_len == 4 && from_len > 1 {
             let component = to.component_type().unwrap_or(UniformType::F32);
             let vec3_ty = type_from_length(3, &component);
-            let inner = self.format(snippet, from, vec3_ty);
+            let inner = Self::format(snippet, from, vec3_ty);
             let one = if component == UniformType::Bool { "true" } else { "1.0" };
             return format!("{}( {inner}, {one} )", to.wgsl_type());
         }
         if from_len == 2 {
             let component = to.component_type().unwrap_or(UniformType::F32);
             let vec2_ty = type_from_length(2, &component);
-            let inner = self.format(snippet, from, vec2_ty);
+            let inner = Self::format(snippet, from, vec2_ty);
             let zero = if component == UniformType::Bool { "false" } else { "0.0" };
             return format!("{}( {inner}, {zero} )", to.wgsl_type());
         }
@@ -960,8 +960,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
         let result_ty = promote(&ta, &tb)?;
         let sa = self.child(a)?;
         let sb = self.child(b)?;
-        let sa = self.format(&sa, ta, result_ty.clone());
-        let sb = self.format(&sb, tb, result_ty);
+        let sa = Self::format(&sa, ta, result_ty);
+        let sb = Self::format(&sb, tb, result_ty);
         Ok(match method {
             Some(method) => format!("{method}( {sa}, {sb} )"),
             None => format!("( {sa} {op} {sb} )"),
@@ -1102,7 +1102,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             let snippet = self.child(*arg)?;
             let arg_ty = self.infer_type(*arg)?;
             let param_ty = func.params.get(i).map_or(UniformType::F32, |param| param.ty);
-            snippets.push(self.format(&snippet, arg_ty, param_ty));
+            snippets.push(Self::format(&snippet, arg_ty, param_ty));
         }
         Ok(format!("{}( {} )", func.name, snippets.join(", ")))
     }
@@ -1240,7 +1240,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 Some(child) => {
                     let child_ty = self.infer_type(*child)?;
                     let snippet = self.child(*child)?;
-                    Ok(self.format(&snippet, child_ty, UniformType::Color))
+                    Ok(Self::format(&snippet, child_ty, UniformType::Color))
                 }
                 None => Ok("vec3<f32>( 1.0 )".to_string()),
             },
@@ -1336,8 +1336,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let sy = self.child(*y)?;
                 let tx = self.infer_type(*x)?;
                 let ty = self.infer_type(*y)?;
-                let sx = self.format(&sx, tx, UniformType::F32);
-                let sy = self.format(&sy, ty, UniformType::F32);
+                let sx = Self::format(&sx, tx, UniformType::F32);
+                let sy = Self::format(&sy, ty, UniformType::F32);
                 Ok(format!("vec2<f32>( {sx}, {sy} )"))
             }
             Node::ConstructVec3 { x, y, z } => {
@@ -1347,9 +1347,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let tx = self.infer_type(*x)?;
                 let ty = self.infer_type(*y)?;
                 let tz = self.infer_type(*z)?;
-                let sx = self.format(&sx, tx, UniformType::F32);
-                let sy = self.format(&sy, ty, UniformType::F32);
-                let sz = self.format(&sz, tz, UniformType::F32);
+                let sx = Self::format(&sx, tx, UniformType::F32);
+                let sy = Self::format(&sy, ty, UniformType::F32);
+                let sz = Self::format(&sz, tz, UniformType::F32);
                 Ok(format!("vec3<f32>( {sx}, {sy}, {sz} )"))
             }
             Node::ConstructVec4 { x, y, z, w } => {
@@ -1361,10 +1361,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let ty = self.infer_type(*y)?;
                 let tz = self.infer_type(*z)?;
                 let tw = self.infer_type(*w)?;
-                let sx = self.format(&sx, tx, UniformType::F32);
-                let sy = self.format(&sy, ty, UniformType::F32);
-                let sz = self.format(&sz, tz, UniformType::F32);
-                let sw = self.format(&sw, tw, UniformType::F32);
+                let sx = Self::format(&sx, tx, UniformType::F32);
+                let sy = Self::format(&sy, ty, UniformType::F32);
+                let sz = Self::format(&sz, tz, UniformType::F32);
+                let sw = Self::format(&sw, tw, UniformType::F32);
                 Ok(format!("vec4<f32>( {sx}, {sy}, {sz}, {sw} )"))
             }
             Node::ConstructMat3 { columns } => {
@@ -1372,7 +1372,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 for column in columns {
                     let ty = self.infer_type(*column)?;
                     let snippet = self.child(*column)?;
-                    parts.push(self.format(&snippet, ty, UniformType::Vec3));
+                    parts.push(Self::format(&snippet, ty, UniformType::Vec3));
                 }
                 Ok(format!("mat3x3<f32>( {} )", parts.join(", ")))
             }
@@ -1381,7 +1381,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 for column in columns {
                     let ty = self.infer_type(*column)?;
                     let snippet = self.child(*column)?;
-                    parts.push(self.format(&snippet, ty, UniformType::Vec4));
+                    parts.push(Self::format(&snippet, ty, UniformType::Vec4));
                 }
                 Ok(format!("mat4x4<f32>( {} )", parts.join(", ")))
             }
@@ -1397,8 +1397,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let result_ty = promote(&ta, &tb)?;
                 let sa = self.child(*a)?;
                 let sb = self.child(*b)?;
-                let sa = self.format(&sa, ta, result_ty.clone());
-                let sb = self.format(&sb, tb, result_ty.clone());
+                let sa = Self::format(&sa, ta, result_ty);
+                let sb = Self::format(&sb, tb, result_ty);
                 if result_ty.is_integer() {
                     Ok(format!("( {sa} % {sb} )"))
                 } else {
@@ -1424,9 +1424,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let s1_child = self.child(*edge1)?;
                 let sx_child = self.child(*x)?;
                 let t1 = self.infer_type(*edge1)?;
-                let se = self.format(&se_child, te, result_ty.clone());
-                let s1 = self.format(&s1_child, t1, result_ty.clone());
-                let sx = self.format(&sx_child, tx, result_ty);
+                let se = Self::format(&se_child, te, result_ty);
+                let s1 = Self::format(&s1_child, t1, result_ty);
+                let sx = Self::format(&sx_child, tx, result_ty);
                 Ok(format!("smoothstep( {se}, {s1}, {sx} )"))
             }
             Node::Abs(a) => self.emit_unary(*a, "abs"),
@@ -1514,17 +1514,17 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::ToFloat(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::F32))
+                Ok(Self::format(&sa, ta, UniformType::F32))
             }
             Node::ToInt(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::I32))
+                Ok(Self::format(&sa, ta, UniformType::I32))
             }
             Node::ToUInt(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::U32))
+                Ok(Self::format(&sa, ta, UniformType::U32))
             }
             Node::ToBool(a) => {
                 let ta = self.infer_type(*a)?;
@@ -1540,22 +1540,22 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Node::ToVec2(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::Vec2))
+                Ok(Self::format(&sa, ta, UniformType::Vec2))
             }
             Node::ToVec3(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::Vec3))
+                Ok(Self::format(&sa, ta, UniformType::Vec3))
             }
             Node::ToVec4(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::Vec4))
+                Ok(Self::format(&sa, ta, UniformType::Vec4))
             }
             Node::ToColor(a) => {
                 let ta = self.infer_type(*a)?;
                 let sa = self.child(*a)?;
-                Ok(self.format(&sa, ta, UniformType::Color))
+                Ok(Self::format(&sa, ta, UniformType::Color))
             }
 
             // ---- control flow ----
@@ -1566,8 +1566,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 let sc = self.child(*cond)?;
                 let st_child = self.child(*if_true)?;
                 let sf_child = self.child(*if_false)?;
-                let st = self.format(&st_child, tt, result_ty.clone());
-                let sf = self.format(&sf_child, tf, result_ty);
+                let st = Self::format(&st_child, tt, result_ty);
+                let sf = Self::format(&sf_child, tf, result_ty);
                 Ok(format!("select( {sf}, {st}, {sc} )"))
             }
             Node::If { cond, then, else_ } => {
@@ -1597,7 +1597,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 // `texture_sample_helper`). Emit `f32` so naga accepts it.
                 let level_ty = self.infer_type(*level)?;
                 let level_child = self.child(*level)?;
-                let level = self.format(&level_child, level_ty, UniformType::F32);
+                let level = Self::format(&level_child, level_ty, UniformType::F32);
                 self.emit_texture_sample(*texture, *uv, None, "textureSampleLevel", Some(level))
             }
             Node::TextureSampleBias { texture, uv, bias } => {
@@ -1622,7 +1622,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     .map(|light| {
                         let ty = self.infer_type(*light)?;
                         let snippet = self.child(*light)?;
-                        Ok(self.format(&snippet, ty, UniformType::Vec3))
+                        Ok(Self::format(&snippet, ty, UniformType::Vec3))
                     })
                     .collect::<Result<Vec<String>>>()?;
                 if light_args.len() > 4 {
@@ -1649,7 +1649,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     Some(node) => {
                         let ty = self.infer_type(*node)?;
                         let snippet = self.child(*node)?;
-                        self.format(&snippet, ty, UniformType::Vec3)
+                        Self::format(&snippet, ty, UniformType::Vec3)
                     }
                     None => "vec3<f32>( 0.0 )".to_string(),
                 };
@@ -1657,7 +1657,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     Some(node) => {
                         let ty = self.infer_type(*node)?;
                         let snippet = self.child(*node)?;
-                        self.format(&snippet, ty, UniformType::F32)
+                        Self::format(&snippet, ty, UniformType::F32)
                     }
                     None => "1.0".to_string(),
                 };
@@ -1673,7 +1673,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     Some(node) => {
                         let ty = self.infer_type(*node)?;
                         let snippet = self.child(*node)?;
-                        self.format(&snippet, ty, UniformType::F32)
+                        Self::format(&snippet, ty, UniformType::F32)
                     }
                     None => "1.0".to_string(),
                 };
@@ -1708,7 +1708,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     .map(|target| {
                         let ty = self.infer_type(*target)?;
                         let snippet = self.child(*target)?;
-                        Ok(self.format(&snippet, ty, UniformType::Vec3))
+                        Ok(Self::format(&snippet, ty, UniformType::Vec3))
                     })
                     .collect::<Result<Vec<String>>>()?;
                 while target_args.len() < 4 {
@@ -1831,7 +1831,7 @@ pub fn promote(a: &UniformType, b: &UniformType) -> Result<UniformType> {
         return Ok(a);
     }
     if a.is_scalar() && b.is_scalar() {
-        fn rank(ty: &UniformType) -> u8 {
+        fn rank(ty: UniformType) -> u8 {
             match ty {
                 UniformType::Bool => 0,
                 UniformType::U32 => 1,
@@ -1840,7 +1840,7 @@ pub fn promote(a: &UniformType, b: &UniformType) -> Result<UniformType> {
                 _ => 0,
             }
         }
-        return Ok(if rank(&a) >= rank(&b) { a } else { b });
+        return Ok(if rank(a) >= rank(b) { a } else { b });
     }
     Err(TslError::TypeMismatch {
         expected: a.wgsl_type(),

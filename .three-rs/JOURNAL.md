@@ -437,6 +437,14 @@ trailer to every future commit automatically. Verified via `gh api`.
     line 472, missing `GeometryHandle`/`GeometryParser`/`sanitize_node_name`,
     `handle_property("Content", content)` type mismatch at line 1368.
 
+**TSL (from agent 29)**
+27. `Color` variant collision resolved: `Color(Color)` (literal) +
+    `ColorConvert { node: Option<NodeId> }` (accessor).
+28. `Node::Neg` is intentionally absent — use `negate()` / `Sub(x, 0.0)`.
+29. smallvec 2.0 API: `SmallVec<T, N>` (not `SmallVec<[T; N]>`).
+30. `Node` is `Clone`, not `Copy` (owns `Vec<NodeId>` in `Call`).
+31. Accessors take `&mut NodeArena` (no global arena in Rust).
+
 **Addons** — pending agent reports.
 
 ### Gate result — gate0 (2026-12-28T14:56:48Z)
