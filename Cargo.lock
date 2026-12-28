@@ -2451,6 +2451,7 @@ dependencies = [
  "three-tsl",
  "three-wgpu",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

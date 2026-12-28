@@ -55,16 +55,23 @@
 //!   [`DIRECT_LIGHTING_WGSL`] library and defines a `@fragment` smoke-test
 //!   entry point. Every module is validated with naga by the matching
 //!   `validate` method and by the `lighting_direct_validates` acceptance test.
+//! * [`HemisphereLightNode::emit_wgsl`] and [`RectAreaLightNode::emit_wgsl`]
+//!   emit the same kind of standalone module for the indirect hemisphere
+//!   path (irradiance + GGX horizon prefiltering, [`HEMISPHERE_WGSL`]) and
+//!   the rect-area LTC path ([`LTC_WGSL`]). They are validated with naga by
+//!   the `lighting_hemi_validates` / `lighting_rect_validates` acceptance
+//!   tests.
 //!
 //! The AST emitter (`wgsl.rs`) consumes the same data tuples when lowering
-//! `Node::Lighting`. In addition, every direct light node
-//! ([`DirectionalLightNode`], [`PointLightNode`], [`SpotLightNode`]) carries a
-//! self-contained `emit_wgsl` (v0.2.0 codegen mission) that emits a standalone,
+//! `Node::Lighting`. In addition, every light node carries a self-contained
+//! `emit_wgsl` (v0.2.0 codegen mission) that emits a standalone,
 //! naga-validated WGSL module — a 1:1 transcription of the upstream node
 //! graph. The emitted function names (`get_distance_attenuation`,
 //! `direct_point_light`, `direct_spot_light`, `direct_directional_light`,
-//! `light_target_direction`, `brdf_lambert`, `lambert_direct`, ...) are the
-//! integration surface for `three-wgpu`.
+//! `light_target_direction`, `brdf_lambert`, `lambert_direct`,
+//! `hemisphere_irradiance`, `hemisphere_radiance_at`, `ltc_uv`,
+//! `ltc_evaluate`, `ltc_matrices`, `ltc_fresnel`, ...) are the integration
+//! surface for `three-wgpu`.
 //!
 //! # Numerical parity
 //!
@@ -117,17 +124,18 @@
 //!
 //! # Documented deviations (no contract amendment required)
 //!
-//! * **Shadows.** [`AnalyticLightNode::setup_shadow`] evaluates a configured
-//!   [`ShadowSamplingNode`] (see [`AnalyticLightNode::shadow_sampling`]) and
-//!   writes the factor into [`AnalyticLightNode::shadow_factor`] (default
-//!   `1.0`), which every direct light multiplies into its color — exactly the
-//!   upstream `colorNode.mul(shadowNode)` wiring. When no sampling node is
-//!   configured the hook is a no-op and the renderer (three-wgpu) may write
-//!   [`AnalyticLightNode::shadow_factor`] directly. The shadow-map *rendering*
-//!   (the depth pass) is owned by three-wgpu; this crate only *samples* the
-//!   resulting depth texture. The comparison sampler at `@binding(11)
-//!   @group(1)` extends the frozen §9.4 layout (which ends at binding 10) by
-//!   one entry — the minimum needed for `textureSampleCompare`.
+//! * **Shadows.** A light node carries an optional [`ShadowSamplingNode`]
+//!   ([`AnalyticLightNode::shadow_sampling`]). [`AnalyticLightNode::evaluate_shadow`]
+//!   samples the shadow map on the CPU and writes the factor into
+//!   [`AnalyticLightNode::shadow_factor`] (default `1.0`), which every direct
+//!   light multiplies into its color — exactly the upstream
+//!   `colorNode.mul(shadowNode)` wiring. The GPU path is the emitted WGSL
+//!   ([`ShadowSamplingNode::emit_wgsl`]); the shadow-map *rendering* (the depth
+//!   pass) is owned by three-wgpu, which binds the same configuration to the
+//!   frozen `ShadowUniform` and writes [`AnalyticLightNode::shadow_factor`].
+//!   The comparison sampler at `@binding(11) @group(1)` extends the frozen
+//!   §9.4 layout (which ends at binding 10) by one entry — the minimum needed
+//!   for `textureSampleCompare`.
 //! * **Spot projected textures.** `light.map` / `light.colorNode` projection
 //!   requires the shadow matrix ([`light_projection_uv`] provides the math);
 //!   the texture lookup itself is a bind-group concern of three-wgpu.
@@ -1370,8 +1378,16 @@ pub struct AnalyticLightNode {
     /// (upstream `colorNode.mul(shadowNode)`). `1.0` = unshadowed.
     ///
     /// The renderer writes this after evaluating the shadow map; see
-    /// [`AnalyticLightNode::setup_shadow`].
+    /// [`AnalyticLightNode::setup_shadow`] and
+    /// [`AnalyticLightNode::evaluate_shadow`].
     pub shadow_factor: f32,
+    /// The optional shadow sampling configuration (upstream `shadowNode`).
+    ///
+    /// When set, [`AnalyticLightNode::evaluate_shadow`] samples the shadow map
+    /// on the CPU and the emitted WGSL binds the same configuration to the
+    /// frozen `ShadowUniform`. `None` = no shadow (the renderer may still write
+    /// [`AnalyticLightNode::shadow_factor`] directly).
+    pub shadow_sampling: Option<ShadowSamplingNode>,
 }
 
 impl AnalyticLightNode {
@@ -1384,9 +1400,60 @@ impl AnalyticLightNode {
             base_color: None,
             shadow_color: None,
             shadow_factor: 1.0,
+            shadow_sampling: None,
         };
         node.update_color();
         node
+    }
+
+    /// Builder: attaches a [`ShadowSamplingNode`] configuration
+    /// (upstream `AnalyticLightNode.shadowNode`).
+    #[must_use]
+    pub fn with_shadow_sampling(mut self, sampling: ShadowSamplingNode) -> Self {
+        self.shadow_sampling = Some(sampling);
+        self
+    }
+
+    /// The CPU shadow coordinate reference for the configured sampling node
+    /// (upstream `ShadowNode.setupShadowCoord`).
+    ///
+    /// Returns `None` when no [`ShadowSamplingNode`] is configured. Point
+    /// lights use the light→fragment vector instead of the mat4 projection;
+    /// see [`ShadowSamplingNode::sample_point`].
+    #[must_use]
+    pub fn shadow_coord(&self, context: &LightingContext) -> Option<Vector3> {
+        let sampling = self.shadow_sampling?;
+        let shadow_position =
+            sampling.shadow_position(context.position_world, context.normal_world);
+        Some(sampling.setup_shadow_coord(shadow_position))
+    }
+
+    /// Evaluates the configured shadow into [`AnalyticLightNode::shadow_factor`]
+    /// and returns it (upstream `AnalyticLightNode.setupShadow`).
+    ///
+    /// Uses [`ShadowSamplingNode::sample`] with `depth_at` (the CPU mirror of
+    /// the shadow depth texture lookup) and `screen_coordinate` (the PCF IGN
+    /// rotation seed). Returns `1.0` (unshadowed) when no
+    /// [`ShadowSamplingNode`] is configured. Point lights use
+    /// [`ShadowSamplingNode::sample_point`] directly.
+    pub fn evaluate_shadow<F>(
+        &mut self,
+        context: &LightingContext,
+        screen_coordinate: Vector2,
+        depth_at: F,
+    ) -> f32
+    where
+        F: Fn(Vector2) -> f32,
+    {
+        let Some(sampling) = self.shadow_sampling else {
+            return 1.0;
+        };
+        let shadow_position =
+            sampling.shadow_position(context.position_world, context.normal_world);
+        let shadow_coord = sampling.setup_shadow_coord(shadow_position);
+        let factor = sampling.sample(shadow_coord, screen_coordinate, depth_at);
+        self.shadow_factor = factor;
+        factor
     }
 
     /// Refreshes the light snapshot and `color` (upstream `update`).
@@ -1409,12 +1476,20 @@ impl AnalyticLightNode {
 
     /// Shadow-setup hook (upstream `setupShadow`).
     ///
-    /// Shadow-node construction and shadow-map evaluation are owned by
-    /// three-wgpu; this hook is a no-op until then. The renderer writes the
-    /// evaluated factor into [`AnalyticLightNode::shadow_factor`].
+    /// The GPU shadow-map *rendering* (the depth pass) and the per-fragment
+    /// WGSL evaluation are owned by three-wgpu; this hook is a no-op. The
+    /// renderer writes the evaluated factor into
+    /// [`AnalyticLightNode::shadow_factor`], or calls
+    /// [`AnalyticLightNode::evaluate_shadow`] for a CPU reference evaluation.
+    /// The [`AnalyticLightNode::shadow_sampling`] configuration is retained so
+    /// the renderer can bind it to the emitted `ShadowUniform`.
     pub fn setup_shadow(&mut self, _context: &mut LightingContext) {}
 
     /// Frees the shadow state (upstream `disposeShadow`).
+    ///
+    /// Resets [`AnalyticLightNode::shadow_factor`] to `1.0` and clears the
+    /// shadow colors. The [`AnalyticLightNode::shadow_sampling`] configuration
+    /// is retained (it is light configuration, not per-frame state).
     pub fn dispose_shadow(&mut self) {
         self.shadow_color = None;
         self.base_color = None;
@@ -1543,11 +1618,11 @@ struct DirectLightData {
 // propagation; WGSL max returns the non-NaN operand instead.
 fn get_distance_attenuation( light_distance : f32, cutoff_distance : f32, decay_exponent : f32 ) -> f32 {
 	let distance_falloff = 1.0 / max( pow( light_distance, decay_exponent ), 0.01 );
-	let window = light_distance / cutoff_distance;
-	let window = window * window * window * window; // .pow4()
-	let window = clamp( 1.0 - window, 0.0, 1.0 ); // .oneMinus().clamp()
-	let window = window * window; // .pow2()
-	let attenuated = distance_falloff * window;
+	let ratio = light_distance / cutoff_distance;
+	let ratio4 = ratio * ratio * ratio * ratio; // .pow4()
+	let window = clamp( 1.0 - ratio4, 0.0, 1.0 ); // .oneMinus().clamp()
+	let window2 = window * window; // .pow2()
+	let attenuated = distance_falloff * window2;
 	return select( distance_falloff, attenuated, cutoff_distance > 0.0 );
 }
 
@@ -1644,6 +1719,320 @@ fn push_common_light_consts(wgsl: &mut String, analytic: &AnalyticLightNode) {
     wgsl.push_str("const DIFFUSE_COLOR: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);\n");
 }
 
+/// Formats a `vec4<f32>` constructor expression from a [`Vector4`].
+#[inline]
+fn wgsl_vec4_expr(v: &Vector4) -> String {
+    let x = wgsl_float(v.x);
+    let y = wgsl_float(v.y);
+    let z = wgsl_float(v.z);
+    let w = wgsl_float(v.w);
+    format!("vec4<f32>({x}, {y}, {z}, {w})")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Hemisphere / RectArea WGSL — standalone naga-validated modules
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// [`HemisphereLightNode::emit_wgsl`] and [`RectAreaLightNode::emit_wgsl`]
+// emit a self-contained WGSL module per node (v0.2.0 codegen mission), the
+// same pattern as the direct light nodes above. The modules bake the node's
+// per-frame `renderGroup` uniforms as `const` values, embed the 1:1
+// transcriptions of the upstream node graph ([`HEMISPHERE_WGSL`],
+// [`LTC_WGSL`]) and define a `@fragment` smoke-test entry point. Every
+// module is validated with naga by the matching `validate` method and by the
+// `lighting_hemi_validates` / `lighting_rect_validates` acceptance tests.
+//
+// The emitted function names (`hemisphere_irradiance`,
+// `hemisphere_radiance_at`, `ltc_uv`, `ltc_evaluate`, `ltc_matrices`,
+// `ltc_fresnel`, ...) are the integration surface for `three-wgpu`.
+
+/// The hemisphere-lighting WGSL library emitted by
+/// [`HemisphereLightNode::emit_wgsl`].
+///
+/// 1:1 transcription of the upstream r188 `HemisphereLightNode.setup` /
+/// `radianceAt` node graph. Every function takes its runtime inputs as
+/// parameters so the renderer can bind real uniforms instead of the
+/// smoke-test `const` defaults.
+const HEMISPHERE_WGSL: &str = r#"// HemisphereLightNode.setup — dotNL = normalWorld.dot( lightDirectionNode )
+// hemiDiffuseWeight = dotNL.mul( 0.5 ).add( 0.5 )
+// irradiance = mix( groundColorNode, colorNode, hemiDiffuseWeight )
+fn hemisphere_irradiance( normal_world : vec3<f32>, light_direction : vec3<f32>, color : vec3<f32>, ground_color : vec3<f32> ) -> vec3<f32> {
+	let dot_nl = dot( normal_world, light_direction );
+	let hemi_diffuse_weight = dot_nl * 0.5 + 0.5;
+	return mix( ground_color, color, hemi_diffuse_weight );
+}
+
+// HemisphereLightNode.radianceAt — GGX prefiltering of a sharp sky/ground
+// horizon: Student-t marginal at low roughness, cosine irradiance at
+// roughness = 1. Box filtered over the pixel footprint, so the horizon
+// doesn't alias on smooth surfaces.
+fn hemisphere_radiance_at( direction : vec3<f32>, roughness : f32, pixel_half_width : f32, light_direction : vec3<f32>, color : vec3<f32>, ground_color : vec3<f32> ) -> vec3<f32> {
+	let alpha = roughness * roughness; // roughness.pow2()
+	let t = alpha * 2.0 / ( alpha + 1.0 ); // alpha.mul( 2 ).div( alpha.add( 1 ) )
+	let dot_rl = dot( direction, light_direction );
+
+	// Box filtered over the pixel footprint, so the horizon doesn't alias on smooth surfaces
+	let lobe_width2 = t * t * ( 1.0 - dot_rl * dot_rl ); // t.pow2() * dotRL.pow2().oneMinus()
+	let upper = sqrt( ( dot_rl + pixel_half_width ) * ( dot_rl + pixel_half_width ) + lobe_width2 );
+	let lower = sqrt( ( dot_rl - pixel_half_width ) * ( dot_rl - pixel_half_width ) + lobe_width2 );
+	let hemi_specular_weight = clamp( dot_rl / max( upper + lower, 2e-4 ) + 0.5, 0.0, 1.0 ); // .saturate()
+
+	return mix( ground_color, color, hemi_specular_weight ) / PI;
+}
+"#;
+
+/// The `@fragment` smoke-test entry point of [`HemisphereLightNode::emit_wgsl`].
+///
+/// Evaluates the diffuse irradiance (`setup`) and the prefiltered specular
+/// radiance (`LightingContext.indirect_radiance` + `radianceAt`). The
+/// reflection direction is mixed toward the normal by `roughness^4`;
+/// `cameraWorldMatrix` is the identity in this standalone module (the
+/// renderer transforms the lookup direction instead). The box-filter
+/// footprint uses the WGSL 2.0 derivative builtins `dpdx` / `dpdy`
+/// (upstream `dFdx` / `dFdy`).
+const HEMISPHERE_ENTRY_WGSL: &str = r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+	let irradiance = hemisphere_irradiance( NORMAL_WORLD, HEMI_LIGHT_DIRECTION, HEMI_COLOR, HEMI_GROUND_COLOR );
+	// LambertLightingModel.indirect: indirectDiffuse = irradiance * BRDF_Lambert( diffuseContribution )
+	let indirect_diffuse = irradiance * ( DIFFUSE_COLOR / PI );
+
+	// LightingContext.indirect_radiance: reflection direction mixed toward
+	// the normal by roughness^4 (pow4 left-associative, like the JS).
+	let lookup_vec = reflect( -VIEW_DIRECTION, NORMAL_WORLD );
+	let r2 = ROUGHNESS * ROUGHNESS;
+	let direction = normalize( mix( lookup_vec, NORMAL_WORLD, r2 * ROUGHNESS * ROUGHNESS ) );
+
+	// Box filter footprint: vec2( dFdx( dotRL ), dFdy( dotRL ) ).length() * 0.5
+	let dot_rl = dot( direction, HEMI_LIGHT_DIRECTION );
+	let pixel_half_width = length( vec2<f32>( dpdx( dot_rl ), dpdy( dot_rl ) ) ) * 0.5;
+	let radiance = hemisphere_radiance_at( direction, ROUGHNESS, pixel_half_width, HEMI_LIGHT_DIRECTION, HEMI_COLOR, HEMI_GROUND_COLOR );
+
+	return vec4<f32>( indirect_diffuse + radiance, 1.0 );
+}
+";
+
+/// Appends the `const` declarations for [`HemisphereLightNode::emit_wgsl`]:
+/// the sky color (upstream `colorNode`), the ground color times intensity
+/// (upstream `groundColorNode`) and the normalized world-space light
+/// direction (upstream `lightDirectionNode`), plus the smoke-test shading
+/// point / camera defaults.
+fn push_hemisphere_consts(wgsl: &mut String, node: &HemisphereLightNode) {
+    let color = wgsl_color_expr(node.analytic.color);
+    let ground_color = wgsl_color_expr(node.ground_color);
+    let light_direction = wgsl_vec3_expr(&node.light_direction);
+
+    wgsl.push_str("const PI: f32 = 3.141592653589793;\n");
+    wgsl.push_str(&format!("const HEMI_COLOR: vec3<f32> = {color};\n"));
+    wgsl.push_str(&format!("const HEMI_GROUND_COLOR: vec3<f32> = {ground_color};\n"));
+    wgsl.push_str(&format!(
+        "const HEMI_LIGHT_DIRECTION: vec3<f32> = {light_direction};\n"
+    ));
+    wgsl.push_str("const NORMAL_WORLD: vec3<f32> = vec3<f32>(0.0, 0.0, 1.0);\n");
+    wgsl.push_str("const VIEW_DIRECTION: vec3<f32> = vec3<f32>(0.0, 0.0, 1.0);\n");
+    wgsl.push_str("const ROUGHNESS: f32 = 1.0;\n");
+    wgsl.push_str("const DIFFUSE_COLOR: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);\n");
+}
+
+/// The LTC (Linearly Transformed Cosines) WGSL library emitted by
+/// [`RectAreaLightNode::emit_wgsl`].
+///
+/// 1:1 transcription of the upstream r188 `src/nodes/functions/BSDF/LTC.js`
+/// (`LTC_Uv`, `LTC_ClippedSphereFormFactor`, `LTC_EdgeVectorFormFactor`,
+/// `LTC_Evaluate`, `LTC_Evaluate_Volume`) plus the
+/// `PhysicalLightingModel.directRectArea` matrix / Fresnel helpers.
+const LTC_WGSL: &str = r#"// LTC_Uv — texture parameterized by sqrt( GGX alpha ) and
+// sqrt( 1 - cos( theta ) ), remapped into the LUT's [bias, bias + scale]
+// range so bilinear filtering never samples the border texels.
+fn ltc_uv( n : vec3<f32>, v : vec3<f32>, roughness : f32 ) -> vec2<f32> {
+	let dot_nv = clamp( dot( n, v ), 0.0, 1.0 ); // N.dot( V ).saturate()
+	let uv = vec2<f32>( roughness, sqrt( 1.0 - dot_nv ) );
+	return uv * LUT_SCALE + LUT_BIAS;
+}
+
+// LTC_ClippedSphereFormFactor — approximation of the form factor of a
+// horizon-clipped rectangle. Real-Time Area Lighting: a Journey from
+// Research to Production (p.102).
+fn ltc_clipped_sphere_form_factor( f : vec3<f32> ) -> f32 {
+	let l = length( f );
+	return max( ( l * l + f.z ) / ( l + 1.0 ), 0.0 );
+}
+
+// LTC_EdgeVectorFormFactor — rational polynomial approximation to
+// theta / sin( theta ) / 2PI along one polygon edge.
+fn ltc_edge_vector_form_factor( v1 : vec3<f32>, v2 : vec3<f32> ) -> vec3<f32> {
+	let x = dot( v1, v2 );
+	let y = abs( x );
+	// rational polynomial approximation to theta / sin( theta ) / 2PI
+	let a = ( y * 0.0145206 + 0.4965155 ) * y + 0.8543985;
+	let b = ( y + 4.1616724 ) * y + 3.4175940;
+	let v = a / b;
+	let theta_sintheta = select( inversesqrt( max( 1.0 - x * x, 1e-7 ) ) * 0.5 - v, v, x > 0.0 );
+	return cross( v1, v2 ) * theta_sintheta;
+}
+
+// LTC_Evaluate — the form factor of a rectangular light. Returns vec3( 0 )
+// when the point is on the back side of the light plane (the light's front
+// face is assumed to wind counter-clockwise).
+fn ltc_evaluate( n : vec3<f32>, v : vec3<f32>, p : vec3<f32>, m_inv : mat3x3<f32>, p0 : vec3<f32>, p1 : vec3<f32>, p2 : vec3<f32>, p3 : vec3<f32> ) -> vec3<f32> {
+	let v1 = p1 - p0;
+	let v2 = p3 - p0;
+	let light_normal = cross( v1, v2 );
+	var result = vec3<f32>( 0.0 );
+	if ( dot( light_normal, p - p0 ) >= 0.0 ) {
+		// construct orthonormal basis around N
+		let t1 = normalize( v - n * dot( v, n ) );
+		let t2 = -cross( n, t1 ); // negated from paper; possibly due to a different handedness of world coordinate system
+		// compute transform: mInv * mat3( T1, T2, N ).transpose()
+		let mat = m_inv * transpose( mat3x3<f32>( t1, t2, n ) );
+		// transform rect & project rect onto sphere
+		let coords0 = normalize( mat * ( p0 - p ) );
+		let coords1 = normalize( mat * ( p1 - p ) );
+		let coords2 = normalize( mat * ( p2 - p ) );
+		let coords3 = normalize( mat * ( p3 - p ) );
+		// calculate vector form factor
+		var vector_form_factor = vec3<f32>( 0.0 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords0, coords1 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords1, coords2 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords2, coords3 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords3, coords0 );
+		// adjust for horizon clipping
+		result = vec3<f32>( ltc_clipped_sphere_form_factor( vector_form_factor ) );
+	}
+	return result;
+}
+
+// LTC_Evaluate_Volume — volumetric variant: no basis transform, absolute form factor.
+fn ltc_evaluate_volume( p : vec3<f32>, p0 : vec3<f32>, p1 : vec3<f32>, p2 : vec3<f32>, p3 : vec3<f32> ) -> vec3<f32> {
+	let v1 = p1 - p0;
+	let v2 = p3 - p0;
+	let light_normal = cross( v1, v2 );
+	var result = vec3<f32>( 0.0 );
+	if ( dot( light_normal, p - p0 ) >= 0.0 ) {
+		// transform rect & project rect onto sphere
+		let coords0 = normalize( p0 - p );
+		let coords1 = normalize( p1 - p );
+		let coords2 = normalize( p2 - p );
+		let coords3 = normalize( p3 - p );
+		// calculate vector form factor
+		var vector_form_factor = vec3<f32>( 0.0 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords0, coords1 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords1, coords2 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords2, coords3 );
+		vector_form_factor += ltc_edge_vector_form_factor( coords3, coords0 );
+		// adjust for horizon clipping
+		result = vec3<f32>( ltc_clipped_sphere_form_factor( abs( vector_form_factor ) ) );
+	}
+	return result;
+}
+
+// PhysicalLightingModel.directRectArea —
+// mat3( vec3( t1.x, 0, t1.y ), vec3( 0, 1, 0 ), vec3( t1.z, 0, t1.w ) ).
+fn ltc_matrices( t1 : vec4<f32> ) -> mat3x3<f32> {
+	return mat3x3<f32>( vec3<f32>( t1.x, 0.0, t1.y ), vec3<f32>( 0.0, 1.0, 0.0 ), vec3<f32>( t1.z, 0.0, t1.w ) );
+}
+
+// LTC Fresnel Approximation by Stephen Hill
+// (http://blog.selfshadow.com/publications/s2016-advances/s2016_ltc_fresnel.pdf)
+// fresnel = specularColor * t2.x + ( specularF90 - specularColor ) * t2.y
+fn ltc_fresnel( specular_color : vec3<f32>, specular_f90 : vec3<f32>, t2 : vec4<f32> ) -> vec3<f32> {
+	return specular_color * t2.x + ( specular_f90 - specular_color ) * t2.y;
+}
+"#;
+
+/// The `@fragment` smoke-test entry point of [`RectAreaLightNode::emit_wgsl`].
+///
+/// Evaluates `PhysicalLightingModel.directRectArea`: the four counter-clockwise
+/// corners, the LTC matrix form factor for the specular lobe, the identity
+/// matrix form factor for the diffuse lobe, and the Stephen-Hill Fresnel
+/// approximation. The renderer binds the 64x64 LUT textures and samples them
+/// at `ltc_uv( N, V, roughness )`; this standalone module embeds the sampled
+/// `t1` / `t2` pair as `const` values (the CPU mirror is [`LtcSample`]).
+const RECT_AREA_ENTRY_WGSL: &str = r"
+struct RectAreaInput {
+	@location(0) normal_view : vec3<f32>,
+	@location(1) view_direction : vec3<f32>,
+	@location(2) position_view : vec3<f32>,
+	@location(3) diffuse : vec3<f32>,
+	@location(4) specular_color : vec3<f32>,
+	@location(5) specular_f90 : vec3<f32>,
+	@location(6) roughness : f32,
+};
+
+@fragment
+fn main( input : RectAreaInput ) -> @location(0) vec4<f32> {
+	// RectAreaLightNode.setupDirectRectArea: the half-edges are rotated by the
+	// light's world matrix on the CPU and transformed here by
+	// cameraViewMatrix.mul( vec4( halfEdge, 0 ) ).xyz. The light position is
+	// the CPU-updated lightViewPosition uniform (world position transformed
+	// by camera.matrixWorldInverse).
+	let light_position = LIGHT_POSITION_VIEW;
+	let half_width = ( CAMERA_VIEW_MATRIX * vec4<f32>( HALF_WIDTH, 0.0 ) ).xyz;
+	let half_height = ( CAMERA_VIEW_MATRIX * vec4<f32>( HALF_HEIGHT, 0.0 ) ).xyz;
+
+	// counterclockwise; light shines in local neg z direction
+	let p0 = light_position + half_width - half_height;
+	let p1 = light_position - half_width - half_height;
+	let p2 = light_position - half_width + half_height;
+	let p3 = light_position + half_width + half_height;
+
+	let n = input.normal_view;
+	let v = input.view_direction;
+	let p = input.position_view;
+
+	// The renderer binds the 64x64 LTC LUT textures (upstream ltc_1 / ltc_2)
+	// and samples them at ltc_uv( N, V, roughness ); this standalone module
+	// embeds the sampled pair as consts (the CPU mirror is LtcSample).
+	let t1 = LTC_T1;
+	let t2 = LTC_T2;
+
+	let m_inv = ltc_matrices( t1 );
+	let fresnel = ltc_fresnel( input.specular_color, input.specular_f90, t2 );
+
+	let specular_ltc = ltc_evaluate( n, v, p, m_inv, p0, p1, p2, p3 );
+	let direct_specular = RECT_COLOR * fresnel * specular_ltc;
+
+	let identity = mat3x3<f32>( vec3<f32>( 1.0, 0.0, 0.0 ), vec3<f32>( 0.0, 1.0, 0.0 ), vec3<f32>( 0.0, 0.0, 1.0 ) );
+	let diffuse_ltc = ltc_evaluate( n, v, p, identity, p0, p1, p2, p3 );
+	let direct_diffuse = RECT_COLOR * input.diffuse * diffuse_ltc;
+
+	return vec4<f32>( direct_diffuse + direct_specular, 1.0 );
+}
+";
+
+/// Appends the `const` declarations for [`RectAreaLightNode::emit_wgsl`]:
+/// the effective light color (upstream `colorNode`, including the shadow
+/// factor), the CPU-updated view-space light position (upstream
+/// `lightViewPosition`), the world-space half-edges (upstream `halfWidth` /
+/// `halfHeight`), the camera view matrix and the LTC LUT sample pair.
+fn push_rect_area_consts(wgsl: &mut String, node: &RectAreaLightNode, camera_view_matrix: &Matrix4) {
+    let color = wgsl_color_expr(color_mul_scalar(
+        node.analytic.color,
+        node.analytic.shadow_factor,
+    ));
+    let light_position_view = wgsl_vec3_expr(&node.analytic.light_view_position(camera_view_matrix));
+    let half_width = wgsl_vec3_expr(&node.half_width);
+    let half_height = wgsl_vec3_expr(&node.half_height);
+    let view_matrix = wgsl_mat4_expr(camera_view_matrix);
+    let t1 = wgsl_vec4_expr(&node.ltc.t1);
+    let t2 = wgsl_vec4_expr(&node.ltc.t2);
+
+    wgsl.push_str("const LUT_SIZE: f32 = 64.0;\n");
+    wgsl.push_str("const LUT_SCALE: f32 = ( LUT_SIZE - 1.0 ) / LUT_SIZE;\n");
+    wgsl.push_str("const LUT_BIAS: f32 = 0.5 / LUT_SIZE;\n");
+    wgsl.push_str(&format!("const RECT_COLOR: vec3<f32> = {color};\n"));
+    wgsl.push_str(&format!(
+        "const LIGHT_POSITION_VIEW: vec3<f32> = {light_position_view};\n"
+    ));
+    wgsl.push_str(&format!("const HALF_WIDTH: vec3<f32> = {half_width};\n"));
+    wgsl.push_str(&format!("const HALF_HEIGHT: vec3<f32> = {half_height};\n"));
+    wgsl.push_str(&format!(
+        "const CAMERA_VIEW_MATRIX: mat4x4<f32> = {view_matrix};\n"
+    ));
+    wgsl.push_str(&format!("const LTC_T1: vec4<f32> = {t1};\n"));
+    wgsl.push_str(&format!("const LTC_T2: vec4<f32> = {t2};\n"));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Concrete light nodes
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1685,7 +2074,7 @@ impl LightNode for AmbientLightNode {
         self.analytic.update(light);
     }
 
-    fn setup(&self, context: &mut LightingContext, _model: &dyn LightModel) {
+    fn setup(&self, context: &mut LightingContext, model: &dyn LightModel) {
         let color_node = self.analytic.color;
 
         context.add_irradiance(color_node);
@@ -1693,7 +2082,8 @@ impl LightNode for AmbientLightNode {
         // A uniform environment reflects its irradiance / PI at any roughness
         let radiance = color_div_scalar(color_node, PI);
 
-        context.indirect_radiance(|_, _| radiance);
+        // Upstream: builder.context.lightingModel.indirectRadiance( () => radiance, builder ).
+        model.indirect_radiance(&|_, _| radiance, context);
     }
 }
 
@@ -2146,6 +2536,42 @@ impl HemisphereLightNode {
             PI,
         )
     }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the
+    /// hemisphere lighting path (upstream `HemisphereLightNode.setup` +
+    /// `radianceAt` + `LambertLightingModel.indirect`).
+    ///
+    /// The module bakes the node's per-frame uniforms as `const` values
+    /// (upstream `renderGroup`), embeds the hemisphere library
+    /// ([`HEMISPHERE_WGSL`]) and defines a `@fragment` smoke-test entry
+    /// point evaluating the diffuse irradiance and the prefiltered specular
+    /// radiance.
+    ///
+    /// ```text
+    /// let irradiance = hemisphere_irradiance( NORMAL_WORLD, HEMI_LIGHT_DIRECTION, HEMI_COLOR, HEMI_GROUND_COLOR );
+    /// let indirect_diffuse = irradiance * ( DIFFUSE_COLOR / PI );
+    /// let radiance = hemisphere_radiance_at( direction, ROUGHNESS, pixel_half_width, ... );
+    /// ```
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str("// three-tsl HemisphereLightNode — 1:1 port of Three.js r188 `src/nodes/lighting/HemisphereLightNode.js`\n");
+        wgsl.push_str("// Hemisphere lighting: setup() irradiance + radianceAt() GGX horizon prefiltering\n\n");
+        push_hemisphere_consts(&mut wgsl, self);
+        wgsl.push('\n');
+        wgsl.push_str(HEMISPHERE_WGSL);
+        wgsl.push_str(HEMISPHERE_ENTRY_WGSL);
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
 }
 
 impl LightNode for HemisphereLightNode {
@@ -2165,13 +2591,17 @@ impl LightNode for HemisphereLightNode {
         self.refresh(light);
     }
 
-    fn setup(&self, context: &mut LightingContext, _model: &dyn LightModel) {
+    fn setup(&self, context: &mut LightingContext, model: &dyn LightModel) {
         let irradiance = self.irradiance(context.normal_world);
         context.add_irradiance(irradiance);
 
-        context.indirect_radiance(|direction: Vector3, roughness: f32| {
-            self.radiance_at(direction, roughness, 0.0)
-        });
+        // Upstream: builder.context.lightingModel.indirectRadiance( radianceAt, builder ).
+        // Dispatching through the model (rather than the context directly)
+        // lets a custom `LightModel` override the radiance accumulation.
+        model.indirect_radiance(
+            &|direction: Vector3, roughness: f32| self.radiance_at(direction, roughness, 0.0),
+            context,
+        );
     }
 }
 
@@ -2232,6 +2662,70 @@ impl RectAreaLightNode {
     /// and the LUT textures live in bind group 1.
     pub fn set_ltc(&mut self, ltc: LtcSample) {
         self.ltc = ltc;
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module implementing the
+    /// rect-area lighting path (upstream `RectAreaLightNode.setupDirectRectArea`
+    /// + `PhysicalLightingModel.directRectArea` + the LTC library).
+    ///
+    /// The module bakes the node's per-frame uniforms as `const` values
+    /// (upstream `renderGroup`), embeds the LTC library ([`LTC_WGSL`]) and
+    /// defines a `@fragment` smoke-test entry point. The camera view matrix
+    /// defaults to the identity (world space == view space); use
+    /// [`RectAreaLightNode::emit_wgsl_with`] for a per-frame camera.
+    ///
+    /// ```text
+    /// let p0..p3 = counter-clockwise corners of the light quad;
+    /// let m_inv = ltc_matrices( LTC_T1 );
+    /// let fresnel = ltc_fresnel( specular_color, specular_f90, LTC_T2 );
+    /// let direct_specular = RECT_COLOR * fresnel * ltc_evaluate( ..., m_inv, ... );
+    /// let direct_diffuse  = RECT_COLOR * diffuse * ltc_evaluate( ..., identity, ... );
+    /// ```
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        self.emit_wgsl_with(&Matrix4::IDENTITY)
+    }
+
+    /// Like [`RectAreaLightNode::emit_wgsl`], but transforms the light data
+    /// with `camera_view_matrix` (upstream `cameraViewMatrix`).
+    ///
+    /// The half-edges are rotated by the light's world matrix on the CPU
+    /// ([`RectAreaLightNode::refresh`]) and transformed by
+    /// `cameraViewMatrix * vec4( halfEdge, 0 )` in the shader, exactly like
+    /// the upstream node graph; the light position is the CPU-updated
+    /// `lightViewPosition` uniform.
+    #[must_use]
+    pub fn emit_wgsl_with(&self, camera_view_matrix: &Matrix4) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str("// three-tsl RectAreaLightNode — 1:1 port of Three.js r188 `src/nodes/lighting/RectAreaLightNode.js`\n");
+        wgsl.push_str("// Rect-area lighting: LTC (Linearly Transformed Cosines) form factors + Stephen-Hill Fresnel\n\n");
+        push_rect_area_consts(&mut wgsl, self, camera_view_matrix);
+        wgsl.push('\n');
+        wgsl.push_str(LTC_WGSL);
+        wgsl.push_str(RECT_AREA_ENTRY_WGSL);
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+
+    /// Like [`RectAreaLightNode::validate`], with an explicit camera view
+    /// matrix (see [`RectAreaLightNode::emit_wgsl_with`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or validate.
+    pub fn validate_with(
+        &self,
+        camera_view_matrix: &Matrix4,
+    ) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl_with(camera_view_matrix))
     }
 }
 
@@ -2956,7 +3450,7 @@ pub fn view_z_to_logarithmic_depth(view_z: f32, near: f32, far: f32) -> f32 {
 #[must_use]
 pub fn logarithmic_depth_to_view_z(depth: f32, near: f32, far: f32) -> f32 {
     let exponent = depth * (far / near).ln();
-    (exponent.exp() * near).negate()
+    -(exponent.exp() * near)
 }
 
 /// Converts a depth-buffer value to a viewZ value (upstream `depthToViewZ`).
@@ -3021,8 +3515,8 @@ pub fn interleaved_gradient_noise(position: Vector2) -> f32 {
 #[must_use]
 pub fn vogel_disk_sample(sample_index: i32, samples_count: i32, phi: f32) -> Vector2 {
     let golden_angle = 2.399963229728653; // 2π * (2 - φ), φ = golden ratio
-    let r = ((f32::from(sample_index) + 0.5) / f32::from(samples_count)).sqrt();
-    let theta = f32::from(sample_index) * golden_angle + phi;
+    let r = ((sample_index as f32 + 0.5) / samples_count as f32).sqrt();
+    let theta = sample_index as f32 * golden_angle + phi;
     Vector2::new(theta.cos(), theta.sin()).multiply_scalar(r)
 }
 
@@ -3756,9 +4250,9 @@ pub enum CsmSplitMode {
 /// Pushes `(near + (far - near) * i / cascades) / far` for `i` in `1..cascades`,
 /// then `1.0`. The result has `cascades` entries in `(0, 1]`.
 pub fn uniform_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>) {
-    let cascades_f = f32::from(cascades);
+    let cascades_f = cascades as f32;
     for i in 1..cascades {
-        target.push((near + (far - near) * f32::from(i) / cascades_f) / far);
+        target.push((near + (far - near) * i as f32 / cascades_f) / far);
     }
     target.push(1.0);
 }
@@ -3769,7 +4263,7 @@ pub fn uniform_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>) 
 /// then `1.0`.
 pub fn logarithmic_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>) {
     for i in 1..cascades {
-        let ratio = f32::from(i) / f32::from(cascades);
+        let ratio = i as f32 / cascades as f32;
         target.push((near * (far / near).powf(ratio)) / far);
     }
     target.push(1.0);
@@ -3811,7 +4305,11 @@ pub fn practical_split(cascades: u32, near: f32, far: f32, target: &mut Vec<f32>
 /// cascade bounds and the raw per-cascade shadow factors, it returns the
 /// blended shadow value exactly like the upstream `_setupStandard` /
 /// `_setupFade` (including the per-cascade `intensity` mix).
-#[derive(Clone, Debug, PartialEq)]
+///
+/// [`PartialEq`] is implemented manually: the `custom_splits` function pointer
+/// is compared with [`std::ptr::fn_addr_eq`] (function-pointer `==` is
+/// unspecified and linted by `unpredictable_function_pointer_comparisons`).
+#[derive(Clone, Debug)]
 pub struct CsmShadowNode {
     /// Number of cascades (upstream `cascades`, default `3`).
     pub cascades: u32,
@@ -5395,5 +5893,526 @@ mod tests {
         // direct + indirect all contribute to the outgoing light
         assert!(outgoing.r > 0.0 && outgoing.g > 0.0 && outgoing.b > 0.0);
         assert_eq!(outgoing, lights_node.outgoing_light);
+    }
+
+    // ── acceptance: lighting_direct_validates ────────────────────────────────
+
+    #[test]
+    fn lighting_direct_validates() {
+        // Directional — upstream DirectionalLightNode.setupDirect
+        let node = DirectionalLightNode::new(directional(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::new(0.0, 10.0, 0.0),
+        ));
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("fn direct_directional_light("),
+            "{source}"
+        );
+        assert!(source.contains("fn light_target_direction("), "{source}");
+        assert!(source.contains("fn get_distance_attenuation("), "{source}");
+        assert!(source.contains("fn lambert_direct("), "{source}");
+        assert!(source.contains("@fragment"), "{source}");
+        let shader = node.validate().expect("directional WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+        assert_eq!(shader.entry_point_count(), 1);
+
+        // Point — upstream PointLightNode.directPointLight
+        let node = PointLightNode::new(point(
+            2,
+            Color::new_rgb(1.0, 0.5, 0.25),
+            2.0,
+            Vector3::new(0.0, 0.0, 5.0),
+            10.0,
+            2.0,
+        ));
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn direct_point_light("), "{source}");
+        assert!(
+            source.contains("const CUTOFF_DISTANCE: f32 = 10.0;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const DECAY_EXPONENT: f32 = 2.0;"),
+            "{source}"
+        );
+        let shader = node.validate().expect("point WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // Spot — upstream SpotLightNode.setupDirect
+        let node = SpotLightNode::new(spot(
+            3,
+            Color::WHITE,
+            1.0,
+            Vector3::new(0.0, 0.0, 5.0),
+            0.0,
+            PI / 3.0,
+            0.5,
+            2.0,
+        ));
+        let source = node.emit_wgsl();
+        assert!(source.contains("fn direct_spot_light("), "{source}");
+        assert!(source.contains("fn get_spot_attenuation("), "{source}");
+        assert!(source.contains("const CONE_COS"), "{source}");
+        assert!(source.contains("const PENUMBRA_COS"), "{source}");
+        let shader = node.validate().expect("spot WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_constants_match_cpu() {
+        // The baked consts must equal the CPU snapshot values.
+        let node = PointLightNode::new(point(
+            1,
+            Color::new_rgb(1.0, 0.5, 0.25),
+            2.0,
+            Vector3::new(1.0, 2.0, 3.0),
+            10.0,
+            2.0,
+        ));
+        let source = node.emit_wgsl();
+        let expected_color = wgsl_color_expr(node.analytic.color);
+        assert!(
+            source.contains(&format!("const LIGHT_COLOR: vec3<f32> = {expected_color};")),
+            "{source}"
+        );
+        assert!(
+            source.contains("const LIGHT_POSITION: vec3<f32> = vec3<f32>(1.0, 2.0, 3.0);"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const LIGHT_TARGET_POSITION: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const CUTOFF_DISTANCE: f32 = 10.0;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const DECAY_EXPONENT: f32 = 2.0;"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_shadow_factor() {
+        // The shadow factor multiplies into the baked LIGHT_COLOR const
+        // (upstream colorNode.mul(shadowNode)).
+        let mut node = PointLightNode::new(point(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::ZERO,
+            0.0,
+            2.0,
+        ));
+        node.analytic.shadow_factor = 0.5;
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const LIGHT_COLOR: vec3<f32> = vec3<f32>(0.5, 0.5, 0.5);"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_spot_cones() {
+        let node = SpotLightNode::new(spot(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::ZERO,
+            0.0,
+            PI / 3.0,
+            0.5,
+            2.0,
+        ));
+        let source = node.emit_wgsl();
+        // The baked cone consts must equal the CPU snapshot values
+        // (coneCos = cos(angle), penumbraCos = cos(angle * (1 - penumbra))).
+        assert!(
+            source.contains(&format!(
+                "const CONE_COS: f32 = {};",
+                wgsl_float(node.cone_cos)
+            )),
+            "{source}"
+        );
+        assert!(
+            source.contains(&format!(
+                "const PENUMBRA_COS: f32 = {};",
+                wgsl_float(node.penumbra_cos)
+            )),
+            "{source}"
+        );
+        // Numerical sanity: coneCos = cos(PI/3) ~ 0.5, penumbraCos = cos(PI/6) ~ 0.866
+        assert!((node.cone_cos - 0.5).abs() < 1e-6);
+        assert!((node.penumbra_cos - 0.8660254).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_deterministic() {
+        let directional_node =
+            DirectionalLightNode::new(directional(1, Color::WHITE, 1.0, Vector3::ZERO));
+        assert_eq!(
+            directional_node.emit_wgsl(),
+            directional_node.emit_wgsl()
+        );
+        let point_node = PointLightNode::new(point(1, Color::WHITE, 1.0, Vector3::ZERO, 0.0, 2.0));
+        assert_eq!(point_node.emit_wgsl(), point_node.emit_wgsl());
+        let spot_node = SpotLightNode::new(spot(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::ZERO,
+            0.0,
+            PI / 3.0,
+            0.0,
+            2.0,
+        ));
+        assert_eq!(spot_node.emit_wgsl(), spot_node.emit_wgsl());
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_reciprocal_pi_literal() {
+        // The emitted brdf_lambert literal must be the exact f32 round-trip of
+        // 1 / PI (RECIPROCAL_PI), matching the CPU brdf_lambert bit-for-bit.
+        assert_eq!(format!("{RECIPROCAL_PI:?}"), "0.31830987");
+        assert!(DIRECT_LIGHTING_WGSL.contains("diffuse_color * 0.31830987"));
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_library_is_embedded() {
+        // Every per-node module embeds the full shared library verbatim.
+        let sources = [
+            DirectionalLightNode::new(directional(1, Color::WHITE, 1.0, Vector3::ZERO))
+                .emit_wgsl(),
+            PointLightNode::new(point(1, Color::WHITE, 1.0, Vector3::ZERO, 0.0, 2.0))
+                .emit_wgsl(),
+            SpotLightNode::new(spot(
+                1,
+                Color::WHITE,
+                1.0,
+                Vector3::ZERO,
+                0.0,
+                PI / 3.0,
+                0.0,
+                2.0,
+            ))
+            .emit_wgsl(),
+        ];
+        for source in sources {
+            for function in [
+                "struct DirectLightData",
+                "fn get_distance_attenuation(",
+                "fn transform_direction(",
+                "fn light_target_direction(",
+                "fn light_view_position(",
+                "fn get_light_vector(",
+                "fn direct_point_light(",
+                "fn get_spot_attenuation(",
+                "fn direct_spot_light(",
+                "fn direct_directional_light(",
+                "fn brdf_lambert(",
+                "fn lambert_direct(",
+            ] {
+                assert!(source.contains(function), "missing {function} in {source}");
+            }
+        }
+    }
+
+    #[test]
+    fn lighting_direct_wgsl_validate_all_kinds() {
+        // Every direct light node validates, including edge-case uniforms
+        // (zero cutoff, zero decay, zero angle).
+        let directional_node = DirectionalLightNode::new(directional(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::ZERO,
+        ));
+        assert!(directional_node.validate().is_ok());
+        let point_node = PointLightNode::new(point(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::ZERO,
+            0.0,
+            0.0,
+        ));
+        assert!(point_node.validate().is_ok());
+        let spot_node = SpotLightNode::new(spot(
+            1,
+            Color::WHITE,
+            1.0,
+            Vector3::ZERO,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ));
+        assert!(spot_node.validate().is_ok());
+    }
+
+    // ── acceptance: lighting_hemi_validates ──────────────────────────────────
+
+    #[test]
+    fn lighting_hemi_validates() {
+        // Upstream HemisphereLightNode: sky = light.color * intensity,
+        // ground = light.groundColor * intensity, direction = normalize(position).
+        let light = Light::new(LightKind::Hemisphere {
+            ground_color: Color::new_rgb(0.0, 0.0, 1.0),
+        })
+        .with_id(1)
+        .with_color(Color::WHITE)
+        .with_intensity(2.0)
+        .with_matrix_world(Matrix4::make_translation(0.0, 1.0, 0.0));
+        let node = HemisphereLightNode::new(light);
+
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("// three-tsl HemisphereLightNode"),
+            "{source}"
+        );
+        assert!(source.contains("const PI: f32"), "{source}");
+        assert!(
+            source.contains("const HEMI_COLOR: vec3<f32> = vec3<f32>(2.0, 2.0, 2.0);"),
+            "{source}"
+        );
+        assert!(
+            source.contains("const HEMI_GROUND_COLOR: vec3<f32> = vec3<f32>(0.0, 0.0, 2.0);"),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "const HEMI_LIGHT_DIRECTION: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);"
+            ),
+            "{source}"
+        );
+        for function in [
+            "fn hemisphere_irradiance(",
+            "fn hemisphere_radiance_at(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        assert!(source.contains("@fragment"), "{source}");
+
+        let shader = node.validate().expect("hemisphere WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+        assert_eq!(shader.entry_point_count(), 1);
+
+        // The function names survive naga parsing (integration surface).
+        let names: Vec<&str> = shader
+            .module
+            .functions
+            .iter()
+            .filter_map(|(_, function)| function.name.as_deref())
+            .collect();
+        for function in ["hemisphere_irradiance", "hemisphere_radiance_at"] {
+            assert!(
+                names.contains(&function),
+                "naga module missing {function}: {names:?}"
+            );
+        }
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // CPU reference parity: the emitted formulas match the CPU evaluation.
+        let irradiance = node.irradiance(Vector3::UNIT_Y);
+        assert_color_approx(irradiance, Color::new_rgb(2.0, 2.0, 2.0), 1e-6);
+        let radiance = node.radiance_at(Vector3::UNIT_Y, 1.0, 0.0);
+        assert_color_approx(
+            radiance,
+            Color::new_rgb(2.0 / PI, 2.0 / PI, 2.0 / PI),
+            1e-6,
+        );
+    }
+
+    // ── acceptance: lighting_rect_validates ──────────────────────────────────
+
+    #[test]
+    fn lighting_rect_validates() {
+        let mut node = RectAreaLightNode::new(rect_area(1, Color::WHITE, 1.0, 2.0, 2.0));
+        node.set_ltc(LtcSample::from_t1_t2(
+            Vector4::new(0.9, 0.1, 0.2, 0.8),
+            Vector4::new(0.5, 0.5, 0.0, 0.0),
+        ));
+
+        let source = node.emit_wgsl();
+        assert!(source.contains("// three-tsl RectAreaLightNode"), "{source}");
+        for function in [
+            "fn ltc_uv(",
+            "fn ltc_clipped_sphere_form_factor(",
+            "fn ltc_edge_vector_form_factor(",
+            "fn ltc_evaluate(",
+            "fn ltc_evaluate_volume(",
+            "fn ltc_matrices(",
+            "fn ltc_fresnel(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        assert!(source.contains("const LUT_SIZE: f32 = 64.0;"), "{source}");
+        assert!(source.contains("const LUT_SCALE"), "{source}");
+        assert!(source.contains("const LUT_BIAS"), "{source}");
+        assert!(source.contains("const LTC_T1: vec4<f32>"), "{source}");
+        assert!(source.contains("const LTC_T2: vec4<f32>"), "{source}");
+        assert!(source.contains("struct RectAreaInput"), "{source}");
+        assert!(source.contains("@fragment"), "{source}");
+
+        let shader = node.validate().expect("rect area WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+        assert_eq!(shader.entry_point_count(), 1);
+
+        // The function names survive naga parsing (integration surface).
+        let names: Vec<&str> = shader
+            .module
+            .functions
+            .iter()
+            .filter_map(|(_, function)| function.name.as_deref())
+            .collect();
+        for function in [
+            "ltc_uv",
+            "ltc_clipped_sphere_form_factor",
+            "ltc_edge_vector_form_factor",
+            "ltc_evaluate",
+            "ltc_evaluate_volume",
+            "ltc_matrices",
+            "ltc_fresnel",
+        ] {
+            assert!(
+                names.contains(&function),
+                "naga module missing {function}: {names:?}"
+            );
+        }
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // The baked LUT consts round-trip the node's sample.
+        assert!(
+            source.contains("vec4<f32>(0.9, 0.1, 0.2, 0.8)"),
+            "{source}"
+        );
+        assert!(
+            source.contains("vec4<f32>(0.5, 0.5, 0.0, 0.0)"),
+            "{source}"
+        );
+
+        // A non-identity camera view matrix validates and transforms the data.
+        let view = Matrix4::make_translation(0.0, 0.0, -5.0);
+        let source = node.emit_wgsl_with(&view);
+        assert!(
+            source.contains("const CAMERA_VIEW_MATRIX: mat4x4<f32>"),
+            "{source}"
+        );
+        // The view-space light position is baked CPU-side (upstream lightViewPosition).
+        assert!(
+            source.contains(
+                "const LIGHT_POSITION_VIEW: vec3<f32> = vec3<f32>(0.0, 0.0, -5.0);"
+            ),
+            "{source}"
+        );
+        node.validate_with(&view)
+            .expect("rect area WGSL with camera must validate");
+    }
+
+    // ── hemisphere / rect-area supporting tests ──────────────────────────────
+
+    #[test]
+    fn lighting_hemisphere_radiance_at_edges() {
+        let light = Light::new(LightKind::Hemisphere {
+            ground_color: Color::BLACK,
+        })
+        .with_id(1)
+        .with_color(Color::WHITE)
+        .with_matrix_world(Matrix4::make_translation(0.0, 1.0, 0.0));
+        let node = HemisphereLightNode::new(light);
+
+        // roughness = 0: the Student-t marginal collapses to a hard horizon
+        let up = node.radiance_at(Vector3::UNIT_Y, 0.0, 0.0);
+        assert_color_approx(up, Color::new_rgb(1.0 / PI, 1.0 / PI, 1.0 / PI), 1e-6);
+        let down = node.radiance_at(Vector3::NEG_UNIT_Y, 0.0, 0.0);
+        assert_eq!(down, Color::BLACK);
+        // dotRL = 0: weight = saturate(0 / max(0, 2e-4) + 0.5) = 0.5
+        let side = node.radiance_at(Vector3::UNIT_X, 0.0, 0.0);
+        assert_color_approx(
+            side,
+            Color::new_rgb(0.5 / PI, 0.5 / PI, 0.5 / PI),
+            1e-6,
+        );
+
+        // a non-zero pixel footprint widens the lobe but keeps the horizon
+        let up_filtered = node.radiance_at(Vector3::UNIT_Y, 0.0, 0.1);
+        assert!(up_filtered.r > 0.0);
+        let side_filtered = node.radiance_at(Vector3::UNIT_X, 0.0, 0.5);
+        assert!(side_filtered.r > 0.0);
+    }
+
+    #[test]
+    fn lighting_rect_area_ltc_sample_roundtrip() {
+        // The identity LUT sample is the exact diffuse fallback.
+        let node = RectAreaLightNode::new(rect_area(1, Color::WHITE, 1.0, 2.0, 2.0));
+        assert_eq!(node.ltc, LtcSample::identity());
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("vec4<f32>(1.0, 0.0, 0.0, 1.0)"),
+            "{source}"
+        );
+        assert!(
+            source.contains("vec4<f32>(1.0, 0.0, 0.0, 0.0)"),
+            "{source}"
+        );
+        node.validate()
+            .expect("identity LTC WGSL must validate");
+    }
+
+    #[test]
+    fn hemisphere_indirect_radiance_dispatches_through_the_model() {
+        // Upstream: builder.context.lightingModel.indirectRadiance( radianceAt, builder ).
+        // A model that overrides indirect_radiance must receive the hemisphere
+        // radiance callback; the default Lambert model accumulates it directly.
+        struct OverrideModel;
+        impl LightModel for OverrideModel {
+            fn start(&self, _lights_node: &LightsNode, _context: &mut LightingContext) {}
+
+            fn indirect_radiance(
+                &self,
+                radiance_at: &dyn Fn(Vector3, f32) -> Color,
+                context: &mut LightingContext,
+            ) {
+                // Record the radiance the hemisphere node contributes.
+                let radiance = radiance_at(Vector3::UNIT_Y, 1.0);
+                context.add_radiance(radiance);
+            }
+        }
+
+        let light = Light::new(LightKind::Hemisphere {
+            ground_color: Color::BLACK,
+        })
+        .with_id(1)
+        .with_color(Color::WHITE)
+        .with_matrix_world(Matrix4::make_translation(0.0, 1.0, 0.0));
+        let node = HemisphereLightNode::new(light);
+
+        let mut context = LightingContext::new();
+        node.setup(&mut context, &OverrideModel);
+        // irradiance += sky white; radiance = the model's recording
+        assert_color_approx(context.irradiance, Color::WHITE, 1e-6);
+        assert_color_approx(
+            context.radiance,
+            Color::new_rgb(1.0 / PI, 1.0 / PI, 1.0 / PI),
+            1e-6,
+        );
+
+        // The default Lambert model accumulates the same radiance through
+        // LightModel::indirect_radiance's default body.
+        let mut context = LightingContext::new();
+        node.setup(&mut context, &LambertLightingModel);
+        assert_color_approx(
+            context.radiance,
+            Color::new_rgb(1.0 / PI, 1.0 / PI, 1.0 / PI),
+            1e-6,
+        );
     }
 }

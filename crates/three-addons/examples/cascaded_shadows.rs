@@ -48,14 +48,14 @@ use std::path::{Path, PathBuf};
 
 use three_core::{Background, Camera, CameraKind, LightKind, Scene, ShadowConfig};
 use three_geometries::{
-    BoxGeometry, BoxGeometryParameters, BufferGeometry, PlaneGeometry, PlaneGeometryParameters,
+    BoxGeometry, BoxGeometryParameters, PlaneGeometry, PlaneGeometryParameters,
 };
 use three_lights::shadow_map::{CascadeConfig, CascadeSplitMode, CASCADE_COUNT};
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
 use three_math::{Color, Matrix4, Vector3};
 use three_wgpu::{
     shadow_pass::{plan_directional, DirectionalPlan},
-    Frame, RendererError, WebGpuRenderer,
+    RendererError, WebGpuRenderer,
 };
 
 /// Name of the example (also the PNG stem and the acceptance-test suffix).
@@ -222,7 +222,7 @@ fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     std::fs::create_dir_all(&args.output)?;
-    let path = args.output.join(format!("{EXAMPLE_NAME}.png"));
+    let path = png_path(&args.output, EXAMPLE_NAME);
     std::fs::write(&path, &png)?;
 
     println!("{EXAMPLE_NAME}: {}x{}", first.width, first.height);
@@ -425,11 +425,12 @@ fn build_scene(width: u32, height: u32) -> ShadowScene {
     scene.object_mut(ground).rotate_x(-std::f32::consts::FRAC_PI_2);
 
     // --- two rows of 40 boxes ---
-    for i in 0..BOX_COUNT {
-        let x = -f32::from(i) * 25.0;
-        // Deterministic stand-in for upstream `Math.random() * 2 + 6`.
-        let scale_y = 6.0 + f32::from(i % 5);
-        for (row, z) in [-30.0_f32, 30.0].into_iter().enumerate() {
+    for row in 0..BOX_ROWS {
+        let z = if row == 0 { -30.0 } else { 30.0 };
+        for i in 0..BOX_COUNT {
+            let x = -f32::from(i) * 25.0;
+            // Deterministic stand-in for upstream `Math.random() * 2 + 6`.
+            let scale_y = 6.0 + f32::from(i % 5);
             let material = if (i + row) % 2 == 0 { cyan } else { pink };
             let cube = scene.create_mesh(box_geometry, material);
             scene.add(cube);
@@ -514,13 +515,7 @@ fn update_camera(
     let aspect = f32::from(width) / f32::from(height);
     {
         let camera = scene.camera_mut(handle);
-        if let CameraKind::Perspective { aspect: cam_aspect, .. } = camera.kind {
-            let _ = cam_aspect;
-        }
-        camera.kind = CameraKind::Perspective {
-            fov: 70.0,
-            aspect,
-        };
+        camera.kind = CameraKind::Perspective { fov: 70.0, aspect };
         camera.update_projection_matrix();
     }
     let matrix_world = scene.object(handle).matrix_world;

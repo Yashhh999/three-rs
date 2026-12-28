@@ -33,6 +33,8 @@
 //! | `lighting/EnvironmentNode.js` | [`environment::radiance_direction`], [`environment::retro_radiance_direction`] |
 //! | `accessors/AccessorsUtils.js` (`bentNormalView`) | [`environment::bent_normal_view`] |
 //! | `pmrem/PMREMUtils.js` | [`pmrem`] |
+//! | `pmrem/PMREMNode.js` | [`PmremNode`], [`PmremKernel`] |
+//! | `extras/PMREMGenerator.js` | [`pmrem::lod_to_roughness`], [`pmrem::lod_bias`] |
 //! | `functions/BSDF/LTC.js` | [`lobes::ltc`] |
 //! | `PhysicalLightingModel.js` (iridescence / transmission / sheen) | [`lobes`] |
 //!
@@ -52,6 +54,11 @@
 //!   naga-validated Cook-Torrance GGX modules (`D_GGX`,
 //!   `V_GGX_SmithCorrelated`, `F_Schlick`, `brdf_ggx`, `brdf_lambert`) that
 //!   replace the first-pass `tsl_pbr` polyfill of the AST emitter.
+//! * **Split-sum IBL / PMREM** — [`IblNode`], [`PmremNode`],
+//!   [`IBL_WGSL`], [`PMREM_WGSL`], [`dfg_lut_const_wgsl`] and
+//!   [`ENV_MAP_BINDINGS_WGSL`]: standalone, naga-validated split-sum IBL
+//!   (`EnvironmentBRDF`, `DFGLUT`) and PMREM convolution
+//!   (`ggxConvolution`, `sphericalGaussianBlur`, `ggxIntegration`) modules.
 //!
 //! [`NodeId`]: crate::node::NodeId
 
@@ -765,8 +772,8 @@ pub mod ibl {
         let mut words = [0u32; DFG_LUT_WORDS_LEN];
         let mut i = 0;
         while i < DFG_LUT_WORDS_LEN {
-            let r = u32::from(DFG_LUT_DATA[2 * i]);
-            let g = u32::from(DFG_LUT_DATA[2 * i + 1]);
+            let r = DFG_LUT_DATA[2 * i] as u32;
+            let g = DFG_LUT_DATA[2 * i + 1] as u32;
             words[i] = (g << 16) | r;
             i += 1;
         }
@@ -1552,6 +1559,202 @@ pub mod lobes {
             result = Vec3::splat(ltc_clipped_sphere_form_factor(vector_form_factor.abs()));
         }
         result
+    }
+}
+
+// ============================================================================
+// Clearcoat — `src/nodes/functions/PhysicalLightingModel.js` (clearcoat lobe)
+// ============================================================================
+
+/// The clearcoat lobe of the physical lighting model.
+///
+/// 1:1 port of the clearcoat blocks of r188
+/// `src/nodes/functions/PhysicalLightingModel.js`
+/// ([`PhysicalLightingModel`](physical::PhysicalLightingModel) `direct`,
+/// `indirectRadiance`, `indirectSpecular`, `ambientOcclusion` and `finish`),
+/// plus the material-property composition of
+/// `src/nodes/accessors/MaterialNode.js` (scopes `CLEARCOAT`,
+/// `CLEARCOAT_ROUGHNESS`, `CLEARCOAT_NORMAL`).
+///
+/// The upstream task spec references `src/nodes/functions/BSDF/BRDF_Clearcoat.js`;
+/// that file does not exist in r188 — the clearcoat lobe lives inside
+/// `PhysicalLightingModel.js` and reuses `BRDF_GGX` with the constant Fresnel
+/// terms `clearcoatF0 = vec3(0.04)` / `clearcoatF90 = float(1)`.
+pub mod clearcoat {
+    use super::*;
+
+    /// `clearcoatF0 = vec3(0.04)` — the clearcoat Fresnel F0.
+    pub const F0: Vec3 = CLEARCOAT_F0;
+
+    /// `clearcoatF90 = float(1)` — the clearcoat Fresnel F90.
+    pub const F90: f32 = CLEARCOAT_F90;
+
+    /// MaterialNode `CLEARCOAT` composition: `clearcoat * clearcoatMap.r`.
+    ///
+    /// `clearcoat_map` is the red channel of `clearcoatMap` (`None` when the
+    /// material has no clearcoat map), mirroring `MaterialNode.js` scope
+    /// `CLEARCOAT`.
+    #[inline]
+    #[must_use]
+    pub fn property(clearcoat: f32, clearcoat_map: Option<f32>) -> f32 {
+        clearcoat * clearcoat_map.unwrap_or(1.0)
+    }
+
+    /// MaterialNode `CLEARCOAT_ROUGHNESS` composition:
+    /// `clearcoatRoughness * clearcoatRoughnessMap.g`.
+    ///
+    /// `clearcoat_roughness_map` is the green channel of
+    /// `clearcoatRoughnessMap` (`None` when the material has no such map).
+    #[inline]
+    #[must_use]
+    pub fn property_roughness(
+        clearcoat_roughness: f32,
+        clearcoat_roughness_map: Option<f32>,
+    ) -> f32 {
+        clearcoat_roughness * clearcoat_roughness_map.unwrap_or(1.0)
+    }
+
+    /// MaterialNode `CLEARCOAT_NORMAL` composition.
+    ///
+    /// Returns the `clearcoatNormalMap`-perturbed view-space normal when
+    /// present, otherwise `normal_view` (scope `CLEARCOAT_NORMAL`).
+    #[inline]
+    #[must_use]
+    pub fn property_normal(normal_view: Vec3, clearcoat_normal_map: Option<Vec3>) -> Vec3 {
+        clearcoat_normal_map.unwrap_or(normal_view)
+    }
+
+    /// Clearcoat specular BRDF: `BRDF_GGX` with the constant clearcoat Fresnel.
+    ///
+    /// Upstream: `PhysicalLightingModel.direct` →
+    /// `BRDF_GGX({ lightDirection, f0: clearcoatF0, f90: clearcoatF90,
+    /// roughness: clearcoatRoughness, normalView: clearcoatNormalView })`.
+    #[inline]
+    #[must_use]
+    pub fn brdf(
+        light_direction: Vec3,
+        clearcoat_roughness: f32,
+        clearcoat_normal: Vec3,
+        view_direction: Vec3,
+    ) -> Vec3 {
+        let p = brdf::GgxParams {
+            light_direction,
+            f0: F0,
+            f90: F90,
+            roughness: clearcoat_roughness,
+            normal_view: clearcoat_normal,
+            view_direction,
+            ..brdf::GgxParams::default()
+        };
+        brdf::brdf_ggx(&p)
+    }
+
+    /// Direct clearcoat specular: `dotNLcc * lightColor * BRDF_GGX(...)`.
+    ///
+    /// Upstream: `PhysicalLightingModel.direct` (clearcoat block).
+    #[must_use]
+    pub fn direct(
+        light_direction: Vec3,
+        light_color: Vec3,
+        clearcoat_roughness: f32,
+        clearcoat_normal: Vec3,
+        view_direction: Vec3,
+    ) -> Vec3 {
+        let dot_nlcc = clearcoat_normal.dot(light_direction).clamp(0.0, 1.0);
+        let cc_irradiance = dot_nlcc * light_color;
+        cc_irradiance * brdf(light_direction, clearcoat_roughness, clearcoat_normal, view_direction)
+    }
+
+    /// World-space clearcoat radiance lookup direction.
+    ///
+    /// ```text
+    /// reflectVec = reflect(-V, Ncc)
+    /// dir        = normalize(mix(reflectVec, Ncc, clearcoatRoughness⁴))
+    /// return     = dir.transformDirection(cameraWorldMatrix)
+    /// ```
+    ///
+    /// Upstream: `PhysicalLightingModel.indirectRadiance` →
+    /// `radianceAlong(positionViewDirection.negate().reflect(clearcoatNormalView),
+    /// clearcoatNormalView, clearcoatRoughness)`.
+    #[inline]
+    #[must_use]
+    pub fn radiance_direction(
+        view_direction: Vec3,
+        clearcoat_normal: Vec3,
+        clearcoat_roughness: f32,
+        camera_world_matrix: &Mat4,
+    ) -> Vec3 {
+        let reflect_vec = (-view_direction).reflect(clearcoat_normal);
+        environment::radiance_direction_from_reflection(
+            reflect_vec,
+            clearcoat_normal,
+            clearcoat_roughness,
+            camera_world_matrix,
+        )
+    }
+
+    /// Indirect clearcoat specular: `clearcoatRadiance * EnvironmentBRDF(...)`.
+    ///
+    /// ```text
+    /// dotNVcc     = clamp(dot(Ncc, V), 0, 1)
+    /// clearcoatEnv = EnvironmentBRDF(dotNVcc, clearcoatF0, clearcoatF90, clearcoatRoughness)
+    /// return      = clearcoatRadiance * clearcoatEnv
+    /// ```
+    ///
+    /// Upstream: `PhysicalLightingModel.indirectSpecular` (clearcoat block).
+    #[must_use]
+    pub fn indirect(
+        clearcoat_radiance: Vec3,
+        clearcoat_roughness: f32,
+        clearcoat_normal: Vec3,
+        view_direction: Vec3,
+    ) -> Vec3 {
+        let dot_nvcc = clearcoat_normal.dot(view_direction).clamp(0.0, 1.0);
+        let clearcoat_env = ibl::environment_brdf(dot_nvcc, F0, F90, clearcoat_roughness);
+        clearcoat_radiance * clearcoat_env
+    }
+
+    /// Clearcoat specular occlusion: `computeSpecularOcclusion(Ncc, clearcoatRoughness)`.
+    ///
+    /// Upstream: `PhysicalLightingModel.ambientOcclusion` (clearcoat block).
+    #[inline]
+    #[must_use]
+    pub fn specular_occlusion(
+        clearcoat_normal: Vec3,
+        view_direction: Vec3,
+        ambient_occlusion: f32,
+        clearcoat_roughness: f32,
+    ) -> f32 {
+        ibl::compute_specular_occlusion(
+            clearcoat_normal,
+            view_direction,
+            ambient_occlusion,
+            clearcoat_roughness,
+        )
+    }
+
+    /// Final clearcoat accumulation.
+    ///
+    /// ```text
+    /// Fcc = F_Schlick(clearcoatF0, clearcoatF90, dotNVcc)
+    /// return outgoingLight * (1 - clearcoat * Fcc)
+    ///      + (clearcoatSpecularDirect + clearcoatSpecularIndirect) * clearcoat
+    /// ```
+    ///
+    /// Upstream: `PhysicalLightingModel.finish` (clearcoat block).
+    #[must_use]
+    pub fn finish(
+        outgoing_light: Vec3,
+        clearcoat: f32,
+        clearcoat_specular_direct: Vec3,
+        clearcoat_specular_indirect: Vec3,
+        clearcoat_normal: Vec3,
+        view_direction: Vec3,
+    ) -> Vec3 {
+        let dot_nvcc = clearcoat_normal.dot(view_direction).clamp(0.0, 1.0);
+        let fcc = brdf::f_schlick(F0, F90, dot_nvcc);
+        outgoing_light * (Vec3::ONE - clearcoat * fcc)
+            + (clearcoat_specular_direct + clearcoat_specular_indirect) * clearcoat
     }
 }
 
@@ -3298,6 +3501,61 @@ pub mod node_math {
         let one_vec = vec3(arena, 1.0, 1.0, 1.0);
         mix(arena, one_vec, result, ge)
     }
+
+    /// Node form of [`pmrem::lod_to_roughness`].
+    ///
+    /// ```text
+    /// maxLod > 0 ? 1 - sqrt(1 - lod / maxLod) : 0
+    /// ```
+    pub fn lod_to_roughness_node(arena: &mut NodeArena, lod: NodeId, max_lod: NodeId) -> NodeId {
+        let one = float(arena, 1.0);
+        let zero = float(arena, 0.0);
+        let ratio = div(arena, lod, max_lod);
+        let inner = sub(arena, one, ratio);
+        let root = sqrt(arena, inner);
+        let rough = sub(arena, one, root);
+        let positive = greater_than(arena, max_lod, zero);
+        mix(arena, zero, rough, positive)
+    }
+
+    /// Node form of the split-sum IBL indirect term.
+    ///
+    /// Composes [`environment_brdf_multiscattering_node`], [`brdf_lambert_node`]
+    /// and [`multi_bounce_occlusion_node`] into the two-term split-sum:
+    ///
+    /// ```text
+    /// indirectDiffuse  = irradiance * Lambert(diffuse) * (1 - totalScattering)
+    /// indirectSpecular = radiance     * totalScattering
+    /// ```
+    ///
+    /// `radiance` and `irradiance` are the prefiltered environment samples
+    /// (supplied by the caller); `dfg` is the DFG LUT sample.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ibl_split_sum_node(
+        arena: &mut NodeArena,
+        radiance: NodeId,
+        irradiance: NodeId,
+        dfg: NodeId,
+        specular_color: NodeId,
+        specular_f90: NodeId,
+        diffuse_color: NodeId,
+        metalness: NodeId,
+        ambient_occlusion: NodeId,
+    ) -> NodeId {
+        let total_scattering =
+            environment_brdf_multiscattering_node(arena, specular_color, specular_f90, dfg);
+        let one = float(arena, 1.0);
+        let om_ts = sub(arena, one, total_scattering);
+        let diffuse_contrib = sub(arena, one, metalness);
+        let diffuse_brdf = brdf_lambert_node(arena, diffuse_color);
+        let diffuse_brdf = mul(arena, diffuse_brdf, diffuse_contrib);
+        let ao_diffuse = multi_bounce_occlusion_node(arena, ambient_occlusion, diffuse_color);
+        let diffuse_irradiance = mul(arena, irradiance, ao_diffuse);
+        let indirect_diffuse = mul(arena, diffuse_irradiance, diffuse_brdf);
+        let indirect_diffuse = mul(arena, indirect_diffuse, om_ts);
+        let indirect_specular = mul(arena, radiance, total_scattering);
+        add(arena, indirect_diffuse, indirect_specular)
+    }
 }
 
 // ============================================================================
@@ -4319,6 +4577,2255 @@ fn main() -> @location(0) vec4<f32> {
     /// validate.
     pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
         validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+// ============================================================================
+// WGSL emission — split-sum IBL environment maps (PMREM)
+// ============================================================================
+//
+// The `*_WGSL` constants below are 1:1 transcriptions of the upstream r188
+// `src/nodes/functions/BSDF/EnvironmentBRDF.js`, `DFGLUT.js` and the PMREM
+// convolution kernels of `src/nodes/pmrem/PMREMUtils.js` /
+// `src/extras/PMREMGenerator.js`. They are the integration surface for the
+// AST emitter (`wgsl.rs`): the split-sum indirect term
+// (`indirectDiffuse + indirectSpecular`) replaces the first-pass `tsl_pbr`
+// polyfill.
+//
+// [`IblNode`] and [`PmremNode`] wrap the same math in self-contained node
+// structs (CPU reference + `emit_wgsl` + `validate`), mirroring the
+// `BrdfGgxNode` / `skinning_nodes` pattern. Every emitted WGSL string is
+// parsed and validated by naga in the unit tests below.
+
+/// Frozen environment-map bindings (CONTRACTS.md §9.4).
+///
+/// ```wgsl
+/// @binding(8) @group(1) var env_map: texture_cube<f32>;
+/// @binding(9) @group(1) var env_sampler: sampler;
+/// ```
+pub const ENV_MAP_BINDINGS_WGSL: &str = r"@binding(8) @group(1) var env_map: texture_cube<f32>;
+@binding(9) @group(1) var env_sampler: sampler;
+";
+
+/// Emits the `const DFG_LUT: array<u32, 256>` WGSL declaration.
+///
+/// The 16×16 RG16F table of [`ibl::DFG_LUT_DATA`] is packed into 256 `u32`
+/// words (see [`ibl::DFG_LUT_WORDS`]) and decoded at runtime with
+/// `unpack2x16float`, so the module is self-contained and needs no external
+/// texture to validate.
+#[must_use]
+pub fn dfg_lut_const_wgsl() -> String {
+    let mut wgsl = String::from("const DFG_LUT: array<u32, 256> = array<u32, 256>(\n");
+    for (i, word) in ibl::DFG_LUT_WORDS.iter().enumerate() {
+        if i % 8 == 0 {
+            wgsl.push_str("    ");
+        }
+        wgsl.push_str(&format!("{word:#010x}u"));
+        if i + 1 < ibl::DFG_LUT_WORDS.len() {
+            wgsl.push_str(", ");
+        }
+        if i % 8 == 7 || i + 1 == ibl::DFG_LUT_WORDS.len() {
+            wgsl.push('\n');
+        }
+    }
+    wgsl.push_str(");\n");
+    wgsl
+}
+
+/// The split-sum IBL function library (WGSL).
+///
+/// 1:1 transcriptions of r188 `EnvironmentBRDF.js`, `DFGLUT.js` and the
+/// indirect term of `PhysicalLightingModel.js`:
+///
+/// | WGSL | Upstream |
+/// | --- | --- |
+/// | `dfg_lut` | `DFGLUT.js` (`DFGLUT`) |
+/// | `environment_brdf` | `EnvironmentBRDF.js` (`EnvironmentBRDF`) |
+/// | `environment_brdf_multiscattering` | `EnvironmentBRDF.js` (`EnvironmentBRDF_MultiScattering`) |
+/// | `ibl_irradiance` | `EnvironmentNode.js` (`createIrradianceContext`) |
+/// | `ibl_radiance` | `EnvironmentNode.js` (`createRadianceContext`) |
+/// | `ibl_split_sum` | `PhysicalLightingModel.js` (`indirectDiffuse` / `indirectSpecular`) |
+///
+/// Requires the [`dfg_lut_const_wgsl`] declaration and [`ENV_MAP_BINDINGS_WGSL`].
+pub const IBL_WGSL: &str = r"fn dfg_lut(roughness: f32, dot_nv: f32) -> vec2<f32> {
+    let u = clamp(roughness, 0.0, 1.0);
+    let v = clamp(dot_nv, 0.0, 1.0);
+    let x = u * 16.0 - 0.5;
+    let y = v * 16.0 - 0.5;
+    let x0 = floor(x);
+    let y0 = floor(y);
+    let fx = x - x0;
+    let fy = y - y0;
+    let x0i = u32(clamp(x0, 0.0, 15.0));
+    let y0i = u32(clamp(y0, 0.0, 15.0));
+    let x1i = u32(clamp(x0 + 1.0, 0.0, 15.0));
+    let y1i = u32(clamp(y0 + 1.0, 0.0, 15.0));
+    let t00 = unpack2x16float(DFG_LUT[y0i * 16u + x0i]);
+    let t10 = unpack2x16float(DFG_LUT[y0i * 16u + x1i]);
+    let t01 = unpack2x16float(DFG_LUT[y1i * 16u + x0i]);
+    let t11 = unpack2x16float(DFG_LUT[y1i * 16u + x1i]);
+    return mix(mix(t00, t10, fx), mix(t01, t11, fx), fy);
+}
+
+fn environment_brdf(dot_nv: f32, specular_color: vec3<f32>, specular_f90: f32, roughness: f32) -> vec3<f32> {
+    let fab = dfg_lut(roughness, dot_nv);
+    return specular_color * fab.x + vec3<f32>(specular_f90 * fab.y);
+}
+
+fn environment_brdf_multiscattering(specular_color: vec3<f32>, specular_f90: f32, dfg: vec2<f32>) -> vec3<f32> {
+    let fss_ess = specular_color * dfg.x + vec3<f32>(specular_f90 * dfg.y);
+    let ess = dfg.x + dfg.y;
+    let ems = 1.0 - ess;
+    let favg = specular_color + (vec3<f32>(1.0) - specular_color) * 0.047619;
+    let fms = (fss_ess * favg) / (vec3<f32>(1.0) - ems * favg);
+    return fss_ess + fms * ems;
+}
+
+fn ibl_roughness_to_mip(roughness: f32, max_lod: f32) -> f32 {
+    let r = clamp(roughness, 0.0, 1.0);
+    return max_lod * r * (2.0 - r);
+}
+
+fn ibl_irradiance(env_map: texture_cube<f32>, env_sampler: sampler, normal_world: vec3<f32>, max_lod: f32) -> vec3<f32> {
+    return 3.141592653589793 * textureSampleLevel(env_map, env_sampler, normal_world, max_lod).rgb;
+}
+
+fn ibl_radiance(env_map: texture_cube<f32>, env_sampler: sampler, direction: vec3<f32>, roughness: f32, max_lod: f32) -> vec3<f32> {
+    let lod = ibl_roughness_to_mip(roughness, max_lod);
+    return textureSampleLevel(env_map, env_sampler, direction, lod).rgb;
+}
+
+fn ibl_multi_bounce_occlusion(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
+    let a = albedo * 2.0404 - vec3<f32>(0.3324);
+    let b = albedo * -4.7951 + vec3<f32>(0.6417);
+    let c = albedo * 2.7552 + vec3<f32>(0.6903);
+    return max(((visibility * a + b) * visibility + c) * visibility, vec3<f32>(visibility));
+}
+
+fn ibl_compute_specular_occlusion(n: vec3<f32>, v: vec3<f32>, ambient_occlusion: f32, roughness: f32) -> f32 {
+    let dot_nv = clamp(dot(n, v), 0.0, 1.0);
+    let ao_nv = dot_nv + ambient_occlusion;
+    let ao_exp = exp2(-(1.0 - roughness * -16.0));
+    return clamp(ambient_occlusion - (1.0 - pow(ao_nv, ao_exp)), 0.0, 1.0);
+}
+
+fn ibl_split_sum(env_map: texture_cube<f32>, env_sampler: sampler, normal_world: vec3<f32>, view_direction: vec3<f32>, roughness: f32, specular_color: vec3<f32>, specular_f90: f32, diffuse_color: vec3<f32>, metalness: f32, ambient_occlusion: f32, max_lod: f32) -> vec3<f32> {
+    let n = normalize(normal_world);
+    let v = normalize(view_direction);
+    let dot_nv = clamp(dot(n, v), 0.0, 1.0);
+    let reflect_vec = reflect(-v, n);
+    let radiance = ibl_radiance(env_map, env_sampler, reflect_vec, roughness, max_lod);
+    let dfg = dfg_lut(roughness, dot_nv);
+    let total_scattering = environment_brdf_multiscattering(specular_color, specular_f90, dfg);
+    let specular_occlusion = ibl_compute_specular_occlusion(n, v, ambient_occlusion, roughness);
+    let indirect_specular = radiance * total_scattering * ibl_multi_bounce_occlusion(specular_occlusion, specular_color);
+    let irradiance = ibl_irradiance(env_map, env_sampler, n, max_lod);
+    let diffuse_brdf = diffuse_color * (1.0 - metalness) * 0.31830987;
+    let diffuse_irradiance = irradiance * ibl_multi_bounce_occlusion(ambient_occlusion, diffuse_color);
+    let indirect_diffuse = diffuse_irradiance * diffuse_brdf * (vec3<f32>(1.0) - total_scattering);
+    return indirect_diffuse + indirect_specular;
+}
+";
+
+/// The PMREM convolution kernel library (WGSL).
+///
+/// 1:1 transcriptions of r188 `PMREMUtils.js` and `PMREMGenerator.js`:
+///
+/// | WGSL | Upstream |
+/// | --- | --- |
+/// | `roughness_to_mip` | `PMREMUtils.roughnessToMip` |
+/// | `lod_to_roughness` | `PMREMGenerator.lodToRoughness` |
+/// | `lod_bias` | `PMREMGenerator._applyPMREM` |
+/// | `radical_inverse_vdc` | `PMREMUtils.radicalInverse_VdC` |
+/// | `hammersley` | `PMREMUtils.hammersley` |
+/// | `ggx_convolution` | `PMREMUtils.ggxConvolution` |
+/// | `spherical_gaussian_blur` | `PMREMUtils.sphericalGaussianBlur` |
+/// | `ggx_integration` | `PMREMUtils.ggxIntegration` |
+///
+/// Requires [`ENV_MAP_BINDINGS_WGSL`].
+pub const PMREM_WGSL: &str = r"fn roughness_to_mip(roughness: f32, max_lod: f32) -> f32 {
+    let r = clamp(roughness, 0.0, 1.0);
+    return max_lod * r * (2.0 - r);
+}
+
+fn lod_to_roughness(lod: f32, max_lod: f32) -> f32 {
+    let inv = select(1.0 / max_lod, 0.0, max_lod > 0.0);
+    return 1.0 - sqrt(1.0 - lod * inv);
+}
+
+fn lod_bias(size: f32, roughness: f32, ggx_samples: u32) -> f32 {
+    if (roughness > 0.0) {
+        let samples = f32(ggx_samples);
+        return log2(size) + 0.5 * log2(6.0 / (samples * pow(roughness, 4.0))) + 0.5;
+    }
+    return 0.0;
+}
+
+fn radical_inverse_vdc(bits: u32) -> f32 {
+    var b = bits;
+    b = (b << 16u) | (b >> 16u);
+    b = ((b & 0x55555555u) << 1u) | ((b & 0xaaaaaaaau) >> 1u);
+    b = ((b & 0x33333333u) << 2u) | ((b & 0xccccccccu) >> 2u);
+    b = ((b & 0x0f0f0f0fu) << 4u) | ((b & 0xf0f0f0f0u) >> 4u);
+    b = ((b & 0x00ff00ffu) << 8u) | ((b & 0xff00ff00u) >> 8u);
+    return f32(b) * 2.3283064365386963e-10;
+}
+
+fn hammersley(i: u32, n: u32) -> vec2<f32> {
+    return vec2<f32>(f32(i) / f32(n), radical_inverse_vdc(i));
+}
+
+fn ggx_convolution(env_map: texture_cube<f32>, env_sampler: sampler, direction: vec3<f32>, roughness: f32, lod_bias: f32, ggx_samples: u32) -> vec3<f32> {
+    let n = normalize(direction);
+    var prefiltered_color = vec3<f32>(0.0);
+    if (roughness < 0.001) {
+        return textureSampleLevel(env_map, env_sampler, n, 0.0).rgb;
+    }
+    let alpha = roughness * roughness;
+    let alpha2 = alpha * alpha;
+    let up = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.z) < 0.999);
+    let tangent = normalize(cross(up, n));
+    let bitangent = cross(n, tangent);
+    var total_weight = 0.0;
+    for (var i = 0u; i < ggx_samples; i++) {
+        let xi = hammersley(i, ggx_samples);
+        let inv_q = 1.0 / (1.0 - xi.x + alpha2 * xi.x);
+        let ndot_l = (1.0 - xi.x - alpha2 * xi.x) * inv_q;
+        if (ndot_l > 0.0) {
+            let phi = xi.y * 2.0 * 3.141592653589793;
+            let sin_theta = alpha * 2.0 * sqrt(xi.x * (1.0 - xi.x)) * inv_q;
+            let l = n * ndot_l + (tangent * cos(phi) + bitangent * sin(phi)) * sin_theta;
+            let d = alpha2 * inv_q;
+            let lod = max(log2(d) + lod_bias, 0.0);
+            prefiltered_color += textureSampleLevel(env_map, env_sampler, l, lod).rgb * ndot_l;
+            total_weight += ndot_l;
+        }
+    }
+    return prefiltered_color / total_weight;
+}
+
+fn spherical_gaussian_blur(env_map: texture_cube<f32>, env_sampler: sampler, direction: vec3<f32>, sigma: f32, samples: u32) -> vec3<f32> {
+    let output_direction = normalize(direction);
+    let up = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(output_direction.z) < 0.999);
+    let tangent = normalize(cross(up, output_direction));
+    let bitangent = cross(output_direction, tangent);
+    let theta_max = min(sigma * 3.0, 3.141592653589793);
+    let truncation = 1.0 - exp(theta_max * theta_max * -0.5 / (sigma * sigma));
+    var color = vec3<f32>(0.0);
+    var accum_weight = 0.0;
+    for (var i = 0u; i < samples; i++) {
+        let stratum = (f32(i) + 0.5) / f32(samples);
+        let theta = sigma * sqrt(log(1.0 - stratum * truncation) * -2.0);
+        let phi = f32(i) * 2.399963229728653;
+        let offset = tangent * cos(phi) + bitangent * sin(phi);
+        let sample_direction = output_direction * cos(theta) + offset * sin(theta);
+        let weight = sin(theta) / theta;
+        color += textureSampleLevel(env_map, env_sampler, sample_direction, 0.0).rgb * weight;
+        accum_weight += weight;
+    }
+    return color / accum_weight;
+}
+
+fn ggx_integration(env_map: texture_cube<f32>, env_sampler: sampler, direction: vec3<f32>, roughness: f32, source_lod: f32, source_size: u32) -> vec3<f32> {
+    let n = normalize(direction);
+    let alpha = roughness * roughness;
+    let alpha2 = alpha * alpha;
+    let texel_size = 2.0 / f32(source_size);
+    var prefiltered_color = vec3<f32>(0.0);
+    var total_weight = 0.0;
+    for (var face = 0u; face < 3u; face++) {
+        for (var y = 0u; y < source_size; y++) {
+            for (var x = 0u; x < source_size; x++) {
+                let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) * texel_size - vec2<f32>(1.0);
+                var texel_direction = select(select(vec3<f32>(1.0, uv.x, uv.y), vec3<f32>(uv.x, 1.0, uv.y), face == 1u), vec3<f32>(uv.x, uv.y, 1.0), face == 2u);
+                let inv_distance = inverseSqrt(dot(uv, uv) + 1.0);
+                var ndot_l = dot(n, texel_direction);
+                texel_direction *= select(-1.0, 1.0, ndot_l < 0.0);
+                ndot_l = abs(ndot_l) * inv_distance;
+                let d = alpha2 + 1.0 + (alpha2 - 1.0) * ndot_l;
+                let weight = ndot_l * inv_distance * inv_distance * inv_distance / (d * d);
+                prefiltered_color += textureSampleLevel(env_map, env_sampler, texel_direction, source_lod).rgb * weight;
+                total_weight += weight;
+            }
+        }
+    }
+    return prefiltered_color / total_weight;
+}
+";
+
+/// A split-sum image-based-lighting evaluation node.
+///
+/// 1:1 port of the upstream `EnvironmentNode` + `EnvironmentBRDF` + `DFGLUT`
+/// combination (r188 `src/nodes/lighting/EnvironmentNode.js`,
+/// `src/nodes/functions/BSDF/EnvironmentBRDF.js`,
+/// `src/nodes/functions/BSDF/DFGLUT.js`). [`IblNode::evaluate`] is the CPU
+/// reference (white environment); [`IblNode::emit_wgsl`] emits a standalone
+/// naga-validated WGSL module implementing the split-sum approximation:
+///
+/// ```text
+/// indirectDiffuse   = irradiance * BRDF_Lambert(diffuse) * (1 - totalScattering)
+/// indirectSpecular  = radiance     * totalScattering
+/// totalScattering   = EnvironmentBRDF_MultiScattering(specularColor, F90, DFG(roughness, NdotV))
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct IblNode {
+    /// Perceptual roughness in `[0, 1]`.
+    pub roughness: f32,
+    /// Metalness in `[0, 1]`.
+    pub metalness: f32,
+    /// Base specular colour (`F0`, linear RGB).
+    pub specular_color: Vec3,
+    /// Grazing Fresnel `F90`.
+    pub specular_f90: f32,
+    /// Diffuse colour (linear RGB).
+    pub diffuse_color: Vec3,
+    /// Ambient occlusion in `[0, 1]`.
+    pub ambient_occlusion: f32,
+    /// PMREM maximum LOD (last mip level).
+    pub max_lod: f32,
+}
+
+impl Default for IblNode {
+    fn default() -> Self {
+        Self {
+            roughness: 1.0,
+            metalness: 0.0,
+            specular_color: Vec3::splat(0.04),
+            specular_f90: 1.0,
+            diffuse_color: Vec3::ONE,
+            ambient_occlusion: 1.0,
+            max_lod: 10.0,
+        }
+    }
+}
+
+impl IblNode {
+    /// Creates the default dielectric node (white diffuse, `F0 = 0.04`,
+    /// `F90 = 1`, roughness 1, AO 1, max LOD 10).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The multi-scattering energy-compensated specular BRDF
+    /// (`EnvironmentBRDF_MultiScattering`) at `NdotV = 1`.
+    #[must_use]
+    pub fn total_scattering(&self) -> Vec3 {
+        let dfg = ibl::dfg_lut(self.roughness, 1.0);
+        ibl::environment_brdf_multiscattering(self.specular_color, self.specular_f90, dfg)
+    }
+
+    /// CPU reference evaluation for a white environment.
+    ///
+    /// The environment radiance is `vec3(1)` and the irradiance is `π` (the
+    /// `EnvironmentNode` multiplies the PMREM level-1 sample by `π`). The
+    /// view direction is normal-aligned (`NdotV = 1`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        let total_scattering = self.total_scattering();
+        let specular_occlusion = ibl::compute_specular_occlusion(
+            Vec3::Z,
+            Vec3::Z,
+            self.ambient_occlusion,
+            self.roughness,
+        );
+        let specular_ao = ibl::multi_bounce_occlusion(specular_occlusion, self.specular_color);
+        let indirect_specular = total_scattering * specular_ao;
+        let diffuse_brdf = brdf::brdf_lambert(self.diffuse_color * (1.0 - self.metalness));
+        let diffuse_ao = ibl::multi_bounce_occlusion(self.ambient_occlusion, self.diffuse_color);
+        let indirect_diffuse = (PI * diffuse_ao) * diffuse_brdf * (Vec3::ONE - total_scattering);
+        indirect_diffuse + indirect_specular
+    }
+
+    /// Emits a standalone, naga-validated WGSL module.
+    ///
+    /// The module embeds every field as a `const`, the packed DFG LUT
+    /// ([`dfg_lut_const_wgsl`]), the frozen environment bindings
+    /// ([`ENV_MAP_BINDINGS_WGSL`]) and the complete split-sum library
+    /// ([`IBL_WGSL`]), and returns `ibl_split_sum(...)` from a `@fragment`
+    /// smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl IblNode — split-sum IBL (Three.js r188 EnvironmentNode / EnvironmentBRDF / DFGLUT)\n",
+        );
+        wgsl.push_str("// CONTRACTS.md §9.4: env_map @binding(8) @group(1), env_sampler @binding(9) @group(1).\n\n");
+        wgsl.push_str(&dfg_lut_const_wgsl());
+        wgsl.push('\n');
+        wgsl.push_str(ENV_MAP_BINDINGS_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(IBL_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(&wgsl_f32_const("ROUGHNESS", self.roughness));
+        wgsl.push_str(&wgsl_f32_const("METALNESS", self.metalness));
+        wgsl.push_str(&wgsl_f32_const("SPECULAR_F90", self.specular_f90));
+        wgsl.push_str(&wgsl_f32_const("AMBIENT_OCCLUSION", self.ambient_occlusion));
+        wgsl.push_str(&wgsl_f32_const("MAX_LOD", self.max_lod));
+        wgsl.push_str(&wgsl_vec3_const("SPECULAR_COLOR", self.specular_color));
+        wgsl.push_str(&wgsl_vec3_const("DIFFUSE_COLOR", self.diffuse_color));
+        wgsl.push_str(
+            r"
+@fragment
+fn main(
+    @location(0) normal_world: vec3<f32>,
+    @location(1) view_direction: vec3<f32>,
+) -> @location(0) vec4<f32> {
+    let color = ibl_split_sum(
+        env_map,
+        env_sampler,
+        normal_world,
+        view_direction,
+        ROUGHNESS,
+        SPECULAR_COLOR,
+        SPECULAR_F90,
+        DIFFUSE_COLOR,
+        METALNESS,
+        AMBIENT_OCCLUSION,
+        MAX_LOD,
+    );
+    return vec4<f32>(color, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// The PMREM convolution kernel selected by [`PmremNode::emit_wgsl`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum PmremKernel {
+    /// GGX VNDF importance sampling (sharp mip levels).
+    GgxConvolution,
+    /// Golden-angle Gaussian blur (`fromScene` with `sigma > 0`).
+    SphericalGaussianBlur,
+    /// GGX texel integration (rough mip levels).
+    GgxIntegration,
+}
+
+impl Default for PmremKernel {
+    /// Returns [`PmremKernel::GgxConvolution`].
+    fn default() -> Self {
+        Self::GgxConvolution
+    }
+}
+
+/// A PMREM generation node.
+///
+/// 1:1 port of the upstream `PMREMGenerator` + `PMREMUtils` (r188
+/// `src/extras/PMREMGenerator.js`, `src/nodes/pmrem/PMREMUtils.js`,
+/// `src/nodes/pmrem/PMREMNode.js`). [`PmremNode::evaluate`] is the CPU
+/// reference; [`PmremNode::emit_wgsl`] emits a standalone naga-validated WGSL
+/// module implementing the selected convolution kernel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct PmremNode {
+    /// The convolution kernel.
+    pub kernel: PmremKernel,
+    /// Perceptual roughness in `[0, 1]`.
+    pub roughness: f32,
+    /// LOD bias for filtered importance sampling.
+    pub lod_bias: f32,
+    /// Source mip level for [`PmremKernel::GgxIntegration`].
+    pub source_lod: f32,
+    /// Source mip width for [`PmremKernel::GgxIntegration`].
+    pub source_size: u32,
+    /// Gaussian blur radius in radians. Must be `> 0` for
+    /// [`PmremKernel::SphericalGaussianBlur`] (the upstream `_blur` pass is
+    /// only invoked when `sigma > 0`; a zero sigma degenerates to `0 / 0`).
+    pub sigma: f32,
+    /// GGX VNDF sample count.
+    pub ggx_samples: u32,
+    /// Gaussian blur sample count.
+    pub samples: u32,
+    /// PMREM maximum LOD.
+    pub max_lod: f32,
+    /// Cube face size.
+    pub size: f32,
+}
+
+impl Default for PmremNode {
+    fn default() -> Self {
+        Self {
+            kernel: PmremKernel::GgxConvolution,
+            roughness: 0.5,
+            lod_bias: 0.0,
+            source_lod: 0.0,
+            source_size: 16,
+            sigma: 0.0,
+            ggx_samples: 256,
+            samples: 20,
+            max_lod: 8.0,
+            size: 256.0,
+        }
+    }
+}
+
+impl PmremNode {
+    /// Creates the default GGX-convolution node.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation with a constant `(1, 2, 3)` environment.
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        let constant = |_: Vec3, _: f32| Vec3::new(1.0, 2.0, 3.0);
+        match self.kernel {
+            PmremKernel::GgxConvolution => pmrem::ggx_convolution(
+                constant,
+                Vec3::Z,
+                self.roughness,
+                self.lod_bias,
+                self.ggx_samples,
+            ),
+            PmremKernel::SphericalGaussianBlur => pmrem::spherical_gaussian_blur(
+                constant,
+                Vec3::Z,
+                self.sigma,
+                self.samples,
+            ),
+            PmremKernel::GgxIntegration => pmrem::ggx_integration(
+                constant,
+                Vec3::Z,
+                self.roughness,
+                self.source_lod,
+                self.source_size,
+            ),
+        }
+    }
+
+    /// Emits a standalone, naga-validated WGSL module.
+    ///
+    /// The module embeds every field as a `const`, the frozen environment
+    /// bindings ([`ENV_MAP_BINDINGS_WGSL`]) and the complete PMREM kernel
+    /// library ([`PMREM_WGSL`]), and returns the selected kernel from a
+    /// `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl PmremNode — 1:1 port of Three.js r188 PMREMGenerator / PMREMUtils\n",
+        );
+        wgsl.push_str("// CONTRACTS.md §9.4: env_map @binding(8) @group(1), env_sampler @binding(9) @group(1).\n\n");
+        wgsl.push_str(ENV_MAP_BINDINGS_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(PMREM_WGSL);
+        wgsl.push('\n');
+        wgsl.push_str(&wgsl_f32_const("ROUGHNESS", self.roughness));
+        wgsl.push_str(&wgsl_f32_const("LOD_BIAS", self.lod_bias));
+        wgsl.push_str(&wgsl_f32_const("SOURCE_LOD", self.source_lod));
+        wgsl.push_str(&format!("const SOURCE_SIZE: u32 = {}u;\n", self.source_size));
+        wgsl.push_str(&wgsl_f32_const("SIGMA", self.sigma));
+        wgsl.push_str(&format!("const GGX_SAMPLES: u32 = {}u;\n", self.ggx_samples));
+        wgsl.push_str(&format!("const SAMPLES: u32 = {}u;\n", self.samples));
+        wgsl.push_str(&wgsl_f32_const("MAX_LOD", self.max_lod));
+        wgsl.push_str(&wgsl_f32_const("SIZE", self.size));
+        wgsl.push('\n');
+        wgsl.push_str(
+            "@fragment\nfn main(@location(0) direction: vec3<f32>) -> @location(0) vec4<f32> {\n",
+        );
+        match self.kernel {
+            PmremKernel::GgxConvolution => {
+                wgsl.push_str("    let color = ggx_convolution(env_map, env_sampler, direction, ROUGHNESS, LOD_BIAS, GGX_SAMPLES);\n");
+            }
+            PmremKernel::SphericalGaussianBlur => {
+                wgsl.push_str("    let color = spherical_gaussian_blur(env_map, env_sampler, direction, SIGMA, SAMPLES);\n");
+            }
+            PmremKernel::GgxIntegration => {
+                wgsl.push_str("    let color = ggx_integration(env_map, env_sampler, direction, ROUGHNESS, SOURCE_LOD, SOURCE_SIZE);\n");
+            }
+        }
+        wgsl.push_str("    return vec4<f32>(color, 1.0);\n}\n");
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+// ============================================================================
+// WGSL emission — standalone naga-validated clearcoat lobe
+// ============================================================================
+//
+// The `*_WGSL` constants below are 1:1 transcriptions of the clearcoat blocks
+// of r188 `src/nodes/functions/PhysicalLightingModel.js`:
+//
+// | Upstream (r188)                              | Rust |
+// | -------------------------------------------- | --- |
+// | `PhysicalLightingModel.direct` (clearcoat)   | [`CLEARCOAT_BRDF_WGSL`], [`CLEARCOAT_DIRECT_WGSL`] |
+// | `PhysicalLightingModel.indirectRadiance`     | [`CLEARCOAT_RADIANCE_DIRECTION_WGSL`] |
+// | `PhysicalLightingModel.indirectSpecular`     | [`CLEARCOAT_INDIRECT_WGSL`] |
+// | `PhysicalLightingModel.ambientOcclusion`     | [`CLEARCOAT_SPECULAR_OCCLUSION_WGSL`] |
+// | `PhysicalLightingModel.finish` (clearcoat)   | [`CLEARCOAT_FINISH_WGSL`] |
+//
+// The lobe reuses the Cook-Torrance BRDF library (`BRDF_GGX`, `F_Schlick`)
+// from the BRDF section. Every emitted WGSL string is parsed and validated by
+// naga in the unit tests below (`clearcoat_validates`).
+
+/// Clearcoat specular BRDF: `BRDF_GGX` with `clearcoatF0 = vec3(0.04)` and
+/// `clearcoatF90 = 1.0`.
+///
+/// 1:1 transcription of the clearcoat `BRDF_GGX` call in r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`direct`). The iridescence
+/// and anisotropy defines are hard-coded `false` (the clearcoat lobe is always
+/// isotropic).
+pub const CLEARCOAT_BRDF_WGSL: &str = r"fn clearcoat_brdf(light_direction: vec3<f32>, clearcoat_roughness: f32, clearcoat_normal: vec3<f32>, view_direction: vec3<f32>) -> vec3<f32> {
+    return brdf_ggx(light_direction, vec3<f32>(0.04), 1.0, clearcoat_roughness, clearcoat_normal, view_direction, false, 0.0, vec3<f32>(0.0), false, 1.0, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0));
+}
+";
+
+/// Direct clearcoat specular: `dotNLcc * lightColor * clearcoat_brdf(...)`.
+///
+/// 1:1 transcription of r188 `PhysicalLightingModel.direct` (clearcoat block).
+pub const CLEARCOAT_DIRECT_WGSL: &str = r"fn clearcoat_direct(light_direction: vec3<f32>, light_color: vec3<f32>, clearcoat_roughness: f32, clearcoat_normal: vec3<f32>, view_direction: vec3<f32>) -> vec3<f32> {
+    let dot_nlcc = clamp(dot(clearcoat_normal, light_direction), 0.0, 1.0);
+    let cc_irradiance = dot_nlcc * light_color;
+    return cc_irradiance * clearcoat_brdf(light_direction, clearcoat_roughness, clearcoat_normal, view_direction);
+}
+";
+
+/// World-space clearcoat radiance lookup direction.
+///
+/// 1:1 transcription of r188 `PhysicalLightingModel.indirectRadiance` →
+/// `radianceAlong(reflect(-V, Ncc), Ncc, clearcoatRoughness)`.
+pub const CLEARCOAT_RADIANCE_DIRECTION_WGSL: &str = r"fn clearcoat_radiance_direction(view_direction: vec3<f32>, clearcoat_normal: vec3<f32>, clearcoat_roughness: f32, camera_world_matrix: mat4x4<f32>) -> vec3<f32> {
+    let reflect_vec = reflect(-view_direction, clearcoat_normal);
+    let r2 = clearcoat_roughness * clearcoat_roughness;
+    let r4 = r2 * r2;
+    let direction = normalize(mix(reflect_vec, clearcoat_normal, r4));
+    let world = camera_world_matrix * vec4<f32>(direction, 0.0);
+    return normalize(world.xyz);
+}
+";
+
+/// Indirect clearcoat specular: `clearcoatRadiance * EnvironmentBRDF(...)`.
+///
+/// 1:1 transcription of r188 `PhysicalLightingModel.indirectSpecular`
+/// (clearcoat block). `dfg` is the precomputed DFG LUT sample
+/// `(roughness, dotNV)`; the AST emitter supplies it from the PMREM DFG
+/// texture, so the WGSL module needs no texture binding.
+pub const CLEARCOAT_INDIRECT_WGSL: &str = r"fn clearcoat_indirect(clearcoat_radiance: vec3<f32>, dfg: vec2<f32>, clearcoat_normal: vec3<f32>, view_direction: vec3<f32>) -> vec3<f32> {
+    let clearcoat_env = vec3<f32>(0.04) * dfg.x + vec3<f32>(dfg.y);
+    return clearcoat_radiance * clearcoat_env;
+}
+";
+
+/// Clearcoat specular occlusion: `computeSpecularOcclusion(Ncc, clearcoatRoughness)`.
+///
+/// 1:1 transcription of r188 `PhysicalLightingModel.ambientOcclusion`
+/// (clearcoat block), including the `exp2(-(1 + 16 * roughness))` exponent.
+pub const CLEARCOAT_SPECULAR_OCCLUSION_WGSL: &str = r"fn clearcoat_specular_occlusion(clearcoat_normal: vec3<f32>, view_direction: vec3<f32>, ambient_occlusion: f32, clearcoat_roughness: f32) -> f32 {
+    let dot_nv = clamp(dot(clearcoat_normal, view_direction), 0.0, 1.0);
+    let ao_nv = dot_nv + ambient_occlusion;
+    let ao_exp = exp2(-(1.0 - clearcoat_roughness * -16.0));
+    return clamp(ambient_occlusion - (1.0 - pow(ao_nv, ao_exp)), 0.0, 1.0);
+}
+";
+
+/// Final clearcoat accumulation.
+///
+/// 1:1 transcription of r188 `PhysicalLightingModel.finish` (clearcoat block):
+/// `outgoingLight * (1 - clearcoat * Fcc) + (direct + indirect) * clearcoat`.
+pub const CLEARCOAT_FINISH_WGSL: &str = r"fn clearcoat_finish(outgoing_light: vec3<f32>, clearcoat: f32, clearcoat_specular_direct: vec3<f32>, clearcoat_specular_indirect: vec3<f32>, clearcoat_normal: vec3<f32>, view_direction: vec3<f32>) -> vec3<f32> {
+    let dot_nvcc = clamp(dot(clearcoat_normal, view_direction), 0.0, 1.0);
+    let fcc = f_schlick(vec3<f32>(0.04), 1.0, dot_nvcc);
+    return outgoing_light * (1.0 - clearcoat * fcc) + (clearcoat_specular_direct + clearcoat_specular_indirect) * clearcoat;
+}
+";
+
+/// Emits the complete standalone clearcoat function library (no entry point).
+///
+/// Concatenates the Cook-Torrance BRDF prelude ([`BRDF_CONSTS_WGSL`]) and the
+/// `D_GGX` / `V_GGX_SmithCorrelated` / `F_Schlick` / `BRDF_GGX` transcriptions
+/// the lobe depends on, followed by the clearcoat functions in dependency
+/// order.
+#[must_use]
+pub fn clearcoat_library_wgsl() -> String {
+    let mut wgsl = String::new();
+    wgsl.push_str(BRDF_CONSTS_WGSL);
+    wgsl.push('\n');
+    for snippet in [
+        D_GGX_WGSL,
+        V_GGX_SMITH_CORRELATED_WGSL,
+        F_SCHLICK_WGSL,
+        V_GGX_SMITH_CORRELATED_ANISOTROPIC_WGSL,
+        D_GGX_ANISOTROPIC_WGSL,
+        BRDF_GGX_WGSL,
+        CLEARCOAT_BRDF_WGSL,
+        CLEARCOAT_DIRECT_WGSL,
+        CLEARCOAT_RADIANCE_DIRECTION_WGSL,
+        CLEARCOAT_INDIRECT_WGSL,
+        CLEARCOAT_SPECULAR_OCCLUSION_WGSL,
+        CLEARCOAT_FINISH_WGSL,
+    ] {
+        wgsl.push_str(snippet);
+        wgsl.push('\n');
+    }
+    wgsl
+}
+
+/// A standalone clearcoat lobe node.
+///
+/// 1:1 port of the clearcoat blocks of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`direct`,
+/// `indirectRadiance`, `indirectSpecular`, `ambientOcclusion`, `finish`). The
+/// three material properties — [`ClearcoatNode::clearcoat`],
+/// [`ClearcoatNode::clearcoat_roughness`], [`ClearcoatNode::clearcoat_normal`]
+/// — are the upstream `PropertyNode`s `Clearcoat` / `ClearcoatRoughness` /
+/// `clearcoatNormalView` (`src/nodes/core/PropertyNode.js`,
+/// `src/nodes/accessors/Normal.js`).
+///
+/// [`ClearcoatNode::evaluate`] is the CPU reference;
+/// [`ClearcoatNode::emit_wgsl`] emits a standalone naga-validatable WGSL
+/// module that exercises every clearcoat function.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct ClearcoatNode {
+    /// Clearcoat strength (`Clearcoat`, float).
+    pub clearcoat: f32,
+    /// Clearcoat roughness (`ClearcoatRoughness`, float).
+    pub clearcoat_roughness: f32,
+    /// Clearcoat view-space normal (`clearcoatNormalView`, vec3).
+    pub clearcoat_normal: Vec3,
+    /// View direction, surface → camera (vec3).
+    pub view_direction: Vec3,
+    /// Light direction, view space (vec3) — direct term.
+    pub light_direction: Vec3,
+    /// Light colour (vec3) — direct term.
+    pub light_color: Vec3,
+    /// Accumulated clearcoat radiance (vec3) — indirect term.
+    pub clearcoat_radiance: Vec3,
+    /// Outgoing light before the clearcoat lobe (vec3).
+    pub outgoing_light: Vec3,
+    /// Ambient occlusion (float).
+    pub ambient_occlusion: f32,
+}
+
+impl Default for ClearcoatNode {
+    fn default() -> Self {
+        Self {
+            // `MeshPhysicalMaterial` defaults: clearcoat = 0, clearcoatRoughness = 0.
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.0,
+            clearcoat_normal: Vec3::Z,
+            view_direction: Vec3::Z,
+            light_direction: Vec3::Z,
+            light_color: Vec3::ONE,
+            clearcoat_radiance: Vec3::ZERO,
+            outgoing_light: Vec3::ZERO,
+            ambient_occlusion: 1.0,
+        }
+    }
+}
+
+impl ClearcoatNode {
+    /// Creates the default clearcoat node (`MeshPhysicalMaterial` defaults,
+    /// normal-aligned geometry).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference: direct clearcoat specular.
+    #[must_use]
+    pub fn direct(&self) -> Vec3 {
+        clearcoat::direct(
+            self.light_direction,
+            self.light_color,
+            self.clearcoat_roughness,
+            self.clearcoat_normal,
+            self.view_direction,
+        )
+    }
+
+    /// CPU reference: indirect clearcoat specular (`radiance * EnvironmentBRDF`).
+    #[must_use]
+    pub fn indirect(&self) -> Vec3 {
+        clearcoat::indirect(
+            self.clearcoat_radiance,
+            self.clearcoat_roughness,
+            self.clearcoat_normal,
+            self.view_direction,
+        )
+    }
+
+    /// CPU reference: clearcoat specular occlusion.
+    #[must_use]
+    pub fn specular_occlusion(&self) -> f32 {
+        clearcoat::specular_occlusion(
+            self.clearcoat_normal,
+            self.view_direction,
+            self.ambient_occlusion,
+            self.clearcoat_roughness,
+        )
+    }
+
+    /// CPU reference: world-space clearcoat radiance lookup direction.
+    #[must_use]
+    pub fn radiance_direction(&self, camera_world_matrix: &Mat4) -> Vec3 {
+        clearcoat::radiance_direction(
+            self.view_direction,
+            self.clearcoat_normal,
+            self.clearcoat_roughness,
+            camera_world_matrix,
+        )
+    }
+
+    /// CPU reference: full lobe evaluation.
+    ///
+    /// Computes `finish(outgoing_light, clearcoat, direct, indirect * ao)` —
+    /// the direct specular, the occluded indirect specular, and the final
+    /// Fresnel-modulated accumulation.
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        let direct = self.direct();
+        let indirect = self.indirect() * self.specular_occlusion();
+        clearcoat::finish(
+            self.outgoing_light,
+            self.clearcoat,
+            direct,
+            indirect,
+            self.clearcoat_normal,
+            self.view_direction,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const` (the DFG LUT sample is
+    /// computed from `clearcoat_roughness` and `dot(Ncc, V)` so the WGSL and
+    /// the CPU reference agree exactly), defines the complete clearcoat
+    /// function library ([`clearcoat_library_wgsl`]) and returns the finished
+    /// lobe from a `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let dot_nvcc = self
+            .clearcoat_normal
+            .dot(self.view_direction)
+            .clamp(0.0, 1.0);
+        let dfg = ibl::dfg_lut(self.clearcoat_roughness, dot_nvcc);
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl ClearcoatNode — 1:1 port of Three.js r188 `src/nodes/functions/PhysicalLightingModel.js` (clearcoat lobe)\n",
+        );
+        wgsl.push_str("// Clearcoat: BRDF_GGX(F0=0.04, F90=1) direct + EnvironmentBRDF indirect, F_Schlick finish\n");
+        // Embedded per-object parameters (upstream `reference(...)` inputs).
+        wgsl.push_str(&wgsl_vec3_const("LIGHT_DIRECTION", self.light_direction));
+        wgsl.push_str(&wgsl_vec3_const("LIGHT_COLOR", self.light_color));
+        wgsl.push_str(&wgsl_f32_const("CLEARCOAT", self.clearcoat));
+        wgsl.push_str(&wgsl_f32_const("CLEARCOAT_ROUGHNESS", self.clearcoat_roughness));
+        wgsl.push_str(&wgsl_vec3_const("CLEARCOAT_NORMAL", self.clearcoat_normal));
+        wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
+        wgsl.push_str(&wgsl_vec3_const("CLEARCOAT_RADIANCE", self.clearcoat_radiance));
+        wgsl.push_str(&wgsl_vec3_const("OUTGOING_LIGHT", self.outgoing_light));
+        wgsl.push_str(&wgsl_f32_const("AMBIENT_OCCLUSION", self.ambient_occlusion));
+        let dfg_const = format!(
+            "const DFG: vec2<f32> = vec2<f32>({}, {});\n",
+            wgsl_float_literal(dfg.x),
+            wgsl_float_literal(dfg.y)
+        );
+        wgsl.push_str(&dfg_const);
+        wgsl.push('\n');
+        wgsl.push_str(&clearcoat_library_wgsl());
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let direct = clearcoat_direct(LIGHT_DIRECTION, LIGHT_COLOR, CLEARCOAT_ROUGHNESS, CLEARCOAT_NORMAL, VIEW_DIRECTION);
+    let indirect = clearcoat_indirect(CLEARCOAT_RADIANCE, DFG, CLEARCOAT_NORMAL, VIEW_DIRECTION);
+    let ao = clearcoat_specular_occlusion(CLEARCOAT_NORMAL, VIEW_DIRECTION, AMBIENT_OCCLUSION, CLEARCOAT_ROUGHNESS);
+    let out = clearcoat_finish(OUTGOING_LIGHT, CLEARCOAT, direct, indirect * ao, CLEARCOAT_NORMAL, VIEW_DIRECTION);
+    return vec4<f32>(out, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+// ============================================================================
+// WGSL emission — transmission + volume attenuation (`PhysicalLightingModel.js`)
+// ============================================================================
+//
+// The `*_WGSL` constants below are 1:1 transcriptions of the upstream r188
+// `src/nodes/functions/PhysicalLightingModel.js` transmission block
+// (`getVolumeTransmissionRay`, `applyIorToRoughness`, `volumeAttenuation`,
+// `getIBLVolumeRefraction`) together with the `EnvironmentBRDF.js` /
+// `DFGLUT.js` helpers they call. [`TransmissionNode`],
+// [`VolumeAttenuationNode`] and [`VolumeTransmissionRayNode`] wrap the same
+// math in self-contained node structs (CPU reference + `emit_wgsl` +
+// `validate`), mirroring the `BrdfGgxNode` / `ClearcoatNode` pattern.
+//
+// The transmission framebuffer (`backdrop`) and the DFG LUT are bound at
+// bind-group-1 slots 11..14 — the first free slots after the frozen
+// CONTRACTS.md §9.4 layout (bindings 0..10). Every emitted WGSL string is
+// parsed and validated by naga in the unit tests below
+// (`transmission_validates`).
+
+/// Bindings for the standalone transmission module.
+///
+/// `backdrop` is the renderer's transmissive framebuffer (the texture the
+/// refracted ray samples); `dfg_lut` is the 16×16 RG16F DFG LUT used by
+/// `EnvironmentBRDF`. Slots 11..14 are the first free bind-group-1 slots after
+/// the frozen CONTRACTS.md §9.4 layout (`base_color` .. `shadow_map`).
+pub const TRANSMISSION_BINDINGS_WGSL: &str = r"// Transmission framebuffer (the renderer's transmissive backdrop).
+@binding(11) @group(1) var backdrop: texture_2d<f32>;
+@binding(12) @group(1) var backdrop_sampler: sampler;
+// Precomputed DFG LUT (RG16F, 16x16) for EnvironmentBRDF.
+@binding(13) @group(1) var dfg_lut: texture_2d<f32>;
+@binding(14) @group(1) var dfg_sampler: sampler;
+";
+
+/// `getVolumeTransmissionRay(n, v, thickness, ior, modelMatrix)`.
+///
+/// ```text
+/// refractionVector = refract(-v, normalize(n), 1 / ior)
+/// modelScale       = vec3(length(modelMatrix[0].xyz), ...)
+/// return normalize(refractionVector) * (thickness * modelScale)
+/// ```
+///
+/// 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`getVolumeTransmissionRay`).
+/// The thickness is specified in local space, hence the rotation-independent
+/// model-matrix scale extraction.
+pub const GET_VOLUME_TRANSMISSION_RAY_WGSL: &str = r"fn get_volume_transmission_ray(n: vec3<f32>, v: vec3<f32>, thickness: f32, ior: f32, model_matrix: mat4x4<f32>) -> vec3<f32> {
+    let refraction_vector = refract(-v, normalize(n), 1.0 / ior);
+    let model_scale = vec3<f32>(
+        length(model_matrix[0].xyz),
+        length(model_matrix[1].xyz),
+        length(model_matrix[2].xyz)
+    );
+    return normalize(refraction_vector) * (thickness * model_scale);
+}
+";
+
+/// `applyIorToRoughness(roughness, ior)`.
+///
+/// Scales roughness with IOR so that IOR 1.0 means no microfacet refraction and
+/// IOR 1.5 results in the default amount. 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`applyIorToRoughness`).
+pub const APPLY_IOR_TO_ROUGHNESS_WGSL: &str = r"fn apply_ior_to_roughness(roughness: f32, ior: f32) -> f32 {
+    return roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0);
+}
+";
+
+/// `volumeAttenuation(transmissionDistance, attenuationColor, attenuationDistance)`.
+///
+/// Beer's law: `exp(-(-log(attenuationColor) / attenuationDistance) * distance)`.
+/// An `attenuationDistance` of `0` means `+∞` (no attenuation at all). 1:1
+/// transcription of r188 `src/nodes/functions/PhysicalLightingModel.js`
+/// (`volumeAttenuation`).
+pub const VOLUME_ATTENUATION_WGSL: &str = r"fn volume_attenuation(transmission_distance: f32, attenuation_color: vec3<f32>, attenuation_distance: f32) -> vec3<f32> {
+    if (attenuation_distance != 0.0) {
+        let attenuation_coefficient = -log(attenuation_color) / attenuation_distance;
+        return exp(-attenuation_coefficient * transmission_distance);
+    }
+    return vec3<f32>(1.0);
+}
+";
+
+/// `getTransmissionSample(fragCoord, roughness, ior, viewport, screenSize)`.
+///
+/// Samples the transmissive framebuffer at the refracted coordinates with a
+/// roughness-derived LOD. 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`getTransmissionSample`),
+/// with `textureBicubicLevel` lowered to the hardware `textureSampleLevel`
+/// (the bicubic kernel is a TSL-level filter, not a WGSL builtin).
+pub const GET_TRANSMISSION_SAMPLE_WGSL: &str = r"fn get_transmission_sample(frag_coord: vec2<f32>, roughness: f32, ior: f32, viewport: vec4<f32>, screen_size: vec2<f32>) -> vec4<f32> {
+    let uv = (frag_coord * viewport.zw + viewport.xy) / screen_size;
+    let lod = log2(viewport.z) * apply_ior_to_roughness(roughness, ior);
+    return textureSampleLevel(backdrop, backdrop_sampler, uv, lod);
+}
+";
+
+/// `EnvironmentBRDF` + `DFGLUT` (texture-bound variant).
+///
+/// 1:1 transcription of r188 `src/nodes/functions/BSDF/EnvironmentBRDF.js`
+/// (`EnvironmentBRDF`) and `src/nodes/functions/BSDF/DFGLUT.js` (`DFGLUT`),
+/// sampling the RG16F DFG LUT bound by [`TRANSMISSION_BINDINGS_WGSL`]. The
+/// CPU reference is [`ibl::environment_brdf`] / [`ibl::dfg_lut`].
+pub const ENVIRONMENT_BRDF_WGSL: &str = r"fn environment_brdf(dot_nv: f32, specular_color: vec3<f32>, specular_f90: f32, roughness: f32) -> vec3<f32> {
+    let fab = dfg_lut_sample(roughness, dot_nv);
+    return specular_color * vec3<f32>(fab.x) + vec3<f32>(specular_f90 * fab.y);
+}
+fn dfg_lut_sample(roughness: f32, dot_nv: f32) -> vec2<f32> {
+    let uv = vec2<f32>(clamp(roughness, 0.0, 1.0), clamp(dot_nv, 0.0, 1.0));
+    return textureSampleLevel(dfg_lut, dfg_sampler, uv, 0.0).rg;
+}
+";
+
+/// `getIBLVolumeRefraction(...)`.
+///
+/// The full transmission evaluation: refracts the view ray through the volume
+/// (with optional three-sample dispersion), projects the exit point onto the
+/// framebuffer, samples the backdrop, applies Beer's-law attenuation and mixes
+/// in the specular environment BRDF. 1:1 transcription of r188
+/// `src/nodes/functions/PhysicalLightingModel.js` (`getIBLVolumeRefraction`),
+/// including the `dispersion != 0` three-IOR loop and the alpha modulation
+/// `1 - (1 - transmittedLight.a) * transmittanceFactor`.
+pub const GET_IBL_VOLUME_REFRACTION_WGSL: &str = r"fn get_ibl_volume_refraction(n: vec3<f32>, v: vec3<f32>, roughness: f32, diffuse_color: vec3<f32>, specular_color: vec3<f32>, specular_f90: f32, position: vec3<f32>, model_matrix: mat4x4<f32>, view_matrix: mat4x4<f32>, proj_matrix: mat4x4<f32>, ior: f32, thickness: f32, attenuation_color: vec3<f32>, attenuation_distance: f32, dispersion: f32, viewport: vec4<f32>, screen_size: vec2<f32>) -> vec4<f32> {
+    var transmitted_light: vec4<f32>;
+    var transmittance: vec3<f32>;
+    if (dispersion != 0.0) {
+        transmitted_light = vec4<f32>(0.0);
+        transmittance = vec3<f32>(0.0);
+        let half_spread = (ior - 1.0) * (dispersion * 0.025);
+        let iors = vec3<f32>(ior - half_spread, ior, ior + half_spread);
+        for (var i = 0u; i < 3u; i = i + 1u) {
+            let ior_i = iors[i];
+            let transmission_ray = get_volume_transmission_ray(n, v, thickness, ior_i, model_matrix);
+            let refracted_ray_exit = position + transmission_ray;
+            let ndc_pos = proj_matrix * (view_matrix * vec4<f32>(refracted_ray_exit, 1.0));
+            var refraction_coords = vec2<f32>(ndc_pos.x / ndc_pos.w, ndc_pos.y / ndc_pos.w);
+            refraction_coords = refraction_coords + vec2<f32>(1.0);
+            refraction_coords = refraction_coords / 2.0;
+            refraction_coords = vec2<f32>(refraction_coords.x, 1.0 - refraction_coords.y);
+            let transmission_sample = get_transmission_sample(refraction_coords, roughness, ior_i, viewport, screen_size);
+            transmitted_light[i] = transmission_sample[i];
+            transmitted_light.w = transmitted_light.w + transmission_sample.w;
+            transmittance[i] = diffuse_color[i] * volume_attenuation(length(transmission_ray), attenuation_color, attenuation_distance)[i];
+        }
+        transmitted_light.w = transmitted_light.w / 3.0;
+    } else {
+        let transmission_ray = get_volume_transmission_ray(n, v, thickness, ior, model_matrix);
+        let refracted_ray_exit = position + transmission_ray;
+        let ndc_pos = proj_matrix * (view_matrix * vec4<f32>(refracted_ray_exit, 1.0));
+        var refraction_coords = vec2<f32>(ndc_pos.x / ndc_pos.w, ndc_pos.y / ndc_pos.w);
+        refraction_coords = refraction_coords + vec2<f32>(1.0);
+        refraction_coords = refraction_coords / 2.0;
+        refraction_coords = vec2<f32>(refraction_coords.x, 1.0 - refraction_coords.y);
+        transmitted_light = get_transmission_sample(refraction_coords, roughness, ior, viewport, screen_size);
+        transmittance = diffuse_color * volume_attenuation(length(transmission_ray), attenuation_color, attenuation_distance);
+    }
+    let attenuated_color = transmittance * transmitted_light.xyz;
+    let dot_nv = clamp(dot(n, v), 0.0, 1.0);
+    let f = environment_brdf(dot_nv, specular_color, specular_f90, roughness);
+    let transmittance_factor = (transmittance.x + transmittance.y + transmittance.z) / 3.0;
+    let alpha = 1.0 - (1.0 - transmitted_light.w) * transmittance_factor;
+    let rgb = vec3<f32>(1.0) - f;
+    return vec4<f32>(rgb * attenuated_color, alpha);
+}
+";
+
+/// Emits the complete standalone transmission function library (no bindings,
+/// no entry point).
+///
+/// Concatenates [`GET_VOLUME_TRANSMISSION_RAY_WGSL`],
+/// [`APPLY_IOR_TO_ROUGHNESS_WGSL`], [`VOLUME_ATTENUATION_WGSL`],
+/// [`GET_TRANSMISSION_SAMPLE_WGSL`], [`ENVIRONMENT_BRDF_WGSL`] and
+/// [`GET_IBL_VOLUME_REFRACTION_WGSL`] in dependency order. Pair it with
+/// [`TRANSMISSION_BINDINGS_WGSL`] (the library references the `backdrop` and
+/// `dfg_lut` textures).
+#[must_use]
+pub fn transmission_library_wgsl() -> String {
+    let mut wgsl = String::new();
+    for snippet in [
+        GET_VOLUME_TRANSMISSION_RAY_WGSL,
+        APPLY_IOR_TO_ROUGHNESS_WGSL,
+        VOLUME_ATTENUATION_WGSL,
+        GET_TRANSMISSION_SAMPLE_WGSL,
+        ENVIRONMENT_BRDF_WGSL,
+        GET_IBL_VOLUME_REFRACTION_WGSL,
+    ] {
+        wgsl.push_str(snippet);
+        wgsl.push('\n');
+    }
+    wgsl
+}
+
+/// Formats a `vec2<f32>` constructor expression.
+#[inline]
+fn transmission_wgsl_vec2_expr(v: Vec2) -> String {
+    format!(
+        "vec2<f32>({}, {})",
+        wgsl_float_literal(v.x),
+        wgsl_float_literal(v.y)
+    )
+}
+
+/// Formats a `vec4<f32>` constructor expression.
+#[inline]
+fn transmission_wgsl_vec4_expr(v: Vec4) -> String {
+    format!(
+        "vec4<f32>({}, {}, {}, {})",
+        wgsl_float_literal(v.x),
+        wgsl_float_literal(v.y),
+        wgsl_float_literal(v.z),
+        wgsl_float_literal(v.w)
+    )
+}
+
+/// Formats a `const` declaration holding a `vec2<f32>`.
+#[inline]
+fn transmission_wgsl_vec2_const(name: &str, v: Vec2) -> String {
+    format!(
+        "const {name}: vec2<f32> = {};\n",
+        transmission_wgsl_vec2_expr(v)
+    )
+}
+
+/// Formats a `const` declaration holding a `vec4<f32>`.
+#[inline]
+fn transmission_wgsl_vec4_const(name: &str, v: Vec4) -> String {
+    format!(
+        "const {name}: vec4<f32> = {};\n",
+        transmission_wgsl_vec4_expr(v)
+    )
+}
+
+/// Formats a `const` declaration holding a `mat4x4<f32>` (column-major).
+#[inline]
+fn transmission_wgsl_mat4_const(name: &str, m: Mat4) -> String {
+    format!(
+        "const {name}: mat4x4<f32> = mat4x4<f32>(\n    {},\n    {},\n    {},\n    {}\n);\n",
+        transmission_wgsl_vec4_expr(m.x_axis),
+        transmission_wgsl_vec4_expr(m.y_axis),
+        transmission_wgsl_vec4_expr(m.z_axis),
+        transmission_wgsl_vec4_expr(m.w_axis),
+    )
+}
+
+/// A standalone volume-transmission-ray node.
+///
+/// 1:1 port of r188 `src/nodes/functions/PhysicalLightingModel.js`
+/// (`getVolumeTransmissionRay`). [`VolumeTransmissionRayNode::evaluate`] is
+/// the CPU reference; [`VolumeTransmissionRayNode::emit_wgsl`] emits a
+/// standalone naga-validatable WGSL module.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct VolumeTransmissionRayNode {
+    /// View-space geometric normal.
+    pub normal: Vec3,
+    /// View direction (surface → camera).
+    pub view_direction: Vec3,
+    /// Volume thickness in local space.
+    pub thickness: f32,
+    /// Index of refraction (air = `1.0`).
+    pub ior: f32,
+    /// Object world matrix (only its rotation-independent scale is read).
+    pub model_matrix: Mat4,
+}
+
+impl Default for VolumeTransmissionRayNode {
+    fn default() -> Self {
+        Self {
+            normal: Vec3::Z,
+            view_direction: Vec3::Z,
+            thickness: 1.0,
+            ior: 1.5,
+            model_matrix: Mat4::IDENTITY,
+        }
+    }
+}
+
+impl VolumeTransmissionRayNode {
+    /// Creates the default dielectric ray node (normal-aligned geometry,
+    /// `thickness = 1`, `ior = 1.5`, identity model matrix).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation (`get_volume_transmission_ray(...)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        lobes::get_volume_transmission_ray(
+            self.normal,
+            self.view_direction,
+            self.thickness,
+            self.ior,
+            &self.model_matrix,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, defines
+    /// [`GET_VOLUME_TRANSMISSION_RAY_WGSL`] and returns the ray from a
+    /// `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl VolumeTransmissionRayNode — 1:1 port of Three.js r188 `src/nodes/functions/PhysicalLightingModel.js` (getVolumeTransmissionRay)\n",
+        );
+        wgsl.push_str(&wgsl_vec3_const("NORMAL", self.normal));
+        wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
+        wgsl.push_str(&wgsl_f32_const("THICKNESS", self.thickness));
+        wgsl.push_str(&wgsl_f32_const("IOR", self.ior));
+        wgsl.push_str(&transmission_wgsl_mat4_const("MODEL_MATRIX", self.model_matrix));
+        wgsl.push('\n');
+        wgsl.push_str(GET_VOLUME_TRANSMISSION_RAY_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let ray = get_volume_transmission_ray(NORMAL, VIEW_DIRECTION, THICKNESS, IOR, MODEL_MATRIX);
+    return vec4<f32>(ray, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// A standalone Beer's-law volume-attenuation node.
+///
+/// 1:1 port of r188 `src/nodes/functions/PhysicalLightingModel.js`
+/// (`volumeAttenuation`). [`VolumeAttenuationNode::evaluate`] is the CPU
+/// reference; [`VolumeAttenuationNode::emit_wgsl`] emits a standalone
+/// naga-validatable WGSL module.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct VolumeAttenuationNode {
+    /// Distance travelled through the volume.
+    pub transmission_distance: f32,
+    /// Per-channel attenuation colour (linear RGB).
+    pub attenuation_color: Vec3,
+    /// Attenuation distance (`0` = no attenuation, the `+∞` limit).
+    pub attenuation_distance: f32,
+}
+
+impl Default for VolumeAttenuationNode {
+    fn default() -> Self {
+        Self {
+            transmission_distance: 1.0,
+            attenuation_color: Vec3::ONE,
+            attenuation_distance: f32::INFINITY,
+        }
+    }
+}
+
+impl VolumeAttenuationNode {
+    /// Creates the default unattenuated node (white colour, `+∞` distance).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation (`volume_attenuation(...)`).
+    #[must_use]
+    pub fn evaluate(&self) -> Vec3 {
+        lobes::volume_attenuation(
+            self.transmission_distance,
+            self.attenuation_color,
+            self.attenuation_distance,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, defines
+    /// [`VOLUME_ATTENUATION_WGSL`] and returns the transmittance from a
+    /// `@fragment` smoke-test entry point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl VolumeAttenuationNode — 1:1 port of Three.js r188 `src/nodes/functions/PhysicalLightingModel.js` (volumeAttenuation)\n",
+        );
+        wgsl.push_str("// Beer's law: exp(-(-log(color) / distance) * transmissionDistance)\n");
+        wgsl.push_str(&wgsl_f32_const(
+            "TRANSMISSION_DISTANCE",
+            self.transmission_distance,
+        ));
+        wgsl.push_str(&wgsl_vec3_const("ATTENUATION_COLOR", self.attenuation_color));
+        wgsl.push_str(&wgsl_f32_const(
+            "ATTENUATION_DISTANCE",
+            self.attenuation_distance,
+        ));
+        wgsl.push('\n');
+        wgsl.push_str(VOLUME_ATTENUATION_WGSL);
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let transmittance = volume_attenuation(TRANSMISSION_DISTANCE, ATTENUATION_COLOR, ATTENUATION_DISTANCE);
+    return vec4<f32>(transmittance, 1.0);
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+/// A standalone physical-material transmission node.
+///
+/// 1:1 port of r188 `src/nodes/functions/PhysicalLightingModel.js`
+/// (`getIBLVolumeRefraction`). [`TransmissionNode::evaluate`] is the CPU
+/// reference; [`TransmissionNode::emit_wgsl`] emits a standalone
+/// naga-validatable WGSL module with the complete transmission function
+/// library ([`transmission_library_wgsl`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct TransmissionNode {
+    /// View-space geometric normal.
+    pub normal: Vec3,
+    /// View direction (surface → camera).
+    pub view_direction: Vec3,
+    /// Perceptual roughness (drives the backdrop LOD).
+    pub roughness: f32,
+    /// Diffuse contribution colour (`diffuseContribution`, linear RGB).
+    pub diffuse_color: Vec3,
+    /// Metalness-blended specular colour (`specularColorBlended`).
+    pub specular_color: Vec3,
+    /// Grazing specular `F90`.
+    pub specular_f90: f32,
+    /// World-space surface position.
+    pub position: Vec3,
+    /// Object world matrix.
+    pub model_matrix: Mat4,
+    /// Camera view matrix.
+    pub view_matrix: Mat4,
+    /// Camera projection matrix.
+    pub proj_matrix: Mat4,
+    /// Index of refraction (air = `1.0`).
+    pub ior: f32,
+    /// Volume thickness in local space.
+    pub thickness: f32,
+    /// Per-channel attenuation colour (linear RGB).
+    pub attenuation_color: Vec3,
+    /// Attenuation distance (`0` = no attenuation, the `+∞` limit).
+    pub attenuation_distance: f32,
+    /// Dispersion strength (`0` disables the three-IOR chromatic path).
+    pub dispersion: f32,
+    /// Camera viewport `(x, y, width, height)`.
+    pub viewport: Vec4,
+    /// Framebuffer size `(width, height)`.
+    pub screen_size: Vec2,
+}
+
+impl Default for TransmissionNode {
+    fn default() -> Self {
+        Self {
+            normal: Vec3::Z,
+            view_direction: Vec3::Z,
+            roughness: 0.5,
+            diffuse_color: Vec3::ONE,
+            specular_color: Vec3::splat(0.04),
+            specular_f90: 1.0,
+            position: Vec3::ZERO,
+            model_matrix: Mat4::IDENTITY,
+            view_matrix: Mat4::IDENTITY,
+            proj_matrix: Mat4::IDENTITY,
+            ior: 1.5,
+            thickness: 1.0,
+            attenuation_color: Vec3::ONE,
+            attenuation_distance: f32::INFINITY,
+            dispersion: 0.0,
+            viewport: Vec4::new(0.0, 0.0, 1920.0, 1080.0),
+            screen_size: Vec2::new(1920.0, 1080.0),
+        }
+    }
+}
+
+impl TransmissionNode {
+    /// Creates the default dielectric transmission node (normal-aligned
+    /// geometry, `ior = 1.5`, `thickness = 1`, no dispersion, 1920×1080
+    /// viewport).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// CPU reference evaluation with a mid-gray backdrop sample.
+    ///
+    /// The framebuffer sample is the one external input of
+    /// `getIBLVolumeRefraction`; the default closure returns
+    /// `vec4(0.5, 0.5, 0.5, 1.0)`. Use [`TransmissionNode::evaluate_with`] to
+    /// supply a real sampler.
+    #[must_use]
+    pub fn evaluate(&self) -> Vec4 {
+        self.evaluate_with(|_, _| Vec4::new(0.5, 0.5, 0.5, 1.0))
+    }
+
+    /// CPU reference evaluation with a caller-supplied backdrop sampler.
+    ///
+    /// `sample` mirrors the upstream `getTransmissionSample` closure: it
+    /// receives the refraction UV coordinates and the roughness-derived LOD
+    /// and returns the framebuffer texel.
+    #[must_use]
+    pub fn evaluate_with(&self, sample: impl Fn(Vec2, f32) -> Vec4) -> Vec4 {
+        lobes::get_ibl_volume_refraction(
+            self.normal,
+            self.view_direction,
+            self.roughness,
+            self.diffuse_color,
+            self.specular_color,
+            self.specular_f90,
+            self.position,
+            &self.model_matrix,
+            &self.view_matrix,
+            &self.proj_matrix,
+            self.ior,
+            self.thickness,
+            self.attenuation_color,
+            self.attenuation_distance,
+            self.dispersion,
+            self.viewport.z,
+            sample,
+        )
+    }
+
+    /// Emits a standalone, naga-validatable WGSL module.
+    ///
+    /// The module embeds every field as a `const`, declares the
+    /// [`TRANSMISSION_BINDINGS_WGSL`] backdrop + DFG-LUT textures, defines the
+    /// complete transmission function library and returns
+    /// `get_ibl_volume_refraction(...)` from a `@fragment` smoke-test entry
+    /// point.
+    #[must_use]
+    pub fn emit_wgsl(&self) -> String {
+        let mut wgsl = String::new();
+        wgsl.push_str(
+            "// three-tsl TransmissionNode — 1:1 port of Three.js r188 `src/nodes/functions/PhysicalLightingModel.js` (getIBLVolumeRefraction)\n",
+        );
+        wgsl.push_str("// Transmission: refract -> project -> sample backdrop -> Beer's law -> EnvironmentBRDF\n");
+        wgsl.push_str(TRANSMISSION_BINDINGS_WGSL);
+        wgsl.push('\n');
+        // Embedded per-object parameters (upstream `reference(...)` inputs).
+        wgsl.push_str(&wgsl_vec3_const("NORMAL", self.normal));
+        wgsl.push_str(&wgsl_vec3_const("VIEW_DIRECTION", self.view_direction));
+        wgsl.push_str(&wgsl_f32_const("ROUGHNESS", self.roughness));
+        wgsl.push_str(&wgsl_vec3_const("DIFFUSE_COLOR", self.diffuse_color));
+        wgsl.push_str(&wgsl_vec3_const("SPECULAR_COLOR", self.specular_color));
+        wgsl.push_str(&wgsl_f32_const("SPECULAR_F90", self.specular_f90));
+        wgsl.push_str(&wgsl_vec3_const("POSITION", self.position));
+        wgsl.push_str(&transmission_wgsl_mat4_const("MODEL_MATRIX", self.model_matrix));
+        wgsl.push_str(&transmission_wgsl_mat4_const("VIEW_MATRIX", self.view_matrix));
+        wgsl.push_str(&transmission_wgsl_mat4_const("PROJ_MATRIX", self.proj_matrix));
+        wgsl.push_str(&wgsl_f32_const("IOR", self.ior));
+        wgsl.push_str(&wgsl_f32_const("THICKNESS", self.thickness));
+        wgsl.push_str(&wgsl_vec3_const("ATTENUATION_COLOR", self.attenuation_color));
+        wgsl.push_str(&wgsl_f32_const(
+            "ATTENUATION_DISTANCE",
+            self.attenuation_distance,
+        ));
+        wgsl.push_str(&wgsl_f32_const("DISPERSION", self.dispersion));
+        wgsl.push_str(&transmission_wgsl_vec4_const("VIEWPORT", self.viewport));
+        wgsl.push_str(&transmission_wgsl_vec2_const("SCREEN_SIZE", self.screen_size));
+        wgsl.push('\n');
+        wgsl.push_str(&transmission_library_wgsl());
+        wgsl.push_str(
+            r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    return get_ibl_volume_refraction(
+        NORMAL,
+        VIEW_DIRECTION,
+        ROUGHNESS,
+        DIFFUSE_COLOR,
+        SPECULAR_COLOR,
+        SPECULAR_F90,
+        POSITION,
+        MODEL_MATRIX,
+        VIEW_MATRIX,
+        PROJ_MATRIX,
+        IOR,
+        THICKNESS,
+        ATTENUATION_COLOR,
+        ATTENUATION_DISTANCE,
+        DISPERSION,
+        VIEWPORT,
+        SCREEN_SIZE,
+    );
+}
+",
+        );
+        wgsl
+    }
+
+    /// Emits the WGSL and validates it with naga.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NagaError`] when the emitted module fails to parse or
+    /// validate.
+    pub fn validate(&self) -> Result<ValidatedShader, NagaError> {
+        validate_wgsl(&self.emit_wgsl())
+    }
+}
+
+// ============================================================================
+// Transmission acceptance tests (v0.2.0 — `.three-rs/TASKS/v2_agent_10.json`)
+// ============================================================================
+
+#[cfg(test)]
+#[allow(clippy::float_cmp, clippy::excessive_precision)]
+mod transmission_tests {
+    use super::*;
+    use glam::{Mat4, Vec2, Vec3, Vec4};
+
+    fn approx(a: f32, b: f32, eps: f32) -> bool {
+        (a - b).abs() <= eps
+    }
+
+    fn assert_f32(a: f32, b: f32, eps: f32, ctx: &str) {
+        assert!(
+            approx(a, b, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v3(a: Vec3, b: Vec3, eps: f32, ctx: &str) {
+        assert!(
+            approx(a.x, b.x, eps) && approx(a.y, b.y, eps) && approx(a.z, b.z, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v4(a: Vec4, b: Vec4, eps: f32, ctx: &str) {
+        assert!(
+            approx(a.x, b.x, eps)
+                && approx(a.y, b.y, eps)
+                && approx(a.z, b.z, eps)
+                && approx(a.w, b.w, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v3_finite(a: Vec3, ctx: &str) {
+        assert!(a.is_finite(), "{ctx}: expected finite, got {a:?}");
+    }
+
+    fn assert_v4_finite(a: Vec4, ctx: &str) {
+        assert!(a.is_finite(), "{ctx}: expected finite, got {a:?}");
+    }
+
+    /// The mid-gray backdrop sample used by [`TransmissionNode::evaluate`].
+    fn mid_gray_sample(_: Vec2, _: f32) -> Vec4 {
+        Vec4::new(0.5, 0.5, 0.5, 1.0)
+    }
+
+    /// The acceptance test required by the transmission mission
+    /// (`.three-rs/TASKS/v2_agent_10.json`, `transmission_validates`).
+    #[test]
+    fn transmission_validates() {
+        let node = TransmissionNode::default();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn get_volume_transmission_ray(",
+            "fn apply_ior_to_roughness(",
+            "fn volume_attenuation(",
+            "fn get_transmission_sample(",
+            "fn environment_brdf(",
+            "fn get_ibl_volume_refraction(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        let shader = node.validate().expect("transmission WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // The function names survive naga parsing (integration surface).
+        let names: Vec<&str> = shader
+            .module
+            .functions
+            .iter()
+            .filter_map(|(_, function)| function.name.as_deref())
+            .collect();
+        for function in [
+            "get_volume_transmission_ray",
+            "apply_ior_to_roughness",
+            "volume_attenuation",
+            "get_transmission_sample",
+            "environment_brdf",
+            "get_ibl_volume_refraction",
+        ] {
+            assert!(
+                names.contains(&function),
+                "naga module missing {function}: {names:?}"
+            );
+        }
+
+        // CPU reference parity: default node with the mid-gray backdrop sample.
+        let expected = lobes::get_ibl_volume_refraction(
+            node.normal,
+            node.view_direction,
+            node.roughness,
+            node.diffuse_color,
+            node.specular_color,
+            node.specular_f90,
+            node.position,
+            &node.model_matrix,
+            &node.view_matrix,
+            &node.proj_matrix,
+            node.ior,
+            node.thickness,
+            node.attenuation_color,
+            node.attenuation_distance,
+            node.dispersion,
+            node.viewport.z,
+            mid_gray_sample,
+        );
+        assert_v4(node.evaluate(), expected, 0.0, "transmission default evaluate");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // The complete library (bindings + functions) validates standalone.
+        let library = format!(
+            "{TRANSMISSION_BINDINGS_WGSL}\n{}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    return vec4<f32>(0.0);\n}}\n",
+            transmission_library_wgsl()
+        );
+        validate_wgsl(&library).expect("transmission library must validate");
+
+        // The node is Send + Sync (no interior mutability).
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<TransmissionNode>();
+    }
+
+    #[test]
+    fn transmission_dispersion_validates() {
+        // dispersion != 0 takes the three-IOR chromatic path.
+        let node = TransmissionNode {
+            dispersion: 0.1,
+            ..TransmissionNode::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const DISPERSION: f32 = 0.1;"),
+            "{source}"
+        );
+        node.validate()
+            .expect("dispersion transmission WGSL must validate");
+        assert_v4_finite(node.evaluate(), "dispersion evaluate");
+
+        // A custom sampler round-trips through the evaluation.
+        let sampled = node.evaluate_with(|_, _| Vec4::new(1.0, 0.0, 0.0, 1.0));
+        assert_v4_finite(sampled, "dispersion custom sample");
+
+        // The dispersion path averages the alpha over the three IOR samples.
+        let opaque = node.evaluate_with(|_, _| Vec4::new(0.0, 0.0, 0.0, 1.0));
+        assert_f32(opaque.w, 1.0, 1e-6, "dispersion opaque alpha");
+    }
+
+    #[test]
+    fn volume_attenuation_validates() {
+        // The acceptance test for the Beer's-law lobe.
+        let node = VolumeAttenuationNode::default();
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("fn volume_attenuation("),
+            "missing volume_attenuation:\n{source}"
+        );
+        let shader = node
+            .validate()
+            .expect("volume attenuation WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity: unattenuated by default.
+        assert_v3(
+            node.evaluate(),
+            Vec3::ONE,
+            1e-7,
+            "attenuation default evaluate",
+        );
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // Beer's law: exp(ln(0.5) * d / dist) = 0.5^(d/dist).
+        let beer = VolumeAttenuationNode {
+            transmission_distance: 1.0,
+            attenuation_color: Vec3::splat(0.5),
+            attenuation_distance: 2.0,
+        };
+        beer.validate()
+            .expect("beer's law WGSL must validate");
+        assert_v3(
+            beer.evaluate(),
+            Vec3::splat(std::f32::consts::FRAC_1_SQRT_2),
+            1e-6,
+            "beer's law evaluate",
+        );
+
+        // attenuationDistance == 0 is the +infinity (no attenuation) limit.
+        let none = VolumeAttenuationNode {
+            attenuation_distance: 0.0,
+            ..VolumeAttenuationNode::default()
+        };
+        none.validate()
+            .expect("zero-distance WGSL must validate");
+        assert_v3(none.evaluate(), Vec3::ONE, 1e-7, "zero-distance evaluate");
+
+        // The node is Send + Sync.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<VolumeAttenuationNode>();
+    }
+
+    #[test]
+    fn volume_transmission_ray_validates() {
+        let node = VolumeTransmissionRayNode::default();
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("fn get_volume_transmission_ray("),
+            "missing get_volume_transmission_ray:\n{source}"
+        );
+        let shader = node
+            .validate()
+            .expect("transmission ray WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity: normal-aligned geometry refracts straight back.
+        assert_v3(node.evaluate(), -Vec3::Z, 1e-6, "ray default evaluate");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+
+        // Thickness scales the ray; model-matrix scale is applied.
+        let thick = VolumeTransmissionRayNode {
+            thickness: 2.0,
+            ..VolumeTransmissionRayNode::default()
+        };
+        thick.validate()
+            .expect("thickness ray WGSL must validate");
+        assert_v3(thick.evaluate(), -Vec3::Z * 2.0, 1e-6, "ray thickness");
+
+        let scaled = VolumeTransmissionRayNode {
+            model_matrix: Mat4::from_scale(Vec3::splat(2.0)),
+            ..VolumeTransmissionRayNode::default()
+        };
+        scaled.validate()
+            .expect("scaled ray WGSL must validate");
+        assert_v3(
+            scaled.evaluate(),
+            -Vec3::Z * 2.0,
+            1e-6,
+            "ray model scale",
+        );
+
+        // The node is Send + Sync.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<VolumeTransmissionRayNode>();
+    }
+
+    #[test]
+    fn transmission_wgsl_snippets_validate() {
+        // Every leaf function transcription must parse and validate with naga
+        // in isolation (prelude + snippet + smoke-test entry point).
+        let entry = "\n@fragment\nfn main() -> @location(0) vec4<f32> {\n    return vec4<f32>(0.0);\n}\n";
+        for snippet in [
+            GET_VOLUME_TRANSMISSION_RAY_WGSL,
+            APPLY_IOR_TO_ROUGHNESS_WGSL,
+            VOLUME_ATTENUATION_WGSL,
+        ] {
+            let source = format!("{snippet}{entry}");
+            validate_wgsl(&source).expect("leaf transmission snippet must validate");
+        }
+
+        // Chains that need the texture bindings.
+        let chain = format!(
+            "{TRANSMISSION_BINDINGS_WGSL}\n{GET_VOLUME_TRANSMISSION_RAY_WGSL}\n{APPLY_IOR_TO_ROUGHNESS_WGSL}\n{GET_TRANSMISSION_SAMPLE_WGSL}{entry}"
+        );
+        validate_wgsl(&chain).expect("transmission sample chain must validate");
+
+        let chain = format!("{TRANSMISSION_BINDINGS_WGSL}\n{ENVIRONMENT_BRDF_WGSL}{entry}");
+        validate_wgsl(&chain).expect("environment brdf chain must validate");
+
+        let chain = format!(
+            "{TRANSMISSION_BINDINGS_WGSL}\n{GET_VOLUME_TRANSMISSION_RAY_WGSL}\n{APPLY_IOR_TO_ROUGHNESS_WGSL}\n{VOLUME_ATTENUATION_WGSL}\n{GET_TRANSMISSION_SAMPLE_WGSL}\n{ENVIRONMENT_BRDF_WGSL}\n{GET_IBL_VOLUME_REFRACTION_WGSL}{entry}"
+        );
+        validate_wgsl(&chain).expect("ibl volume refraction chain must validate");
+    }
+
+    #[test]
+    fn transmission_wgsl_float_formatting() {
+        // The transmission nodes embed f32 constants through the shared literal
+        // formatter; special values must stay WGSL-valid.
+        let node = VolumeAttenuationNode {
+            attenuation_distance: f32::INFINITY,
+            ..VolumeAttenuationNode::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(
+            source.contains("const ATTENUATION_DISTANCE: f32 = 3.4028235e38;"),
+            "{source}"
+        );
+        node.validate()
+            .expect("special-float attenuation WGSL must validate");
+
+        let node = TransmissionNode {
+            dispersion: f32::NAN,
+            ..TransmissionNode::default()
+        };
+        let source = node.emit_wgsl();
+        assert!(source.contains("const DISPERSION: f32 = 0.0;"), "{source}");
+        node.validate()
+            .expect("special-float transmission WGSL must validate");
+    }
+}
+
+// ============================================================================
+// Clearcoat acceptance tests (v0.2.0 — `.three-rs/TASKS/v2_agent_09.json`)
+// ============================================================================
+
+#[cfg(test)]
+#[allow(clippy::float_cmp, clippy::excessive_precision)]
+mod clearcoat_tests {
+    use super::*;
+    use glam::{Mat4, Vec3};
+
+    fn approx(a: f32, b: f32, eps: f32) -> bool {
+        (a - b).abs() <= eps
+    }
+
+    fn assert_f32(a: f32, b: f32, eps: f32, ctx: &str) {
+        assert!(
+            approx(a, b, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v3(a: Vec3, b: Vec3, eps: f32, ctx: &str) {
+        assert!(
+            approx(a.x, b.x, eps) && approx(a.y, b.y, eps) && approx(a.z, b.z, eps),
+            "{ctx}: expected {b:?}, got {a:?} (eps {eps})"
+        );
+    }
+
+    fn assert_v3_finite(a: Vec3, ctx: &str) {
+        assert!(a.is_finite(), "{ctx}: expected finite, got {a:?}");
+    }
+
+    /// A configured clearcoat lobe: strength 1, roughness 0.1, normal-aligned.
+    fn configured() -> ClearcoatNode {
+        ClearcoatNode {
+            clearcoat: 1.0,
+            clearcoat_roughness: 0.1,
+            ..ClearcoatNode::default()
+        }
+    }
+
+    /// The acceptance test required by `.three-rs/TASKS/v2_agent_09.json`.
+    #[test]
+    fn clearcoat_validates() {
+        let node = configured();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn clearcoat_brdf(",
+            "fn clearcoat_direct(",
+            "fn clearcoat_radiance_direction(",
+            "fn clearcoat_indirect(",
+            "fn clearcoat_specular_occlusion(",
+            "fn clearcoat_finish(",
+            "fn brdf_ggx(",
+            "fn f_schlick(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        let shader = node.validate().expect("clearcoat WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+        // The function names survive naga parsing (integration surface).
+        let names: Vec<&str> = shader
+            .module
+            .functions
+            .iter()
+            .filter_map(|(_, function)| function.name.as_deref())
+            .collect();
+        for function in [
+            "clearcoat_brdf",
+            "clearcoat_direct",
+            "clearcoat_radiance_direction",
+            "clearcoat_indirect",
+            "clearcoat_specular_occlusion",
+            "clearcoat_finish",
+        ] {
+            assert!(
+                names.contains(&function),
+                "naga module missing {function}: {names:?}"
+            );
+        }
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+    }
+
+    #[test]
+    fn clearcoat_constants() {
+        assert_v3(clearcoat::F0, Vec3::splat(0.04), 0.0, "clearcoat F0");
+        assert_f32(clearcoat::F90, 1.0, 0.0, "clearcoat F90");
+        assert_v3(CLEARCOAT_F0, clearcoat::F0, 0.0, "CLEARCOAT_F0 alias");
+        assert_f32(CLEARCOAT_F90, clearcoat::F90, 0.0, "CLEARCOAT_F90 alias");
+    }
+
+    #[test]
+    fn clearcoat_property_composition() {
+        // MaterialNode CLEARCOAT: clearcoat * clearcoatMap.r.
+        assert_f32(clearcoat::property(0.5, None), 0.5, 0.0, "property no map");
+        assert_f32(clearcoat::property(0.5, Some(0.25)), 0.125, 1e-7, "property map");
+        // MaterialNode CLEARCOAT_ROUGHNESS: roughness * map.g.
+        assert_f32(
+            clearcoat::property_roughness(0.4, None),
+            0.4,
+            0.0,
+            "property roughness no map",
+        );
+        assert_f32(
+            clearcoat::property_roughness(0.4, Some(0.5)),
+            0.2,
+            1e-7,
+            "property roughness map",
+        );
+        // MaterialNode CLEARCOAT_NORMAL: perturbed normal or normalView.
+        let normal = Vec3::Z;
+        assert_v3(
+            clearcoat::property_normal(normal, None),
+            normal,
+            0.0,
+            "property normal no map",
+        );
+        let perturbed = Vec3::new(0.0, 0.0, 1.0).normalize();
+        assert_v3(
+            clearcoat::property_normal(normal, Some(perturbed)),
+            perturbed,
+            0.0,
+            "property normal map",
+        );
+    }
+
+    #[test]
+    fn clearcoat_direct_parity() {
+        // direct == dotNLcc * lightColor * BRDF_GGX(F0, F90, ...).
+        let node = configured();
+        let expected = {
+            let dot_nlcc = node
+                .clearcoat_normal
+                .dot(node.light_direction)
+                .clamp(0.0, 1.0);
+            dot_nlcc
+                * node.light_color
+                * brdf::brdf_ggx(&brdf::GgxParams {
+                    light_direction: node.light_direction,
+                    f0: clearcoat::F0,
+                    f90: clearcoat::F90,
+                    roughness: node.clearcoat_roughness,
+                    normal_view: node.clearcoat_normal,
+                    view_direction: node.view_direction,
+                    ..brdf::GgxParams::default()
+                })
+        };
+        assert_v3(node.direct(), expected, 0.0, "clearcoat direct parity");
+        // Hard-coded sanity: a normal-aligned dielectric highlight is positive
+        // and finite (a low-roughness GGX lobe is a delta-like spike, so the
+        // value can exceed 1 — see `physical_lighting_model_white_diffuse`).
+        let direct = node.direct();
+        assert!(direct.x > 0.0, "direct {direct:?}");
+        assert_v3_finite(direct, "clearcoat direct finite");
+    }
+
+    #[test]
+    fn clearcoat_indirect_parity() {
+        // indirect == clearcoatRadiance * EnvironmentBRDF(dotNVcc, F0, F90, r).
+        let node = ClearcoatNode {
+            clearcoat_radiance: Vec3::new(1.0, 2.0, 3.0),
+            clearcoat_roughness: 0.5,
+            ..ClearcoatNode::default()
+        };
+        let dot_nvcc = node
+            .clearcoat_normal
+            .dot(node.view_direction)
+            .clamp(0.0, 1.0);
+        let expected = node.clearcoat_radiance
+            * ibl::environment_brdf(dot_nvcc, clearcoat::F0, clearcoat::F90, node.clearcoat_roughness);
+        assert_v3(node.indirect(), expected, 0.0, "clearcoat indirect parity");
+        assert_v3_finite(node.indirect(), "clearcoat indirect finite");
+    }
+
+    #[test]
+    fn clearcoat_specular_occlusion_parity() {
+        let node = ClearcoatNode {
+            ambient_occlusion: 0.5,
+            clearcoat_roughness: 0.5,
+            ..ClearcoatNode::default()
+        };
+        let expected = ibl::compute_specular_occlusion(
+            node.clearcoat_normal,
+            node.view_direction,
+            node.ambient_occlusion,
+            node.clearcoat_roughness,
+        );
+        assert_f32(
+            node.specular_occlusion(),
+            expected,
+            0.0,
+            "clearcoat specular occlusion parity",
+        );
+        // AO = 1 is the identity; AO = 0 darkens.
+        let full = ClearcoatNode {
+            ambient_occlusion: 1.0,
+            ..node
+        };
+        assert_f32(full.specular_occlusion(), 1.0, 1e-6, "clearcoat AO identity");
+        let none = ClearcoatNode {
+            ambient_occlusion: 0.0,
+            ..node
+        };
+        assert_f32(none.specular_occlusion(), 0.0, 1e-7, "clearcoat AO zero");
+    }
+
+    #[test]
+    fn clearcoat_finish_formula() {
+        // finish == outgoing * (1 - clearcoat * Fcc) + (direct + indirect) * clearcoat.
+        let node = configured();
+        let direct = node.direct();
+        let indirect = node.indirect();
+        let dot_nvcc = node
+            .clearcoat_normal
+            .dot(node.view_direction)
+            .clamp(0.0, 1.0);
+        let fcc = brdf::f_schlick(clearcoat::F0, clearcoat::F90, dot_nvcc);
+        let outgoing = Vec3::new(0.2, 0.4, 0.6);
+        let expected = outgoing * (Vec3::ONE - node.clearcoat * fcc)
+            + (direct + indirect) * node.clearcoat;
+        assert_v3(
+            clearcoat::finish(outgoing, node.clearcoat, direct, indirect, node.clearcoat_normal, node.view_direction),
+            expected,
+            0.0,
+            "clearcoat finish formula",
+        );
+        // At normal incidence Fcc ~ F0 = 0.04, so the base light is attenuated
+        // by ~4% and the lobe adds its own specular.
+        let fcc_at_one = brdf::f_schlick(clearcoat::F0, clearcoat::F90, 1.0);
+        assert_v3(fcc_at_one, Vec3::splat(0.0401611), 1e-5, "Fcc at normal");
+    }
+
+    #[test]
+    fn clearcoat_radiance_direction() {
+        let cam = Mat4::IDENTITY;
+        let node = ClearcoatNode {
+            clearcoat_roughness: 0.0,
+            ..ClearcoatNode::default()
+        };
+        // Mirror reflection about +Z with zero roughness is the reflection itself.
+        assert_v3(
+            node.radiance_direction(&cam),
+            Vec3::Z,
+            1e-6,
+            "clearcoat radiance aligned",
+        );
+        // At roughness 1 the direction converges to the clearcoat normal.
+        let rough = ClearcoatNode {
+            clearcoat_roughness: 1.0,
+            ..ClearcoatNode::default()
+        };
+        assert_v3(
+            rough.radiance_direction(&cam),
+            Vec3::Z,
+            1e-6,
+            "clearcoat radiance rough",
+        );
+        // A 90-degree view reflects to -Y.
+        let side = ClearcoatNode {
+            view_direction: Vec3::Y,
+            clearcoat_roughness: 0.0,
+            ..ClearcoatNode::default()
+        };
+        assert_v3(
+            side.radiance_direction(&cam),
+            -Vec3::Y,
+            1e-6,
+            "clearcoat radiance 90deg",
+        );
+        // A rotated camera world matrix rotates the lookup direction.
+        let cam_y = Mat4::from_rotation_translation(
+            glam::Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2),
+            Vec3::ZERO,
+        );
+        let dir = node.radiance_direction(&cam_y);
+        assert_v3(dir, Vec3::Z, 1e-6, "clearcoat radiance rotated");
+        assert_f32(dir.length(), 1.0, 1e-5, "clearcoat radiance unit");
+    }
+
+    #[test]
+    fn clearcoat_evaluate_identity_and_full() {
+        // clearcoat = 0 is the identity: evaluate() == outgoing_light.
+        let node = ClearcoatNode {
+            outgoing_light: Vec3::new(0.2, 0.4, 0.6),
+            ..ClearcoatNode::default()
+        };
+        assert_v3(
+            node.evaluate(),
+            node.outgoing_light,
+            1e-6,
+            "clearcoat evaluate identity",
+        );
+
+        // A configured lobe is finite and adds specular energy.
+        let node = ClearcoatNode {
+            clearcoat: 1.0,
+            clearcoat_roughness: 0.1,
+            outgoing_light: Vec3::new(0.2, 0.4, 0.6),
+            clearcoat_radiance: Vec3::new(0.5, 0.5, 0.5),
+            ..ClearcoatNode::default()
+        };
+        let out = node.evaluate();
+        assert_v3_finite(out, "clearcoat evaluate full");
+        assert!(out.x > node.outgoing_light.x, "clearcoat adds energy");
+        // evaluate() == finish(direct, indirect * ao).
+        let direct = node.direct();
+        let indirect = node.indirect() * node.specular_occlusion();
+        let expected = clearcoat::finish(
+            node.outgoing_light,
+            node.clearcoat,
+            direct,
+            indirect,
+            node.clearcoat_normal,
+            node.view_direction,
+        );
+        assert_v3(out, expected, 0.0, "clearcoat evaluate composition");
+    }
+
+    #[test]
+    fn clearcoat_wgsl_variants() {
+        let variants = [
+            ("default", ClearcoatNode::default()),
+            ("configured", configured()),
+            (
+                "mirror",
+                ClearcoatNode {
+                    clearcoat: 1.0,
+                    clearcoat_roughness: 0.0,
+                    ..ClearcoatNode::default()
+                },
+            ),
+            (
+                "rough",
+                ClearcoatNode {
+                    clearcoat: 1.0,
+                    clearcoat_roughness: 1.0,
+                    ..ClearcoatNode::default()
+                },
+            ),
+            (
+                "grazing",
+                ClearcoatNode {
+                    clearcoat: 1.0,
+                    view_direction: Vec3::Y,
+                    light_direction: Vec3::X,
+                    ..ClearcoatNode::default()
+                },
+            ),
+            (
+                "no ao",
+                ClearcoatNode {
+                    clearcoat: 1.0,
+                    ambient_occlusion: 0.0,
+                    ..ClearcoatNode::default()
+                },
+            ),
+        ];
+        for (name, node) in variants {
+            let source = node.emit_wgsl();
+            assert!(source.contains("fn clearcoat_finish("), "{name}: {source}");
+            node.validate()
+                .unwrap_or_else(|err| panic!("{name} WGSL must validate: {err}"));
+            assert!(
+                node.evaluate().is_finite(),
+                "{name}: CPU reference must be finite"
+            );
+        }
+    }
+
+    #[test]
+    fn clearcoat_wgsl_snippets_validate() {
+        // Every leaf function transcription must parse and validate with naga
+        // in isolation (prelude + snippet + smoke-test entry point).
+        let identity = "mat4x4<f32>(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0))";
+        // `(snippet, call, return_expression)` — the occlusion helper returns a
+        // scalar, so its smoke test splats the result across RGB.
+        for (snippet, call, return_expr) in [
+            (
+                CLEARCOAT_RADIANCE_DIRECTION_WGSL,
+                "clearcoat_radiance_direction(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0), 0.5, CAMERA_WORLD_MATRIX)",
+                "vec4<f32>(v, 1.0)",
+            ),
+            (
+                CLEARCOAT_INDIRECT_WGSL,
+                "clearcoat_indirect(vec3<f32>(1.0), vec2<f32>(1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0))",
+                "vec4<f32>(v, 1.0)",
+            ),
+            (
+                CLEARCOAT_SPECULAR_OCCLUSION_WGSL,
+                "clearcoat_specular_occlusion(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0), 1.0, 0.5)",
+                "vec4<f32>(v, v, v, 1.0)",
+            ),
+        ] {
+            let source = format!(
+                "{BRDF_CONSTS_WGSL}\nconst CAMERA_WORLD_MATRIX: mat4x4<f32> = {identity};\n{snippet}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    let v = {call};\n    return {return_expr};\n}}\n"
+            );
+            validate_wgsl(&source).expect("leaf clearcoat snippet must validate");
+        }
+
+        // The complete library (brdf_ggx / f_schlick dependencies included).
+        let entry_point = r"
+@fragment
+fn main() -> @location(0) vec4<f32> {
+    let brdf = clearcoat_brdf(vec3<f32>(0.0, 0.0, 1.0), 0.5, vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
+    let direct = clearcoat_direct(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0), 0.5, vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
+    let indirect = clearcoat_indirect(vec3<f32>(1.0), vec2<f32>(1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
+    let ao = clearcoat_specular_occlusion(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0), 1.0, 0.5);
+    let out = clearcoat_finish(vec3<f32>(1.0), 1.0, brdf, direct + indirect * ao, vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 0.0, 1.0));
+    return vec4<f32>(out, 1.0);
+}
+";
+        let source = format!("{}\n{entry_point}", clearcoat_library_wgsl());
+        validate_wgsl(&source).expect("full clearcoat library must validate");
+    }
+
+    #[test]
+    fn clearcoat_nodes_are_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ClearcoatNode>();
     }
 }
 
@@ -6780,5 +9287,289 @@ fn main() -> @location(0) vec4<f32> {
         );
         node.validate()
             .expect("special-float iridescence WGSL must validate");
+    }
+
+    // ========================================================================
+    // WGSL emission — split-sum IBL / PMREM (v0.2.0 acceptance tests)
+    // ========================================================================
+
+    #[test]
+    fn ibl_validates() {
+        let node = IblNode::default();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn dfg_lut(",
+            "fn environment_brdf(",
+            "fn environment_brdf_multiscattering(",
+            "fn ibl_irradiance(",
+            "fn ibl_radiance(",
+            "fn ibl_split_sum(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        assert!(
+            source.contains("const DFG_LUT: array<u32, 256>"),
+            "{source}"
+        );
+        assert!(
+            source.contains("@binding(8) @group(1) var env_map: texture_cube<f32>;"),
+            "{source}"
+        );
+        let shader = node.validate().expect("ibl WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity: white environment, normal-aligned view.
+        let out = node.evaluate();
+        assert_v3_finite(out, "ibl default evaluate");
+        assert!(out.x > 0.0, "ibl default evaluate positive");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+    }
+
+    #[test]
+    fn pmrem_validates() {
+        let node = PmremNode::default();
+        let source = node.emit_wgsl();
+        for function in [
+            "fn roughness_to_mip(",
+            "fn lod_to_roughness(",
+            "fn lod_bias(",
+            "fn radical_inverse_vdc(",
+            "fn hammersley(",
+            "fn ggx_convolution(",
+            "fn spherical_gaussian_blur(",
+            "fn ggx_integration(",
+        ] {
+            assert!(source.contains(function), "missing {function}:\n{source}");
+        }
+        let shader = node.validate().expect("pmrem WGSL must validate");
+        assert!(shader.has_entry_point("main", naga::ShaderStage::Fragment));
+
+        // CPU reference parity: constant environment.
+        let out = node.evaluate();
+        assert_v3(out, Vec3::new(1.0, 2.0, 3.0), 1e-3, "pmrem default evaluate");
+
+        // Determinism.
+        assert_eq!(node.emit_wgsl(), node.emit_wgsl());
+    }
+
+    #[test]
+    fn pmrem_wgsl_kernels_validate() {
+        // The Gaussian blur kernel requires `sigma > 0` (the upstream
+        // `_blur` pass is only invoked when `sigma > 0`); a zero sigma makes
+        // the inverse-CDF `0 / 0` degenerate, exactly like the GPU shader.
+        let kernels = [
+            ("ggx", PmremNode::default()),
+            (
+                "blur",
+                PmremNode {
+                    kernel: PmremKernel::SphericalGaussianBlur,
+                    sigma: 0.5,
+                    ..PmremNode::default()
+                },
+            ),
+            (
+                "integration",
+                PmremNode {
+                    kernel: PmremKernel::GgxIntegration,
+                    ..PmremNode::default()
+                },
+            ),
+        ];
+        for (name, node) in kernels {
+            let source = node.emit_wgsl();
+            assert!(
+                source.contains("fn ggx_convolution("),
+                "{name}: {source}"
+            );
+            node.validate()
+                .unwrap_or_else(|err| panic!("{name} PMREM WGSL must validate: {err}"));
+            assert!(
+                node.evaluate().is_finite(),
+                "{name}: CPU reference must be finite"
+            );
+        }
+    }
+
+    #[test]
+    fn ibl_wgsl_snippets_validate() {
+        // The complete IBL library (DFG LUT + bindings + functions) must
+        // validate with a smoke-test entry point.
+        let entry_point = r"
+@fragment
+fn main(@location(0) normal_world: vec3<f32>, @location(1) view_direction: vec3<f32>) -> @location(0) vec4<f32> {
+    let color = ibl_split_sum(
+        env_map,
+        env_sampler,
+        normal_world,
+        view_direction,
+        0.5,
+        vec3<f32>(0.04),
+        1.0,
+        vec3<f32>(1.0),
+        0.0,
+        1.0,
+        10.0,
+    );
+    return vec4<f32>(color, 1.0);
+}
+";
+        let source = format!(
+            "{}\n{}\n{}\n{entry_point}",
+            dfg_lut_const_wgsl(),
+            ENV_MAP_BINDINGS_WGSL,
+            IBL_WGSL,
+        );
+        validate_wgsl(&source).expect("full IBL library must validate");
+    }
+
+    #[test]
+    fn pmrem_wgsl_snippets_validate() {
+        let entry_point = r"
+@fragment
+fn main(@location(0) direction: vec3<f32>) -> @location(0) vec4<f32> {
+    let color = ggx_convolution(env_map, env_sampler, direction, 0.5, 0.0, 256u);
+    return vec4<f32>(color, 1.0);
+}
+";
+        let source = format!(
+            "{}\n{}\n{entry_point}",
+            ENV_MAP_BINDINGS_WGSL,
+            PMREM_WGSL,
+        );
+        validate_wgsl(&source).expect("full PMREM library must validate");
+    }
+
+    #[test]
+    fn dfg_lut_words_pack() {
+        // The packed words round-trip to the original half-float data.
+        for i in 0..ibl::DFG_LUT_WORDS_LEN {
+            let word = ibl::DFG_LUT_WORDS[i];
+            let r = (word & 0xffff) as u16;
+            let g = (word >> 16) as u16;
+            assert_eq!(r, ibl::DFG_LUT_DATA[2 * i], "R word {i}");
+            assert_eq!(g, ibl::DFG_LUT_DATA[2 * i + 1], "G word {i}");
+        }
+        // Texel (0,0) is the upstream (0.1470947265625, 0.85205078125).
+        let word = ibl::DFG_LUT_WORDS[0];
+        assert_f32(
+            half_to_f32((word & 0xffff) as u16),
+            0.1470947265625,
+            1e-7,
+            "DFG word 0 R",
+        );
+        assert_f32(
+            half_to_f32((word >> 16) as u16),
+            0.85205078125,
+            1e-7,
+            "DFG word 0 G",
+        );
+    }
+
+    #[test]
+    fn pmrem_lod_helpers() {
+        // lodToRoughness is the inverse of roughnessToMip.
+        for &max_lod in &[1.0f32, 8.0, 10.0] {
+            for &roughness in &[0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                let lod = pmrem::roughness_to_mip(roughness, max_lod);
+                let back = pmrem::lod_to_roughness(lod, max_lod);
+                assert_f32(back, roughness, 1e-5, "lod round trip");
+            }
+        }
+        assert_f32(pmrem::lod_to_roughness(0.0, 0.0), 0.0, 0.0, "lod max 0");
+        assert_f32(
+            pmrem::lod_to_roughness(5.0, 0.0),
+            0.0,
+            0.0,
+            "lod max 0 lod 5",
+        );
+        // lodBias vanishes at roughness 0 and is positive otherwise.
+        assert_f32(pmrem::lod_bias(256.0, 0.0, 256), 0.0, 0.0, "lod bias r=0");
+        let bias = pmrem::lod_bias(256.0, 0.5, 256);
+        assert!(bias.is_finite() && bias > 0.0, "lod bias r=0.5: {bias}");
+    }
+
+    #[test]
+    fn ibl_node_evaluate_parity() {
+        // A mirror-smooth dielectric has DFG = (1, 0) -> total scattering = F0.
+        let node = IblNode {
+            roughness: 0.0,
+            ..IblNode::default()
+        };
+        let ts = node.total_scattering();
+        assert_v3(ts, Vec3::splat(0.04), 1e-6, "ibl total scattering mirror");
+        // White environment: the two split-sum terms must sum to ~1.
+        let out = node.evaluate();
+        assert_v3_finite(out, "ibl mirror evaluate");
+        assert!(
+            out.x > 0.9 && out.x < 1.1,
+            "ibl mirror evaluate ~1: {out:?}"
+        );
+    }
+
+    #[test]
+    fn pmrem_node_evaluate_parity() {
+        // Every kernel returns the constant environment for a constant input.
+        // The Gaussian blur kernel needs `sigma > 0` (see
+        // `pmrem_wgsl_kernels_validate`).
+        let nodes = [
+            PmremNode::default(),
+            PmremNode {
+                kernel: PmremKernel::SphericalGaussianBlur,
+                sigma: 0.5,
+                ..PmremNode::default()
+            },
+            PmremNode {
+                kernel: PmremKernel::GgxIntegration,
+                ..PmremNode::default()
+            },
+        ];
+        for node in nodes {
+            assert_v3(
+                node.evaluate(),
+                Vec3::new(1.0, 2.0, 3.0),
+                1e-3,
+                "pmrem constant env",
+            );
+        }
+    }
+
+    #[test]
+    fn ibl_pmrem_nodes_are_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<IblNode>();
+        assert_send_sync::<PmremNode>();
+        assert_send_sync::<PmremKernel>();
+    }
+
+    #[test]
+    fn node_math_ibl_split_sum_and_lod() {
+        let mut arena = NodeArena::new();
+        let radiance = node_v3(&mut arena, Vec3::ONE);
+        let irradiance = node_v3(&mut arena, Vec3::ONE);
+        let dfg = node_v2(&mut arena, Vec2::ONE);
+        let specular = node_v3(&mut arena, Vec3::splat(0.04));
+        let f90 = node_f32(&mut arena, 1.0);
+        let diffuse = node_v3(&mut arena, Vec3::ONE);
+        let metalness = node_f32(&mut arena, 0.0);
+        let ao = node_f32(&mut arena, 1.0);
+        let id = node_math::ibl_split_sum_node(
+            &mut arena,
+            radiance,
+            irradiance,
+            dfg,
+            specular,
+            f90,
+            diffuse,
+            metalness,
+            ao,
+        );
+        assert!(arena.get(id).is_some(), "ibl_split_sum_node");
+
+        let lod = node_f32(&mut arena, 4.0);
+        let max_lod = node_f32(&mut arena, 8.0);
+        let id = node_math::lod_to_roughness_node(&mut arena, lod, max_lod);
+        assert!(arena.get(id).is_some(), "lod_to_roughness_node");
     }
 }

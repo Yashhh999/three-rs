@@ -991,8 +991,8 @@ const SKIN_TANGENT_WGSL: &str = r"fn skin_tangent(tangent: vec3<f32>, skin_index
 
 /// Morph-target blending node.
 ///
-/// 1:1 port of `getMorph` / `morphReference` from r188 `Morph.js`. The
-/// per-vertex morph data is read from `@binding(4) @group(2)`
+/// 1:1 port of `getMorph` / `morphReference` / `morphColor` from r188
+/// `Morph.js`. The per-vertex morph data is read from `@binding(4) @group(2)`
 /// (`morph_targets: array<vec4<f32>>`, CONTRACTS.md §9.4), laid out exactly
 /// like the upstream `DataArrayTexture`: target `t` occupies
 /// `width * height` consecutive vec4s, and vertex `v`'s `offset`-th vec4
@@ -1012,6 +1012,17 @@ pub struct MorphNode {
     pub morph_positions: Vec<[f32; 3]>,
     /// Per-target normal deltas.
     pub morph_normals: Vec<[f32; 3]>,
+    /// Whether the geometry provides morph colors (upstream `hasMorphColors`,
+    /// `geometry.morphAttributes.color !== undefined`).
+    pub has_color: bool,
+    /// Per-target color deltas (RGBA; upstream `morphAttributes.color`).
+    pub morph_colors: Vec<[f32; 4]>,
+    /// Whether the color morph targets carry alpha (upstream `hasColorAlpha`,
+    /// `geometry.morphAttributes.color[0].itemSize === 4`).
+    ///
+    /// When `false` the upstream `morphColor` preserves `color.a` and only
+    /// accumulates `morphColorSum.rgb`.
+    pub has_color_alpha: bool,
     /// Vertex index used by the WGSL texel-address computation.
     pub vertex_index: u32,
     /// Width of the morph-target data array (upstream `size.width`).
@@ -1022,6 +1033,34 @@ pub struct MorphNode {
     pub vertex_data_count: u32,
     /// Whether the geometry provides morph normals (upstream `hasMorphNormals`).
     pub has_normal: bool,
+    /// Whether the mesh is instanced (upstream `mesh.isInstancedMesh`).
+    ///
+    /// Instanced meshes read the per-instance influences from
+    /// [`MorphNode::instance_influences`] — the upstream `mesh.morphTexture`
+    /// row layout (`row 0` = base influence, `row i + 1` = target `i`,
+    /// column = instance index) — instead of [`MorphNode::influences`].
+    pub is_instanced: bool,
+    /// Instance index (upstream `instanceIndex`), used when `is_instanced`.
+    pub instance_index: u32,
+    /// Per-instance morph influences, laid out exactly like the upstream
+    /// `mesh.morphTexture`: row 0 holds the base influence and rows
+    /// `1..=morph_targets_count` hold the per-target influences, column
+    /// `instance_index`. Flattened as `instance_index * (count + 1) + row`.
+    pub instance_influences: Vec<f32>,
+    /// Whether motion vectors need the previous-frame morphed position
+    /// (upstream `builder.needsPreviousData()`).
+    pub needs_previous_data: bool,
+    /// Previous-frame morph influences (upstream `getPreviousMorphInfluences`).
+    ///
+    /// An empty list means "no previous frame yet": the upstream WeakMap
+    /// seeds `previous` from a copy of `morphTargetInfluences` on first use,
+    /// so [`MorphNode::previous_morphed_position`] falls back to
+    /// [`MorphNode::influences`].
+    pub previous_influences: Vec<f32>,
+    /// Previous-frame per-instance morph influences (upstream
+    /// `getPreviousMorphTexture`). An empty list falls back to
+    /// [`MorphNode::instance_influences`].
+    pub previous_instance_influences: Vec<f32>,
 }
 
 impl Default for MorphNode {
@@ -1034,11 +1073,20 @@ impl Default for MorphNode {
             normal: [0.0, 1.0, 0.0],
             morph_positions: Vec::new(),
             morph_normals: Vec::new(),
+            has_color: false,
+            morph_colors: Vec::new(),
+            has_color_alpha: false,
             vertex_index: 0,
             width: 0,
             height: 0,
             vertex_data_count: 1,
             has_normal: false,
+            is_instanced: false,
+            instance_index: 0,
+            instance_influences: Vec::new(),
+            needs_previous_data: false,
+            previous_influences: Vec::new(),
+            previous_instance_influences: Vec::new(),
         }
     }
 }
@@ -1056,11 +1104,116 @@ impl MorphNode {
     /// `1 - sum(influences)`.
     #[must_use]
     pub fn base_influence(&self) -> f32 {
-        if self.morph_targets_relative {
+        Self::base_influence_of(&self.influences, self.morph_targets_relative)
+    }
+
+    /// Upstream `getBaseInfluence` for an explicit influence slice.
+    #[inline]
+    fn base_influence_of(influences: &[f32], morph_targets_relative: bool) -> f32 {
+        if morph_targets_relative {
             return 1.0;
         }
-        let sum: f32 = self.influences.iter().sum();
+        let sum: f32 = influences.iter().sum();
         1.0 - sum
+    }
+
+    /// Resolves the per-target influence slice for the current mesh kind.
+    ///
+    /// Regular meshes return [`MorphNode::influences`]; instanced meshes
+    /// return rows `1..=count` of the [`MorphNode::instance_index`] column of
+    /// [`MorphNode::instance_influences`] (upstream `mesh.morphTexture`).
+    /// When the instanced data is missing, the regular influences are used.
+    #[must_use]
+    pub fn resolved_influences(&self) -> Vec<f32> {
+        if self.is_instanced {
+            let count = self.influences.len();
+            let stride = count + 1;
+            let start = (self.instance_index as usize)
+                .saturating_mul(stride)
+                .saturating_add(1);
+            let end = start.saturating_add(count);
+            match self.instance_influences.get(start..end) {
+                Some(slice) => slice.to_vec(),
+                None => self.influences.clone(),
+            }
+        } else {
+            self.influences.clone()
+        }
+    }
+
+    /// Resolves the base influence for the current mesh kind.
+    ///
+    /// Regular meshes use [`MorphNode::base_influence`]; instanced meshes read
+    /// row 0 of the [`MorphNode::instance_index`] column (upstream
+    /// `textureLoad(mesh.morphTexture, ivec2(0, instanceIndex)).r`).
+    #[must_use]
+    pub fn resolved_base_influence(&self) -> f32 {
+        if self.is_instanced {
+            let stride = self.influences.len() + 1;
+            let index = (self.instance_index as usize).saturating_mul(stride);
+            self.instance_influences
+                .get(index)
+                .copied()
+                .unwrap_or_else(|| self.base_influence())
+        } else {
+            self.base_influence()
+        }
+    }
+
+    /// Resolves the previous-frame per-target influence slice.
+    ///
+    /// Mirrors [`MorphNode::resolved_influences`] but for the previous frame:
+    /// an empty previous-frame list lazily seeds itself from the current
+    /// frame, exactly like the upstream `getPreviousMorphInfluences` /
+    /// `getPreviousMorphTexture` WeakMaps.
+    #[must_use]
+    pub fn resolved_previous_influences(&self) -> Vec<f32> {
+        if self.is_instanced {
+            let count = self.influences.len();
+            let stride = count + 1;
+            let start = (self.instance_index as usize)
+                .saturating_mul(stride)
+                .saturating_add(1);
+            let end = start.saturating_add(count);
+            match self.previous_instance_influences.get(start..end) {
+                Some(slice) => slice.to_vec(),
+                None => match self.instance_influences.get(start..end) {
+                    Some(slice) => slice.to_vec(),
+                    None => self.influences.clone(),
+                },
+            }
+        } else if self.previous_influences.is_empty() {
+            self.influences.clone()
+        } else {
+            self.previous_influences.clone()
+        }
+    }
+
+    /// Resolves the previous-frame base influence.
+    ///
+    /// Instanced meshes read row 0 of the previous-frame instance column;
+    /// regular meshes compute `1 - sum(previous_influences)`.
+    #[must_use]
+    pub fn resolved_previous_base_influence(&self) -> f32 {
+        if self.is_instanced {
+            let stride = self.influences.len() + 1;
+            let index = (self.instance_index as usize).saturating_mul(stride);
+            self.previous_instance_influences
+                .get(index)
+                .or_else(|| self.instance_influences.get(index))
+                .copied()
+                .unwrap_or_else(|| {
+                    Self::base_influence_of(
+                        &self.resolved_previous_influences(),
+                        self.morph_targets_relative,
+                    )
+                })
+        } else {
+            Self::base_influence_of(
+                &self.resolved_previous_influences(),
+                self.morph_targets_relative,
+            )
+        }
     }
 
     /// CPU reference for the upstream position blend:
@@ -1071,13 +1224,17 @@ impl MorphNode {
     /// zero; extra influences are ignored.
     #[must_use]
     pub fn morphed_position(&self) -> [f32; 3] {
-        let base = self.base_influence();
-        let mut out = [
-            self.position[0] * base,
-            self.position[1] * base,
-            self.position[2] * base,
-        ];
-        for (i, influence) in self.influences.iter().enumerate() {
+        self.morphed_position_from(self.position)
+    }
+
+    /// CPU reference for the upstream position blend from an explicit base
+    /// position (upstream `positionPrevious`).
+    #[must_use]
+    pub fn morphed_position_from(&self, position: [f32; 3]) -> [f32; 3] {
+        let base = self.resolved_base_influence();
+        let influences = self.resolved_influences();
+        let mut out = [position[0] * base, position[1] * base, position[2] * base];
+        for (i, influence) in influences.iter().enumerate() {
             if *influence != 0.0 {
                 if let Some(delta) = self.morph_positions.get(i) {
                     out[0] += delta[0] * *influence;
@@ -1093,15 +1250,80 @@ impl MorphNode {
     /// `normal * morphBase + sum(influence_i * morph_normal_i)`.
     #[must_use]
     pub fn morphed_normal(&self) -> [f32; 3] {
-        let base = self.base_influence();
+        let base = self.resolved_base_influence();
+        let influences = self.resolved_influences();
         let mut out = [
             self.normal[0] * base,
             self.normal[1] * base,
             self.normal[2] * base,
         ];
-        for (i, influence) in self.influences.iter().enumerate() {
+        for (i, influence) in influences.iter().enumerate() {
             if *influence != 0.0 {
                 if let Some(delta) = self.morph_normals.get(i) {
+                    out[0] += delta[0] * *influence;
+                    out[1] += delta[1] * *influence;
+                    out[2] += delta[2] * *influence;
+                }
+            }
+        }
+        out
+    }
+
+    /// CPU reference for `morphColor` (r188 `Morph.js` lines 149-159).
+    ///
+    /// ```text
+    /// hasColorAlpha ? varying(color * morphBase + morphColorSum)
+    ///               : varying(vec4(color.rgb * morphBase + morphColorSum.rgb, color.a))
+    /// ```
+    ///
+    /// `morphColorSum` is the sum of the weighted color morph targets,
+    /// accumulated only for targets whose influence is not exactly `0.0`.
+    #[must_use]
+    pub fn morphed_color(&self, color: [f32; 4]) -> [f32; 4] {
+        let base = self.resolved_base_influence();
+        let influences = self.resolved_influences();
+        let mut sum = [0.0f32; 4];
+        for (i, influence) in influences.iter().enumerate() {
+            if *influence != 0.0 {
+                if let Some(delta) = self.morph_colors.get(i) {
+                    for (accumulator, value) in sum.iter_mut().zip(delta) {
+                        *accumulator += value * *influence;
+                    }
+                }
+            }
+        }
+        if self.has_color_alpha {
+            [
+                color[0] * base + sum[0],
+                color[1] * base + sum[1],
+                color[2] * base + sum[2],
+                color[3] * base + sum[3],
+            ]
+        } else {
+            [
+                color[0] * base + sum[0],
+                color[1] * base + sum[1],
+                color[2] * base + sum[2],
+                color[3],
+            ]
+        }
+    }
+
+    /// CPU reference for the previous-frame position blend (upstream
+    /// `positionPrevious.mulAssign(morphBase)` followed by
+    /// `positionPrevious.addAssign(getMorph(...))`).
+    #[must_use]
+    pub fn previous_morphed_position(&self) -> [f32; 3] {
+        let base = self.resolved_previous_base_influence();
+        let influences = self.resolved_previous_influences();
+        let mut out = [
+            self.position[0] * base,
+            self.position[1] * base,
+            self.position[2] * base,
+        ];
+        for (i, influence) in influences.iter().enumerate() {
+            if *influence != 0.0 {
+                if let Some(delta) = self.morph_positions.get(i) {
                     out[0] += delta[0] * *influence;
                     out[1] += delta[1] * *influence;
                     out[2] += delta[2] * *influence;

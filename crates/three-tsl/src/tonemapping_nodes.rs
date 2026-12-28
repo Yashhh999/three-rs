@@ -2500,10 +2500,7 @@ mod tests {
     fn tonemapping_agx_validates() {
         let source = tone_mapping_wgsl(ToneMappingMode::AgX);
         assert!(source.contains("fn tsl_agx_tone_mapping("), "{source}");
-        assert!(
-            source.contains("fn tsl_agx_contrast_approx("),
-            "{source}"
-        );
+        assert!(source.contains("fn tsl_agx_contrast_approx("), "{source}");
         assert!(
             source.contains("tsl_tone_mapping_dispatch( 6u,"),
             "{source}"
@@ -2527,9 +2524,8 @@ mod tests {
             ToneMappingMode::Neutral,
         ] {
             let source = tone_mapping_wgsl(mode);
-            validate_wgsl(&source).unwrap_or_else(|error| {
-                panic!("{mode:?}: {error}\n--- source ---\n{source}")
-            });
+            validate_wgsl(&source)
+                .unwrap_or_else(|error| panic!("{mode:?}: {error}\n--- source ---\n{source}"));
             // Emission is deterministic.
             assert_eq!(source, tone_mapping_wgsl(mode), "{mode:?}");
         }

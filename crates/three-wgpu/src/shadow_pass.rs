@@ -1247,16 +1247,14 @@ impl ShadowPass {
 
     /// Frees the GPU resources.
     ///
-    /// The pass can be reused after `dispose` (the pipeline and uniform pool
-    /// are kept; only the atlas, the geometry cache and the per-light state
-    /// are dropped).
+    /// The pass can be reused after `dispose` (the pipeline, the uniform
+    /// pool and the bind group are kept; only the atlas, the geometry cache
+    /// and the per-light state are dropped). The next [`ShadowPass::render`]
+    /// recreates the depth atlas and re-uploads the geometry cache.
     pub fn dispose(&mut self) {
         self.depth_texture = None;
         self.layer_views.clear();
         self.full_view = None;
-        self.uniform_buffer = None;
-        self.bind_group = None;
-        self.uniform_data.clear();
         self.geometries.clear();
         self.lights.clear();
         self.layer_count = 0;
@@ -2366,6 +2364,125 @@ mod tests {
         assert_eq!(pass.resolution(), 0);
         assert_eq!(pass.draw_calls(), 0);
         assert!(pass.light_state(light).is_none());
+    }
+
+    #[test]
+    fn shadow_pass_reusable_after_dispose() {
+        // `dispose` drops the atlas / geometry cache / per-light state but
+        // keeps the pipeline and uniform pool, so the pass can render again.
+        let Some((device, queue)) = test_device() else {
+            eprintln!("shadow_pass_reusable_after_dispose: no adapter, skipping");
+            return;
+        };
+        let (scene, light, camera_handle) = test_scene();
+        let camera = scene.camera(camera_handle);
+        let lights = [light];
+        let mut pass = ShadowPass::new(&device, 2048, 2048);
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("render 1");
+        assert_eq!(pass.frame_count(), 1);
+        assert!(pass.depth_texture().is_some());
+
+        pass.dispose();
+        assert!(pass.depth_texture().is_none());
+        assert_eq!(pass.layer_count(), 0);
+
+        // The next render recreates the atlas and re-uploads the geometry.
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera).expect("render 2");
+        assert_eq!(pass.frame_count(), 2);
+        assert!(pass.depth_texture().is_some());
+        assert_eq!(pass.layer_count(), CASCADE_COUNT as u32);
+        assert!(pass.draw_calls() > 0);
+        assert!(pass.light_state(light).is_some());
+    }
+
+    #[test]
+    fn cascaded_shadow_render() {
+        // Acceptance: cascaded_shadow_render.
+        //
+        // Full cascaded shadow atlas render (upstream `CSMShadowNode` +
+        // `WebGLShadowMap`): a directional light with `CASCADE_COUNT`
+        // cascades renders one depth-only pass per array layer, with
+        // per-cascade split distances, shadow matrices and layer mapping,
+        // and the atlas is sampleable by the main pass as a
+        // `texture_depth_2d_array`.
+        let Some((device, queue)) = test_device() else {
+            eprintln!("cascaded_shadow_render: no adapter, skipping");
+            return;
+        };
+        let (scene, light, camera_handle) = test_scene();
+        let camera = scene.camera(camera_handle);
+        let lights = [light];
+
+        let mut pass = ShadowPass::new(&device, 2048, 2048);
+        pass.set_split_mode(CascadeSplitMode::Practical);
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
+
+        // One array layer per cascade, at the light's map resolution.
+        assert_eq!(pass.layer_count(), CASCADE_COUNT as u32);
+        assert_eq!(pass.resolution(), 512);
+        assert!(
+            pass.draw_calls() > 0,
+            "the triangle must be drawn into the cascades"
+        );
+
+        // The depth atlas is a sampleable 2D array texture.
+        let texture = pass.depth_texture().expect("depth texture");
+        assert_eq!(texture.width(), 512);
+        assert_eq!(texture.height(), 512);
+        assert_eq!(texture.depth_or_array_layers(), CASCADE_COUNT as u32);
+        let view = pass.depth_view().expect("depth view");
+        assert_eq!(view.texture().depth_or_array_layers(), CASCADE_COUNT as u32);
+        assert_eq!(view.texture().format(), SHADOW_DEPTH_FORMAT);
+
+        // Per-cascade state: ascending splits, finite matrices, layer mapping.
+        let splits = pass.cascade_splits(light).expect("cascade splits");
+        assert_near(splits[0], 0.1, 1e-5);
+        assert_near(splits[CASCADE_COUNT], 100.0, 1e-5);
+        for i in 0..CASCADE_COUNT {
+            assert!(
+                splits[i] < splits[i + 1],
+                "cascade splits must be ascending"
+            );
+            let layer = pass.face_layer(light, i).expect("layer");
+            assert_eq!(layer, i as u32);
+            assert!(pass.layer_view(layer).is_some());
+            let shadow_matrix = pass.face_shadow_matrix(light, i).expect("shadow matrix");
+            assert!(shadow_matrix.elements.iter().all(|value| value.is_finite()));
+            let view_proj = pass.face_view_proj(light, i).expect("view proj");
+            assert!(view_proj.elements.iter().all(|value| value.is_finite()));
+        }
+        assert!(pass.face_layer(light, CASCADE_COUNT).is_none());
+        assert!(pass.face_shadow_matrix(light, CASCADE_COUNT).is_none());
+
+        // The light state is queryable and self-consistent.
+        let state = pass.light_state(light).expect("light state");
+        assert_eq!(state.light, light);
+        assert_eq!(state.kind, LightKind::Directional);
+        assert_eq!(state.face_count, CASCADE_COUNT as u32);
+        assert_eq!(state.layer_base, 0);
+        assert_eq!(state.resolution, 512);
+        assert_eq!(state.view_proj.len(), CASCADE_COUNT);
+        assert_eq!(state.shadow_matrix.len(), CASCADE_COUNT);
+        assert_eq!(state.splits, splits);
+        let slot = pass.slot(light).expect("slot");
+        assert_eq!(slot.light_type, ShadowLightType::Directional);
+        assert_eq!(slot.resolution, 512);
+        assert_eq!(slot.face_count, 1);
+        assert!(slot.is_valid());
+        assert_eq!(
+            pass.shadow_matrix(light),
+            pass.face_shadow_matrix(light, 0)
+        );
+
+        // A second frame reuses the atlas (same texture handle) and
+        // re-renders every cascade.
+        let texture = texture.clone();
+        render_once(&mut pass, &device, &queue, &scene, &lights, camera)
+            .expect("no validation error");
+        assert_eq!(pass.frame_count(), 2);
+        assert_eq!(pass.depth_texture(), Some(&texture));
+        assert_eq!(pass.layer_count(), CASCADE_COUNT as u32);
     }
 
     #[test]

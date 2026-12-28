@@ -47,6 +47,7 @@ pub mod skeleton_helper;
 pub mod smaa_pass;
 pub mod ssao_pass;
 pub mod trackball_controls;
+pub mod transform_controls;
 pub mod vertex_normals_helper;
 
 #[allow(unused_imports)]
@@ -93,5 +94,7 @@ pub use smaa_pass::*;
 pub use ssao_pass::*;
 #[allow(unused_imports)]
 pub use trackball_controls::*;
+#[allow(unused_imports)]
+pub use transform_controls::*;
 #[allow(unused_imports)]
 pub use vertex_normals_helper::*;

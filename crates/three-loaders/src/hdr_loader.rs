@@ -1125,14 +1125,8 @@ mod tests {
     fn test_hdr_texture_metadata() {
         let buffer = with_data(&header(1, 1), &[255, 0, 0, 128]);
         let doc = HdrLoader::new().parse(&buffer).unwrap();
-        assert_eq!(
-            doc.min_filter(),
-            three_materials::TextureFilter::Linear
-        );
-        assert_eq!(
-            doc.mag_filter(),
-            three_materials::TextureFilter::Linear
-        );
+        assert_eq!(doc.min_filter(), three_materials::TextureFilter::Linear);
+        assert_eq!(doc.mag_filter(), three_materials::TextureFilter::Linear);
         assert_eq!(doc.color_space(), three_math::ColorSpace::LinearSrgb);
         assert!(doc.flip_y());
         assert!(!doc.generate_mipmaps());

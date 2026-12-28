@@ -1242,7 +1242,7 @@ pub fn generate_hdr_mipmaps(
     if width == 0 || height == 0 {
         return Err(TextureError::InvalidSize(if width == 0 { width } else { height }));
     }
-    let expected = usize::from(width) * usize::from(height) * usize::from(channels);
+    let expected = width as usize * height as usize * channels as usize;
     if data.len() != expected {
         return Err(TextureError::DataLengthMismatch {
             expected,
@@ -1271,7 +1271,7 @@ pub fn generate_hdr_mipmaps(
             None => break,
         }
     }
-    mipmaps
+    Ok(mipmaps)
 }
 
 /// Halves one HDR mip level with a 2×2 area-weighted box filter.
@@ -1280,35 +1280,61 @@ pub fn generate_hdr_mipmaps(
 /// weighted by their fractional coverage so a 3×3 level reduces to a correct
 /// 1×1 average.
 fn downsample_hdr(level: &HdrMipmap, channels: u32) -> HdrMipmap {
-    let next_width = (level.width / 2).max(1);
-    let next_height = (level.height / 2).max(1);
-    let channels = usize::from(channels);
-    let width = usize::from(level.width);
-    let height = usize::from(level.height);
-    let next_w = usize::from(next_width);
-    let next_h = usize::from(next_height);
-    let mut data = vec![0.0f32; next_w * next_h * channels];
+    let (width, height, data) =
+        downsample_rgb(&level.data, level.width, level.height, channels);
+    HdrMipmap {
+        width,
+        height,
+        data,
+    }
+}
 
-    if level.width % 2 == 0 && level.height % 2 == 0 {
+/// Halves one PMREM mip level (RGB `f32`) with the same box filter as
+/// [`downsample_hdr`].
+fn downsample_premrem(level: &PmremMipmap) -> PmremMipmap {
+    let (width, height, data) = downsample_rgb(&level.data, level.width, level.height, 3);
+    PmremMipmap {
+        width,
+        height,
+        data,
+    }
+}
+
+/// Shared 2×2 area-weighted box downsample for raw `f32` texel data.
+///
+/// Returns the next `(width, height, data)`. See [`downsample_hdr`] for the
+/// filter description.
+fn downsample_rgb(
+    data: &[f32],
+    width: u32,
+    height: u32,
+    channels: u32,
+) -> (u32, u32, Vec<f32>) {
+    let next_width = (width / 2).max(1);
+    let next_height = (height / 2).max(1);
+    let channels = channels as usize;
+    let width = width as usize;
+    let height = height as usize;
+    let next_w = next_width as usize;
+    let next_h = next_height as usize;
+    let mut out = vec![0.0f32; next_w * next_h * channels];
+
+    if next_w * 2 == width && next_h * 2 == height {
         // Fast path: exact 2x2 box (both dimensions even).
         for oy in 0..next_h {
             for ox in 0..next_w {
                 let src = ((2 * oy) * width + 2 * ox) * channels;
                 let dst = (oy * next_w + ox) * channels;
                 for c in 0..channels {
-                    let a = level.data[src + c];
-                    let b = level.data[src + channels + c];
-                    let d = level.data[src + width * channels + c];
-                    let e = level.data[src + width * channels + channels + c];
-                    data[dst + c] = (a + b + d + e) * 0.25;
+                    let a = data[src + c];
+                    let b = data[src + channels + c];
+                    let d = data[src + width * channels + c];
+                    let e = data[src + width * channels + channels + c];
+                    out[dst + c] = (a + b + d + e) * 0.25;
                 }
             }
         }
-        return HdrMipmap {
-            width: next_width,
-            height: next_height,
-            data,
-        };
+        return (next_width, next_height, out);
     }
 
     // General path: area-weighted box filter for odd dimensions.
@@ -1331,22 +1357,18 @@ fn downsample_hdr(level: &HdrMipmap, channels: u32) -> HdrMipmap {
                     let weight = wx * wy;
                     let src = (iy * width + ix) * channels;
                     for c in 0..channels {
-                        acc[c] += level.data[src + c] * weight;
+                        acc[c] += data[src + c] * weight;
                     }
                     weight_sum += weight;
                 }
             }
             let dst = (oy * next_w + ox) * channels;
             for c in 0..channels {
-                data[dst + c] = acc[c] / weight_sum;
+                out[dst + c] = acc[c] / weight_sum;
             }
         }
     }
-    HdrMipmap {
-        width: next_width,
-        height: next_height,
-        data,
-    }
+    (next_width, next_height, out)
 }
 
 // ============================================================================
@@ -1471,7 +1493,7 @@ impl PmremTexture {
     /// Returns the number of mip levels (`max_lod + 1`).
     #[must_use]
     pub fn mipmap_count(&self) -> usize {
-        usize::from(self.max_lod) + 1
+        self.max_lod as usize + 1
     }
 
     /// Returns `true` when no faces are present.
@@ -1590,7 +1612,7 @@ impl CubeMap {
         if height == 0 {
             return Err(TextureError::InvalidSize(height));
         }
-        let expected = usize::from(width) * usize::from(height) * 3;
+        let expected = width as usize * height as usize * 3;
         if data.len() != expected {
             return Err(TextureError::DataLengthMismatch {
                 expected,
@@ -1606,7 +1628,7 @@ impl CubeMap {
             let mut level = PmremMipmap {
                 width: size,
                 height: size,
-                data: vec![0.0f32; usize::from(size) * usize::from(size) * 3],
+                data: vec![0.0f32; size as usize * size as usize * 3],
             };
             for y in 0..size {
                 for x in 0..size {
@@ -1634,7 +1656,7 @@ impl CubeMap {
         if input_size == 0 || size == 0 {
             return Err(TextureError::InvalidSize(input_size.max(size)));
         }
-        let expected = usize::from(input_size) * usize::from(input_size) * 3;
+        let expected = input_size as usize * input_size as usize * 3;
         for face in faces {
             if face.len() != expected {
                 return Err(TextureError::DataLengthMismatch {
@@ -1670,7 +1692,7 @@ impl CubeMap {
                 let mut level = PmremMipmap {
                     width: size,
                     height: size,
-                    data: vec![0.0f32; usize::from(size) * usize::from(size) * 3],
+                    data: vec![0.0f32; size as usize * size as usize * 3],
                 };
                 for y in 0..size {
                     for x in 0..size {
@@ -1769,8 +1791,8 @@ fn sample_equirect(
     let u = dir.z.atan2(dir.x) * (1.0 / (2.0 * PI)) + 0.5;
     let v = dir.y.clamp(-1.0, 1.0).asin() * (1.0 / PI) + 0.5;
 
-    let w = usize::from(width);
-    let h = usize::from(height);
+    let w = width as usize;
+    let h = height as usize;
     let x = (u - u.floor()) * w as f32 - 0.5;
     let y = (v * h as f32 - 0.5).clamp(0.0, h as f32 - 1.0);
     let x0 = x.floor() as isize;
@@ -1804,8 +1826,8 @@ fn bilinear_rgb(
     u: f32,
     v: f32,
 ) -> [f32; 3] {
-    let w = usize::from(width);
-    let h = usize::from(height);
+    let w = width as usize;
+    let h = height as usize;
     if w == 0 || h == 0 || data.is_empty() {
         return [0.0; 3];
     }
@@ -1832,14 +1854,14 @@ fn bilinear_rgb(
 /// Writes an RGB texel at `(x, y)` into a row-major RGB buffer.
 #[inline]
 fn write_rgb(data: &mut [f32], x: u32, y: u32, width: u32, color: [f32; 3]) {
-    let idx = (usize::from(y) * usize::from(width) + usize::from(x)) * 3;
+    let idx = (y as usize * width as usize + x as usize) * 3;
     data[idx] = color[0];
     data[idx + 1] = color[1];
     data[idx + 2] = color[2];
 }
 
 /// Builds a full mip chain from a level-0 RGB `f32` mip by repeated
-/// [`downsample_hdr`].
+/// [`downsample_premrem`].
 fn build_mip_chain(level0: PmremMipmap) -> Vec<PmremMipmap> {
     let mut chain = Vec::new();
     let mut current = level0;
@@ -1847,7 +1869,7 @@ fn build_mip_chain(level0: PmremMipmap) -> Vec<PmremMipmap> {
         let next = if current.width <= 1 && current.height <= 1 {
             None
         } else {
-            Some(downsample_hdr(&current, 3))
+            Some(downsample_premrem(&current))
         };
         chain.push(current);
         match next {
@@ -1877,7 +1899,7 @@ fn radical_inverse_vdc(bits: u32) -> f32 {
     bits = ((bits & 0x3333_3333) << 2) | ((bits & 0xcccc_cccc) >> 2);
     bits = ((bits & 0x0f0f_0f0f) << 4) | ((bits & 0xf0f0_f0f0) >> 4);
     bits = ((bits & 0x00ff_00ff) << 8) | ((bits & 0xff00_ff00) >> 8);
-    f32::from(bits) * 2.3283064365386963e-10 // / 0x100000000
+    bits as f32 * 2.3283064365386963e-10 // / 0x100000000
 }
 
 /// Hammersley sequence point `i / N` for low-discrepancy sampling
@@ -2116,7 +2138,7 @@ fn blur_cube_in_place(source: &mut CubeMap, sigma: f32, samples: u32) {
         let mut level = PmremMipmap {
             width: size,
             height: size,
-            data: vec![0.0f32; usize::from(size) * usize::from(size) * 3],
+            data: vec![0.0f32; size as usize * size as usize * 3],
         };
         for y in 0..size {
             for x in 0..size {
@@ -2138,7 +2160,7 @@ fn blur_cube_in_place(source: &mut CubeMap, sigma: f32, samples: u32) {
         let mut level = PmremMipmap {
             width: size,
             height: size,
-            data: vec![0.0f32; usize::from(size) * usize::from(size) * 3],
+            data: vec![0.0f32; size as usize * size as usize * 3],
         };
         for y in 0..size {
             for x in 0..size {
@@ -2411,12 +2433,12 @@ impl PmremGenerator {
 
         let mut faces = Vec::with_capacity(CUBE_FACE_COUNT);
         for face in 0..CUBE_FACE_COUNT {
-            let mut mipmaps = Vec::with_capacity(usize::from(max_lod) + 1);
+            let mut mipmaps = Vec::with_capacity(max_lod as usize + 1);
             for lod in 0..=max_lod {
                 let level_size = size >> lod;
                 let roughness = Self::lod_to_roughness(lod as f32, max_lod as f32);
                 let mut data =
-                    vec![0.0f32; usize::from(level_size) * usize::from(level_size) * 3];
+                    vec![0.0f32; level_size as usize * level_size as usize * 3];
                 if lod as i64 > integration_threshold {
                     for y in 0..level_size {
                         for x in 0..level_size {
@@ -3331,7 +3353,7 @@ mod tests {
         // (energy preservation of both the GGX and integration kernels).
         let mut generator = pmrem_generator_at(64);
         let constant = [1.0f32, 2.0, 4.0];
-        let data = vec![constant[0], constant[1], constant[2]; 8 * 4];
+        let data: Vec<f32> = (0..8 * 4).flat_map(|_| constant).collect();
         let pmrem = generator
             .from_equirectangular_f32(&data, 8, 4)
             .expect("valid");
@@ -3588,7 +3610,7 @@ mod tests {
         // The fromScene blur preserves a constant environment.
         let mut generator = pmrem_generator_at(16);
         let constant = [3.0f32, 5.0, 7.0];
-        let data = vec![constant[0], constant[1], constant[2]; 8 * 4];
+        let data: Vec<f32> = (0..8 * 4).flat_map(|_| constant).collect();
         generator
             .from_equirectangular_f32(&data, 8, 4)
             .expect("valid");

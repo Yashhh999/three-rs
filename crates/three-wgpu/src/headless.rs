@@ -267,6 +267,9 @@ fn adapter_options(force_fallback_adapter: bool) -> RequestAdapterOptions<'stati
 /// Unix-epoch nanosecond timestamp of the readback (see
 /// [`Frame::timestamp_now`]).
 ///
+/// The [`Default`] implementation is an empty 0×0 frame with a zero
+/// timestamp (all fields are zero-defaultable, so it is derived).
+///
 /// ```
 /// use three_wgpu::headless::Frame;
 ///
@@ -278,7 +281,7 @@ fn adapter_options(force_fallback_adapter: bool) -> RequestAdapterOptions<'stati
 /// assert_eq!(frame.pixel(0, 0), Some([255, 0, 0, 255]));
 /// assert_eq!(frame.unique_colors(), 4);
 /// ```
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Frame {
     /// Framebuffer width in pixels.
     pub width: u32,
@@ -502,18 +505,6 @@ impl Frame {
             colors.insert([pixel[0], pixel[1], pixel[2], pixel[3]]);
         }
         colors.len()
-    }
-}
-
-impl Default for Frame {
-    /// An empty 0×0 frame with a zero timestamp.
-    fn default() -> Self {
-        Self {
-            width: 0,
-            height: 0,
-            rgba: Vec::new(),
-            timestamp_ns: 0,
-        }
     }
 }
 

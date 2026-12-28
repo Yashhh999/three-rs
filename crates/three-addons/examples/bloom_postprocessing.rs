@@ -1,0 +1,937 @@
+//! `bloom_postprocessing` — UnrealBloomPass reference scene.
+//!
+//! **Upstream parity:** `examples/webgl_postprocessing_unreal_bloom.html`
+//! (three.js r188) and `examples/jsm/postprocessing/UnrealBloomPass.js`.
+//!
+//! The scene replaces the upstream `PrimaryIonDrive.glb` model with primitives
+//! (the example must be asset-free and deterministic): a bright torus knot
+//! hero, three small emissive-coloured icosahedra and a dark ground plane,
+//! lit by an ambient + point light, with the upstream camera
+//! (`PerspectiveCamera(40, aspect, 1, 100)`).
+//!
+//! ## Bloom pipeline (CPU reference implementation)
+//!
+//! `three-addons::UnrealBloomPass` / `EffectComposer` are Wave-2 stubs, so this
+//! example ports the upstream algorithm 1:1 to CPU code operating on the
+//! renderer's RGBA8 readback:
+//!
+//! 1. **Luminosity high pass** (`LuminosityHighPassShader`) at half resolution:
+//!    `alpha = smoothstep(threshold, threshold + smoothWidth, luminance(rgb))`,
+//!    `mix(vec4(0), texel, alpha)`, `smoothWidth = 0.01`.
+//! 2. **Five mip levels** (`nMips = 5`), each blurred horizontally and
+//!    vertically with a separable Gaussian whose kernel radius is
+//!    `[6, 10, 14, 18, 22]` and `sigma = radius / 3` (the r188 coefficients,
+//!    PR #31528).
+//! 3. **Composite**: `bloom = 3.0 * strength * Σ lerpBloomFactor(f_i) * mip_i`
+//!    with `f = [1.0, 0.8, 0.6, 0.4, 0.2]` and
+//!    `lerpBloomFactor(f) = mix(f, 1.2 - f, radius)`.
+//! 4. **Additive blend** over the base frame, clamped to `[0, 1]`.
+//!
+//! The defaults match the upstream constructor
+//! `UnrealBloomPass(resolution, 1.5, 0.4, 0.85)`.
+//!
+//! ## Renderer limitation (documented, not a bug)
+//!
+//! `WebGpuRenderer` renders a single Lambertian pass into an RGBA8 target, so
+//! the bloom is computed CPU-side on the readback. The GPU
+//! `EffectComposer`/`UnrealBloomPass` (Wave 2) will replace this path; the
+//! mathematics here is the reference the GPU pass must match.
+//!
+//! ## Running
+//!
+//! ```bash
+//! cargo run --example bloom_postprocessing -- --headless
+//! cargo run --example bloom_postprocessing            # interactive animation loop
+//! cargo test --example bloom_postprocessing           # headless verification test
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use three_core::{Background, Camera, CameraKind, LightKind, Scene};
+use three_geometries::{
+    BufferGeometry, IcosahedronGeometry, IcosahedronParameters, PlaneGeometry,
+    PlaneGeometryParameters, TorusGeometry, TorusGeometryParameters, TorusKnotGeometry,
+    TorusKnotParameters,
+};
+use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
+use three_math::{Color, Vector3};
+use three_wgpu::{Frame, RendererError, WebGpuRenderer};
+
+/// Name of the example (also the PNG stem and the acceptance-test suffix).
+const EXAMPLE_NAME: &str = "bloom_postprocessing";
+
+/// Default offscreen verification resolution.
+const WIDTH: u32 = 1280;
+/// Default offscreen verification resolution.
+const HEIGHT: u32 = 720;
+
+/// Upstream `UnrealBloomPass(resolution, 1.5, 0.4, 0.85)`.
+const BLOOM_STRENGTH: f32 = 1.5;
+/// Upstream `radius` constructor argument.
+const BLOOM_RADIUS: f32 = 0.4;
+/// Upstream `threshold` constructor argument.
+const BLOOM_THRESHOLD: f32 = 0.85;
+/// `LuminosityHighPassShader` `smoothWidth`.
+const BLOOM_SMOOTH_WIDTH: f32 = 0.01;
+/// `UnrealBloomPass.nMips`.
+const BLOOM_N_MIPS: usize = 5;
+/// `kernelSizeArray` from the r188 `UnrealBloomPass` constructor (PR #31528).
+const BLOOM_KERNEL_RADII: [usize; BLOOM_N_MIPS] = [6, 10, 14, 18, 22];
+/// `bloomFactors` from the r188 composite material.
+const BLOOM_FACTORS: [f32; BLOOM_N_MIPS] = [1.0, 0.8, 0.6, 0.4, 0.2];
+
+/// Parsed command-line arguments.
+struct Args {
+    /// Whether to render a single deterministic frame and exit.
+    headless: bool,
+    /// Output directory for the PNG snapshots.
+    output: PathBuf,
+    /// Interactive frame count.
+    frames: u32,
+    /// Offscreen width.
+    width: u32,
+    /// Offscreen height.
+    height: u32,
+}
+
+impl Default for Args {
+    /// The default arguments: headless, 1280×720, 60 interactive frames.
+    fn default() -> Self {
+        Self {
+            headless: false,
+            output: output_dir(),
+            frames: 60,
+            width: WIDTH,
+            height: HEIGHT,
+        }
+    }
+}
+
+/// Parses the command-line arguments, ignoring unknown flags.
+///
+/// Recognised flags: `--headless`, `--output <dir>`, `--frames <n>`,
+/// `--width <n>`, `--height <n>`.
+fn parse_args(args: &[String]) -> Args {
+    let mut parsed = Args::default();
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--headless" => parsed.headless = true,
+            "--output" => {
+                if let Some(dir) = iter.next() {
+                    parsed.output = PathBuf::from(dir);
+                }
+            }
+            "--frames" => {
+                if let Some(value) = iter.next() {
+                    parsed.frames = value.parse().unwrap_or(60).max(1);
+                }
+            }
+            "--width" => {
+                if let Some(value) = iter.next() {
+                    parsed.width = value.parse().unwrap_or(WIDTH).max(1);
+                }
+            }
+            "--height" => {
+                if let Some(value) = iter.next() {
+                    parsed.height = value.parse().unwrap_or(HEIGHT).max(1);
+                }
+            }
+            _ => {}
+        }
+    }
+    parsed
+}
+
+/// Entry point: dispatches to the headless verification or the interactive loop.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    let parsed = parse_args(&args);
+    if parsed.headless {
+        run_headless(&parsed)?;
+    } else {
+        run_interactive(&parsed)?;
+    }
+    Ok(())
+}
+
+/// Renders the scene, applies the CPU bloom, verifies determinism and writes
+/// the PNG snapshot.
+///
+/// # Errors
+///
+/// Propagates every [`RendererError`] and every I/O error from the PNG write.
+fn run_headless(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+    let bundle = build_scene(args.width, args.height);
+    let mut renderer = make_renderer(args.width, args.height)?;
+
+    renderer.render(&bundle.scene, &bundle.camera)?;
+    let base = renderer.capture_frame()?;
+    renderer.render(&bundle.scene, &bundle.camera)?;
+    let base_again = renderer.capture_frame()?;
+    assert_eq!(
+        base.rgba, base_again.rgba,
+        "{EXAMPLE_NAME}: base frames are not deterministic"
+    );
+
+    let bloomed = apply_bloom(&base.rgba, base.width, base.height);
+    let bloom_frame = Frame::new(base.width, base.height, bloomed)?;
+
+    assert!(
+        !base.is_blank(0),
+        "{EXAMPLE_NAME}: base frame is blank"
+    );
+    assert!(
+        !bloom_frame.is_blank(0),
+        "{EXAMPLE_NAME}: bloomed frame is blank"
+    );
+    assert!(
+        bloom_frame.mean_luma() > base.mean_luma(),
+        "{}: bloom did not raise mean luma ({} -> {})",
+        EXAMPLE_NAME,
+        base.mean_luma(),
+        bloom_frame.mean_luma()
+    );
+    assert!(
+        bloom_frame.unique_colors() > base.unique_colors(),
+        "{}: bloom did not add colours",
+        EXAMPLE_NAME
+    );
+
+    let png = bloom_frame.to_png()?;
+    assert!(
+        png.len() > 1024,
+        "{EXAMPLE_NAME}: PNG is suspiciously small ({} bytes)",
+        png.len()
+    );
+    assert_eq!(
+        &png[..8],
+        &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'],
+        "{EXAMPLE_NAME}: not a PNG signature"
+    );
+
+    std::fs::create_dir_all(&args.output)?;
+    let path = png_path(&args.output, EXAMPLE_NAME);
+    std::fs::write(&path, &png)?;
+
+    // Also export the un-bloomed base frame for visual comparison.
+    let base_path = args.output.join(format!("{EXAMPLE_NAME}_base.png"));
+    std::fs::write(&base_path, base.to_png()?)?;
+
+    println!("{EXAMPLE_NAME}: {}x{}", base.width, base.height);
+    println!("  base_mean_luma  = {:.6}", base.mean_luma());
+    println!("  bloom_mean_luma = {:.6}", bloom_frame.mean_luma());
+    println!("  base_colors     = {}", base.unique_colors());
+    println!("  bloom_colors    = {}", bloom_frame.unique_colors());
+    println!("  strength        = {BLOOM_STRENGTH}");
+    println!("  radius          = {BLOOM_RADIUS}");
+    println!("  threshold       = {BLOOM_THRESHOLD}");
+    println!("  png             = {} ({} bytes)", path.display(), png.len());
+    println!("  deterministic   = yes");
+    println!("  non_blank       = yes");
+    Ok(())
+}
+
+/// Real-time animation loop: orbits the camera and re-applies the bloom each
+/// frame, writing PNG snapshots at the first, middle and last frame.
+///
+/// # Errors
+///
+/// Propagates every [`RendererError`] and every I/O error from the PNG writes.
+fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+    let width = args.width.min(640).max(1);
+    let height = args.height.min(360).max(1);
+    let mut bundle = build_scene(width, height);
+    let mut renderer = make_renderer(width, height)?;
+    std::fs::create_dir_all(&args.output)?;
+
+    let frames = args.frames.max(1);
+    let snapshot_every = (frames / 3).max(1);
+    println!("{EXAMPLE_NAME}: interactive loop, {width}x{height}, {frames} frames");
+
+    for frame in 0..frames {
+        let t = f32::from(frame) / f32::from(frames);
+        let angle = t * std::f32::consts::TAU;
+        let position = Vector3::new(7.0 * angle.cos(), 2.5, 7.0 * angle.sin());
+        update_camera(
+            &mut bundle.scene,
+            bundle.camera_handle,
+            position,
+            Vector3::new(0.0, 0.0, 0.0),
+            width,
+            height,
+        );
+        bundle.camera = *bundle.scene.camera(bundle.camera_handle);
+
+        renderer.render(&bundle.scene, &bundle.camera)?;
+        if frame % snapshot_every == 0 || frame + 1 == frames {
+            let capture = renderer.capture_frame()?;
+            let bloomed = apply_bloom(&capture.rgba, capture.width, capture.height);
+            let bloom_frame = Frame::new(capture.width, capture.height, bloomed)?;
+            let path = args
+                .output
+                .join(format!("{EXAMPLE_NAME}_frame_{:04}.png", frame));
+            std::fs::write(&path, bloom_frame.to_png()?)?;
+            println!(
+                "  frame {frame:4}/{frames}: luma={:.4} colours={} -> {}",
+                bloom_frame.mean_luma(),
+                bloom_frame.unique_colors(),
+                path.display()
+            );
+        }
+    }
+    println!("{EXAMPLE_NAME}: interactive loop complete");
+    Ok(())
+}
+
+/// The fully-built bloom scene.
+struct BloomScene {
+    /// The arena-backed scene graph.
+    scene: Scene,
+    /// The viewing camera (copied out of the arena; [`Camera`] is `Copy`).
+    camera: Camera,
+    /// The camera arena handle (needed by the interactive loop).
+    camera_handle: three_core::CameraHandle,
+}
+
+/// Builds the bloom reference scene (bright hero + emissive accents + dark floor).
+fn build_scene(width: u32, height: u32) -> BloomScene {
+    let mut scene = Scene::new();
+    scene.background = Some(Background::Color(Color::new_hex(0x00_00_00)));
+
+    let aspect = f32::from(width) / f32::from(height);
+    let camera_handle = make_camera(
+        &mut scene,
+        40.0,
+        1.0,
+        100.0,
+        Vector3::new(0.0, 1.5, 7.0),
+        Vector3::new(0.0, 0.0, 0.0),
+        aspect,
+    );
+    let camera = *scene.camera(camera_handle);
+
+    // --- lights (upstream: AmbientLight(0xcccccc) + PointLight(0xffffff, 100)) ---
+    let ambient = scene.create_light();
+    scene.add(ambient);
+    {
+        let light = scene.light_mut(ambient);
+        light.kind = LightKind::Ambient;
+        light.color = Color::new_hex(0xcc_cc_cc);
+        light.intensity = 1.0;
+    }
+    let point = scene.create_light();
+    scene.add(point);
+    scene.set_position(point, 0.0, 3.0, 4.0);
+    {
+        let light = scene.light_mut(point);
+        light.kind = LightKind::Point;
+        light.color = Color::new_hex(0xff_ff_ff);
+        light.intensity = 100.0;
+    }
+
+    // --- shared materials ---
+    let hero = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xff_ff_e0),
+            roughness: 0.35,
+            metalness: 0.1,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let cyan = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0x00_ff_ff),
+            roughness: 0.4,
+            metalness: 0.0,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let magenta = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xff_00_ff),
+            roughness: 0.4,
+            metalness: 0.0,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let yellow = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xff_ff_00),
+            roughness: 0.4,
+            metalness: 0.0,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let floor = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0x0a_0a_12),
+            roughness: 0.95,
+            metalness: 0.0,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let ring = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0x10_10_18),
+            roughness: 0.8,
+            metalness: 0.2,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+
+    // --- hero torus knot (the bright bloom source) ---
+    let knot_geometry = scene.world.insert_geometry(
+        TorusKnotGeometry::new(TorusKnotParameters {
+            radius: 1.0,
+            tube: 0.32,
+            tubular_segments: 128,
+            radial_segments: 32,
+            p: 2.0,
+            q: 3.0,
+        })
+        .into_buffer_geometry(),
+    );
+    let knot = scene.create_mesh(knot_geometry, hero);
+    scene.add(knot);
+
+    // --- three emissive accents ---
+    let ico_geometry = scene.world.insert_geometry(
+        IcosahedronGeometry::new(IcosahedronParameters {
+            radius: 0.35,
+            detail: 2,
+        })
+        .into_buffer_geometry(),
+    );
+    for (position, material) in [
+        (Vector3::new(-2.5, 1.5, -1.0), cyan),
+        (Vector3::new(2.5, 0.5, 0.0), magenta),
+        (Vector3::new(0.0, -1.5, 1.0), yellow),
+    ] {
+        let mesh = scene.create_mesh(ico_geometry, material);
+        scene.add(mesh);
+        scene.set_position(mesh, position.x, position.y, position.z);
+    }
+
+    // --- dark ground plane ---
+    let ground_geometry = scene.world.insert_geometry(
+        PlaneGeometry::new(PlaneGeometryParameters {
+            width: 24.0,
+            height: 24.0,
+            width_segments: 1,
+            height_segments: 1,
+        })
+        .into_buffer_geometry(),
+    );
+    let ground = scene.create_mesh(ground_geometry, floor);
+    scene.add(ground);
+    scene.set_position(ground, 0.0, -2.2, 0.0);
+    scene.object_mut(ground).rotate_x(-std::f32::consts::FRAC_PI_2);
+
+    // --- dark contrast ring ---
+    let ring_geometry = scene.world.insert_geometry(
+        TorusGeometry::new(TorusGeometryParameters {
+            radius: 3.2,
+            tube: 0.08,
+            radial_segments: 16,
+            tubular_segments: 96,
+            arc: std::f32::consts::TAU,
+        })
+        .into_buffer_geometry(),
+    );
+    let ring_mesh = scene.create_mesh(ring_geometry, ring);
+    scene.add(ring_mesh);
+    scene.object_mut(ring_mesh).rotate_x(std::f32::consts::FRAC_PI_2);
+
+    scene.update_matrix_world(true);
+
+    BloomScene {
+        scene,
+        camera,
+        camera_handle,
+    }
+}
+
+/// Creates a perspective camera, positions it and aims it at `target`.
+fn make_camera(
+    scene: &mut Scene,
+    fov: f32,
+    near: f32,
+    far: f32,
+    position: Vector3,
+    target: Vector3,
+    aspect: f32,
+) -> three_core::CameraHandle {
+    let handle = scene.create_camera();
+    scene.add(handle);
+    scene.set_position(handle, position.x, position.y, position.z);
+    {
+        let camera = scene.camera_mut(handle);
+        camera.kind = CameraKind::Perspective { fov, aspect };
+        camera.near = near;
+        camera.far = far;
+        camera.update_projection_matrix();
+    }
+    scene.look_at(handle, target);
+    scene.update_matrix_world(true);
+    let matrix_world = scene.object(handle).matrix_world;
+    scene
+        .camera_mut(handle)
+        .update_matrix_world_inverse(&matrix_world);
+    handle
+}
+
+/// Re-aims an existing camera (used by the interactive loop).
+fn update_camera(
+    scene: &mut Scene,
+    handle: three_core::CameraHandle,
+    position: Vector3,
+    target: Vector3,
+    width: u32,
+    height: u32,
+) {
+    scene.set_position(handle, position.x, position.y, position.z);
+    scene.look_at(handle, target);
+    scene.update_matrix_world(true);
+    let aspect = f32::from(width) / f32::from(height);
+    {
+        let camera = scene.camera_mut(handle);
+        camera.kind = CameraKind::Perspective { fov: 40.0, aspect };
+        camera.update_projection_matrix();
+    }
+    let matrix_world = scene.object(handle).matrix_world;
+    scene
+        .camera_mut(handle)
+        .update_matrix_world_inverse(&matrix_world);
+}
+
+/// Creates the headless renderer with a black clear colour.
+///
+/// # Errors
+///
+/// Propagates [`RendererError`] when no headless adapter can be created.
+fn make_renderer(width: u32, height: u32) -> Result<WebGpuRenderer, RendererError> {
+    let mut renderer = WebGpuRenderer::new_headless(width, height)?;
+    renderer.set_clear_color(Color::new_hex(0x00_00_00), 1.0);
+    Ok(renderer)
+}
+
+/// Rec.601 luminance, exactly `LuminosityHighPassShader`'s `luminance()`.
+#[must_use]
+fn luminance(rgb: [f32; 3]) -> f32 {
+    0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+}
+
+/// GLSL `smoothstep(edge0, edge1, x)` with the upstream clamping semantics.
+#[must_use]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// `lerpBloomFactor(factor) = mix(factor, 1.2 - factor, radius)` from the
+/// r188 composite shader.
+#[must_use]
+fn lerp_bloom_factor(factor: f32, radius: f32) -> f32 {
+    factor + (1.2 - factor - factor) * radius
+}
+
+/// Converts a tightly-packed RGBA8 buffer to interleaved RGBA f32 in `[0, 1]`.
+fn rgba8_to_f32(src: &[u8], width: u32, height: u32) -> Vec<f32> {
+    let count = (width as usize) * (height as usize);
+    let mut out = Vec::with_capacity(count * 4);
+    for pixel in src.chunks_exact(4).take(count) {
+        out.push(f32::from(pixel[0]) / 255.0);
+        out.push(f32::from(pixel[1]) / 255.0);
+        out.push(f32::from(pixel[2]) / 255.0);
+        out.push(f32::from(pixel[3]) / 255.0);
+    }
+    out
+}
+
+/// Converts an interleaved RGBA f32 buffer back to tightly-packed RGBA8.
+fn f32_to_rgba8(src: &[f32], width: u32, height: u32) -> Vec<u8> {
+    let count = (width as usize) * (height as usize);
+    let mut out = Vec::with_capacity(count * 4);
+    for pixel in src.chunks_exact(4).take(count) {
+        for channel in 0..4 {
+            let value = (pixel[channel].clamp(0.0, 1.0) * 255.0).round();
+            out.push(value as u8);
+        }
+    }
+    out
+}
+
+/// Box-downsamples an interleaved RGBA f32 buffer to `dw × dh`.
+fn downsample(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
+    let dw = dw.max(1);
+    let dh = dh.max(1);
+    let mut out = vec![0.0f32; (dw as usize) * (dh as usize) * 4];
+    let x_ratio = f32::from(sw) / f32::from(dw);
+    let y_ratio = f32::from(sh) / f32::from(dh);
+    for y in 0..dh {
+        for x in 0..dw {
+            let x0 = (f32::from(x) * x_ratio).floor() as u32;
+            let x1 = ((f32::from(x + 1) * x_ratio).floor() as u32).max(x0 + 1);
+            let y0 = (f32::from(y) * y_ratio).floor() as u32;
+            let y1 = ((f32::from(y + 1) * y_ratio).floor() as u32).max(y0 + 1);
+            let mut sum = [0.0f32; 4];
+            let mut n = 0.0f32;
+            for sy in y0..y1.min(sh) {
+                for sx in x0..x1.min(sw) {
+                    let offset = ((sy as usize) * (sw as usize) + sx as usize) * 4;
+                    for c in 0..4 {
+                        sum[c] += src[offset + c];
+                    }
+                    n += 1.0;
+                }
+            }
+            let offset = ((y as usize) * (dw as usize) + x as usize) * 4;
+            for c in 0..4 {
+                out[offset + c] = sum[c] / n.max(1.0);
+            }
+        }
+    }
+    out
+}
+
+/// Bilinear-upsamples an interleaved RGBA f32 buffer to `dw × dh`.
+fn upsample_bilinear(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
+    let mut out = vec![0.0f32; (dw as usize) * (dh as usize) * 4];
+    if sw == 0 || sh == 0 {
+        return out;
+    }
+    for y in 0..dh {
+        let fy = f32::from(y) * f32::from(sh - 1) / f32::from(dh.max(2) - 1);
+        let y0 = fy.floor() as u32;
+        let y1 = (y0 + 1).min(sh - 1);
+        let wy = fy - f32::from(y0);
+        for x in 0..dw {
+            let fx = f32::from(x) * f32::from(sw - 1) / f32::from(dw.max(2) - 1);
+            let x0 = fx.floor() as u32;
+            let x1 = (x0 + 1).min(sw - 1);
+            let wx = fx - f32::from(x0);
+            let offset = ((y as usize) * (dw as usize) + x as usize) * 4;
+            for c in 0..4 {
+                let top = src[((y0 as usize) * (sw as usize) + x0 as usize) * 4 + c]
+                    * (1.0 - wx)
+                    + src[((y0 as usize) * (sw as usize) + x1 as usize) * 4 + c] * wx;
+                let bottom = src[((y1 as usize) * (sw as usize) + x0 as usize) * 4 + c]
+                    * (1.0 - wx)
+                    + src[((y1 as usize) * (sw as usize) + x1 as usize) * 4 + c] * wx;
+                out[offset + c] = top * (1.0 - wy) + bottom * wy;
+            }
+        }
+    }
+    out
+}
+
+/// `LuminosityHighPassShader`: keeps only pixels whose luminance passes
+/// `threshold` (with a `smoothWidth` knee), zeroing the rest.
+fn bright_pass(
+    src: &[f32],
+    width: u32,
+    height: u32,
+    threshold: f32,
+    smooth_width: f32,
+) -> Vec<f32> {
+    let mut out = vec![0.0f32; src.len()];
+    for (index, pixel) in src.chunks_exact(4).enumerate() {
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        let alpha = smoothstep(threshold, threshold + smooth_width, luminance(rgb));
+        out[index * 4] = pixel[0] * alpha;
+        out[index * 4 + 1] = pixel[1] * alpha;
+        out[index * 4 + 2] = pixel[2] * alpha;
+        out[index * 4 + 3] = pixel[3];
+    }
+    let _ = height;
+    out
+}
+
+/// Computes the r188 Gaussian coefficients
+/// `0.39894 * exp(-0.5 * i² / σ²) / σ` with `σ = radius / 3`.
+fn gaussian_coefficients(radius: usize) -> Vec<f32> {
+    let sigma = f32::from(radius as u32) / 3.0;
+    let mut coefficients = Vec::with_capacity(radius);
+    for i in 0..radius {
+        let fi = f32::from(i as u32);
+        let value = 0.39894 * (-0.5 * fi * fi / (sigma * sigma)).exp() / sigma;
+        coefficients.push(value);
+    }
+    coefficients
+}
+
+/// Separable Gaussian blur (horizontal then vertical pass) with clamp-to-edge
+/// sampling, matching the GPU render-target texture wrapping.
+fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f32> {
+    let coefficients = gaussian_coefficients(radius);
+    let width = width.max(1);
+    let height = height.max(1);
+    let mut horizontal = vec![0.0f32; src.len()];
+    let mut output = vec![0.0f32; src.len()];
+
+    // Horizontal pass.
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0.0f32; 4];
+            for (i, coefficient) in coefficients.iter().enumerate() {
+                let offset = i as i64 - i64::try_from(radius / 2).unwrap_or(0);
+                let sx = (i64::from(x) + offset).clamp(0, i64::from(width) - 1) as u32;
+                let offset_src = ((y as usize) * (width as usize) + sx as usize) * 4;
+                for c in 0..4 {
+                    sum[c] += src[offset_src + c] * coefficient;
+                }
+            }
+            let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
+            for c in 0..4 {
+                horizontal[offset_dst + c] = sum[c];
+            }
+        }
+    }
+
+    // Vertical pass.
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0.0f32; 4];
+            for (i, coefficient) in coefficients.iter().enumerate() {
+                let offset = i as i64 - i64::try_from(radius / 2).unwrap_or(0);
+                let sy = (i64::from(y) + offset).clamp(0, i64::from(height) - 1) as u32;
+                let offset_src = ((sy as usize) * (width as usize) + x as usize) * 4;
+                for c in 0..4 {
+                    sum[c] += horizontal[offset_src + c] * coefficient;
+                }
+            }
+            let offset_dst = ((y as usize) * (width as usize) + x as usize) * 4;
+            for c in 0..4 {
+                output[offset_dst + c] = sum[c];
+            }
+        }
+    }
+    output
+}
+
+/// Applies the full UnrealBloomPass pipeline to an RGBA8 frame.
+///
+/// Returns a new RGBA8 buffer (the base frame with the bloom additively
+/// blended on top). The input is not modified.
+fn apply_bloom(base: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let width = width.max(2);
+    let height = height.max(2);
+    let base_f32 = rgba8_to_f32(base, width, height);
+
+    // 1. Luminosity high pass at half resolution.
+    let hw = (width / 2).max(1);
+    let hh = (height / 2).max(1);
+    let half = downsample(&base_f32, width, height, hw, hh);
+    let mut input = bright_pass(&half, hw, hh, BLOOM_THRESHOLD, BLOOM_SMOOTH_WIDTH);
+
+    // 2. Progressive separable blur over the five mip levels.
+    let mut mips: Vec<(u32, u32, Vec<f32>)> = Vec::with_capacity(BLOOM_N_MIPS);
+    let (mut cw, mut ch) = (hw, hh);
+    for (mip, kernel_radius) in BLOOM_KERNEL_RADII.iter().enumerate() {
+        let blurred = blur_separable(&input, cw, ch, *kernel_radius);
+        mips.push((cw, ch, blurred.clone()));
+        let _ = mip;
+        let nw = (cw / 2).max(1);
+        let nh = (ch / 2).max(1);
+        if nw == cw && nh == ch {
+            break;
+        }
+        input = downsample(&blurred, cw, ch, nw, nh);
+        cw = nw;
+        ch = nh;
+    }
+
+    // 3. Composite: upsample every mip to full resolution and add it with the
+    //    upstream lerpBloomFactor weighting.
+    let mut out = base_f32.clone();
+    for (mip, (mw, mh, texture)) in mips.iter().enumerate() {
+        let factor = BLOOM_FACTORS
+            .get(mip)
+            .copied()
+            .unwrap_or(0.0);
+        let weight = 3.0 * BLOOM_STRENGTH * lerp_bloom_factor(factor, BLOOM_RADIUS);
+        let upsampled = upsample_bilinear(texture, *mw, *mh, width, height);
+        for (pixel, up) in out.chunks_exact_mut(4).zip(upsampled.chunks_exact(4)) {
+            for c in 0..3 {
+                pixel[c] += up[c] * weight;
+            }
+        }
+    }
+
+    // 4. Additive blend is complete; clamp to [0, 1] and quantise.
+    f32_to_rgba8(&out, width, height)
+}
+
+/// Resolves the output directory for PNG snapshots.
+///
+/// Priority: `THREE_RS_EXAMPLE_OUTPUT` env var → `CARGO_TARGET_DIR` env var →
+/// `<crate>/target/three-rs-examples`.
+fn output_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("THREE_RS_EXAMPLE_OUTPUT") {
+        return PathBuf::from(dir);
+    }
+    if let Ok(dir) = std::env::var("CARGO_TARGET_DIR") {
+        return PathBuf::from(dir).join("three-rs-examples");
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("three-rs-examples")
+}
+
+/// Returns the PNG path for `name` inside `dir`.
+#[must_use]
+fn png_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.png"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The acceptance test: render the bloom scene headless, apply the CPU
+    /// bloom and assert a deterministic, non-blank PNG.
+    #[test]
+    fn example_bloom_postprocessing_headless() {
+        let args = Args {
+            headless: true,
+            output: output_dir(),
+            frames: 1,
+            width: 320,
+            height: 180,
+        };
+        run_headless(&args).expect("bloom_postprocessing headless render");
+        let path = png_path(&args.output, EXAMPLE_NAME);
+        let bytes = std::fs::read(&path).expect("PNG was written");
+        assert!(bytes.len() > 1024, "PNG too small");
+        assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']);
+    }
+
+    /// Rec.601 luminance and GLSL smoothstep match the upstream shader.
+    #[test]
+    fn test_luminance_and_smoothstep() {
+        assert!((luminance([1.0, 1.0, 1.0]) - 1.0).abs() < 1e-6);
+        assert!((luminance([1.0, 0.0, 0.0]) - 0.299).abs() < 1e-6);
+        assert_eq!(smoothstep(0.0, 1.0, 0.0), 0.0);
+        assert_eq!(smoothstep(0.0, 1.0, 1.0), 1.0);
+        assert!((smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(smoothstep(0.5, 0.5, 0.5), 0.5);
+    }
+
+    /// `lerpBloomFactor` mirrors the composite shader's `mix(f, 1.2 - f, r)`.
+    #[test]
+    fn test_lerp_bloom_factor() {
+        assert!((lerp_bloom_factor(1.0, 0.0) - 1.0).abs() < 1e-6);
+        assert!((lerp_bloom_factor(0.8, 0.0) - 0.8).abs() < 1e-6);
+        // radius = 1 mirrors the factor around 0.6.
+        assert!((lerp_bloom_factor(1.0, 1.0) - 0.2).abs() < 1e-6);
+        assert!((lerp_bloom_factor(0.2, 1.0) - 1.0).abs() < 1e-6);
+    }
+
+    /// The bright pass zeroes dark pixels and keeps bright ones.
+    #[test]
+    fn test_bright_pass() {
+        let src = vec![
+            0.0, 0.0, 0.0, 1.0, // dark
+            1.0, 1.0, 1.0, 1.0, // bright
+            0.5, 0.5, 0.5, 1.0, // below threshold
+        ];
+        let out = bright_pass(&src, 3, 1, BLOOM_THRESHOLD, BLOOM_SMOOTH_WIDTH);
+        assert_eq!(out[0..4], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(out[4..8], [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(out[8..12], [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// A separable Gaussian blur of an impulse is symmetric and separable.
+    #[test]
+    fn test_gaussian_blur_separable() {
+        let width = 9_u32;
+        let height = 9_u32;
+        let mut src = vec![0.0f32; (width * height * 4) as usize];
+        let centre = (4 * width + 4) as usize * 4;
+        src[centre] = 1.0;
+        src[centre + 3] = 1.0;
+        let blurred = blur_separable(&src, width, height, 6);
+        // The impulse response must be symmetric about the centre.
+        let at = |x: u32, y: u32| -> f32 {
+            blurred[((y as usize) * (width as usize) + x as usize) * 4]
+        };
+        assert!((at(3, 4) - at(5, 4)).abs() < 1e-6);
+        assert!((at(4, 3) - at(4, 5)).abs() < 1e-6);
+        assert!(at(4, 4) > at(0, 0));
+        // Energy is preserved (the coefficients sum to ~1).
+        let coefficients = gaussian_coefficients(6);
+        let sum: f32 = coefficients.iter().sum();
+        assert!((sum - 1.0).abs() < 0.05, "coefficients sum to {sum}");
+    }
+
+    /// Bloom on a black frame is a no-op (no bright pixels to spread).
+    #[test]
+    fn test_bloom_black_is_noop() {
+        let black = vec![0u8; (16 * 16 * 4) as usize];
+        let out = apply_bloom(&black, 16, 16);
+        assert_eq!(out, black);
+    }
+
+    /// Bloom raises the mean luma of a frame with a bright spot.
+    #[test]
+    fn test_bloom_bright_spot() {
+        let mut frame = vec![0u8; (32 * 32 * 4) as usize];
+        for pixel in frame.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        // A 4x4 white square in the middle.
+        for y in 14..18 {
+            for x in 14..18 {
+                let offset = ((y * 32 + x) * 4) as usize;
+                frame[offset] = 255;
+                frame[offset + 1] = 255;
+                frame[offset + 2] = 255;
+            }
+        }
+        let out = apply_bloom(&frame, 32, 32);
+        let base_sum: u64 = frame.iter().map(|&b| u64::from(b)).sum();
+        let out_sum: u64 = out.iter().map(|&b| u64::from(b)).sum();
+        assert!(out_sum > base_sum, "bloom must add energy");
+        // The halo must reach outside the original square.
+        let halo = out[((2 * 32 + 16) * 4) as usize];
+        assert!(halo > 0, "bloom halo should reach the top edge");
+    }
+
+    /// The scene builds with the documented object count.
+    #[test]
+    fn test_scene_composition() {
+        let bundle = build_scene(320, 180);
+        let mut meshes = 0_usize;
+        let mut lights = 0_usize;
+        bundle.scene.traverse(bundle.scene.root(), &mut |object| {
+            match object.kind {
+                three_core::ObjectKind::Mesh(_) => meshes += 1,
+                three_core::ObjectKind::Light(_) => lights += 1,
+                _ => {}
+            }
+        });
+        assert_eq!(meshes, 6, "knot + 3 icosahedra + ground + ring");
+        assert_eq!(lights, 2, "ambient + point");
+        assert!(bundle.camera.is_perspective());
+    }
+
+    /// `apply_bloom` is deterministic (same input → same output).
+    #[test]
+    fn test_bloom_deterministic() {
+        let mut frame = vec![0u8; (32 * 32 * 4) as usize];
+        for (index, byte) in frame.iter_mut().enumerate() {
+            *byte = (index * 37 % 256) as u8;
+        }
+        let a = apply_bloom(&frame, 32, 32);
+        let b = apply_bloom(&frame, 32, 32);
+        assert_eq!(a, b);
+    }
+
+    /// The output directory resolves without panicking.
+    #[test]
+    fn test_output_dir_exists() {
+        let dir = output_dir();
+        assert!(!dir.as_os_str().is_empty());
+    }
+}

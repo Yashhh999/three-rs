@@ -3742,6 +3742,118 @@ fn create_mesh_object(
     (object, mesh)
 }
 
+/// Applies the glTF mesh definition's morph target state (upstream
+/// `updateMorphTargets(mesh, meshDef)`).
+///
+/// `morph_count` is `None` when the geometry has no morph attributes, in which
+/// case upstream leaves the mesh untouched. Otherwise the influences are
+/// zero-initialised, overridden by `meshDef.weights`, and the dictionary is
+/// replaced by `extras.targetNames` when the lengths match.
+fn update_morph_targets_from_def(mesh: &mut Mesh, mesh_def: &MeshDef, morph_count: Option<usize>) {
+    let Some(morph_count) = morph_count else {
+        return;
+    };
+    // `Mesh.updateMorphTargets()`: glTF morph attributes carry no
+    // `BufferAttribute.name`, so the dictionary falls back to the index string
+    // (`morphAttribute[m].name || String(m)`).
+    let names: Vec<String> = (0..morph_count).map(|index| index.to_string()).collect();
+    let (influences, dictionary) = update_morph_targets(&names);
+    mesh.morph_target_influences = influences;
+    mesh.morph_target_dictionary = dictionary.into_iter().collect();
+
+    // `meshDef.weights` overrides the zero-initialised influences. Upstream
+    // assigns past the end of the array, extending it.
+    if let Some(weights) = &mesh_def.weights {
+        if mesh.morph_target_influences.len() < weights.len() {
+            mesh.morph_target_influences.resize(weights.len(), 0.0);
+        }
+        for (index, weight) in weights.iter().enumerate() {
+            mesh.morph_target_influences[index] = *weight;
+        }
+    }
+
+    // `.extras.targetNames` replaces the dictionary when the lengths match.
+    if let Some(extras) = &mesh_def.extras {
+        if let Some(target_names) = extras.get("targetNames").and_then(Value::as_array) {
+            if mesh.morph_target_influences.len() == target_names.len() {
+                let mut dictionary = HashMap::new();
+                for (index, name) in target_names.iter().enumerate() {
+                    if let Some(name) = name.as_str() {
+                        dictionary.insert(name.to_string(), index as u32);
+                    }
+                }
+                mesh.morph_target_dictionary = dictionary.into_iter().collect();
+            } else {
+                log::warn!("THREE.GLTFLoader: Invalid extras.targetNames length. Ignoring names.");
+            }
+        }
+    }
+}
+
+/// Overrides the morph target influences of every mesh in `root`'s subtree
+/// with the node-level `weights` (upstream `createNodeMesh`:
+/// `o.morphTargetInfluences[i] = nodeDef.weights[i]`).
+fn apply_node_weights(world: &mut World, root: ObjectHandle, weights: &[f32]) {
+    let mut stack = vec![root];
+    while let Some(handle) = stack.pop() {
+        let children = world
+            .object(handle)
+            .map_or_else(Vec::new, |object| object.children.clone());
+        stack.extend(children);
+        let mesh_handle = world.object(handle).and_then(|object| match object.kind {
+            ObjectKind::Mesh(mesh) => Some(mesh),
+            _ => None,
+        });
+        let Some(mesh_handle) = mesh_handle else {
+            continue;
+        };
+        if let Some(mesh) = world.mesh_mut(mesh_handle) {
+            if mesh.morph_target_influences.len() < weights.len() {
+                mesh.morph_target_influences.resize(weights.len(), 0.0);
+            }
+            for (index, weight) in weights.iter().enumerate() {
+                mesh.morph_target_influences[index] = *weight;
+            }
+        }
+    }
+}
+
+/// Normalizes the `skinWeight` attribute of `geometry` in place (upstream
+/// `SkinnedMesh.normalizeSkinWeights`, called for every skinned mesh to fix
+/// malformed assets, see three.js #15319).
+///
+/// Each vertex weight vector is scaled by `1 / manhattanLength`; a zero-length
+/// vector is replaced with `(1, 0, 0, 0)`.
+fn normalize_skin_weights(geometry: &mut BufferGeometry) {
+    let Some(attribute) = geometry.attributes.get_mut("skinWeight") else {
+        return;
+    };
+    // glTF requires WEIGHTS_0 to be a VEC4; a shorter attribute cannot hold
+    // the four normalized components.
+    if attribute.item_size() < 4 {
+        return;
+    }
+    for index in 0..attribute.count() {
+        let x = attribute.get_component(index, 0);
+        let y = attribute.get_component(index, 1);
+        let z = attribute.get_component(index, 2);
+        let w = attribute.get_component(index, 3);
+        let scale = 1.0 / (x.abs() + y.abs() + z.abs() + w.abs());
+        // Upstream: `if (scale !== Infinity) multiplyScalar(scale) else
+        // set(1, 0, 0, 0)`. `is_infinite` also rejects NaN, matching the
+        // `!== Infinity` comparison.
+        let (x, y, z, w) = if !scale.is_infinite() {
+            (x * scale, y * scale, z * scale, w * scale)
+        } else {
+            (1.0, 0.0, 0.0, 0.0)
+        };
+        attribute.set_component(index, 0, x);
+        attribute.set_component(index, 1, y);
+        attribute.set_component(index, 2, z);
+        attribute.set_component(index, 3, w);
+    }
+}
+
 /// Deep-clones an object subtree (mirrors `Object3D.clone(true)`).
 fn clone_object_subtree(world: &mut World, handle: ObjectHandle) -> ObjectHandle {
     let (clone, kind, children) = {
@@ -5059,6 +5171,134 @@ mod tests {
     // Skins
     // ------------------------------------------------------------------
 
+    /// Appends little-endian `f32` values to `bin`.
+    fn push_f32(bin: &mut Vec<u8>, values: &[f32]) {
+        for value in values {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    /// A standard skinned-mesh fixture: 3 vertices with POSITION + JOINTS_0 +
+    /// WEIGHTS_0, one bone and one skin with an identity inverse bind matrix.
+    ///
+    /// The caller may mutate the returned JSON (extra nodes / meshes / skins)
+    /// before parsing; the binary payload is already embedded.
+    fn skinned_fixture(weights: [f32; 12]) -> (Value, Vec<u8>) {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let joints: [u8; 12] = [0; 12];
+        let mut bin = Vec::new();
+        push_f32(&mut bin, &positions);
+        bin.extend_from_slice(&joints);
+        push_f32(&mut bin, &weights);
+        let ibm_start = bin.len();
+        for i in 0..16 {
+            let value = if i % 5 == 0 { 1.0f32 } else { 0.0 };
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0, 1] }],
+            "nodes": [
+                { "name": "Bone0", "translation": [0.0, 0.0, 0.0] },
+                { "name": "Skinned", "mesh": 0, "skin": 0 }
+            ],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 },
+                "mode": 4
+            }] }],
+            "skins": [{ "joints": [0], "inverseBindMatrices": 3 }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 0, "byteOffset": 36, "componentType": 5121, "count": 3, "type": "VEC4" },
+                { "bufferView": 0, "byteOffset": 48, "componentType": 5126, "count": 3, "type": "VEC4" },
+                { "bufferView": 1, "componentType": 5126, "count": 1, "type": "MAT4" }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 96 },
+                { "buffer": 0, "byteOffset": ibm_start, "byteLength": 64 }
+            ],
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        (json, bin)
+    }
+
+    /// A morph-target fixture with `target_count` POSITION targets.
+    ///
+    /// `mesh_weights` / `node_weights` are injected as mesh / node `weights`;
+    /// `extras` is injected as the mesh `extras`.
+    fn morph_fixture(
+        target_count: usize,
+        mesh_weights: Option<Vec<f32>>,
+        node_weights: Option<Vec<f32>>,
+        extras: Option<Value>,
+    ) -> Value {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        push_f32(&mut bin, &positions);
+        let mut accessors = vec![
+            serde_json::json!({
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            })
+        ];
+        let mut targets = Vec::new();
+        for _ in 0..target_count {
+            let start = bin.len();
+            push_f32(&mut bin, &positions);
+            accessors.push(serde_json::json!({
+                "bufferView": 0, "byteOffset": start, "componentType": 5126, "count": 3,
+                "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }));
+            targets.push(serde_json::json!({ "POSITION": accessors.len() - 1 }));
+        }
+        let mut mesh = serde_json::json!({
+            "name": "MorphMesh",
+            "primitives": [{ "attributes": { "POSITION": 0 }, "targets": targets, "mode": 4 }]
+        });
+        if let Some(weights) = mesh_weights {
+            mesh["weights"] = serde_json::json!(weights);
+        }
+        if let Some(extras) = extras {
+            mesh["extras"] = extras;
+        }
+        let mut node = serde_json::json!({ "name": "Morphy", "mesh": 0 });
+        if let Some(weights) = node_weights {
+            node["weights"] = serde_json::json!(weights);
+        }
+        serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [node],
+            "meshes": [mesh],
+            "accessors": accessors,
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        })
+    }
+
+    /// Collects every mesh (object handle + payload) in a scene subtree.
+    fn collect_meshes(
+        scene: &Scene,
+        handle: ObjectHandle,
+        out: &mut Vec<(ObjectHandle, MeshHandle)>,
+    ) {
+        let object = scene.object(handle);
+        if let ObjectKind::Mesh(mesh) = object.kind {
+            out.push((handle, mesh));
+        }
+        for &child in &object.children {
+            collect_meshes(scene, child, out);
+        }
+    }
+
+    /// Parses a glTF JSON value.
+    fn parse_skinned(json: Value) -> GltfDocument {
+        GltfLoader::new()
+            .parse(&serde_json::to_vec(&json).unwrap())
+            .unwrap()
+    }
+
     #[test]
     fn gltf_skins() {
         let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -5126,6 +5366,129 @@ mod tests {
         let skeleton = document.skeletons.get(skeleton_handle).unwrap();
         assert_eq!(skeleton.bones.len(), 2);
         assert_eq!(skeleton.bone_inverses.len(), 2);
+        // `mesh.bind(skeleton, _identityMatrix)`.
+        assert_eq!(mesh.bind_matrix, Matrix4::identity());
+        assert_eq!(mesh.bind_matrix_inverse, Matrix4::identity());
+        // The geometry carries the skinning attributes.
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+        assert!(geometry.has_attribute("skinIndex"));
+        assert!(geometry.has_attribute("skinWeight"));
+    }
+
+    #[test]
+    fn gltf_skin_shared_skin_cache() {
+        let (mut json, _) = skinned_fixture([
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]);
+        // Two nodes reference the same mesh definition and the same skin.
+        json["scenes"][0]["nodes"] = serde_json::json!([0, 1, 2]);
+        json["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({ "name": "SkinnedB", "mesh": 0, "skin": 0 }));
+        let document = parse_skinned(json);
+        // Upstream caches the skin dependency: one Skeleton for both nodes.
+        assert_eq!(document.skeletons.len(), 1);
+        let scene = &document.scenes[0];
+        let mut meshes = Vec::new();
+        collect_meshes(scene, scene.root(), &mut meshes);
+        assert_eq!(meshes.len(), 2);
+        let first = scene.mesh(meshes[0].1).skeleton;
+        let second = scene.mesh(meshes[1].1).skeleton;
+        assert!(first.is_some());
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn gltf_skin_normalize_weights() {
+        // Malformed weights: vertex 0 sums to 2, vertex 1 to 0, vertex 2 to 1.
+        let (json, _) = skinned_fixture([
+            2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0,
+        ]);
+        let document = parse_skinned(json);
+        let scene = &document.scenes[0];
+        let mut meshes = Vec::new();
+        collect_meshes(scene, scene.root(), &mut meshes);
+        let mesh = scene.mesh(meshes[0].1);
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+        let weights = match geometry.get_attribute("skinWeight").unwrap() {
+            Attribute::F32(attribute) => attribute,
+            other => panic!("expected F32 skinWeight, got {other:?}"),
+        };
+        // `normalizeSkinWeights`: 1 / manhattanLength, zero -> (1, 0, 0, 0).
+        assert!((weights.array[0] - 1.0).abs() < 1e-6);
+        assert!((weights.array[4] - 1.0).abs() < 1e-6);
+        assert!((weights.array[8] - 0.5).abs() < 1e-6);
+        assert!((weights.array[9] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gltf_skin_bind_before_children() {
+        // The skin is on the parent node; the child mesh must NOT be bound
+        // (upstream binds the skeleton before the children are added).
+        let (mut json, _) = skinned_fixture([
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]);
+        json["scenes"][0]["nodes"] = serde_json::json!([0, 1]);
+        json["nodes"] = serde_json::json!([
+            { "name": "Bone0", "translation": [0.0, 0.0, 0.0] },
+            { "name": "Parent", "mesh": 0, "skin": 0, "children": [2] },
+            { "name": "Child", "mesh": 1 }
+        ]);
+        json["meshes"] = serde_json::json!([
+            { "primitives": [{ "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 }, "mode": 4 }] },
+            { "primitives": [{ "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 }, "mode": 4 }] }
+        ]);
+        let document = parse_skinned(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let parent = scene.object(root).children[1];
+        let ObjectKind::Mesh(parent_mesh) = scene.object(parent).kind else {
+            panic!("expected a mesh");
+        };
+        assert!(scene.mesh(parent_mesh).skeleton.is_some());
+        let child = scene.object(parent).children[0];
+        let ObjectKind::Mesh(child_mesh) = scene.object(child).kind else {
+            panic!("expected a mesh");
+        };
+        assert!(scene.mesh(child_mesh).skeleton.is_none());
+    }
+
+    #[test]
+    fn gltf_skin_joint_in_scene_graph() {
+        // The joint is loaded shallow by the skin *before* the scene graph
+        // reaches it; its children must still be added (the upstream
+        // dependency cache only short-circuits the full loadNode).
+        let (mut json, _) = skinned_fixture([
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]);
+        // Scene roots: Skinned first, then Bone0 (which has a child).
+        json["scenes"][0]["nodes"] = serde_json::json!([1, 0]);
+        json["nodes"] = serde_json::json!([
+            { "name": "Bone0", "children": [2] },
+            { "name": "Skinned", "mesh": 0, "skin": 0 },
+            { "name": "ChildOfBone" }
+        ]);
+        let document = parse_skinned(json);
+        let scene = &document.scenes[0];
+        let root = scene.root();
+        let skinned = scene.object(root).children[0];
+        let bone0 = scene.object(root).children[1];
+        assert_eq!(scene.object(bone0).name, "Bone0");
+        assert_eq!(scene.object(bone0).children.len(), 1);
+        let child = scene.object(bone0).children[0];
+        assert_eq!(scene.object(child).name, "ChildOfBone");
+        // The skinned mesh is still bound.
+        let ObjectKind::Mesh(mesh) = scene.object(skinned).kind else {
+            panic!("expected a mesh");
+        };
+        assert!(scene.mesh(mesh).skeleton.is_some());
     }
 
     // ------------------------------------------------------------------
@@ -5133,50 +5496,21 @@ mod tests {
     // ------------------------------------------------------------------
 
     #[test]
-    fn gltf_morph_targets() {
-        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        let morph: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
-        let mut bin = Vec::new();
-        for value in positions {
-            bin.extend_from_slice(&value.to_le_bytes());
-        }
-        let morph_start = bin.len();
-        for value in morph {
-            bin.extend_from_slice(&value.to_le_bytes());
-        }
-        let json = serde_json::json!({
-            "asset": { "version": "2.0" },
-            "scenes": [{ "nodes": [0] }],
-            "nodes": [{ "name": "Morphy", "mesh": 0, "weights": [0.5] }],
-            "meshes": [{
-                "name": "MorphMesh",
-                "primitives": [{
-                    "attributes": { "POSITION": 0 },
-                    "targets": [{ "POSITION": 1 }],
-                    "mode": 4
-                }],
-                "weights": [0.25],
-                "extras": { "targetNames": ["smile"] }
-            }],
-            "accessors": [
-                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
-                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
-                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3",
-                  "min": [0.0, 0.0, 0.0], "max": [0.0, 1.0, 0.0] }
-            ],
-            "bufferViews": [
-                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
-                { "buffer": 0, "byteOffset": morph_start, "byteLength": 36 }
-            ],
-            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
-        });
-        let document = GltfLoader::new()
-            .parse(&serde_json::to_vec(&json).unwrap())
-            .unwrap();
+    fn gltf_morph() {
+        // Node-level weights override mesh-level weights (upstream
+        // `createNodeMesh`: `o.morphTargetInfluences[i] = nodeDef.weights[i]`).
+        let json = morph_fixture(
+            1,
+            Some(vec![0.25]),
+            Some(vec![0.5]),
+            Some(serde_json::json!({ "targetNames": ["smile"] })),
+        );
+        let document = parse_skinned(json);
         let scene = &document.scenes[0];
         let (_, mesh_handle) = first_mesh(scene);
         let mesh = scene.mesh(mesh_handle);
-        assert_eq!(mesh.morph_target_influences, vec![0.25]);
+        assert_eq!(mesh.morph_target_influences, vec![0.5]);
+        assert_eq!(mesh.morph_target_dictionary.len(), 1);
         assert_eq!(mesh.morph_target_dictionary.get("smile"), Some(&0));
         let geometry = scene
             .world
@@ -5192,6 +5526,144 @@ mod tests {
             }
             other => panic!("expected F32 morph attribute, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn gltf_morph_dictionary_index_names() {
+        // No extras.targetNames: the dictionary falls back to the index
+        // strings (`morphAttribute[m].name || String(m)`), and influences are
+        // zero-initialised even without explicit weights.
+        let document = parse_skinned(morph_fixture(2, None, None, None));
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        assert_eq!(mesh.morph_target_influences, vec![0.0, 0.0]);
+        assert_eq!(mesh.morph_target_dictionary.len(), 2);
+        assert_eq!(mesh.morph_target_dictionary.get("0"), Some(&0));
+        assert_eq!(mesh.morph_target_dictionary.get("1"), Some(&1));
+    }
+
+    #[test]
+    fn gltf_morph_target_names_mismatch() {
+        // Invalid extras.targetNames length: the names are ignored and the
+        // index-based dictionary is kept (upstream logs a warning).
+        let document = parse_skinned(morph_fixture(
+            1,
+            None,
+            None,
+            Some(serde_json::json!({ "targetNames": ["a", "b"] })),
+        ));
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        assert_eq!(mesh.morph_target_dictionary.len(), 1);
+        assert_eq!(mesh.morph_target_dictionary.get("0"), Some(&0));
+        assert!(mesh.morph_target_dictionary.get("a").is_none());
+    }
+
+    #[test]
+    fn gltf_morph_color_target() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let colors: [f32; 12] = [
+            1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0,
+        ];
+        let morph_positions: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        let morph_colors: [f32; 12] = [
+            0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let mut bin = Vec::new();
+        push_f32(&mut bin, &positions);
+        let colors_start = bin.len();
+        push_f32(&mut bin, &colors);
+        let morph_positions_start = bin.len();
+        push_f32(&mut bin, &morph_positions);
+        let morph_colors_start = bin.len();
+        push_f32(&mut bin, &morph_colors);
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "name": "Morphy", "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0, "COLOR_0": 1 },
+                "targets": [{ "POSITION": 2, "COLOR_0": 3 }],
+                "mode": 4
+            }] }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 0, "byteOffset": colors_start, "componentType": 5126, "count": 3, "type": "VEC4" },
+                { "bufferView": 0, "byteOffset": morph_positions_start, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 0, "byteOffset": morph_colors_start, "componentType": 5126, "count": 3, "type": "VEC4" }
+            ],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_skinned(json);
+        let scene = &document.scenes[0];
+        let (_, mesh_handle) = first_mesh(scene);
+        let mesh = scene.mesh(mesh_handle);
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(mesh.geometry)
+            .unwrap();
+        assert!(geometry.morph_targets_relative);
+        assert_eq!(geometry.morph_attributes.get("position").unwrap().len(), 1);
+        let colors = geometry.morph_attributes.get("color").unwrap();
+        assert_eq!(colors.len(), 1);
+        match &colors[0] {
+            Attribute::F32(attribute) => {
+                assert_eq!(attribute.array.len(), 12);
+                assert!((attribute.array[5] - 1.0).abs() < 1e-6);
+            }
+            other => panic!("expected F32 morph color, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gltf_morph_animation_group_children() {
+        // A multi-primitive mesh is a Group; the weights animation creates one
+        // track per primitive mesh (upstream collectMorphTargets).
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let morph: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        let mut bin = Vec::new();
+        push_f32(&mut bin, &positions);
+        let morph_start = bin.len();
+        push_f32(&mut bin, &morph);
+        let times_start = bin.len();
+        push_f32(&mut bin, &[0.0, 1.0]);
+        let weights_start = bin.len();
+        push_f32(&mut bin, &[0.0, 1.0]);
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "name": "Morphy", "mesh": 0 }],
+            "meshes": [{ "primitives": [
+                { "attributes": { "POSITION": 0 }, "targets": [{ "POSITION": 1 }], "mode": 4 },
+                { "attributes": { "POSITION": 0 }, "targets": [{ "POSITION": 1 }], "mode": 4 }
+            ] }],
+            "animations": [{
+                "channels": [{ "sampler": 0, "target": { "node": 0, "path": "weights" } }],
+                "samplers": [{ "input": 2, "output": 3, "interpolation": "LINEAR" }]
+            }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 0, "byteOffset": morph_start, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+                { "bufferView": 0, "byteOffset": times_start, "componentType": 5126, "count": 2, "type": "SCALAR" },
+                { "bufferView": 0, "byteOffset": weights_start, "componentType": 5126, "count": 2, "type": "SCALAR" }
+            ],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+            "buffers": [{ "byteLength": bin.len(), "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_skinned(json);
+        assert_eq!(document.animations.len(), 1);
+        let tracks = &document.animations[0].tracks;
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].name(), "mesh_0.morphTargetInfluences");
+        assert_eq!(tracks[1].name(), "mesh_0_1.morphTargetInfluences");
+        assert_eq!(tracks[0].values(), &[0.0, 1.0]);
     }
 
     // ------------------------------------------------------------------

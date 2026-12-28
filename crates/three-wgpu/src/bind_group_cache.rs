@@ -383,7 +383,6 @@ impl BindGroupCache {
     }
 
     /// Iterates over the cached `(key, bind group)` pairs.
-    #[must_use]
     pub fn iter(&self) -> impl Iterator<Item = (&BindGroupKey, &wgpu::BindGroup)> {
         self.groups.iter()
     }

@@ -711,10 +711,14 @@ impl FbxNode {
     }
 
     /// Returns a flattened `Properties70` entry.
+    ///
+    /// Upstream overwrites duplicate property names (`node[name] = …`), so
+    /// the last entry wins.
     #[must_use]
     pub fn prop(&self, name: &str) -> Option<&FbxProp> {
         self.properties
             .iter()
+            .rev()
             .find(|(prop_name, _)| prop_name == name)
             .map(|(_, prop)| prop)
     }
@@ -730,10 +734,11 @@ impl FbxNode {
     ///
     /// The lookup order mirrors the upstream object shape: direct properties
     /// (ASCII `name: value` lines / binary single-property children) first,
-    /// then `Properties70` entries (upstream `node.name.value`).
+    /// then `Properties70` entries (upstream `node.name.value`). Duplicate
+    /// names are overwritten upstream, so the last entry wins.
     #[must_use]
     pub fn value(&self, name: &str) -> Option<&FbxValue> {
-        if let Some((_, value)) = self.named.iter().find(|(n, _)| n == name) {
+        if let Some((_, value)) = self.named.iter().rev().find(|(n, _)| n == name) {
             return Some(value);
         }
         if let Some(child) = self.child(name) {
@@ -1310,19 +1315,35 @@ pub fn is_fbx_format_ascii(text: &str) -> bool {
 
 /// Extracts the `FBXVersion: <n>` header value (upstream `getFbxVersion`).
 ///
+/// Upstream matches the regex `/FBXVersion: (\d+)/`: the literal
+/// `"FBXVersion: "` (exactly one space) followed by at least one ASCII digit.
+/// The first such occurrence wins; occurrences without trailing digits are
+/// skipped, mirroring regex backtracking.
+///
 /// # Errors
 /// Returns [`FbxError::Parse`] when the version line is missing.
 pub fn get_fbx_version(text: &str) -> FbxResult<u32> {
-    if let Some(pos) = text.find("FBXVersion:") {
-        let rest = &text[pos + "FBXVersion:".len()..];
-        let digits: String = rest
-            .trim_start()
+    const PREFIX: &str = "FBXVersion: ";
+    let mut search = text;
+    loop {
+        let Some(pos) = search.find(PREFIX) else {
+            break;
+        };
+        let after = &search[pos + PREFIX.len()..];
+        let digits: String = after
             .chars()
             .take_while(char::is_ascii_digit)
             .collect();
-        if let Ok(version) = digits.parse::<u32>() {
-            return Ok(version);
+        if !digits.is_empty() {
+            // JS `parseInt` returns a double; parse through `f64` so that
+            // oversized versions saturate instead of failing.
+            if let Some(version) = digits.parse::<f64>().ok() {
+                return Ok(version as u32);
+            }
         }
+        // Advance past this occurrence so the next iteration finds a later
+        // one (the prefix is ASCII, so `pos + 1` is a char boundary).
+        search = &search[pos + 1..];
     }
     Err(FbxError::Parse(
         "Cannot find the version number for the file given.".to_string(),
@@ -1369,21 +1390,31 @@ fn strip_quotes(s: &str) -> &str {
 }
 
 /// Strips a leading `\w+::` prefix (upstream `attrs[1].replace(/^(\w+)::/, '')`).
+///
+/// `\w` is ASCII-only (`[A-Za-z0-9_]`), matching the JavaScript regex.
 fn strip_word_colon(s: &str) -> String {
     if let Some(pos) = s.find("::") {
         let prefix = &s[..pos];
-        if !prefix.is_empty() && prefix.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return s[pos + 2..].to_string();
         }
     }
     s.to_string()
 }
 
+/// Returns `true` when `s` is a non-empty JavaScript `\w+` word
+/// (`[A-Za-z0-9_]+`).
+fn is_word_chars(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// Parses a node-begin line (`Name: attrs {`) into name + attributes.
+///
+/// Upstream `^\\t{N}(\\w+):(.*){`.
 fn parse_node_begin_line(rest: &str) -> Option<(String, Vec<String>)> {
     let colon = rest.find(':')?;
     let name = &rest[..colon];
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+    if !is_word_chars(name) {
         return None;
     }
     let after = &rest[colon + 1..];
@@ -1397,10 +1428,12 @@ fn parse_node_begin_line(rest: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// Parses a property line (`propName: propValue`).
+///
+/// Upstream `^\\t{N}(\\w+):[\s\t\r\n](.*)`.
 fn parse_property_line(rest: &str) -> Option<(String, String)> {
     let colon = rest.find(':')?;
     let name = &rest[..colon];
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+    if !is_word_chars(name) {
         return None;
     }
     let after = &rest[colon + 1..];
@@ -1597,16 +1630,20 @@ impl TextParser {
     }
 
     /// Creates a node from its name and constructor attributes.
+    ///
+    /// Upstream `parseNodeAttr`: the id is `parseInt(attrs[0])` (a string id
+    /// is ignored, matching `typeof attrs.id === 'number'`), the name has its
+    /// `\w+::` prefix stripped and the type is the third attribute.
     fn make_node(&self, name: String, attrs: Vec<String>) -> FbxNode {
         let id_str = attrs.first().map_or("", String::as_str);
         let id = if id_str.is_empty() {
             None
         } else {
-            id_str.parse::<i64>().ok()
+            js_parse_int(id_str)
         };
         let (attr_name, attr_type) = if attrs.len() > 1 {
             (
-                Some(strip_word_colon(&attrs[1])),
+                Some(strip_word_colon(&attrs[1])).filter(|name| !name.is_empty()),
                 attrs.get(2).cloned().filter(|type_| !type_.is_empty()),
             )
         } else {
@@ -1651,12 +1688,13 @@ impl TextParser {
             return;
         }
 
-        // Properties70 P entries attach to the grandparent node.
+        // Properties70 P entries attach to the grandparent node. Upstream
+        // checks only the parent name, so any property line inside a
+        // Properties70 container is parsed as a special property.
         if self
             .node_stack
             .last()
             .is_some_and(FbxNode::name_is_properties70)
-            && prop_name == "P"
         {
             let parent_index = self.node_stack.len().saturating_sub(2);
             if let Some(parent) = self.node_stack.get_mut(parent_index) {
@@ -1665,7 +1703,9 @@ impl TextParser {
             return;
         }
 
-        let current = self.node_stack.last_mut().unwrap();
+        let Some(current) = self.node_stack.last_mut() else {
+            return;
+        };
 
         if prop_name == "C" {
             let parts: Vec<&str> = prop_value.split(',').collect();
@@ -1686,9 +1726,14 @@ impl TextParser {
         }
 
         if prop_name == "Node" {
-            if let Ok(id) = prop_value.parse::<i64>() {
+            // Upstream sets both `currentNode.id` and `currentNode.Node`
+            // (the raw string); the latter is what `parsePoseNodes` reads.
+            if let Some(id) = js_parse_int(&prop_value) {
                 current.id = Some(id);
             }
+            current
+                .named
+                .push(("Node".to_string(), FbxValue::String(prop_value)));
             return;
         }
 
@@ -1769,7 +1814,8 @@ fn parse_special_property(node: &mut FbxNode, prop_value: &str) {
 
     match inner_prop_type1.as_str() {
         "int" | "enum" | "bool" | "ULongLong" | "double" | "Number" | "FieldOfView" => {
-            let value = inner_prop_value.trim().parse::<f64>().unwrap_or(f64::NAN);
+            // Upstream `parseFloat(innerPropValue)`.
+            let value = js_parse_float(&inner_prop_value);
             node.properties.push((
                 inner_prop_name,
                 FbxProp {
@@ -2230,6 +2276,11 @@ impl<'a> FbxTreeParser<'a> {
     }
 
     /// Parses `FBXTree.Objects.Video` (upstream `parseImages`).
+    ///
+    /// Upstream keys embedded blobs by the full `RelativeFilename`/`Filename`
+    /// and then replaces each `images[id]` with the blob; videos without
+    /// embedded content keep only the last `\`-separated path component
+    /// (`images[id].split('\\').pop()`).
     fn parse_images(&self) -> Images {
         let mut images = Images::default();
         let Some(objects) = self.objects() else {
@@ -2242,20 +2293,22 @@ impl<'a> FbxTreeParser<'a> {
 
         for video_node in video_nodes {
             let id = video_node.id.unwrap_or(0);
-            let filename = video_node
+            let full_filename = video_node
                 .string("RelativeFilename")
                 .or_else(|| video_node.string("Filename"))
                 .unwrap_or_default()
                 .to_string();
-            images.by_id.insert(id, filename.clone());
 
+            let mut filename = basename_windows(&full_filename);
             if let Some(bytes) = video_node.bytes("Content") {
                 if !bytes.is_empty() {
-                    if let Some(texture) = decode_embedded_image(bytes, &filename) {
-                        images.embedded.insert(filename, texture);
+                    if let Some(texture) = decode_embedded_image(bytes, &full_filename) {
+                        images.embedded.insert(full_filename.clone(), texture);
+                        filename = full_filename;
                     }
                 }
             }
+            images.by_id.insert(id, filename);
         }
 
         images
@@ -2745,8 +2798,15 @@ impl<'a> FbxTreeParser<'a> {
             &mut transform_data,
         );
 
-        // Attach models to their parents.
+        // Attach models to their parents (upstream also applies
+        // `setLookAtProperties` first, before the transform pass).
         for (id, handle) in &model_map {
+            if let Some(model_node) = self
+                .objects()
+                .and_then(|objects| objects.child_with_id("Model", *id))
+            {
+                self.set_look_at_properties(scene, *handle, *id, model_node);
+            }
             if let Some(connections) = self.connections.get(id) {
                 for parent_connection in &connections.parents {
                     if let Some(parent) = model_map.get(&parent_connection.id) {
@@ -2890,8 +2950,8 @@ impl<'a> FbxTreeParser<'a> {
 
             if model.is_none() {
                 let handle: ObjectHandle = match model_node.attr_type.as_deref() {
-                    Some("Camera") => self.create_camera(scene, &relationships).into(),
-                    Some("Light") => self.create_light(scene, &relationships).into(),
+                    Some("Camera") => self.create_camera(scene, &relationships),
+                    Some("Light") => self.create_light(scene, &relationships),
                     Some("Mesh") => self
                         .create_mesh(scene, &relationships, geometry_map, material_map)
                         .into(),
@@ -2917,6 +2977,77 @@ impl<'a> FbxTreeParser<'a> {
         }
 
         model_map
+    }
+
+    /// Applies `LookAtProperty` connections (upstream `setLookAtProperties`).
+    ///
+    /// When the model node has a `LookAtProperty` and a connection with the
+    /// `LookAtProperty` relationship points at another model, that model is
+    /// rotated to face the target's `Lcl_Translation`. Upstream moves the
+    /// target object of directional/spot lights instead; the core `Light`
+    /// payload has no target field, so only the `lookAt` path is applied
+    /// (point lights and non-light objects).
+    fn set_look_at_properties(
+        &self,
+        scene: &mut Scene,
+        handle: ObjectHandle,
+        id: i64,
+        model_node: &FbxNode,
+    ) {
+        // `'LookAtProperty' in modelNode` — direct property or P entry.
+        let has_look_at = model_node.child("LookAtProperty").is_some()
+            || model_node
+                .named
+                .iter()
+                .any(|(name, _)| name == "LookAtProperty")
+            || model_node
+                .properties
+                .iter()
+                .any(|(name, _)| name == "LookAtProperty");
+        if !has_look_at {
+            return;
+        }
+
+        let Some(connections) = self.connections.get(&id) else {
+            return;
+        };
+        for child in &connections.children {
+            if child.relationship.as_deref() != Some("LookAtProperty") {
+                continue;
+            }
+            let Some(target_node) = self
+                .objects()
+                .and_then(|objects| objects.child_with_id("Model", child.id))
+            else {
+                continue;
+            };
+            // `'Lcl_Translation' in lookAtTarget`
+            let Some(pos) = target_node.array("Lcl_Translation") else {
+                continue;
+            };
+            if pos.len() < 3 {
+                continue;
+            }
+            let target = Vector3::new(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+
+            // Upstream: `model.target !== undefined` (directional/spot lights)
+            // moves the target object; everything else calls `lookAt`.
+            let is_targeted_light = scene
+                .world
+                .object(handle)
+                .and_then(|object| match object.kind {
+                    ObjectKind::Light(light_handle) => {
+                        scene.world.light(light_handle).map(|light| {
+                            !matches!(light.kind, LightKind::Point | LightKind::Ambient)
+                        })
+                    }
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if !is_targeted_light {
+                scene.look_at(handle, target);
+            }
+        }
     }
 
     /// Builds a bone for a model that is a skin cluster (upstream `buildSkeleton`).
@@ -2974,7 +3105,12 @@ impl<'a> FbxTreeParser<'a> {
     }
 
     /// Creates a camera model (upstream `createCamera`).
-    fn create_camera(&self, scene: &mut Scene, relationships: &Connections) -> CameraHandle {
+    ///
+    /// Upstream falls back to a plain `Object3D` when the `NodeAttribute` is
+    /// missing, when the projection type is orthographic (with a warning) or
+    /// unknown (with a warning). A perspective camera honours `FocalLength`
+    /// (`PerspectiveCamera.setFocalLength`, film gauge 35).
+    fn create_camera(&self, scene: &mut Scene, relationships: &Connections) -> ObjectHandle {
         let mut camera_attribute: Option<&FbxNode> = None;
         for child in &relationships.children {
             if let Some(attr) = self
@@ -2986,7 +3122,7 @@ impl<'a> FbxTreeParser<'a> {
         }
 
         let Some(camera_attribute) = camera_attribute else {
-            return scene.create_camera();
+            return scene.create_group();
         };
 
         let type_ = i32::from(camera_attribute.number("CameraProjectionType") == Some(1.0));
@@ -3009,22 +3145,37 @@ impl<'a> FbxTreeParser<'a> {
         }
         let aspect = width / height;
 
-        let fov = camera_attribute
+        let mut fov = camera_attribute
             .number("FieldOfView")
             .map_or(45.0, |v| v as f32);
 
-        let camera_handle = scene.create_camera();
-        if let Some(camera) = scene.world.camera_mut(camera_handle) {
-            camera.near = near_clipping_plane;
-            camera.far = far_clipping_plane;
-            camera.kind = CameraKind::Perspective { fov, aspect };
+        // `PerspectiveCamera.setFocalLength` with the default film gauge 35:
+        // `fov = 2 * atan(0.5 * (35 / max(aspect, 1)) / focalLength)`.
+        if let Some(focal_length) = camera_attribute.number("FocalLength") {
+            let film_height = 35.0 / aspect.max(1.0);
+            let v_extent_slope = 0.5 * film_height / focal_length as f32;
+            fov = 2.0 * v_extent_slope.atan().to_degrees();
         }
 
-        if type_ == 1 {
-            log::warn!("THREE.FBXLoader: Orthographic cameras not supported yet.");
+        match type_ {
+            0 => {
+                let camera_handle = scene.create_camera();
+                if let Some(camera) = scene.world.camera_mut(camera_handle) {
+                    camera.near = near_clipping_plane;
+                    camera.far = far_clipping_plane;
+                    camera.kind = CameraKind::Perspective { fov, aspect };
+                }
+                camera_handle.into()
+            }
+            1 => {
+                log::warn!("THREE.FBXLoader: Orthographic cameras not supported yet.");
+                scene.create_group()
+            }
+            _ => {
+                log::warn!("THREE.FBXLoader: Unknown camera type {type_}.");
+                scene.create_group()
+            }
         }
-
-        camera_handle
     }
 
     /// Creates a light model (upstream `createLight`).
@@ -3032,7 +3183,10 @@ impl<'a> FbxTreeParser<'a> {
     /// The core `Light` payload only stores `kind`, `color`, `intensity` and
     /// `cast_shadow`; the typed light parameters (distance, decay, angle,
     /// penumbra) are parsed but not represented in the arena payload.
-    fn create_light(&self, scene: &mut Scene, relationships: &Connections) -> LightHandle {
+    /// Upstream falls back to a plain `Object3D` when the `NodeAttribute` is
+    /// missing and warns for unknown light types (defaulting to a point
+    /// light).
+    fn create_light(&self, scene: &mut Scene, relationships: &Connections) -> ObjectHandle {
         let mut light_attribute: Option<&FbxNode> = None;
         for child in &relationships.children {
             if let Some(attr) = self
@@ -3044,9 +3198,10 @@ impl<'a> FbxTreeParser<'a> {
         }
 
         let Some(light_attribute) = light_attribute else {
-            return scene.create_light();
+            return scene.create_group();
         };
 
+        // LightType can be undefined for Point lights.
         let type_ = light_attribute.number("LightType").map_or(0, |v| v as i32);
 
         let mut color = Color::new_hex(0xff_ffff);
@@ -3061,13 +3216,22 @@ impl<'a> FbxTreeParser<'a> {
             intensity = 0.0;
         }
 
+        let kind = match type_ {
+            0 => LightKind::Point,
+            1 => LightKind::Directional,
+            2 => LightKind::Spot,
+            _ => {
+                log::warn!(
+                    "THREE.FBXLoader: Unknown light type {}, defaulting to a PointLight.",
+                    type_
+                );
+                LightKind::Point
+            }
+        };
+
         let light_handle = scene.create_light();
         if let Some(light) = scene.world.light_mut(light_handle) {
-            light.kind = match type_ {
-                1 => LightKind::Directional,
-                2 => LightKind::Spot,
-                _ => LightKind::Point,
-            };
+            light.kind = kind;
             light.color = color;
             light.intensity = intensity;
             if light_attribute.number("CastShadows") == Some(1.0) {
@@ -3075,7 +3239,7 @@ impl<'a> FbxTreeParser<'a> {
             }
         }
 
-        light_handle
+        light_handle.into()
     }
 
     /// Creates a mesh model (upstream `createMesh`).
@@ -3406,20 +3570,33 @@ fn color_from_prop(value: &FbxValue) -> Color {
 }
 
 /// Decodes an embedded image blob into a [`Texture`].
+///
+/// Upstream `parseImage` only supports `bmp`, `jpg`, `jpeg`, `png`, `tif`,
+/// `tga` and `webp`; any other extension logs a warning and yields no
+/// texture.
 fn decode_embedded_image(bytes: &[u8], filename: &str) -> Option<Texture> {
     let extension = filename.rsplit('.').next().unwrap_or("").to_lowercase();
-    let image = match extension.as_str() {
-        "bmp" | "jpg" | "jpeg" | "png" | "tif" | "tiff" | "tga" | "webp" | "gif" => {
-            image::load_from_memory(bytes).ok()?
-        }
-        _ => return None,
-    };
+    let supported = matches!(
+        extension.as_str(),
+        "bmp" | "jpg" | "jpeg" | "png" | "tif" | "tga" | "webp"
+    );
+    if !supported {
+        log::warn!("FBXLoader: Image type \"{}\" is not supported.", extension);
+        return None;
+    }
+    let image = image::load_from_memory(bytes).ok()?;
     let rgba = image.to_rgba8();
     let (width, height) = (rgba.width(), rgba.height());
     let mut texture = DataTexture::new(rgba.into_raw(), width, height);
     texture.texture.color_space = ColorSpace::Srgb;
     texture.texture.flip_y = true;
     Some(texture.into_texture())
+}
+
+/// Returns the last `\`-separated path component (upstream
+/// `images[id].split('\\').pop()`).
+fn basename_windows(path: &str) -> String {
+    path.rsplit('\\').next().unwrap_or(path).to_string()
 }
 
 /// Collects object handles in pre-order depth-first order.
@@ -4483,12 +4660,9 @@ impl<'a> AnimationParser<'a> {
                 };
                 let animation_curve_id = parent.id;
                 let animation_curve_relationship = parent.relationship.clone().unwrap_or_default();
-                if !curve_nodes_map.contains_key(&animation_curve_id) {
+                let Some(curve_node) = curve_nodes_map.get_mut(&animation_curve_id) else {
                     continue;
-                }
-                let curve_node = curve_nodes_map
-                    .get_mut(&animation_curve_id)
-                    .unwrap_or_else(|| unreachable!("checked above"));
+                };
                 if animation_curve_relationship.contains('X') {
                     curve_node.curves.insert("x".to_string(), animation_curve);
                 } else if animation_curve_relationship.contains('Y') {

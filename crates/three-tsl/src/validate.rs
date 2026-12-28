@@ -579,4 +579,101 @@ fn main(@builtin(vertex_index) i: u32, @location(0) skin_index: vec4<u32>) -> @b
 ";
         assert!(validate_wgsl(source).is_ok());
     }
+
+    #[test]
+    fn validated_shader_accessors() {
+        let shader = validate_wgsl(FROZEN_LAYOUT).expect("frozen layout must validate");
+
+        // Global / type counts are non-zero and consistent with the IR.
+        assert_eq!(shader.global_variable_count(), shader.module.global_variables.len());
+        assert!(shader.global_variable_count() > 0);
+        assert_eq!(shader.type_count(), shader.module.types.len());
+        assert!(shader.type_count() > 0);
+
+        // Entry-point stage lookup.
+        assert_eq!(
+            shader.entry_point_stage("main"),
+            Some(naga::ShaderStage::Vertex)
+        );
+        assert_eq!(shader.entry_point_stage("missing"), None);
+
+        // Binding keys are sorted, deduplicated, and match the frozen layout.
+        let keys = shader.binding_keys();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
+        assert!(keys.contains(&(0, 0)), "{keys:?}");
+        assert!(keys.contains(&(0, 5)), "{keys:?}");
+        assert!(keys.contains(&(1, 0)), "{keys:?}");
+        assert!(keys.contains(&(1, 10)), "{keys:?}");
+        assert!(keys.contains(&(2, 0)), "{keys:?}");
+        assert!(keys.contains(&(2, 4)), "{keys:?}");
+        assert!(shader.has_no_duplicate_bindings());
+
+        // A module without resource bindings has an empty key list.
+        let plain = validate_wgsl(MINIMAL_VERTEX).expect("minimal must validate");
+        assert!(plain.binding_keys().is_empty());
+        assert!(plain.has_no_duplicate_bindings());
+        assert_eq!(plain.global_variable_count(), 0);
+    }
+
+    #[test]
+    fn naga_error_span_context_and_as_validation() {
+        // Parse errors carry no span context.
+        let err = validate_wgsl("this is not wgsl").expect_err("must fail");
+        assert!(err.span_context().is_empty());
+        assert!(err.as_validation().is_none());
+
+        // Validation errors expose the inner error and (optionally) spans.
+        let semantic = r"
+struct Out {
+    @builtin(position) p: vec4<f32>,
+    @location(0) a: vec3<f32>,
+    @location(0) b: vec3<f32>,
+};
+@vertex
+fn main() -> Out {
+    var o: Out;
+    o.p = vec4<f32>(0.0);
+    o.a = vec3<f32>(0.0);
+    o.b = vec3<f32>(0.0);
+    return o;
+}
+";
+        let err = validate_wgsl(semantic).expect_err("must fail validation");
+        assert!(err.as_validation().is_some());
+        let _ = err.span_context();
+    }
+
+    #[test]
+    fn validate_compiled_shader_checks_all_three_strings() {
+        use crate::context::{NodeBuilder, Shader};
+        use crate::node::{Node, NodeArena};
+
+        let mut arena = NodeArena::new();
+        let root = arena.insert(Node::Vec3([1.0, 2.0, 3.0]));
+        let shader = Shader::new("compiled".to_string(), root, root, arena);
+        let mut builder = NodeBuilder::new(&shader.arena);
+        let compiled = builder.build(&shader).expect("build must succeed");
+
+        // All three strings (vertex, fragment, combined) validate.
+        assert!(validate_compiled_shader(&compiled).is_ok());
+        assert!(validate_wgsl(&compiled.vertex).is_ok());
+        assert!(validate_wgsl(&compiled.fragment).is_ok());
+        assert!(validate_wgsl(&compiled.module).is_ok());
+
+        // A deliberately broken combined module is rejected.
+        let mut broken = compiled.clone();
+        broken.module = "this is not wgsl".to_string();
+        let err = validate_compiled_shader(&broken).expect_err("broken module must fail");
+        assert!(err.is_parse());
+
+        // A broken vertex module is rejected before the fragment is inspected.
+        let mut broken = compiled.clone();
+        broken.vertex = "this is not wgsl".to_string();
+        assert!(validate_compiled_shader(&broken).is_err());
+
+        // A broken fragment module is rejected.
+        let mut broken = compiled;
+        broken.fragment = "this is not wgsl".to_string();
+        assert!(validate_compiled_shader(&broken).is_err());
+    }
 }

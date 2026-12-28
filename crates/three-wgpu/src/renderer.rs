@@ -47,14 +47,15 @@ use three_materials::{
     MeshMatcapMaterial, MeshPhongMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
     MeshToonMaterial, PointsMaterial, ShadowMaterial, SpriteMaterial,
 };
-use three_math::{Color, Matrix4, Vector2, Vector4};
+use three_math::{Color, ColorManagement, ColorSpace, Matrix4, Vector2, Vector4};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
     BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Extent3d, Face,
     IndexFormat, LoadOp, MultisampleState, Operations, PipelineLayout, PipelineLayoutDescriptor,
     PolygonMode, PrimitiveState, PrimitiveTopology, RenderPass, RenderPassColorAttachment,
-    RenderPassDepthStencilAttachment, RenderPipeline, RenderPipelineDescriptor, ShaderStages,
-    StoreOp, TextureFormat, TextureUsages, TexelCopyBufferInfo, TexelCopyBufferLayout,
+    RenderPassDepthStencilAttachment, RenderPipeline, RenderPipelineDescriptor, Sampler,
+    SamplerBindingType, SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDimension, TexelCopyBufferInfo, TexelCopyBufferLayout,
     TexelCopyTextureInfo, VertexAttribute, VertexFormat, VertexStepMode,
 };
 
@@ -68,7 +69,9 @@ use crate::headless::Frame;
 use crate::msaa::Msaa;
 use crate::pipeline_cache::{PipelineCache, VertexBufferLayout, VertexLayout};
 use crate::render_list::{RenderItem, RenderList, batch_instanced};
-use crate::render_target::{RenderTarget, RenderTargetHandle};
+use crate::render_target::{
+    RenderTarget, RenderTargetHandle, RenderTargetOptions, hdr_format_for,
+};
 use crate::shadow_pass::ShadowPass;
 
 /// The WGSL shader used by the main render pass.
@@ -572,6 +575,15 @@ pub struct WebGpuRenderer {
     pub auto_clear: bool,
     /// Render statistics.
     pub info: RenderInfo,
+    /// The tone mapping operator applied to the final output
+    /// (upstream `renderer.toneMapping`, default `NoToneMapping`).
+    pub tone_mapping: ToneMappingMode,
+    /// The tone mapping exposure (upstream `renderer.toneMappingExposure`,
+    /// default `1.0`).
+    pub tone_mapping_exposure: f32,
+    /// The output colour space of the default framebuffer
+    /// (upstream `renderer.outputColorSpace`, default `SRGBColorSpace`).
+    pub output_color_space: ColorSpace,
     // --- internal state ---
     pipeline: Option<RenderPipeline>,
     bind_group_layout: Option<BindGroupLayout>,
@@ -600,6 +612,14 @@ pub struct WebGpuRenderer {
     colour_format: TextureFormat,
     sort_objects: bool,
     disposed: bool,
+    // --- HDR output (tone mapping) state ---
+    hdr_target: Option<RenderTarget>,
+    post_pipeline: Option<RenderPipeline>,
+    post_pipeline_layout: Option<PipelineLayout>,
+    post_bind_group_layout: Option<BindGroupLayout>,
+    post_bind_group: Option<BindGroup>,
+    post_uniform_buffer: Option<Buffer>,
+    post_sampler: Option<Sampler>,
 }
 
 #[allow(
@@ -811,6 +831,16 @@ impl WebGpuRenderer {
             colour_format,
             sort_objects: true,
             disposed: false,
+            tone_mapping: ToneMappingMode::None,
+            tone_mapping_exposure: 1.0,
+            output_color_space: ColorSpace::Srgb,
+            hdr_target: None,
+            post_pipeline: None,
+            post_pipeline_layout: None,
+            post_bind_group_layout: None,
+            post_bind_group: None,
+            post_uniform_buffer: None,
+            post_sampler: None,
         };
         Ok(renderer)
     }
@@ -825,6 +855,7 @@ impl WebGpuRenderer {
         let drawing_height = (f64::from(height) * f64::from(self.pixel_ratio)) as u32;
         self.render_target
             .resize(&self.device, drawing_width.max(1), drawing_height.max(1));
+        self.invalidate_hdr_target();
         self.config.width = drawing_width.max(1);
         self.config.height = drawing_height.max(1);
         if let Some(surface) = &self.surface {
@@ -842,6 +873,7 @@ impl WebGpuRenderer {
         let drawing_height = (f64::from(self.height) * f64::from(self.pixel_ratio)) as u32;
         self.render_target
             .resize(&self.device, drawing_width.max(1), drawing_height.max(1));
+        self.invalidate_hdr_target();
     }
 
     /// Sets the clear colour and alpha.
@@ -1000,60 +1032,94 @@ impl WebGpuRenderer {
         let lights = collect_lights(scene);
         self.shadow_pass.render(&mut encoder, scene, &lights, camera);
 
-        // 4. Main pass. Clone the views so the render pass does not borrow
-        // `self.render_target` while `draw_item` mutably borrows `self`.
-        let colour_view = self.render_target.view.clone();
-        let depth_view = self.render_target.depth_view.clone();
-        let resolve_target = self.render_target.resolve_target.clone();
+        // 4. Main pass. When an output transform is active the scene is
+        // rendered into an internal floating-point (HDR) target and a
+        // fullscreen post pass applies exposure + tone mapping + colour-space
+        // conversion before the 8-bit default framebuffer (mirrors Three.js
+        // `Renderer.js#needsFrameBufferTarget`). The views are cloned so the
+        // render pass does not borrow `self.render_target` while `draw_list`
+        // mutably borrows `self`.
         let clear = self.clear_color_wgpu();
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("three-rs main"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &colour_view,
-                depth_slice: None,
-                resolve_target: resolve_target.as_ref(),
-                ops: Operations {
-                    load: LoadOp::Clear(clear),
-                    store: StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: depth_view.as_ref().map(|view| {
-                RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }
-            }),
-            ..Default::default()
-        });
-
         let mut next_slot = 0u32;
-        let mut stats = DrawStats::default();
-        stats.accumulate(self.draw_list(
-            &mut render_pass,
-            scene,
-            camera,
-            &opaque,
-            &mut next_slot,
-        )?);
-        stats.accumulate(self.draw_list(
-            &mut render_pass,
-            scene,
-            camera,
-            &transparent,
-            &mut next_slot,
-        )?);
-        stats.accumulate(self.draw_list(
-            &mut render_pass,
-            scene,
-            camera,
-            &transmissive,
-            &mut next_slot,
-        )?);
-        drop(render_pass);
+        let stats = if self.needs_output_transform() {
+            self.ensure_hdr_target();
+            self.ensure_post_pipeline();
+            self.ensure_post_bind_group()?;
+            let (colour_view, depth_view, resolve_target) = self.hdr_views();
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("three-rs main hdr"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &colour_view,
+                    depth_slice: None,
+                    resolve_target: resolve_target.as_ref(),
+                    ops: Operations {
+                        load: LoadOp::Clear(clear),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: depth_view.as_ref().map(|view| {
+                    RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }
+                }),
+                ..Default::default()
+            });
+            let stats = self.draw_scene(
+                &mut render_pass,
+                scene,
+                camera,
+                &opaque,
+                &transparent,
+                &transmissive,
+                &mut next_slot,
+            )?;
+            drop(render_pass);
+            self.render_post_pass(&mut encoder)?;
+            stats
+        } else {
+            let colour_view = self.render_target.view.clone();
+            let depth_view = self.render_target.depth_view.clone();
+            let resolve_target = self.render_target.resolve_target.clone();
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("three-rs main"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &colour_view,
+                    depth_slice: None,
+                    resolve_target: resolve_target.as_ref(),
+                    ops: Operations {
+                        load: LoadOp::Clear(clear),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: depth_view.as_ref().map(|view| {
+                    RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }
+                }),
+                ..Default::default()
+            });
+            let stats = self.draw_scene(
+                &mut render_pass,
+                scene,
+                camera,
+                &opaque,
+                &transparent,
+                &transmissive,
+                &mut next_slot,
+            )?;
+            drop(render_pass);
+            stats
+        };
 
         self.queue.submit(Some(encoder.finish()));
 
@@ -1227,6 +1293,13 @@ impl WebGpuRenderer {
         self.frame_batches = 0;
         self.frame_indirect_draws = 0;
         self.frame_instances = 0;
+        self.hdr_target = None;
+        self.post_pipeline = None;
+        self.post_pipeline_layout = None;
+        self.post_bind_group_layout = None;
+        self.post_bind_group = None;
+        self.post_uniform_buffer = None;
+        self.post_sampler = None;
         self.disposed = true;
     }
 
@@ -1234,6 +1307,73 @@ impl WebGpuRenderer {
     #[must_use]
     pub fn is_disposed(&self) -> bool {
         self.disposed
+    }
+
+    /// Sets the tone mapping operator (upstream `renderer.toneMapping`).
+    ///
+    /// When the operator is not [`ToneMappingMode::None`] the scene is rendered
+    /// into an internal floating-point (HDR) target and a fullscreen pass
+    /// applies `toneMappingExposure` + the operator before the 8-bit default
+    /// framebuffer. The default is [`ToneMappingMode::None`].
+    pub fn set_tone_mapping(&mut self, mode: ToneMappingMode) {
+        self.tone_mapping = mode;
+    }
+
+    /// Returns the current tone mapping operator.
+    #[must_use]
+    pub const fn tone_mapping(&self) -> ToneMappingMode {
+        self.tone_mapping
+    }
+
+    /// Sets the tone mapping exposure (upstream `renderer.toneMappingExposure`).
+    ///
+    /// The default is `1.0`. Values are not clamped; negative exposures are
+    /// allowed and produce a black image for the non-linear operators.
+    pub fn set_tone_mapping_exposure(&mut self, exposure: f32) {
+        self.tone_mapping_exposure = exposure;
+    }
+
+    /// Returns the current tone mapping exposure.
+    #[must_use]
+    pub const fn tone_mapping_exposure(&self) -> f32 {
+        self.tone_mapping_exposure
+    }
+
+    /// Sets the output colour space of the default framebuffer
+    /// (upstream `renderer.outputColorSpace`).
+    ///
+    /// The default is [`ColorSpace::Srgb`]. When the working colour space
+    /// differs, the HDR output pass applies the linear sRGB → sRGB transfer
+    /// function after tone mapping.
+    pub fn set_output_color_space(&mut self, space: ColorSpace) {
+        self.output_color_space = space;
+    }
+
+    /// Returns the current output colour space.
+    #[must_use]
+    pub const fn output_color_space(&self) -> ColorSpace {
+        self.output_color_space
+    }
+
+    /// Returns `true` when the final output requires a tone mapping /
+    /// colour-space pass.
+    ///
+    /// Mirrors Three.js `Renderer.js#needsFrameBufferTarget`: the pass is
+    /// required when tone mapping is active or when the output colour space
+    /// differs from the working colour space.
+    #[must_use]
+    pub fn needs_output_transform(&self) -> bool {
+        self.tone_mapping != ToneMappingMode::None || self.srgb_output()
+    }
+
+    /// Returns `true` when the output pass must encode linear sRGB → sRGB.
+    ///
+    /// Only [`ColorSpace::Srgb`] is supported; every other colour space is
+    /// treated as the working (linear sRGB) space.
+    #[must_use]
+    pub fn srgb_output(&self) -> bool {
+        self.output_color_space == ColorSpace::Srgb
+            && ColorManagement::working_color_space() != ColorSpace::Srgb
     }
 
     // --- internal ---
@@ -1245,6 +1385,290 @@ impl WebGpuRenderer {
             b: f64::from(self.clear_color.b),
             a: f64::from(self.clear_alpha),
         }
+    }
+
+    /// Drops the internal HDR target and invalidates the post-process bind
+    /// group.
+    ///
+    /// Called by [`WebGpuRenderer::set_size`] / [`WebGpuRenderer::set_pixel_ratio`];
+    /// the target is recreated lazily on the next [`WebGpuRenderer::render`].
+    fn invalidate_hdr_target(&mut self) {
+        self.hdr_target = None;
+        self.post_bind_group = None;
+    }
+
+    /// Ensures the internal floating-point (HDR) render target exists at the
+    /// current drawing-buffer size.
+    ///
+    /// The target is recreated when the size or MSAA sample count changes. The
+    /// colour format is selected with [`hdr_format_for`] (preferring
+    /// `rgba16float`, falling back to `rgba32float` and then `rgba8unorm`).
+    fn ensure_hdr_target(&mut self) {
+        let width = self.drawing_buffer_width().max(1);
+        let height = self.drawing_buffer_height().max(1);
+        let samples = self.msaa.samples.max(1);
+        let needs_recreate = self.hdr_target.as_ref().is_none_or(|target| {
+            target.width != width
+                || target.height != height
+                || target.sample_count != samples
+        });
+        if !needs_recreate {
+            return;
+        }
+        let format = hdr_format_for(&self.device.adapter);
+        let target = RenderTarget::new_with_options(
+            &self.device,
+            RenderTargetOptions {
+                width,
+                height,
+                format,
+                sample_count: samples,
+                ..RenderTargetOptions::default()
+            },
+        );
+        self.hdr_target = Some(target);
+        // The bind group holds a reference to the old texture view.
+        self.post_bind_group = None;
+    }
+
+    /// Returns the colour / depth / resolve views of the internal HDR target.
+    ///
+    /// Falls back to the default render target when no HDR target exists
+    /// (which can only happen if [`WebGpuRenderer::render`] is called with an
+    /// output transform after a manual field reset).
+    fn hdr_views(&self) -> (TextureView, Option<TextureView>, Option<TextureView>) {
+        match &self.hdr_target {
+            Some(target) => (
+                target.view.clone(),
+                target.resolve_target.clone(),
+                target.depth_view.clone(),
+            ),
+            None => (
+                self.render_target.view.clone(),
+                self.render_target.resolve_target.clone(),
+                self.render_target.depth_view.clone(),
+            ),
+        }
+    }
+
+    /// Lazily creates the fullscreen post-process pipeline.
+    ///
+    /// The pipeline renders a single fullscreen triangle into the 8-bit
+    /// default framebuffer; its target format is the renderer's colour format
+    /// and its multisample count matches the default render target.
+    fn ensure_post_pipeline(&mut self) {
+        if self.post_pipeline.is_some() {
+            return;
+        }
+        let device = &self.device;
+        let shader = device.create_shader_module_from_wgsl("three-rs post", POST_SHADER_WGSL);
+        let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("three-rs post bgl"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("three-rs post layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("three-rs post"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.colour_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: MultisampleState {
+                count: self.msaa.samples.max(1),
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+        self.post_bind_group_layout = Some(bind_group_layout);
+        self.post_pipeline_layout = Some(pipeline_layout);
+        self.post_pipeline = Some(pipeline);
+    }
+
+    /// Lazily creates the post-process bind group (uniform buffer + HDR
+    /// texture view + nearest sampler).
+    fn ensure_post_bind_group(&mut self) -> Result<(), RendererError> {
+        if self.post_bind_group.is_some() {
+            return Ok(());
+        }
+        let bind_group_layout = self
+            .post_bind_group_layout
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("post pipeline not initialised".to_string()))?;
+        let hdr_view = self
+            .hdr_target
+            .as_ref()
+            .ok_or_else(|| RendererError::InvalidState("HDR target not initialised".to_string()))?
+            .sample_view()
+            .clone();
+        let device = &self.device;
+        let uniform_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("three-rs post uniform"),
+            size: PostUniform::SIZE as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("three-rs post sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 32.0,
+            compare: None,
+            anisotropy_clamp: 1,
+            border_color: None,
+        });
+        let bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("three-rs post bg"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        self.post_uniform_buffer = Some(uniform_buffer);
+        self.post_sampler = Some(sampler);
+        self.post_bind_group = Some(bind_group);
+        Ok(())
+    }
+
+    /// Renders the fullscreen tone-mapping pass into the default render
+    /// target.
+    ///
+    /// The pass samples the resolved HDR target, applies
+    /// `toneMappingExposure` + [`ToneMappingMode`] and optionally encodes
+    /// linear sRGB → sRGB. Alpha is preserved (clamped to `[0, 1]`).
+    fn render_post_pass(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), RendererError> {
+        let pipeline = self
+            .post_pipeline
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("post pipeline not initialised".to_string()))?;
+        let bind_group = self
+            .post_bind_group
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("post bind group not initialised".to_string()))?;
+        let uniform = PostUniform::new(
+            self.tone_mapping_exposure,
+            self.tone_mapping,
+            self.srgb_output(),
+        );
+        if let Some(buffer) = self.post_uniform_buffer.clone() {
+            self.queue
+                .write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
+        }
+        let colour_view = self.render_target.view.clone();
+        let resolve_target = self.render_target.resolve_target.clone();
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("three-rs post"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &colour_view,
+                depth_slice: None,
+                resolve_target: resolve_target.as_ref(),
+                ops: Operations {
+                    load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        render_pass.set_pipeline(&pipeline);
+        render_pass.set_bind_group(0, &bind_group, &[]);
+        render_pass.draw(0..3, 0..1);
+        drop(render_pass);
+        Ok(())
+    }
+
+    /// Draws the opaque, transparent and transmissive render lists into
+    /// `render_pass`, returning the accumulated statistics.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_scene(
+        &mut self,
+        render_pass: &mut RenderPass<'_>,
+        scene: &Scene,
+        camera: &Camera,
+        opaque: &[RenderItem],
+        transparent: &[RenderItem],
+        transmissive: &[RenderItem],
+        next_slot: &mut u32,
+    ) -> Result<DrawStats, RendererError> {
+        let mut stats = DrawStats::default();
+        stats.accumulate(self.draw_list(render_pass, scene, camera, opaque, next_slot)?);
+        stats.accumulate(self.draw_list(render_pass, scene, camera, transparent, next_slot)?);
+        stats.accumulate(self.draw_list(render_pass, scene, camera, transmissive, next_slot)?);
+        Ok(stats)
     }
 
     fn ensure_pipeline(&mut self) {
@@ -1621,13 +2045,61 @@ impl WebGpuRenderer {
             .write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
+    /// Draws one render bucket, using indirect batches whenever possible.
+    ///
+    /// `next_slot` assigns a unique dynamic-uniform slot to every render item.
+    /// It is shared across buckets by [`WebGpuRenderer::render`].
+    fn draw_list(
+        &mut self,
+        render_pass: &mut RenderPass<'_>,
+        scene: &Scene,
+        camera: &Camera,
+        items: &[RenderItem],
+        next_slot: &mut u32,
+    ) -> Result<DrawStats, RendererError> {
+        let mut stats = DrawStats::default();
+        if self.multidraw_active() {
+            for batch in batch_instanced(items) {
+                let slot = *next_slot;
+                let batch_len = batch.len();
+                let outcome = if batch_len >= 2 {
+                    self.draw_batch(render_pass, scene, camera, batch.items, slot)?
+                } else {
+                    let item = batch.items.first().copied().ok_or_else(|| {
+                        RendererError::InvalidState("empty render batch".to_string())
+                    })?;
+                    self.draw_item(render_pass, scene, camera, item, slot)?
+                };
+                stats.accumulate(outcome);
+                let batch_len = u32::try_from(batch_len).map_err(|_| {
+                    RendererError::InvalidState("render batch exceeds the u32 draw limit".to_string())
+                })?;
+                *next_slot = next_slot.checked_add(batch_len).ok_or_else(|| {
+                    RendererError::InvalidState("dynamic uniform slot overflow".to_string())
+                })?;
+            }
+            return Ok(stats);
+        }
+
+        for &item in items {
+            let slot = *next_slot;
+            stats.accumulate(self.draw_item(render_pass, scene, camera, item, slot)?);
+            *next_slot = next_slot.checked_add(1).ok_or_else(|| {
+                RendererError::InvalidState("dynamic uniform slot overflow".to_string())
+            })?;
+        }
+        Ok(stats)
+    }
+
+    /// Draws one item directly, with storage-backed instancing when available.
     fn draw_item(
         &mut self,
         render_pass: &mut RenderPass<'_>,
         scene: &Scene,
         camera: &Camera,
-        item: crate::render_list::RenderItem,
-    ) -> Result<u32, RendererError> {
+        item: RenderItem,
+        uniform_slot: u32,
+    ) -> Result<DrawStats, RendererError> {
         let object = scene
             .world
             .object(item.object)
@@ -1636,72 +2108,320 @@ impl WebGpuRenderer {
             .world
             .mesh(item.mesh)
             .ok_or_else(|| RendererError::InvalidState("stale mesh handle".to_string()))?;
-        let geometry = scene
-            .world
-            .geometry::<BufferGeometry>(mesh.geometry)
+        let geometry = geometry_view(&scene.world, mesh.geometry)
             .ok_or_else(|| RendererError::InvalidState("stale geometry handle".to_string()))?;
-
-        // Object uniform.
-        let model = object.matrix_world;
-        let mut model_view = Matrix4::identity();
-        model_view.multiply_matrices(&camera.matrix_world_inverse, &model);
-        let object_uniform = ObjectUniform {
-            model,
-            model_view,
-            normal: model,
-            color: Vector4::new(1.0, 1.0, 1.0, 1.0),
-            pad: Vector2::new(0.0, 0.0),
-            pad2: Vector2::new(0.0, 0.0),
-        };
-        if let Some(buffer) = self.object_buffer.clone() {
-            self.queue
-                .write_buffer(&buffer, 0, bytemuck::bytes_of(&object_uniform));
-        }
-
-        // Material uniform.
-        let colour = material_color(&scene.world, mesh.material);
-        let material_uniform = MaterialUniform {
-            color: Vector4::new(colour.r, colour.g, colour.b, 1.0),
-            emissive: Vector4::new(0.0, 0.0, 0.0, 1.0),
-            roughness_metalness: Vector2::new(1.0, 0.0),
-            opacity_alpha_test: Vector2::new(1.0, 0.0),
-            pad: Vector2::new(0.0, 0.0),
-            pad2: Vector2::new(0.0, 0.0),
-        };
-        if let Some(buffer) = self.material_buffer.clone() {
-            self.queue
-                .write_buffer(&buffer, 0, bytemuck::bytes_of(&material_uniform));
-        }
+        let object_uniform = make_object_uniform(camera, object.matrix_world);
+        let material_uniform = make_material_uniform(&scene.world, mesh.material);
+        self.write_item_uniforms(uniform_slot, &object_uniform, &material_uniform)?;
 
         // Geometry buffers.
         let gpu = self.ensure_geometry(item.geometry, geometry)?;
-
-        // Draw.
+        let (start, count) = draw_range(mesh, geometry, &item, geometry_draw_count(&gpu));
         let pipeline = self
             .pipeline
             .clone()
             .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
+        render_pass.set_pipeline(&pipeline);
+        self.set_uniform_bind_group(render_pass, uniform_slot)?;
+        render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+        if let Some(index_buffer) = gpu.index_buffer.clone() {
+            render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
+        }
+
+        if self.storage_pipeline {
+            self.prepare_direct_storage(
+                &scene.world,
+                mesh,
+                &item,
+                &object_uniform,
+                &material_uniform,
+            )?;
+            let storage_bind_group = self.storage_bind_group.clone().ok_or_else(|| {
+                RendererError::InvalidState("storage bind group not initialised".to_string())
+            })?;
+            render_pass.set_bind_group(1, &storage_bind_group, &[]);
+            if gpu.index_buffer.is_some() {
+                render_pass.draw_indexed(
+                    start..start.saturating_add(count),
+                    0,
+                    0..item.instance_count,
+                );
+            } else {
+                render_pass.draw(start..start.saturating_add(count), 0..item.instance_count);
+            }
+        } else if gpu.index_buffer.is_some() {
+            // Legacy fallback: repeat the draw to preserve instance_count. The
+            // legacy shader has no per-instance attribute path.
+            for _ in 0..item.instance_count {
+                render_pass.draw_indexed(start..start.saturating_add(count), 0, 0..1);
+            }
+        } else {
+            for _ in 0..item.instance_count {
+                render_pass.draw(start..start.saturating_add(count), 0..1);
+            }
+        }
+
+        let triangles = count
+            .saturating_div(3)
+            .saturating_mul(item.instance_count);
+        Ok(DrawStats {
+            triangles,
+            batches: 0,
+            indirect_draws: 0,
+            instances: item.instance_count,
+        })
+    }
+
+    /// Uploads direct-draw object and per-instance storage data.
+    fn prepare_direct_storage(
+        &mut self,
+        world: &World,
+        mesh: &three_core::Mesh,
+        item: &RenderItem,
+        object_uniform: &ObjectUniform,
+        material_uniform: &MaterialUniform,
+    ) -> Result<(), RendererError> {
+        self.draw_ids.clear();
+        self.draw_objects.clear();
+        self.instance_data.clear();
+        self.draw_ids.push(0);
+        self.draw_objects
+            .push(DrawObject::new(*object_uniform, *material_uniform));
+        self.instance_data
+            .extend(collect_instance_data(world, mesh, item.instance_count));
+        if self.instance_data.is_empty() {
+            self.instance_data
+                .push(InstanceData::from_matrix(Matrix4::IDENTITY));
+        }
+        self.ensure_indirect_resources(1, item.instance_count.max(1) as usize)?;
+
+        let draw_id_buffer = self.draw_id_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("draw-id buffer not initialised".to_string())
+        })?;
+        let draw_object_buffer = self.draw_object_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("draw-object buffer not initialised".to_string())
+        })?;
+        let instance_data_buffer = self.instance_data_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("instance buffer not initialised".to_string())
+        })?;
+        self.queue
+            .write_buffer(&draw_id_buffer, 0, bytemuck::cast_slice(&self.draw_ids));
+        self.queue.write_buffer(
+            &draw_object_buffer,
+            0,
+            bytemuck::cast_slice(&self.draw_objects),
+        );
+        self.queue.write_buffer(
+            &instance_data_buffer,
+            0,
+            bytemuck::cast_slice(&self.instance_data),
+        );
+        Ok(())
+    }
+
+    /// Draws a contiguous compatible run with one multi-draw command.
+    fn draw_batch(
+        &mut self,
+        render_pass: &mut RenderPass<'_>,
+        scene: &Scene,
+        camera: &Camera,
+        items: &[RenderItem],
+        uniform_slot: u32,
+    ) -> Result<DrawStats, RendererError> {
+        if items.is_empty() {
+            return Ok(DrawStats::default());
+        }
+        let draw_count = u32::try_from(items.len())
+            .map_err(|_| RendererError::InvalidState("draw count exceeds u32".to_string()))?;
+        let indirect_bytes = items.len().checked_mul(INDIRECT_ARGS_SIZE).ok_or_else(|| {
+            RendererError::InvalidState("indirect argument capacity overflow".to_string())
+        })?;
+        self.draw_ids.clear();
+        self.draw_objects.clear();
+        self.instance_data.clear();
+        self.indirect_data.clear();
+        self.indirect_data.reserve(indirect_bytes);
+
+        let mut instance_offset = 0u32;
+        let mut triangles = 0u32;
+        let mut first_gpu: Option<GeometryGpu> = None;
+        for (index, item) in items.iter().enumerate() {
+            let draw_index = u32::try_from(index)
+                .map_err(|_| RendererError::InvalidState("draw index exceeds u32".to_string()))?;
+            let object = scene
+                .world
+                .object(item.object)
+                .ok_or_else(|| RendererError::InvalidState("stale object handle".to_string()))?;
+            let mesh = scene
+                .world
+                .mesh(item.mesh)
+                .ok_or_else(|| RendererError::InvalidState("stale mesh handle".to_string()))?;
+            let geometry = geometry_view(&scene.world, mesh.geometry)
+                .ok_or_else(|| RendererError::InvalidState("stale geometry handle".to_string()))?;
+            let object_uniform = make_object_uniform(camera, object.matrix_world);
+            let material_uniform = make_material_uniform(&scene.world, mesh.material);
+            let item_slot = uniform_slot.checked_add(draw_index).ok_or_else(|| {
+                RendererError::InvalidState("dynamic uniform slot overflow".to_string())
+            })?;
+            self.write_item_uniforms(item_slot, &object_uniform, &material_uniform)?;
+            let gpu = self.ensure_geometry(item.geometry, geometry)?;
+            if let Some(first) = &first_gpu
+                && first.index_buffer.is_some() != gpu.index_buffer.is_some()
+            {
+                return Err(RendererError::InvalidState(
+                    "cannot mix indexed and non-indexed geometry in one indirect batch".to_string(),
+                ));
+            }
+            if first_gpu.is_none() {
+                first_gpu = Some(gpu.clone());
+            }
+
+            self.draw_objects
+                .push(DrawObject::new(object_uniform, material_uniform));
+            self.instance_data
+                .extend(collect_instance_data(&scene.world, mesh, item.instance_count));
+            let draw_id_count = usize::try_from(item.instance_count).map_err(|_| {
+                RendererError::InvalidState("instance count exceeds usize".to_string())
+            })?;
+            let draw_id_len = self.draw_ids.len().checked_add(draw_id_count).ok_or_else(|| {
+                RendererError::InvalidState("draw-id storage capacity overflow".to_string())
+            })?;
+            self.draw_ids.resize(draw_id_len, draw_index);
+
+            let first_instance = instance_offset;
+            instance_offset = instance_offset.checked_add(item.instance_count).ok_or_else(|| {
+                RendererError::InvalidState("batch instance offset overflow".to_string())
+            })?;
+            let (start, count) =
+                draw_range(mesh, geometry, item, geometry_draw_count(&gpu));
+            if gpu.index_buffer.is_some() {
+                let args = wgpu::util::DrawIndexedIndirectArgs {
+                    index_count: count,
+                    instance_count: item.instance_count,
+                    first_index: start,
+                    base_vertex: 0,
+                    first_instance,
+                };
+                self.indirect_data.extend_from_slice(args.as_bytes());
+            } else {
+                let args = wgpu::util::DrawIndirectArgs {
+                    vertex_count: count,
+                    instance_count: item.instance_count,
+                    first_vertex: start,
+                    first_instance,
+                };
+                self.indirect_data.extend_from_slice(args.as_bytes());
+            }
+            triangles = triangles.saturating_add(
+                count.saturating_div(3)
+                    .saturating_mul(item.instance_count),
+            );
+        }
+
+        // Keep storage arrays non-empty even for a batch of zero-instance draws.
+        if self.draw_ids.is_empty() {
+            self.draw_ids.push(0);
+        }
+        if self.instance_data.is_empty() {
+            self.instance_data
+                .push(InstanceData::from_matrix(Matrix4::IDENTITY));
+        }
+        self.ensure_indirect_resources(items.len(), self.draw_ids.len())?;
+        let draw_id_buffer = self.draw_id_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("draw-id buffer not initialised".to_string())
+        })?;
+        let draw_object_buffer = self.draw_object_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("draw-object buffer not initialised".to_string())
+        })?;
+        let instance_data_buffer = self.instance_data_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("instance buffer not initialised".to_string())
+        })?;
+        let indirect_buffer = self.indirect_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("indirect buffer not initialised".to_string())
+        })?;
+        self.queue
+            .write_buffer(&draw_id_buffer, 0, bytemuck::cast_slice(&self.draw_ids));
+        self.queue.write_buffer(
+            &draw_object_buffer,
+            0,
+            bytemuck::cast_slice(&self.draw_objects),
+        );
+        self.queue.write_buffer(
+            &instance_data_buffer,
+            0,
+            bytemuck::cast_slice(&self.instance_data),
+        );
+        self.queue.write_buffer(&indirect_buffer, 0, &self.indirect_data);
+
+        let pipeline = self
+            .pipeline
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
+        let storage_bind_group = self.storage_bind_group.clone().ok_or_else(|| {
+            RendererError::InvalidState("storage bind group not initialised".to_string())
+        })?;
+        let first_gpu = first_gpu
+            .ok_or_else(|| RendererError::InvalidState("empty indirect batch".to_string()))?;
+        render_pass.set_pipeline(&pipeline);
+        self.set_uniform_bind_group(render_pass, uniform_slot)?;
+        render_pass.set_bind_group(1, &storage_bind_group, &[]);
+        render_pass.set_vertex_buffer(0, first_gpu.vertex_buffer.slice(..));
+        if let Some(index_buffer) = first_gpu.index_buffer.clone() {
+            render_pass.set_index_buffer(index_buffer.slice(..), first_gpu.index_format);
+            render_pass.multi_draw_indexed_indirect(&indirect_buffer, 0, draw_count);
+        } else {
+            render_pass.multi_draw_indirect(&indirect_buffer, 0, draw_count);
+        }
+
+        Ok(DrawStats {
+            triangles,
+            batches: 1,
+            indirect_draws: draw_count,
+            instances: instance_offset,
+        })
+    }
+
+    /// Writes one item's object/material uniforms into its unique aligned slot.
+    fn write_item_uniforms(
+        &mut self,
+        slot: u32,
+        object_uniform: &ObjectUniform,
+        material_uniform: &MaterialUniform,
+    ) -> Result<(), RendererError> {
+        let buffer = self.dynamic_uniform_buffer.clone().ok_or_else(|| {
+            RendererError::InvalidState("uniform buffer not initialised".to_string())
+        })?;
+        self.queue.write_buffer(
+            &buffer,
+            object_uniform_offset(slot),
+            bytemuck::bytes_of(object_uniform),
+        );
+        self.queue.write_buffer(
+            &buffer,
+            material_uniform_offset(slot),
+            bytemuck::bytes_of(material_uniform),
+        );
+        Ok(())
+    }
+
+    /// Binds group 0 with the two dynamic offsets for `slot`.
+    fn set_uniform_bind_group(
+        &mut self,
+        render_pass: &mut RenderPass<'_>,
+        slot: u32,
+    ) -> Result<(), RendererError> {
         let bind_group = self
             .bind_group
             .clone()
             .ok_or_else(|| RendererError::InvalidState("bind group not initialised".to_string()))?;
-        render_pass.set_pipeline(&pipeline);
-        render_pass.set_bind_group(0, &bind_group, &[]);
-        render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
-        if let Some(index_buffer) = gpu.index_buffer.clone() {
-            render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
-            render_pass.draw_indexed(0..gpu.index_count, 0, 0..1);
-        } else {
-            render_pass.draw(0..gpu.vertex_count, 0..1);
-        }
-
-        // Approximate triangle count.
-        let triangles = if gpu.index_count > 0 {
-            gpu.index_count / 3
-        } else {
-            gpu.vertex_count / 3
-        };
-        Ok(triangles)
+        let object_offset = u32::try_from(object_uniform_offset(slot)).map_err(|_| {
+            RendererError::InvalidState("uniform dynamic offset exceeds u32".to_string())
+        })?;
+        let material_offset = u32::try_from(material_uniform_offset(slot)).map_err(|_| {
+            RendererError::InvalidState("uniform dynamic offset exceeds u32".to_string())
+        })?;
+        render_pass.set_bind_group(0, &bind_group, &[object_offset, material_offset]);
+        Ok(())
     }
 
     fn ensure_geometry(
@@ -1814,6 +2534,200 @@ pub fn material_color(world: &World, handle: MaterialHandle) -> Color {
         ShadowMaterial,
     );
     Color::new_hex(0xff_ffff)
+}
+
+/// Returns the base `BufferGeometry` for either supported geometry resource type.
+fn geometry_view<'a>(world: &'a World, handle: GeometryHandle) -> Option<&'a BufferGeometry> {
+    if let Some(geometry) = world.geometry::<BufferGeometry>(handle) {
+        return Some(geometry);
+    }
+    world
+        .geometry::<InstancedBufferGeometry>(handle)
+        .map(|geometry| &geometry.geometry)
+}
+
+/// Builds the object uniform for `model` and `camera`.
+fn make_object_uniform(camera: &Camera, model: Matrix4) -> ObjectUniform {
+    let mut model_view = Matrix4::identity();
+    model_view.multiply_matrices(&camera.matrix_world_inverse, &model);
+    ObjectUniform {
+        model,
+        model_view,
+        normal: model,
+        color: Vector4::new(1.0, 1.0, 1.0, 1.0),
+        pad: Vector2::new(0.0, 0.0),
+        pad2: Vector2::new(0.0, 0.0),
+    }
+}
+
+/// Builds the material uniform for `handle`.
+fn make_material_uniform(world: &World, handle: MaterialHandle) -> MaterialUniform {
+    let colour = material_color(world, handle);
+    MaterialUniform {
+        color: Vector4::new(colour.r, colour.g, colour.b, 1.0),
+        emissive: Vector4::new(0.0, 0.0, 0.0, 1.0),
+        roughness_metalness: Vector2::new(1.0, 0.0),
+        opacity_alpha_test: Vector2::new(1.0, 0.0),
+        pad: Vector2::new(0.0, 0.0),
+        pad2: Vector2::new(0.0, 0.0),
+    }
+}
+
+/// Returns the number of vertices or indices selected by the active index state.
+fn geometry_draw_count(gpu: &GeometryGpu) -> u32 {
+    if gpu.index_buffer.is_some() {
+        gpu.index_count
+    } else {
+        gpu.vertex_count
+    }
+}
+
+/// Resolves geometry groups and mesh/geometry draw ranges without panicking on
+/// malformed or out-of-range values.
+///
+/// An explicit mesh draw range wins over the geometry draw range. `u32::MAX`
+/// is the Rust representation of Three.js `Infinity` and means "to the end".
+fn draw_range(
+    mesh: &three_core::Mesh,
+    geometry: &BufferGeometry,
+    item: &RenderItem,
+    total: u32,
+) -> (u32, u32) {
+    let (start, count) = if let Some(group) = item.group {
+        (group.start, group.count)
+    } else if mesh.draw_range != (0, u32::MAX) {
+        mesh.draw_range
+    } else {
+        geometry.draw_range
+    };
+    let start = start.min(total);
+    let count = if count == u32::MAX {
+        total - start
+    } else {
+        count.min(total - start)
+    };
+    (start, count)
+}
+
+/// Returns the byte offset of an object uniform within a dynamic-uniform slot.
+fn object_uniform_offset(slot: u32) -> u64 {
+    u64::from(slot) * UNIFORM_SLOT_BYTES
+}
+
+/// Returns the byte offset of a material uniform within a dynamic-uniform slot.
+fn material_uniform_offset(slot: u32) -> u64 {
+    object_uniform_offset(slot) + 256
+}
+
+/// Collects per-instance matrices and optional colours for `instance_count`.
+///
+/// Missing or malformed attributes fall back to identity/white per instance
+/// instead of panicking. Supported matrix layouts are `F32` with item size 16,
+/// `V4` with four rows per instance, and interleaved attributes with item size
+/// 16. Supported colour layouts are `F32`, `V3`, or interleaved with item size
+/// 3.
+fn collect_instance_data(
+    world: &World,
+    mesh: &three_core::Mesh,
+    instance_count: u32,
+) -> Vec<InstanceData> {
+    let Some(geometry) = geometry_view(world, mesh.geometry) else {
+        return Vec::new();
+    };
+    let matrices = geometry.get_attribute("instanceMatrix");
+    let colors = geometry.get_attribute("instanceColor");
+    let mut data = Vec::with_capacity(instance_count as usize);
+    for index in 0..instance_count {
+        let matrix = read_instance_matrix(matrices, index).unwrap_or(Matrix4::IDENTITY);
+        let mut instance = InstanceData::from_matrix(matrix);
+        if let Some(color) = read_instance_color(colors, index) {
+            instance.color = color;
+        }
+        data.push(instance);
+    }
+    data
+}
+
+/// Reads one column-major instance matrix from a supported attribute layout.
+fn read_instance_matrix(attribute: Option<&Attribute>, index: u32) -> Option<Matrix4> {
+    let attribute = attribute?;
+    match attribute {
+        Attribute::F32(attribute) if attribute.item_size == 16 => {
+            if index >= attribute.count() {
+                return None;
+            }
+            let mut elements = [0.0f32; 16];
+            for (component, element) in elements.iter_mut().enumerate() {
+                *element = attribute.get_component(index, component as u32);
+            }
+            Some(Matrix4::from_array(&elements))
+        }
+        Attribute::V4(attribute) if attribute.item_size == 4 => {
+            let base = index.checked_mul(4)?;
+            let end = base.checked_add(4)?;
+            if end > attribute.count() {
+                return None;
+            }
+            let mut elements = [0.0f32; 16];
+            for (component, element) in elements.iter_mut().enumerate() {
+                let row = base + component / 4;
+                *element = attribute.get_component(row, (component % 4) as u32);
+            }
+            Some(Matrix4::from_array(&elements))
+        }
+        Attribute::Interleaved(attribute) if attribute.item_size == 16 => {
+            if index >= attribute.count() {
+                return None;
+            }
+            let mut elements = [0.0f32; 16];
+            for (component, element) in elements.iter_mut().enumerate() {
+                *element = attribute.get_component(index, component as u32);
+            }
+            Some(Matrix4::from_array(&elements))
+        }
+        _ => None,
+    }
+}
+
+/// Reads one RGB instance colour, defaulting alpha to `1.0`.
+fn read_instance_color(attribute: Option<&Attribute>, index: u32) -> Option<Vector4> {
+    let attribute = attribute?;
+    match attribute {
+        Attribute::F32(attribute) if attribute.item_size == 3 => {
+            if index >= attribute.count() {
+                return None;
+            }
+            Some(Vector4::new(
+                attribute.get_x(index),
+                attribute.get_y(index),
+                attribute.get_z(index),
+                1.0,
+            ))
+        }
+        Attribute::V3(attribute) if attribute.item_size == 3 => {
+            if index >= attribute.count() {
+                return None;
+            }
+            Some(Vector4::new(
+                attribute.get_x(index),
+                attribute.get_y(index),
+                attribute.get_z(index),
+                1.0,
+            ))
+        }
+        Attribute::Interleaved(attribute) if attribute.item_size == 3 => {
+            if index >= attribute.count() {
+                return None;
+            }
+            Some(Vector4::new(
+                attribute.get_x(index),
+                attribute.get_y(index),
+                attribute.get_z(index),
+                1.0,
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// Collects all light handles in the scene.

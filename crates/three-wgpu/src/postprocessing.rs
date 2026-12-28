@@ -317,8 +317,11 @@ impl PostUniforms {
     ///
     /// Sets `resolution`, `texel_size` and `delta`.
     pub fn update_from_target(&mut self, width: u32, height: u32, delta_time: f64) {
-        let width_f = f32::from(width.max(1));
-        let height_f = f32::from(height.max(1));
+        // `f32::from(u32)` is not implemented in Rust (only `u8` / `u16` /
+        // `bool` convert into `usize`, and `f32` has no `From<u32>`), so the
+        // integer -> float widening uses an explicit `as` cast.
+        let width_f = width.max(1) as f32;
+        let height_f = height.max(1) as f32;
         self.resolution = Vector2::new(width_f, height_f);
         self.texel_size = Vector2::new(1.0 / width_f, 1.0 / height_f);
         self.delta = delta_time as f32;
@@ -978,9 +981,11 @@ impl Pass for ShaderPass {
     }
 
     fn set_size(&mut self, width: u32, height: u32) {
-        self.uniforms.resolution = Vector2::new(f32::from(width), f32::from(height));
-        self.uniforms.texel_size =
-            Vector2::new(1.0 / f32::from(width.max(1)), 1.0 / f32::from(height.max(1)));
+        self.uniforms.resolution = Vector2::new(width as f32, height as f32);
+        self.uniforms.texel_size = Vector2::new(
+            1.0 / width.max(1) as f32,
+            1.0 / height.max(1) as f32,
+        );
     }
 
     fn render(
@@ -1608,8 +1613,8 @@ impl<'a> EffectComposer<'a> {
     /// pixel_ratio)`, clamped to at least `1`.
     #[must_use]
     pub fn effective_size(&self) -> (u32, u32) {
-        let w = (f32::from(self.width) * self.pixel_ratio).max(1.0) as u32;
-        let h = (f32::from(self.height) * self.pixel_ratio).max(1.0) as u32;
+        let w = (self.width as f32 * self.pixel_ratio).max(1.0) as u32;
+        let h = (self.height as f32 * self.pixel_ratio).max(1.0) as u32;
         (w, h)
     }
 

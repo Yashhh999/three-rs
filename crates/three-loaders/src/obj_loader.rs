@@ -559,39 +559,26 @@ impl MaterialCreator {
         let mut items: Vec<&str> = value.split_whitespace().collect();
 
         if let Some(pos) = items.iter().position(|item| *item == "-bm") {
-            if let Some(scale) = items.get(pos + 1) {
-                mat_params.bump_scale = parse_f32(scale);
-            }
+            // `parseFloat(undefined)` is `NaN`, so a missing operand yields NaN.
+            mat_params.bump_scale = parse_f32(items.get(pos + 1).copied().unwrap_or(""));
             let end = (pos + 2).min(items.len());
             items.drain(pos..end);
         }
         if let Some(pos) = items.iter().position(|item| *item == "-mm") {
-            if let Some(bias) = items.get(pos + 1) {
-                mat_params.displacement_bias = parse_f32(bias);
-            }
-            if let Some(scale) = items.get(pos + 2) {
-                mat_params.displacement_scale = parse_f32(scale);
-            }
+            mat_params.displacement_bias = parse_f32(items.get(pos + 1).copied().unwrap_or(""));
+            mat_params.displacement_scale = parse_f32(items.get(pos + 2).copied().unwrap_or(""));
             let end = (pos + 3).min(items.len());
             items.drain(pos..end);
         }
         if let Some(pos) = items.iter().position(|item| *item == "-s") {
-            if let Some(x) = items.get(pos + 1) {
-                tex_params.scale.x = parse_f32(x);
-            }
-            if let Some(y) = items.get(pos + 2) {
-                tex_params.scale.y = parse_f32(y);
-            }
+            tex_params.scale.x = parse_f32(items.get(pos + 1).copied().unwrap_or(""));
+            tex_params.scale.y = parse_f32(items.get(pos + 2).copied().unwrap_or(""));
             let end = (pos + 4).min(items.len());
             items.drain(pos..end);
         }
         if let Some(pos) = items.iter().position(|item| *item == "-o") {
-            if let Some(x) = items.get(pos + 1) {
-                tex_params.offset.x = parse_f32(x);
-            }
-            if let Some(y) = items.get(pos + 2) {
-                tex_params.offset.y = parse_f32(y);
-            }
+            tex_params.offset.x = parse_f32(items.get(pos + 1).copied().unwrap_or(""));
+            tex_params.offset.y = parse_f32(items.get(pos + 2).copied().unwrap_or(""));
             let end = (pos + 4).min(items.len());
             items.drain(pos..end);
         }
@@ -606,14 +593,27 @@ impl MaterialCreator {
             side: self.side,
             ..Default::default()
         };
+        // Upstream `setMapForType` keeps the first encountered texture of each
+        // type; later duplicates are ignored, including their parameter side
+        // effects. Textures are not loaded here, but the `-bm` / `-mm` / `-s`
+        // / `-o` parameters still mutate `params`, so the "first wins" rule is
+        // reproduced with a bitmask.
+        let mut seen_maps: u8 = 0;
 
         if let Some((_, info)) = self
             .materials
             .iter()
-            .find(|(name, _)| name == material_name)
+            .find(|(name, _)| name.as_str() == material_name)
         {
             for (property, value) in info {
                 let lower = property.to_ascii_lowercase();
+                // Upstream `createMaterial_` skips empty property values
+                // (`if ( value === '' ) continue;`).
+                if let MtlValue::Text(text) = value {
+                    if text.is_empty() {
+                        continue;
+                    }
+                }
                 match lower.as_str() {
                     "kd" | "ka" | "ks" => {
                         let MtlValue::Color(rgb) = value else {
@@ -630,16 +630,43 @@ impl MaterialCreator {
                         match lower.as_str() {
                             "kd" => params.color = color,
                             "ks" => params.specular = color,
-                            "ke" => params.emissive = color,
+                            // `ka` is normalized by upstream `convert` but
+                            // `MeshPhongMaterial` has no ambient property.
                             _ => {}
                         }
+                    }
+                    "ke" => {
+                        // Upstream `convert` only normalizes Ka/Kd/Ks; `Ke` is
+                        // used verbatim (still converted sRGB -> working).
+                        let MtlValue::Color(rgb) = value else {
+                            continue;
+                        };
+                        params.emissive = srgb_to_working(*rgb);
                     }
                     "map_kd" | "map_ks" | "map_ke" | "norm" | "map_bump" | "bump" | "disp"
                     | "map_d" => {
                         if let MtlValue::Text(text) = value {
-                            // Texture files are not loaded by this module; the
-                            // parsed parameters are still applied to the material.
-                            let _texture = Self::get_texture_params(text, &mut params);
+                            let bit = match lower.as_str() {
+                                "map_kd" => 1,
+                                "map_ks" => 2,
+                                "map_ke" => 4,
+                                "norm" => 8,
+                                "map_bump" | "bump" => 16,
+                                "disp" => 32,
+                                "map_d" => 64,
+                                _ => 0,
+                            };
+                            if (seen_maps & bit) == 0 {
+                                seen_maps |= bit;
+                                // Texture files are not loaded by this module;
+                                // the parsed parameters are still applied.
+                                let _texture = Self::get_texture_params(text, &mut params);
+                            }
+                            // Upstream sets `transparent = true` for `map_d`
+                            // regardless of whether the texture was already seen.
+                            if lower == "map_d" {
+                                params.transparent = true;
+                            }
                         }
                     }
                     "ns" => {
@@ -949,8 +976,16 @@ impl ParserState {
     /// Parses the whole OBJ text.
     fn parse(text: &str) -> Result<Self, ObjError> {
         let mut state = Self::new();
-        let text = text.replace("\r\n", "\n");
-        let text = text.replace("\\\n", "");
+        let text = if text.contains("\r\n") {
+            text.replace("\r\n", "\n")
+        } else {
+            text.to_string()
+        };
+        let text = if text.contains("\\\n") {
+            text.replace("\\\n", "")
+        } else {
+            text
+        };
 
         for raw_line in text.split('\n') {
             let line = raw_line.trim_start();
@@ -1408,7 +1443,7 @@ impl ParserState {
                     continue;
                 }
                 let primitive = object.geometry.primitive;
-                let geometry = object.geometry.into_buffer_geometry();
+                let mut geometry = object.geometry.into_buffer_geometry();
                 let has_vertex_colors = geometry.has_attribute("color");
                 let mut materials = Vec::new();
 
@@ -1422,8 +1457,10 @@ impl ParserState {
                                 let mut line = LineBasicMaterial::default();
                                 copy_material_base!(material, line);
                                 line.parameters.color = material.color();
-                                line.parameters.map = material.map();
-                                line.name.clone_from(&source.name);
+                                // Upstream copies `Material` state and `color`
+                                // only; `map` is intentionally not copied to
+                                // line materials.
+                                line.name.clone_from(&material.name);
                                 ObjMaterialKind::Line(line)
                             }
                             ObjPrimitive::Points => {
@@ -1435,7 +1472,7 @@ impl ParserState {
                                 copy_material_base!(material, points);
                                 points.parameters.color = material.color();
                                 points.parameters.map = material.map();
-                                points.name.clone_from(&source.name);
+                                points.name.clone_from(&material.name);
                                 ObjMaterialKind::Points(points)
                             }
                             ObjPrimitive::Mesh => ObjMaterialKind::Mesh(material),
@@ -1488,6 +1525,18 @@ impl ParserState {
                     });
                 }
 
+                // Upstream adds one draw group per material when the object is
+                // rendered as a multi-material mesh.
+                if materials.len() > 1 {
+                    for (material_index, material) in materials.iter().enumerate() {
+                        geometry.add_group(
+                            material.group_start,
+                            material.group_count,
+                            material_index as u32,
+                        );
+                    }
+                }
+
                 objects.push(ObjObject {
                     name: object.name,
                     primitive,
@@ -1537,8 +1586,11 @@ impl ParserState {
 
 /// Mirrors `LoaderUtils.extractUrlBase`: the URL up to and including its last
 /// `/`, or `"./"` when the URL has no directory component.
+///
+/// `\` is accepted as well because the Rust API takes a filesystem path while
+/// upstream operates on URL strings.
 fn extract_url_base(url: &str) -> String {
-    match url.rfind('/') {
+    match url.rfind(['/', '\\']) {
         Some(index) => url[..=index].to_string(),
         None => "./".to_string(),
     }
@@ -1547,6 +1599,16 @@ fn extract_url_base(url: &str) -> String {
 /// Parses a JavaScript `parseFloat`-style floating point prefix.
 fn parse_float_prefix(text: &str) -> f64 {
     let text = text.trim_start();
+    // `parseFloat` recognizes the exact (case-sensitive) `Infinity` literal.
+    if text.starts_with("Infinity") {
+        return f64::INFINITY;
+    }
+    if text.starts_with("+Infinity") {
+        return f64::INFINITY;
+    }
+    if text.starts_with("-Infinity") {
+        return f64::NEG_INFINITY;
+    }
     let bytes = text.as_bytes();
     let mut i = 0;
     let mut has_digit = false;
@@ -1620,7 +1682,7 @@ mod tests {
 
     use super::*;
     use three_core::ObjectKind;
-    use three_geometries::IndexArray;
+    use three_geometries::{Group, IndexArray};
 
     fn f32_attribute<'a>(geometry: &'a BufferGeometry, name: &str) -> &'a [f32] {
         match geometry.get_attribute(name) {
@@ -2023,5 +2085,155 @@ mod tests {
         let creator =
             <MtlLoader as Loader<MaterialCreator>>::parse(&mtl, b"newmtl A\nKd 1 0 0\n").unwrap();
         assert_eq!(creator.materials.len(), 1);
+    }
+
+    #[test]
+    fn mtl_parse_ke_emissive_applied() {
+        let loader = MtlLoader::new();
+        let text = concat!("newmtl A\n", "Ke 1 0 0\n",);
+        let creator = loader.parse(text.as_bytes(), "").unwrap();
+        let material = creator.create("A");
+        // `Ke` is applied to the emissive color (sRGB -> working conversion).
+        assert_eq!(material.emissive(), Color::new_hex(0xff_0000));
+    }
+
+    #[test]
+    fn mtl_parse_ke_not_normalized() {
+        let mut loader = MtlLoader::new();
+        let _ = loader.set_material_options(MaterialOptions {
+            normalize_rgb: true,
+            ..Default::default()
+        });
+        let text = concat!("newmtl A\n", "Kd 255 0 0\n", "Ke 255 0 0\n",);
+        let creator = loader.parse(text.as_bytes(), "").unwrap();
+        let material = creator.create("A");
+        // Kd is normalized to 1.0; Ke is used verbatim (upstream `convert`
+        // only normalizes Ka/Kd/Ks), so its linear value is far above 1.0.
+        assert_eq!(material.color(), Color::new_hex(0xff_0000));
+        assert!(material.emissive().r > 1.0);
+    }
+
+    #[test]
+    fn mtl_parse_empty_value_skipped() {
+        let loader = MtlLoader::new();
+        // `Ns` with no value is skipped by upstream (`value === ''`), so the
+        // default shininess (30) is preserved instead of becoming NaN.
+        let text = concat!("newmtl A\n", "Ns\n", "Kd 1 0 0\n",);
+        let creator = loader.parse(text.as_bytes(), "").unwrap();
+        let material = creator.create("A");
+        assert_eq!(material.shininess(), 30.0);
+    }
+
+    #[test]
+    fn mtl_parse_map_d_transparent() {
+        let loader = MtlLoader::new();
+        let text = concat!("newmtl A\n", "map_d alpha.png\n",);
+        let creator = loader.parse(text.as_bytes(), "").unwrap();
+        let material = creator.create("A");
+        assert!(material.transparent());
+    }
+
+    #[test]
+    fn mtl_parse_duplicate_newmtl_overwrites() {
+        let loader = MtlLoader::new();
+        let text = concat!(
+            "newmtl A\n",
+            "Kd 1 0 0\n",
+            "newmtl B\n",
+            "Kd 0 1 0\n",
+            "newmtl A\n",
+            "Kd 0 0 1\n",
+        );
+        let creator = loader.parse(text.as_bytes(), "").unwrap();
+        // Upstream `materialsInfo` is an object: the second `A` overwrites the
+        // first in place, so the length stays 2 and `A` keeps position 0.
+        assert_eq!(creator.materials.len(), 2);
+        assert_eq!(creator.get_index("A"), Some(0));
+        assert_eq!(creator.get_index("B"), Some(1));
+        let a = creator.create("A");
+        assert_eq!(a.color(), Color::new_hex(0x00_00ff));
+    }
+
+    #[test]
+    fn mtl_parse_first_texture_wins() {
+        let loader = MtlLoader::new();
+        // Upstream `setMapForType` keeps the first encountered texture of each
+        // type; the second `map_kd` (and its `-bm`) is ignored.
+        let text = concat!(
+            "newmtl A\n",
+            "map_kd -bm 2 first.png\n",
+            "map_kd -bm 3 second.png\n",
+        );
+        let creator = loader.parse(text.as_bytes(), "").unwrap();
+        let material = creator.create("A");
+        assert_eq!(material.bump_scale(), 2.0);
+    }
+
+    #[test]
+    fn mtl_texture_params_missing_operands_nan() {
+        // `parseFloat(undefined)` is NaN: a flag with no operands yields NaN.
+        let mut params = MeshPhongMaterialParameters::default();
+        let texture = MaterialCreator::get_texture_params("-s", &mut params);
+        assert!(texture.scale.x.is_nan());
+        assert!(texture.scale.y.is_nan());
+        assert_eq!(texture.url, "");
+
+        let mut params = MeshPhongMaterialParameters::default();
+        let texture = MaterialCreator::get_texture_params("-bm", &mut params);
+        assert!(params.bump_scale.is_nan());
+        assert_eq!(texture.url, "");
+
+        let mut params = MeshPhongMaterialParameters::default();
+        let texture = MaterialCreator::get_texture_params("-mm 1", &mut params);
+        assert_eq!(params.displacement_bias, 1.0);
+        assert!(params.displacement_scale.is_nan());
+        assert_eq!(texture.url, "");
+    }
+
+    #[test]
+    fn parse_float_prefix_infinity() {
+        assert_eq!(parse_float_prefix("Infinity"), f64::INFINITY);
+        assert_eq!(parse_float_prefix("+Infinity"), f64::INFINITY);
+        assert_eq!(parse_float_prefix("-Infinity"), f64::NEG_INFINITY);
+        assert_eq!(parse_float_prefix("Infinityx"), f64::INFINITY);
+        // `parseFloat` is case-sensitive and requires the full literal.
+        assert!(parse_float_prefix("infinity").is_nan());
+        assert!(parse_float_prefix("Inf").is_nan());
+    }
+
+    #[test]
+    fn extract_url_base_matches_loader_utils() {
+        assert_eq!(extract_url_base("models/foo.mtl"), "models/");
+        assert_eq!(extract_url_base("models\\foo.mtl"), "models\\");
+        assert_eq!(extract_url_base("foo.mtl"), "./");
+        assert_eq!(extract_url_base("a/b/c/foo.mtl"), "a/b/c/");
+        assert_eq!(extract_url_base("/foo.mtl"), "/");
+    }
+
+    #[test]
+    fn obj_parse_geometry_groups() {
+        let loader = ObjLoader::new();
+        let text = concat!(
+            "v 0 0 0\n",
+            "v 1 0 0\n",
+            "v 0 1 0\n",
+            "usemtl A\n",
+            "f 1 2 3\n",
+            "usemtl B\n",
+            "f 1 2 3\n",
+        );
+        let document = loader.parse(text.as_bytes()).unwrap();
+        let geometry = &document.objects[0].geometry;
+        assert_eq!(geometry.groups.len(), 2);
+        assert_eq!(geometry.groups[0], Group::new(0, 3, 0));
+        assert_eq!(geometry.groups[1], Group::new(3, 3, 1));
+    }
+
+    #[test]
+    fn obj_parse_single_material_has_no_groups() {
+        let loader = ObjLoader::new();
+        let text = concat!("v 0 0 0\n", "v 1 0 0\n", "v 0 1 0\n", "f 1 2 3\n",);
+        let document = loader.parse(text.as_bytes()).unwrap();
+        assert!(document.objects[0].geometry.groups.is_empty());
     }
 }

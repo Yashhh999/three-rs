@@ -189,6 +189,36 @@ impl Msaa {
         1
     }
 
+    /// Returns whether `flags` permits the MSAA resolve operation.
+    ///
+    /// This is the flags-level counterpart of
+    /// [`Msaa::resolve_supported_for_format`]: it answers "can a
+    /// multisampled attachment of this format be resolved at all?" without
+    /// needing an adapter. When `false`, a multisampled colour attachment
+    /// cannot be resolved into a single-sampled texture and the renderer must
+    /// fall back to `1` sample.
+    ///
+    /// `1`-sample configurations never need a resolve, so this is only
+    /// meaningful when [`Msaa::is_enabled`] would be `true`.
+    #[must_use]
+    pub fn resolve_supported(flags: TextureFormatFeatureFlags) -> bool {
+        flags.contains(TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+    }
+
+    /// Returns the largest sample count `flags` can both render *and* resolve.
+    ///
+    /// Returns `1` when [`Msaa::resolve_supported`] is `false` (a
+    /// multisampled attachment would have no resolve target), otherwise the
+    /// same result as [`Msaa::max_supported_sample_count`]. Always returns a
+    /// member of [`SUPPORTED_SAMPLE_COUNTS`] (at least `1`).
+    #[must_use]
+    pub fn max_resolve_sample_count(flags: TextureFormatFeatureFlags) -> u32 {
+        if !Self::resolve_supported(flags) {
+            return 1;
+        }
+        Self::max_supported_sample_count(flags)
+    }
+
     /// Constructs an MSAA configuration clamped to what `device` guarantees.
     ///
     /// Equivalent to [`Msaa::new`] followed by
@@ -243,6 +273,33 @@ impl Msaa {
             mask: !0,
             alpha_to_coverage_enabled: false,
         }
+    }
+}
+
+impl From<u32> for Msaa {
+    /// Normalises `samples` exactly like [`Msaa::new`].
+    ///
+    /// ```rust
+    /// use three_wgpu::msaa::Msaa;
+    /// let msaa: Msaa = 4u32.into();
+    /// assert_eq!(msaa.samples, 4);
+    /// assert!(msaa.resolve);
+    /// ```
+    fn from(samples: u32) -> Self {
+        Self::new(samples)
+    }
+}
+
+impl From<Msaa> for u32 {
+    /// Returns [`Msaa::samples`].
+    ///
+    /// ```rust
+    /// use three_wgpu::msaa::Msaa;
+    /// let samples: u32 = Msaa::new(8).into();
+    /// assert_eq!(samples, 8);
+    /// ```
+    fn from(msaa: Msaa) -> Self {
+        msaa.samples
     }
 }
 
@@ -445,6 +502,65 @@ mod tests {
             let msaa = Msaa::for_device(&device, 16);
             assert_eq!(msaa.samples, Msaa::supported(&device));
             assert_eq!(msaa.resolve, msaa.samples > 1);
+        }
+
+        // The resolve flag is exactly "samples > 1", even after conversion.
+        for &samples in &SUPPORTED_SAMPLE_COUNTS {
+            let msaa: Msaa = samples.into();
+            assert_eq!(msaa.resolve, samples > 1);
+            let back: u32 = msaa.into();
+            assert_eq!(back, samples);
+        }
+    }
+
+    #[test]
+    fn msaa_resolve_capability() {
+        use wgpu::TextureFormatFeatureFlags as Flags;
+
+        // Without MULTISAMPLE_RESOLVE no count above 1 can be resolved.
+        assert!(!Msaa::resolve_supported(Flags::empty()));
+        assert_eq!(Msaa::max_resolve_sample_count(Flags::empty()), 1);
+        assert!(!Msaa::resolve_supported(Flags::MULTISAMPLE_X4));
+        assert_eq!(
+            Msaa::max_resolve_sample_count(Flags::MULTISAMPLE_X4),
+            1
+        );
+
+        // With the flag the full supported count is resolvable.
+        let resolvable = Flags::MULTISAMPLE_RESOLVE | Flags::MULTISAMPLE_X2 | Flags::MULTISAMPLE_X4;
+        assert!(Msaa::resolve_supported(resolvable));
+        assert_eq!(Msaa::max_resolve_sample_count(resolvable), 4);
+
+        let everything = Flags::MULTISAMPLE_RESOLVE
+            | Flags::MULTISAMPLE_X2
+            | Flags::MULTISAMPLE_X4
+            | Flags::MULTISAMPLE_X8
+            | Flags::MULTISAMPLE_X16;
+        assert_eq!(Msaa::max_resolve_sample_count(everything), 16);
+
+        // Resolve without any sample-count flag still caps at 1.
+        assert_eq!(
+            Msaa::max_resolve_sample_count(Flags::MULTISAMPLE_RESOLVE),
+            1
+        );
+    }
+
+    #[test]
+    fn msaa_from_conversions() {
+        // u32 -> Msaa normalises like Msaa::new.
+        let msaa: Msaa = 0u32.into();
+        assert_eq!(msaa, Msaa::new(0));
+        let msaa: Msaa = 3u32.into();
+        assert_eq!(msaa.samples, 1);
+        let msaa: Msaa = 16u32.into();
+        assert_eq!(msaa.samples, 16);
+        assert!(msaa.resolve);
+
+        // Msaa -> u32 round-trips the normalised count.
+        for &samples in &SUPPORTED_SAMPLE_COUNTS {
+            let msaa = Msaa::new(samples);
+            let back: u32 = msaa.into();
+            assert_eq!(back, samples);
         }
     }
 

@@ -460,8 +460,11 @@ impl TrackballControls {
             self.zoom_camera(is_perspective, is_orthographic, &mut camera_state);
         }
 
+        // Upstream `_panCamera()` runs after `_zoomCamera()` and reads the
+        // (possibly just updated) `object.zoom` for the orthographic scale, so
+        // hand it the live `camera_state` rather than the stale world camera.
         if !self.no_pan {
-            self.pan_camera(world, &mut position, &up);
+            self.pan_camera(&camera_state, &mut position, &up);
         }
 
         // Upstream calls `_checkDistances()` after `object.position` is
@@ -526,13 +529,13 @@ impl TrackballControls {
     }
 
     /// Upstream `_panCamera`.
-    fn pan_camera(&mut self, world: &World, position: &mut Vector3, up: &Vector3) {
+    ///
+    /// `camera` is the live camera state *after* [`TrackballControls::zoom_camera`]
+    /// has run, matching upstream's `_zoomCamera()` → `_panCamera()` order.
+    fn pan_camera(&mut self, camera: &Camera, position: &mut Vector3, up: &Vector3) {
         let mut mouse_change = self.pan_end.sub(&self.pan_start);
 
         if mouse_change.length_sq() != 0.0 {
-            let Some(camera) = world.camera(self.camera) else {
-                return;
-            };
             if camera.is_orthographic() {
                 let (left, right, top, bottom) =
                     camera.ortho_bounds().unwrap_or((-1.0, 1.0, 1.0, -1.0));
@@ -1500,6 +1503,51 @@ mod tests {
 
         let zoom = scene.world.camera(camera).map_or(1.0, |cam| cam.zoom);
         assert_near(zoom, 1.0 / 0.97, 1e-3);
+    }
+
+    #[test]
+    fn trackball_orthographic_zoom_then_pan_uses_updated_zoom() {
+        // Upstream `_zoomCamera()` runs before `_panCamera()`, so the
+        // orthographic pan scale must use the *new* zoom. Two-finger touch:
+        // spread 100 -> 200 px (factor 0.5, zoom 1 -> 2) while panning the
+        // midpoint 50 -> 100 px. With zoom 2 the pan is half of what the stale
+        // zoom 1 would produce.
+        let mut scene = Scene::new();
+        let camera = scene.create_camera();
+        let object_handle: ObjectHandle = camera.into();
+        if let Some(cam) = scene.world.camera_mut(camera) {
+            cam.kind = CameraKind::Orthographic {
+                left: -1.0,
+                right: 1.0,
+                top: 1.0,
+                bottom: -1.0,
+            };
+            cam.update_projection_matrix();
+        }
+        if let Some(object) = scene.world.object_mut(object_handle) {
+            object.position = Vector3::new(0.0, 0.0, 10.0);
+            object.update_matrix();
+            object.matrix_world = object.matrix;
+        }
+        let mut controls =
+            TrackballControls::new_with_world(camera, Some(element()), &mut scene.world);
+
+        let first = InputEvent::pointer(InputKind::PointerDown, 1, true, Vector2::new(0.0, 50.0));
+        controls.handle_event(&first);
+        let second =
+            InputEvent::pointer(InputKind::PointerDown, 2, true, Vector2::new(100.0, 50.0));
+        controls.handle_event(&second);
+        let second_move =
+            InputEvent::pointer(InputKind::PointerMove, 2, true, Vector2::new(200.0, 50.0));
+        controls.handle_event(&second_move);
+
+        assert!(controls.update(&mut scene.world, 0.0));
+
+        // scale_x = (right - left) / zoom / clientWidth = 2 / 2 / 100 = 0.01
+        // mouseChange.x = 0.5 * 0.01 * (eye.length() * panSpeed) = 0.015
+        assert_near(controls.target.x, -0.015, 1e-4);
+        let zoom = scene.world.camera(camera).map_or(1.0, |cam| cam.zoom);
+        assert_near(zoom, 2.0, 1e-6);
     }
 
     #[test]

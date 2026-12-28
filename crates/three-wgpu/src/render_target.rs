@@ -43,6 +43,13 @@
 //! for the colour format, `wgpu` will emit a validation error — query
 //! `Adapter::get_texture_format_features` before enabling MSAA in production.
 //!
+//! Cube render targets resolve **per face**: [`RenderTarget::new_cube`]
+//! allocates a single-sampled six-layer resolve texture alongside the
+//! multisampled cube, and [`RenderTarget::cube_face_attachment`] returns the
+//! colour attachment for one face with the matching single-layer resolve view
+//! (upstream `WebGPUBackend#_createExternalTextureViews`). The resolved cube
+//! can be sampled through [`RenderTarget::cube_resolve_view`].
+//!
 //! # Contract extensions
 //!
 //! The frozen contract (§10.5) only fixes the nine public fields and the
@@ -55,6 +62,10 @@
 //!   [`RenderTarget::depth_stencil_attachment`],
 //!   [`RenderTarget::begin_render_pass`], [`RenderTarget::dispose`],
 //!   [`RenderTarget::set_size`], [`RenderTarget::swap`].
+//! * [`RenderTarget::cube_face_attachment`] /
+//!   [`RenderTarget::cube_face_resolve_view`] /
+//!   [`RenderTarget::cube_resolve_view`] / [`CubeFaceAttachment`] — per-face
+//!   MSAA resolve for cube render targets.
 //! * [`RenderTargetHandle`] / [`RenderTargetPool`] — the generational handle
 //!   required by `WebGpuRenderer::set_render_target` (contract §10.1). The
 //!   renderer owns a pool; the handle is a `#[repr(transparent)]` newtype over
@@ -421,6 +432,13 @@ impl RenderTarget {
     /// `renderer.setRenderTarget(target, face)`; the resulting array texture
     /// can be sampled as a `Cube` view.
     ///
+    /// When `samples > 1` a single-sampled six-layer resolve texture is
+    /// allocated alongside the multisampled cube (upstream
+    /// `resolveColorBuffer` defaults to `true`). Render each face through
+    /// [`RenderTarget::cube_face_attachment`] so the driver resolves the face
+    /// at the end of the pass; the resolved cube is then readable through
+    /// [`RenderTarget::cube_resolve_view`].
+    ///
     /// # Panics
     ///
     /// Panics if `wgpu` rejects the texture descriptor.
@@ -479,6 +497,34 @@ impl RenderTarget {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..TextureViewDescriptor::default()
         });
+        // The resolve texture is single-sampled but still a six-layer array,
+        // so each face resolves into its own layer (upstream
+        // `WebGPUBackend#_createExternalTextureViews` creates one MSAA texture
+        // per active cube face and resolves into the matching layer).
+        let resolve_target = if sample_count > 1 {
+            let resolve_descriptor = TextureDescriptor {
+                label: Some("cube.resolve"),
+                size: Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 6,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            };
+            let resolve_texture = device.create_texture(&resolve_descriptor);
+            Some(resolve_texture.create_view(&TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..TextureViewDescriptor::default()
+            }))
+        } else {
+            None
+        };
         Self {
             texture,
             view,
@@ -488,7 +534,7 @@ impl RenderTarget {
             height: size,
             format,
             sample_count,
-            resolve_target: None,
+            resolve_target,
         }
     }
 
@@ -808,6 +854,140 @@ impl RenderTarget {
             array_layer_count: Some(1),
             ..TextureViewDescriptor::default()
         }))
+    }
+
+    /// Returns a single-sampled resolve view for one cube face.
+    ///
+    /// The view is a 2D view over exactly one array layer of the resolve
+    /// texture, matching the extent of [`RenderTarget::cube_face_view`] so it
+    /// can be used as the `resolve_target` of a face's colour attachment.
+    ///
+    /// Returns `None` when the target has no resolve texture (MSAA disabled,
+    /// resolve opted out, or not a cube) or `face >= 6`.
+    #[must_use]
+    pub fn cube_face_resolve_view(&self, face: u32) -> Option<TextureView> {
+        if face >= 6 {
+            return None;
+        }
+        let resolve = self.resolve_target.as_ref()?;
+        if resolve.texture().depth_or_array_layers() != 6 {
+            return None;
+        }
+        Some(resolve.texture().create_view(&TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: face,
+            array_layer_count: Some(1),
+            ..TextureViewDescriptor::default()
+        }))
+    }
+
+    /// Returns a cube view over the six faces of the resolve texture.
+    ///
+    /// This is the sampled form of a resolved multisampled cube: after every
+    /// face has been rendered through [`RenderTarget::cube_face_attachment`],
+    /// the resolved image can be bound as a `Cube` texture.
+    ///
+    /// Returns `None` when the target has no resolve texture.
+    #[must_use]
+    pub fn cube_resolve_view(&self) -> Option<TextureView> {
+        let resolve = self.resolve_target.as_ref()?;
+        if resolve.texture().depth_or_array_layers() != 6 {
+            return None;
+        }
+        Some(resolve.texture().create_view(&TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..TextureViewDescriptor::default()
+        }))
+    }
+
+    /// Returns the colour attachment for one face of a cube render target.
+    ///
+    /// The returned [`CubeFaceAttachment`] owns the single-face colour view
+    /// and, when the target is multisampled, the matching single-sampled
+    /// resolve view. Build the `wgpu` attachment with
+    /// [`CubeFaceAttachment::attachment`] so the driver resolves the face at
+    /// the end of the render pass (upstream
+    /// `WebGPUBackend#_createExternalTextureViews`).
+    ///
+    /// Returns `None` when the target is not a six-layer cube or `face >= 6`.
+    #[must_use]
+    pub fn cube_face_attachment(&self, face: u32) -> Option<CubeFaceAttachment> {
+        let view = self.cube_face_view(face)?;
+        let resolve_target = self.cube_face_resolve_view(face);
+        Some(CubeFaceAttachment {
+            face,
+            view,
+            resolve_target,
+        })
+    }
+}
+
+/// A single cube face's colour attachment, including its MSAA resolve target.
+///
+/// Returned by [`RenderTarget::cube_face_attachment`]. The struct owns the
+/// per-face colour and resolve views so the caller can build a
+/// [`RenderPassColorAttachment`] that borrows them for the duration of the
+/// render pass:
+///
+/// ```rust,ignore
+/// let face = target.cube_face_attachment(0)?;
+/// let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+///     color_attachments: &[Some(face.attachment(LoadOp::Clear(color), StoreOp::Store))],
+///     ..Default::default()
+/// });
+/// ```
+#[derive(Clone, Debug)]
+pub struct CubeFaceAttachment {
+    face: u32,
+    view: TextureView,
+    resolve_target: Option<TextureView>,
+}
+
+impl CubeFaceAttachment {
+    /// The cube face index (`0..=5`), in the upstream `+X, -X, +Y, -Y, +Z,
+    /// -Z` order.
+    #[must_use]
+    pub const fn face(&self) -> u32 {
+        self.face
+    }
+
+    /// The single-face colour view (2D, exactly one array layer).
+    #[must_use]
+    pub const fn view(&self) -> &TextureView {
+        &self.view
+    }
+
+    /// The single-sampled resolve view for this face, or `None` when the
+    /// target is not multisampled or resolve was opted out.
+    #[must_use]
+    pub const fn resolve_target(&self) -> Option<&TextureView> {
+        self.resolve_target.as_ref()
+    }
+
+    /// Returns `true` when this attachment resolves into a single-sampled
+    /// texture (`resolve_target` is `Some`).
+    #[must_use]
+    pub const fn has_resolve(&self) -> bool {
+        self.resolve_target.is_some()
+    }
+
+    /// Builds the [`RenderPassColorAttachment`] for this face.
+    ///
+    /// The attachment's `resolve_target` is the per-face single-sampled view
+    /// when MSAA is active, so the resolve happens implicitly at the end of
+    /// the pass.
+    #[must_use]
+    pub fn attachment(
+        &self,
+        load: LoadOp<wgpu::Color>,
+        store: StoreOp,
+    ) -> RenderPassColorAttachment<'_> {
+        RenderPassColorAttachment {
+            view: &self.view,
+            depth_slice: None,
+            resolve_target: self.resolve_target.as_ref(),
+            ops: Operations { load, store },
+        }
     }
 }
 
@@ -1631,9 +1811,9 @@ impl RenderContexts {
         };
         // Materials check the camera type at build time, so camera types must
         // not share render objects.
-        let camera_state = if camera.is_some_and(|camera| {
-            matches!(camera.kind, CameraKind::Orthographic { .. })
-        }) {
+        let camera_state = if camera
+            .is_some_and(|camera| matches!(camera.kind, CameraKind::Orthographic { .. }))
+        {
             "orthographic"
         } else {
             "perspective"
@@ -1644,15 +1824,12 @@ impl RenderContexts {
 
         let clear_depth = self.clear_depth;
         let clear_stencil = self.clear_stencil;
-        let context = self
-            .contexts
-            .entry(context_key)
-            .or_insert_with(|| {
-                let mut context = RenderContext::new();
-                context.mrt = mrt;
-                context.build_key = build_key;
-                context
-            });
+        let context = self.contexts.entry(context_key).or_insert_with(|| {
+            let mut context = RenderContext::new();
+            context.mrt = mrt;
+            context.build_key = build_key;
+            context
+        });
         if let Some(target) = render_target {
             context.sample_count = if target.sample_count == 0 {
                 1
@@ -1795,7 +1972,10 @@ impl PingPong {
         format: TextureFormat,
         samples: u32,
     ) -> Self {
-        Self::new_with_options(device, RenderTargetOptions::new(width, height, format, samples))
+        Self::new_with_options(
+            device,
+            RenderTargetOptions::new(width, height, format, samples),
+        )
     }
 
     /// Creates a ping-pong pair from a full [`RenderTargetOptions`]
@@ -2497,10 +2677,7 @@ mod tests {
         assert_eq!(context.get_cache_key(), hash_array(&[3, 2, 10, 11, 12]));
 
         context.depth_texture = Some(99);
-        assert_eq!(
-            context.get_cache_key(),
-            hash_array(&[3, 2, 10, 11, 12, 99])
-        );
+        assert_eq!(context.get_cache_key(), hash_array(&[3, 2, 10, 11, 12, 99]));
 
         // The key is stable and distinguishes contexts.
         let same = RenderContext {
@@ -2575,10 +2752,7 @@ mod tests {
 
         let id = {
             let context = contexts.get(Some(&target), None, 0, Some(camera));
-            assert_eq!(
-                context.build_key,
-                "1:Rgba8Unorm-default-perspective"
-            );
+            assert_eq!(context.build_key, "1:Rgba8Unorm-default-perspective");
             assert_eq!(context.sample_count, 1);
             assert_eq!(context.clear_depth_value.to_bits(), 1.0_f32.to_bits());
             assert_eq!(context.clear_stencil_value, 1);
@@ -2611,10 +2785,7 @@ mod tests {
         {
             let context = contexts.get(Some(&target), None, 0, Some(ortho));
             assert_ne!(context.id, id);
-            assert_eq!(
-                context.build_key,
-                "1:Rgba8Unorm-default-orthographic"
-            );
+            assert_eq!(context.build_key, "1:Rgba8Unorm-default-orthographic");
         }
 
         // Default framebuffer -> its own context.
@@ -2630,10 +2801,7 @@ mod tests {
             let context = contexts.get(Some(&msaa_target), None, 0, Some(camera));
             assert_ne!(context.id, id);
             assert_eq!(context.sample_count, 4);
-            assert_eq!(
-                context.build_key,
-                "1:Rgba8Unorm-default-perspective"
-            );
+            assert_eq!(context.build_key, "1:Rgba8Unorm-default-perspective");
         }
 
         assert_eq!(contexts.len(), 6);
@@ -2905,5 +3073,518 @@ mod tests {
         assert!(debug.contains("target_a"));
         let cloned = pair.clone();
         assert_eq!(cloned, pair);
+    }
+}
+
+// ============================================================================
+// HDR render targets (agent 23 — HDR tone mapping)
+// ============================================================================
+//
+// Three.js r188 renders the scene into a floating-point (HDR) target whenever
+// an output transform is required (`Renderer.js#needsFrameBufferTarget`):
+// tone mapping, output colour-space conversion or dithering. The floating
+// point target preserves values outside `[0, 1]` so the tone mapping operator
+// sees the true scene radiance; the resolved, tone-mapped image is then
+// written to the 8-bit default framebuffer.
+//
+// [`HDR_COLOR_FORMAT`] is the upstream default (`HalfFloatType` + `RGBAFormat`
+// → `rgba16float`); [`hdr_format_for`] falls back to `rgba32float` (and then
+// to `rgba8unorm`) on adapters that cannot render to `rgba16float`.
+
+/// The default floating-point colour format for HDR render targets.
+///
+/// Matches Three.js `HalfFloatType` + `RGBAFormat` (the type used by
+/// `WebGLRenderTarget` when `type: HalfFloatType` is requested and by the
+/// WebGPU `RenderPipeline`'s internal tone-mapping target).
+pub const HDR_COLOR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// Returns `true` when `format` is a floating-point colour format.
+///
+/// Floating-point formats can represent values outside `[0, 1]`, which is
+/// required for HDR rendering and tone mapping. 8-bit unorm/snorm formats
+/// (including [`DEFAULT_COLOR_FORMAT`]) are *not* HDR.
+#[must_use]
+pub const fn is_hdr_format(format: TextureFormat) -> bool {
+    matches!(
+        format,
+        TextureFormat::R16Float
+            | TextureFormat::R32Float
+            | TextureFormat::Rg16Float
+            | TextureFormat::Rg32Float
+            | TextureFormat::Rgba16Float
+            | TextureFormat::Rgba32Float
+    )
+}
+
+/// Returns the best HDR colour format supported by `adapter`.
+///
+/// `rgba16float` is preferred (half the bandwidth of `rgba32float`); when the
+/// adapter cannot render to it we fall back to `rgba32float`, and finally to
+/// [`DEFAULT_COLOR_FORMAT`] (HDR is then unavailable but tone mapping still
+/// runs on the clamped LDR image).
+#[must_use]
+pub fn hdr_format_for(adapter: &wgpu::Adapter) -> TextureFormat {
+    for format in [TextureFormat::Rgba16Float, TextureFormat::Rgba32Float] {
+        let features = adapter.get_texture_format_features(format);
+        if features
+            .allowed_usages
+            .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
+        {
+            return format;
+        }
+    }
+    DEFAULT_COLOR_FORMAT
+}
+
+impl RenderTargetOptions {
+    /// Creates HDR options: `width × height`, [`HDR_COLOR_FORMAT`], MSAA
+    /// `sample_count`, depth buffer on and resolve on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use three_wgpu::render_target::{HDR_COLOR_FORMAT, RenderTargetOptions};
+    /// let options = RenderTargetOptions::hdr(1920, 1080, 4);
+    /// assert_eq!(options.format, HDR_COLOR_FORMAT);
+    /// assert_eq!(options.sample_count, 4);
+    /// assert!(options.needs_resolve());
+    /// ```
+    #[must_use]
+    pub fn hdr(width: u32, height: u32, sample_count: u32) -> Self {
+        Self {
+            width,
+            height,
+            format: HDR_COLOR_FORMAT,
+            sample_count,
+            ..Self::default()
+        }
+    }
+}
+
+impl RenderTarget {
+    /// Creates an HDR (`rgba16float`) render target with a depth buffer and
+    /// MSAA resolve, using every other upstream default.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `wgpu` rejects the texture descriptor.
+    #[must_use]
+    pub fn new_hdr(device: &Device, width: u32, height: u32, samples: u32) -> Self {
+        Self::new_with_options(device, RenderTargetOptions::hdr(width, height, samples))
+    }
+
+    /// Returns `true` when the colour attachment is a floating-point format.
+    ///
+    /// See [`is_hdr_format`].
+    #[must_use]
+    pub fn is_hdr(&self) -> bool {
+        is_hdr_format(self.format)
+    }
+
+    /// Returns the colour view that should be sampled by a post-processing
+    /// pass.
+    ///
+    /// When MSAA is active the single-sampled resolve texture is returned;
+    /// otherwise the (single-sampled) colour view is returned. Multisampled
+    /// textures cannot be sampled directly.
+    #[must_use]
+    pub fn sample_view(&self) -> &TextureView {
+        self.resolve_target.as_ref().unwrap_or(&self.view)
+    }
+
+    /// Returns the texture behind [`RenderTarget::sample_view`].
+    #[must_use]
+    pub fn sample_texture(&self) -> &Texture {
+        self.sample_view().texture()
+    }
+}
+
+#[cfg(test)]
+mod hdr_tests {
+    use super::*;
+    use wgpu::{
+        Adapter, Backends, DeviceDescriptor, Instance, InstanceDescriptor, PowerPreference, Queue,
+        RequestAdapterOptions,
+    };
+
+    /// A `Device` plus its default `Queue`, kept alive for the test duration.
+    ///
+    /// wgpu 31 stores the queue as a `Weak` reference inside the device;
+    /// dropping the `Queue` returned by `request_device` makes
+    /// `Device::create_command_encoder` panic with `Option::unwrap()` on
+    /// `None`.
+    struct TestDevice {
+        device: Device,
+        _queue: Queue,
+    }
+
+    impl std::ops::Deref for TestDevice {
+        type Target = Device;
+
+        fn deref(&self) -> &Device {
+            &self.device
+        }
+    }
+
+    /// Creates a headless adapter, or `None` when no adapter is available.
+    fn test_adapter() -> Option<Adapter> {
+        let instance = Instance::new(InstanceDescriptor {
+            backends: Backends::all(),
+            ..InstanceDescriptor::new_without_display_handle()
+        });
+        pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::LowPower,
+            force_fallback_adapter: true,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .ok()
+    }
+
+    /// Creates a real `wgpu` device for the resource-owning tests.
+    fn test_device() -> Option<TestDevice> {
+        let adapter = test_adapter()?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("three-wgpu hdr test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            ..DeviceDescriptor::default()
+        }))
+        .ok()?;
+        Some(TestDevice {
+            device,
+            _queue: queue,
+        })
+    }
+
+    fn require_device() -> TestDevice {
+        test_device().expect("wgpu adapter required for this test")
+    }
+
+    #[test]
+    fn hdr_format_detection() {
+        assert!(is_hdr_format(TextureFormat::Rgba16Float));
+        assert!(is_hdr_format(TextureFormat::Rgba32Float));
+        assert!(is_hdr_format(TextureFormat::Rg16Float));
+        assert!(is_hdr_format(TextureFormat::Rg32Float));
+        assert!(is_hdr_format(TextureFormat::R16Float));
+        assert!(is_hdr_format(TextureFormat::R32Float));
+        assert!(!is_hdr_format(TextureFormat::Rgba8Unorm));
+        assert!(!is_hdr_format(TextureFormat::Bgra8Unorm));
+        assert!(!is_hdr_format(TextureFormat::Rgba8Snorm));
+        assert!(!is_hdr_format(TextureFormat::Depth24Plus));
+        assert!(!is_hdr_format(DEFAULT_COLOR_FORMAT));
+    }
+
+    #[test]
+    fn options_hdr_defaults() {
+        let options = RenderTargetOptions::hdr(320, 180, 4);
+        assert_eq!(options.width, 320);
+        assert_eq!(options.height, 180);
+        assert_eq!(options.format, HDR_COLOR_FORMAT);
+        assert_eq!(options.sample_count, 4);
+        assert_eq!(options.resolved_sample_count(), 4);
+        assert!(options.depth_buffer);
+        assert!(!options.stencil_buffer);
+        assert!(options.resolve);
+        assert!(options.needs_resolve());
+        assert_eq!(
+            options.resolved_depth_format(),
+            Some(TextureFormat::Depth24Plus)
+        );
+    }
+
+    #[test]
+    fn hdr_format_for_adapter() {
+        let Some(adapter) = test_adapter() else {
+            return;
+        };
+        let format = hdr_format_for(&adapter);
+        assert!(
+            is_hdr_format(format) || format == DEFAULT_COLOR_FORMAT,
+            "unexpected HDR format: {format:?}"
+        );
+        let features = adapter.get_texture_format_features(format);
+        assert!(
+            features
+                .allowed_usages
+                .contains(TextureUsages::RENDER_ATTACHMENT),
+            "HDR format must be renderable: {format:?}"
+        );
+    }
+
+    #[test]
+    fn render_target_hdr() {
+        let device = require_device();
+        let target = RenderTarget::new_hdr(&device, 32, 32, 4);
+        assert!(target.is_hdr());
+        assert_eq!(target.format, HDR_COLOR_FORMAT);
+        assert_eq!(target.sample_count, 4);
+        assert!(target.has_depth());
+        assert!(target.has_resolve());
+        // The sample view is the single-sampled resolve texture.
+        let view = target.sample_view();
+        assert_eq!(view.texture().sample_count(), 1);
+        assert_eq!(target.sample_texture().format(), HDR_COLOR_FORMAT);
+        // The raw colour view stays multisampled.
+        assert_eq!(target.view.texture().sample_count(), 4);
+
+        // Resizing keeps the HDR format and MSAA configuration.
+        let mut target = target;
+        target.resize(&device, 64, 32);
+        assert!(target.is_hdr());
+        assert_eq!(target.width, 64);
+        assert_eq!(target.height, 32);
+        assert_eq!(target.sample_count, 4);
+        assert!(target.has_resolve());
+    }
+
+    #[test]
+    fn render_target_hdr_single_sample() {
+        let device = require_device();
+        let target = RenderTarget::new_hdr(&device, 16, 16, 1);
+        assert!(target.is_hdr());
+        assert!(!target.has_resolve());
+        // Without MSAA the sample view is the colour view itself.
+        assert_eq!(target.sample_view(), &target.view);
+    }
+
+    // ------------------------------------------------------------------
+    // v0.2.0 — MSAA resolve (agent 24)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn render_target_cube_msaa_resolve() {
+        let device = require_device();
+        let target = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 4);
+        assert_eq!(target.sample_count, 4);
+        assert!(target.is_msaa());
+        assert!(target.has_resolve());
+        assert_eq!(target.texture.sample_count(), 4);
+        assert_eq!(target.texture.depth_or_array_layers(), 6);
+
+        // The resolve texture is single-sampled but still a six-layer array.
+        let resolve = target.resolve_target.as_ref().expect("cube resolve view");
+        assert_eq!(resolve.texture().sample_count(), 1);
+        assert_eq!(resolve.texture().depth_or_array_layers(), 6);
+        assert!(resolve.texture().usage().contains(TextureUsages::COPY_SRC));
+
+        let cube_resolve = target.cube_resolve_view().expect("cube resolve cube view");
+        assert_eq!(cube_resolve.texture().sample_count(), 1);
+        assert_eq!(cube_resolve.texture().depth_or_array_layers(), 6);
+
+        for face in 0..6 {
+            let face_view = target.cube_face_view(face).expect("face view");
+            assert_eq!(face_view.texture().sample_count(), 4);
+
+            let resolve_view = target.cube_face_resolve_view(face).expect("face resolve");
+            assert_eq!(resolve_view.texture().sample_count(), 1);
+
+            let attachment = target.cube_face_attachment(face).expect("face attachment");
+            assert_eq!(attachment.face(), face);
+            assert!(attachment.has_resolve());
+            assert_eq!(attachment.view(), &face_view);
+            assert_eq!(attachment.resolve_target(), Some(&resolve_view));
+
+            let wgpu_attachment =
+                attachment.attachment(LoadOp::Clear(wgpu::Color::BLACK), StoreOp::Store);
+            assert_eq!(wgpu_attachment.view, &face_view);
+            assert_eq!(wgpu_attachment.resolve_target, Some(&resolve_view));
+            assert!(matches!(wgpu_attachment.ops.load, LoadOp::Clear(_)));
+            assert_eq!(wgpu_attachment.ops.store, StoreOp::Store);
+        }
+
+        assert!(target.cube_face_resolve_view(6).is_none());
+        assert!(target.cube_face_attachment(6).is_none());
+
+        // Single-sample cubes have no resolve texture.
+        let target = RenderTarget::new_cube(&device, 16, TextureFormat::Rgba8Unorm, 1);
+        assert!(!target.has_resolve());
+        assert!(target.cube_resolve_view().is_none());
+        assert!(target.cube_face_resolve_view(0).is_none());
+        let attachment = target.cube_face_attachment(0).expect("face attachment");
+        assert!(!attachment.has_resolve());
+        assert!(
+            attachment
+                .attachment(LoadOp::Clear(wgpu::Color::BLACK), StoreOp::Store)
+                .resolve_target
+                .is_none()
+        );
+    }
+
+    /// Triangle WGSL used by [`render_target_msaa_resolve_readback`].
+    ///
+    /// The triangle covers the centre of the framebuffer but not the corners,
+    /// so the centre pixel is white and the corner pixel is the black clear
+    /// colour. Same shape as the headless `TRIANGLE_WGSL`.
+    const MSAA_RESOLVE_WGSL: &str = r"
+const POSITIONS: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
+    vec2<f32>(-0.5, -0.5),
+    vec2<f32>( 0.5, -0.5),
+    vec2<f32>( 0.0,  0.5),
+);
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
+    let p = POSITIONS[vertex_index];
+    return vec4<f32>(p, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+";
+
+    #[test]
+    fn render_target_msaa_resolve_readback() {
+        let device = require_device();
+        let queue = device.queue();
+        let size = 16u32;
+        let target = RenderTarget::new(&device, size, size, TextureFormat::Rgba8Unorm, 4);
+        assert!(target.has_resolve());
+        let resolve_texture = target
+            .resolve_target
+            .as_ref()
+            .expect("resolve view")
+            .texture()
+            .clone();
+        assert_eq!(resolve_texture.sample_count(), 1);
+        assert!(resolve_texture.usage().contains(TextureUsages::COPY_SRC));
+
+        // --- pipeline: a constant-white triangle over a black clear ---
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("msaa resolve test shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(MSAA_RESOLVE_WGSL)),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("msaa resolve test layout"),
+            bind_group_layouts: &[],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("msaa resolve test pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 4,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        // --- render into the multisampled target (implicit resolve) ---
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("msaa resolve test encoder"),
+        });
+        {
+            let mut pass = target.begin_render_pass(
+                &mut encoder,
+                "msaa resolve test",
+                wgpu::Color::BLACK,
+                1.0,
+            );
+            pass.set_pipeline(&pipeline);
+            pass.draw(0..3, 0..1);
+        }
+
+        // --- read back the *resolve* texture ---
+        //
+        // A multisampled texture cannot be copied directly (COPY_SRC on a
+        // sample_count > 1 texture is a validation error), so a successful
+        // readback proves the resolve happened.
+        let row_bytes = u64::from(size) * 4;
+        let bytes_per_row = row_bytes.div_ceil(256) * 256;
+        let buffer_size = bytes_per_row * u64::from(size);
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("msaa resolve test readback"),
+            size: buffer_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &resolve_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row as u32),
+                    rows_per_image: Some(size),
+                },
+            },
+            wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+
+        // --- map, read, de-pad ---
+        let slice = readback.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let mut mapped = false;
+        for _ in 0..1000 {
+            if let Ok(result) = receiver.try_recv() {
+                result.expect("buffer map");
+                mapped = true;
+                break;
+            }
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        assert!(mapped, "msaa resolve readback timed out");
+
+        let view = slice.get_mapped_range().expect("mapped range");
+        let bytes_per_row = bytes_per_row as usize;
+        let center = usize::from(size / 2);
+        let center_offset = center * bytes_per_row + center * 4;
+        assert_eq!(
+            &view[center_offset..center_offset + 4],
+            &[255, 255, 255, 255],
+            "resolved centre pixel must be the triangle colour"
+        );
+        assert_eq!(
+            &view[..4],
+            &[0, 0, 0, 255],
+            "resolved corner pixel must be the clear colour"
+        );
+        drop(view);
+        readback.unmap();
     }
 }

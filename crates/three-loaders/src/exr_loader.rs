@@ -16,14 +16,18 @@
 //! * `HalfFloatType` (raw `u16` bit patterns) vs `FloatType` output;
 //! * multi-part file selection via [`ExrLoader::part`].
 //!
-//! Two deliberate deviations from the JS, both documented in the upstream
-//! code:
+//! Three deliberate deviations from the JS, all documented here:
 //!
 //! * mixed pixel types within one file are converted **per channel** (the JS
 //!   picks a single getter from the last recognised channel and misreads the
 //!   others);
 //! * deep data is rejected by `exr` (`no_deep_data()`), whereas the JS has a
-//!   deep-scanline compositor.
+//!   deep-scanline compositor;
+//! * chroma-subsampled channels (`xSampling` / `ySampling` > 1) are not
+//!   reconstructed: the `exr` crate 1.74 reads every channel at full
+//!   resolution (its own `FIXME what about sub sampling??`), and the JS only
+//!   replicates subsampled pixels for B44/B44A. Files that rely on chroma
+//!   subsampling should be upsampled before decoding.
 //!
 //! ```
 //! use three_loaders::exr_loader::{ExrDataType, ExrLoader};
@@ -308,8 +312,13 @@ pub struct ExrHeaderInfo {
     pub line_order: ExrLineOrder,
     /// Scanline or tile layout.
     pub blocks: ExrBlocks,
-    /// `(x_min, y_min, x_max, y_max)` of the display window.
+    /// `(x_min, y_min, x_max, y_max)` of the data window (upstream
+    /// `dataWindow`). This is the layer's pixel rectangle and may differ from
+    /// [`ExrHeaderInfo::display_window`] and from the origin.
     pub data_window: (i32, i32, i32, i32),
+    /// `(x_min, y_min, x_max, y_max)` of the display window (upstream
+    /// `displayWindow`), the global clipping rectangle.
+    pub display_window: (i32, i32, i32, i32),
     /// Layer name, if the file has one.
     pub layer_name: Option<String>,
     /// Pixel aspect ratio (default `1.0`).
@@ -596,14 +605,14 @@ impl ExrLoader {
         }
 
         // --- header metadata ----------------------------------------------
-        let data_window = (
-            display_window.position.0,
-            display_window.position.1,
-            display_window.position.0 + i32::try_from(display_window.size.0).unwrap_or(i32::MAX)
-                - 1,
-            display_window.position.1 + i32::try_from(display_window.size.1).unwrap_or(i32::MAX)
-                - 1,
-        );
+        // Upstream `EXRHeader.dataWindow` is the layer's data window, which can
+        // differ from the display window and from the origin. The `exr` crate
+        // exposes it as `layer_position` + `size` (see `Header::data_window`).
+        let data_window = bounds_to_tuple(IntegerBounds::new(
+            layer.attributes.layer_position,
+            layer.size,
+        ));
+        let display_window = bounds_to_tuple(display_window);
 
         let channels = layer
             .channel_data
@@ -623,6 +632,7 @@ impl ExrLoader {
             line_order: ExrLineOrder::from_exr(layer.encoding.line_order),
             blocks: ExrBlocks::from_exr(layer.encoding.blocks),
             data_window,
+            display_window,
             layer_name: layer
                 .attributes
                 .layer_name
@@ -671,6 +681,16 @@ impl Loader<ExrDocument> for ExrLoader {
     fn parse(&self, data: &[u8]) -> Result<ExrDocument, Self::Error> {
         ExrLoader::parse(self, data)
     }
+}
+
+/// Converts an [`IntegerBounds`] to the upstream `(xMin, yMin, xMax, yMax)`
+/// tuple, whose maximum is inclusive (unlike `IntegerBounds::size`).
+fn bounds_to_tuple(bounds: IntegerBounds) -> (i32, i32, i32, i32) {
+    let x_min = bounds.position.0;
+    let y_min = bounds.position.1;
+    let x_max = x_min + i32::try_from(bounds.size.0).unwrap_or(i32::MAX) - 1;
+    let y_max = y_min + i32::try_from(bounds.size.1).unwrap_or(i32::MAX) - 1;
+    (x_min, y_min, x_max, y_max)
 }
 
 /// Returns the sample type encoded in a `FlatSamples` vector.
