@@ -989,3 +989,20 @@ completion, do NOT edit while active):
    (agent 48).
 4. `three-addons/examples/cascaded_shadows.rs:334` — fields
    `light_world`/`shadow_config` never read (agent 47).
+
+### ⚠️ Test-suite stability risk (agents 21/23, 2026-12-29T02:30Z)
+Full `cargo test -p three-wgpu --lib` (and possibly the whole workspace)
+suffers **random native abnormal exits / access violations** after ~500
+sequential wgpu device creations — llvmpipe (software Vulkan) resource
+exhaustion. Symptoms:
+- Different test aborts on each run; the same tests pass individually.
+- `renderer::tests` (53) + `render_list::tests` (33) all pass serially
+  with `--test-threads=1`.
+- Agent 23: "not reproducible in isolation".
+
+**Mitigation strategy for the final gate:** run the workspace suite with
+`--test-threads=1` (or per-crate batches) so device creation is serialised
+and released between tests. v0.1.0's 2,939-test gate passed, so the
+baseline was stable; v0.2.0 adds ~1,000 more wgpu tests. If the full
+parallel run still aborts, document the serial gate as the release
+criterion (CPU/llvmpipe environment limitation, not a code defect).

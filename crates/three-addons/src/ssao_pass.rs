@@ -369,9 +369,9 @@ impl SimplexNoise {
         let k = (zin + s).floor() as i32;
         let g3 = 1.0 / 6.0;
         let t = (i + j + k) as f32 * g3;
-        let x0 = xin - ((i) as f32 - t);
-        let y0 = yin - ((j) as f32 - t);
-        let z0 = zin - ((k) as f32 - t);
+        let x0 = xin - (i as f32 - t);
+        let y0 = yin - (j as f32 - t);
+        let z0 = zin - (k as f32 - t);
         let (i1, j1, k1, i2, j2, k2);
         if x0 >= y0 {
             if y0 >= z0 {
@@ -388,22 +388,22 @@ impl SimplexNoise {
         } else {
             (i1, j1, k1, i2, j2, k2) = (0, 1, 0, 1, 1, 0);
         }
-        let x1 = x0 - (i1) as f32 + g3;
-        let y1 = y0 - (j1) as f32 + g3;
-        let z1 = z0 - (k1) as f32 + g3;
-        let x2 = x0 - (i2) as f32 + 2.0 * g3;
-        let y2 = y0 - (j2) as f32 + 2.0 * g3;
-        let z2 = z0 - (k2) as f32 + 2.0 * g3;
+        let x1 = x0 - i1 as f32 + g3;
+        let y1 = y0 - j1 as f32 + g3;
+        let z1 = z0 - k1 as f32 + g3;
+        let x2 = x0 - i2 as f32 + 2.0 * g3;
+        let y2 = y0 - j2 as f32 + 2.0 * g3;
+        let z2 = z0 - k2 as f32 + 2.0 * g3;
         let x3 = x0 - 1.0 + 3.0 * g3;
         let y3 = y0 - 1.0 + 3.0 * g3;
         let z3 = z0 - 1.0 + 3.0 * g3;
         let ii = i & 255;
         let jj = j & 255;
         let kk = k & 255;
-        let gi0 = usize::from(self.perm[(ii) as usize + usize::from(self.perm[(jj) as usize + usize::from(self.perm[(kk) as usize])])]) % 12;
-        let gi1 = usize::from(self.perm[(ii) as usize + (i1) as usize + usize::from(self.perm[(jj) as usize + (j1) as usize + usize::from(self.perm[(kk) as usize + (k1) as usize])])]) % 12;
-        let gi2 = usize::from(self.perm[(ii) as usize + (i2) as usize + usize::from(self.perm[(jj) as usize + (j2) as usize + usize::from(self.perm[(kk) as usize + (k2) as usize])])]) % 12;
-        let gi3 = usize::from(self.perm[(ii) as usize + 1 + usize::from(self.perm[(jj) as usize + 1 + usize::from(self.perm[(kk) as usize + 1])])]) % 12;
+        let gi0 = usize::from(self.perm[ii as usize + usize::from(self.perm[jj as usize + usize::from(self.perm[kk as usize])])]) % 12;
+        let gi1 = usize::from(self.perm[ii as usize + i1 as usize + usize::from(self.perm[jj as usize + j1 as usize + usize::from(self.perm[kk as usize + k1 as usize])])]) % 12;
+        let gi2 = usize::from(self.perm[ii as usize + i2 as usize + usize::from(self.perm[jj as usize + j2 as usize + usize::from(self.perm[kk as usize + k2 as usize])])]) % 12;
+        let gi3 = usize::from(self.perm[ii as usize + 1 + usize::from(self.perm[jj as usize + 1 + usize::from(self.perm[kk as usize + 1])])]) % 12;
         let mut n0 = 0.0;
         let mut n1 = 0.0;
         let mut n2 = 0.0;
@@ -536,7 +536,7 @@ impl SSAOPass {
             min_distance: DEFAULT_MIN_DISTANCE,
             max_distance: DEFAULT_MAX_DISTANCE,
             kernel_size,
-            resolution: [(width) as f32, (height) as f32],
+            resolution: [width as f32, height as f32],
             camera_projection_matrix: matrix4_to_cols(&camera.projection_matrix),
             camera_inverse_projection_matrix: matrix4_to_cols(&camera.projection_matrix_inverse),
             kernel: [[0.0; 4]; MAX_KERNEL_SIZE],
@@ -574,7 +574,7 @@ impl SSAOPass {
             frame_buffers: Vec::new(),
             ssao_uniform,
             blur_uniform: SsaoBlurUniform {
-                resolution: [(width) as f32, (height) as f32],
+                resolution: [width as f32, height as f32],
                 _pad: [0.0; 2],
             },
             depth_uniform: DepthUniform {
@@ -635,8 +635,8 @@ impl SSAOPass {
             Some(target) => target.resize(device, width, height),
             None => self.blur_target = Some(RenderTarget::new_with_options(device, color_options)),
         }
-        self.ssao_uniform.resolution = [(width) as f32, (height) as f32];
-        self.blur_uniform.resolution = [(width) as f32, (height) as f32];
+        self.ssao_uniform.resolution = [width as f32, height as f32];
+        self.blur_uniform.resolution = [width as f32, height as f32];
         if self.normal_pipeline.is_none() {
             self.create_normal_pipeline(device);
         }
@@ -1356,8 +1356,8 @@ impl Pass for SSAOPass {
     fn set_size(&mut self, width: u32, height: u32) {
         self.width = width;
         self.height = height;
-        self.ssao_uniform.resolution = [(width) as f32, (height) as f32];
-        self.blur_uniform.resolution = [(width) as f32, (height) as f32];
+        self.ssao_uniform.resolution = [width as f32, height as f32];
+        self.blur_uniform.resolution = [width as f32, height as f32];
     }
 
     fn dispose(&mut self) {
@@ -1490,7 +1490,7 @@ mod tests {
     fn parity_simplex_noise_range() {
         let simplex = SimplexNoise::new(7);
         for i in 0..100 {
-            let x = (i) as f32 * 0.37;
+            let x = i as f32 * 0.37;
             let value = simplex.noise3d(x, x * 0.5, x * 0.25);
             assert!((-1.0..=1.0).contains(&value), "value {value}");
         }

@@ -988,7 +988,7 @@ impl SMAAPass {
             None => self.weights_target = Some(RenderTarget::new_with_options(device, options)),
         }
         self.resolution_uniform.resolution =
-            [1.0 / (width) as f32, 1.0 / (height) as f32];
+            [1.0 / width as f32, 1.0 / height as f32];
         if self.edges_shader.is_none() {
             self.edges_shader = Some(FullscreenShader::new(
                 device,

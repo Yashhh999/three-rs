@@ -577,6 +577,10 @@ fn make_renderer(width: u32, height: u32) -> Result<WebGpuRenderer, RendererErro
     options.depth_format = Some(wgpu::TextureFormat::Depth32Float);
     let target = RenderTarget::new_with_options(&renderer.device, options);
     renderer.render_target = target;
+    // The renderer's default output pass sRGB-encodes (and optionally tone
+    // maps) into the 8-bit framebuffer. This example implements the fog +
+    // tone-mapping pipeline CPU-side, so request the raw linear output.
+    renderer.set_output_color_space(three_math::ColorSpace::LinearSrgb);
     renderer.set_clear_color(Color::new_hex(FOG_COLOR), 1.0);
     Ok(renderer)
 }
@@ -634,16 +638,13 @@ fn render_composited(
     let mut composite = vec![0u8; pixel_count * 4];
     let mut filled = vec![false; pixel_count];
 
-    for (render_index, &index) in order.iter().enumerate() {
+    for &index in &order {
         let handle = meshes[index];
         for &other in meshes {
             scene.object_mut(other.into()).visible = other == handle;
         }
         renderer.render(scene, camera)?;
         let frame = renderer.capture_frame()?;
-        if render_index == 0 {
-            println!("DEBUG composited: clear_rgba={clear_rgba:?} first_pixels={:?} frame0={:?}", &frame.rgba[..8], &frame.rgba[..8]);
-        }
         for (pixel, is_filled) in filled.iter_mut().enumerate() {
             if *is_filled {
                 continue;

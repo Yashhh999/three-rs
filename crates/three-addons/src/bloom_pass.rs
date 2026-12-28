@@ -212,10 +212,10 @@ fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
 /// merged into a single bilinear fetch.
 #[must_use]
 pub fn blur_kernel(kernel_radius: u32) -> (Vec<f32>, Vec<f32>, f32) {
-    let sigma = (kernel_radius) as f32 / 3.0;
+    let sigma = kernel_radius as f32 / 3.0;
     let mut coefficients = Vec::with_capacity(kernel_radius as usize);
     for i in 0..kernel_radius {
-        let fi = (i) as f32;
+        let fi = i as f32;
         coefficients.push(0.39894 * (-0.5 * fi * fi / (sigma * sigma)).exp() / sigma);
     }
     let mut offsets = Vec::new();
@@ -229,7 +229,7 @@ pub fn blur_kernel(kernel_radius: u32) -> (Vec<f32>, Vec<f32>, f32) {
             0.0
         };
         let w = wa + wb;
-        offsets.push(((i) as f32 * wa + (i + 1) as f32 * wb) / w);
+        offsets.push((i as f32 * wa + (i + 1) as f32 * wb) / w);
         weights.push(w);
         i += 2;
     }
@@ -251,11 +251,11 @@ fn pad_to<const N: usize>(values: &[f32]) -> [f32; N] {
 /// Mirrors `resx = Math.round(resolution.x / 2)` then halving per mip.
 #[must_use]
 pub fn mip_size(width: u32, height: u32, level: usize) -> (u32, u32) {
-    let mut resx = ((width) as f32 / 2.0).round().max(1.0) as u32;
-    let mut resy = ((height) as f32 / 2.0).round().max(1.0) as u32;
+    let mut resx = (width as f32 / 2.0).round().max(1.0) as u32;
+    let mut resy = (height as f32 / 2.0).round().max(1.0) as u32;
     for _ in 0..level {
-        resx = ((resx) as f32 / 2.0).round().max(1.0) as u32;
-        resy = ((resy) as f32 / 2.0).round().max(1.0) as u32;
+        resx = (resx as f32 / 2.0).round().max(1.0) as u32;
+        resy = (resy as f32 / 2.0).round().max(1.0) as u32;
     }
     (resx, resy)
 }
@@ -649,7 +649,7 @@ impl Pass for UnrealBloomPass {
 
     fn set_size(&mut self, width: u32, height: u32) {
         // Render targets are resized lazily in `render` (no device here).
-        self.resolution = Vector2::new((width) as f32, (height) as f32);
+        self.resolution = Vector2::new(width as f32, height as f32);
         self.update_blur_uniforms(width, height);
     }
 
