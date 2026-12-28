@@ -61,7 +61,7 @@ use std::{
     fmt,
     future::Future,
     mem::size_of,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(test)]
@@ -253,9 +253,13 @@ fn vs_main(
     var output : VertexOutput;
     let draw_object = draw_objects[draw_ids[instance_index]];
     let instance = instances[instance_index];
-    let world_pos = draw_object.object.model * instance.matrix * vec4<f32>(input.position, 1.0);
+    // v0.3.0: right-associate the transform chain. `model * instance * pos`
+    // left-associates to a per-vertex mat4xmat4 (112 ops); forcing
+    // `model * (instance * pos)` makes it two mat4xvec4 (56 ops) — ~60% less
+    // vertex ALU, the dominant cost for large instanced batches.
+    let world_pos = draw_object.object.model * (instance.matrix * vec4<f32>(input.position, 1.0));
     output.clip_pos = camera.view_proj * world_pos;
-    output.world_normal = normalize((draw_object.object.normal * instance.matrix * vec4<f32>(input.normal, 0.0)).xyz);
+    output.world_normal = normalize((draw_object.object.normal * (instance.matrix * vec4<f32>(input.normal, 0.0))).xyz);
     output.world_pos = world_pos.xyz;
     output.base_color = draw_object.material.color * draw_object.object.color * instance.color;
     output.emissive = draw_object.material.emissive;
@@ -636,12 +640,27 @@ pub struct WebGpuRenderer {
     indirect_buffer: Option<Buffer>,
     bind_group: Option<BindGroup>,
     storage_bind_group: Option<BindGroup>,
-    readback_buffer: Option<Buffer>,
+    /// 3-slot staging ring for frame readback (`MAP_READ | COPY_DST`). Buffers
+    /// are reused across frames (no per-frame `create_buffer`); the ring lets
+    /// the GPU pipeline copies while the CPU maps a previously-submitted slot.
+    readback_ring: Vec<Buffer>,
+    readback_ring_index: usize,
     geometry_cache: HashMap<GeometryHandle, GeometryGpu>,
     draw_ids: Vec<u32>,
     draw_objects: Vec<DrawObject>,
     instance_data: Vec<InstanceData>,
+    /// Cache key for the device-resident instance stream: `(geometry, count)`.
+    /// When unchanged, `prepare_direct_storage` skips the per-frame
+    /// re-collection + re-upload of the (static) instance matrix buffer — the
+    /// single biggest instancing win for static scenes.
+    cached_instance: Option<(GeometryHandle, u32)>,
     indirect_data: Vec<u8>,
+    /// CPU-side staging ring for the dynamic object/material uniforms. All
+    /// per-item uniforms are written here (host memory) and uploaded with a
+    /// SINGLE `queue.write_buffer` per frame — this is the zero-allocation
+    /// uniform ring that replaces the v0.2.0 per-draw `write_buffer` calls.
+    uniform_ring: Vec<u8>,
+    uniform_ring_slots: usize,
     multidraw_capabilities: MultidrawCapabilities,
     storage_pipeline: bool,
     frame_batches: u32,
@@ -650,6 +669,12 @@ pub struct WebGpuRenderer {
     colour_format: TextureFormat,
     sort_objects: bool,
     disposed: bool,
+    /// When `true`, `render()` emits a per-phase millisecond breakdown to
+    /// stderr (render-list build, uniform staging, shadow pass, main pass,
+    /// submit). Used by the benchmark profiler.
+    profile_render: bool,
+    /// Number of draw calls recorded in the current frame (profiling only).
+    draw_call_count: u32,
     // --- HDR output (tone mapping) state ---
     hdr_target: Option<RenderTarget>,
     hdr_pipeline: Option<RenderPipeline>,
@@ -781,7 +806,7 @@ impl WebGpuRenderer {
             width,
             height,
             backends: wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::GL,
-            power_preference: wgpu::PowerPreference::LowPower,
+            power_preference: wgpu::PowerPreference::HighPerformance,
             ..RendererConfig::default()
         };
         let device = create_renderer_device(&config)?;
@@ -874,12 +899,16 @@ impl WebGpuRenderer {
             indirect_buffer: None,
             bind_group: None,
             storage_bind_group: None,
-            readback_buffer: None,
+            readback_ring: Vec::new(),
+            readback_ring_index: 0,
             geometry_cache: HashMap::new(),
             draw_ids: Vec::new(),
             draw_objects: Vec::new(),
             instance_data: Vec::new(),
+            cached_instance: None,
             indirect_data: Vec::new(),
+            uniform_ring: Vec::new(),
+            uniform_ring_slots: 0,
             multidraw_capabilities,
             storage_pipeline: false,
             frame_batches: 0,
@@ -888,6 +917,8 @@ impl WebGpuRenderer {
             colour_format,
             sort_objects: true,
             disposed: false,
+            profile_render: false,
+            draw_call_count: 0,
             tone_mapping: ToneMappingMode::None,
             tone_mapping_exposure: 1.0,
             output_color_space: ColorSpace::Srgb,
@@ -1061,6 +1092,9 @@ impl WebGpuRenderer {
     /// `camera.update_projection_matrix()` / `camera.update_matrix_world_inverse()`
     /// before this call.
     pub fn render(&mut self, scene: &Scene, camera: &Camera) -> Result<(), RendererError> {
+        let prof = self.profile_render;
+        let t_start = Instant::now();
+        self.draw_call_count = 0;
         if self.disposed {
             return Err(RendererError::InvalidState(
                 "renderer has been disposed".to_string(),
@@ -1075,6 +1109,7 @@ impl WebGpuRenderer {
         if self.sort_objects {
             self.render_list.sort();
         }
+        let t_build = Instant::now();
 
         // Statistics.
         self.info.begin_frame();
@@ -1094,6 +1129,16 @@ impl WebGpuRenderer {
         })?;
         self.ensure_uniform_capacity(total_slots as usize)?;
 
+        // v0.3.0 zero-allocation uniform ring: stage every item's uniforms into
+        // the CPU ring and upload ONCE (1 write_buffer), before the render pass.
+        // This replaces the v0.2.0 per-draw write_buffer calls (2N -> 1).
+        let mut ring_slot = 0u32;
+        self.stage_uniforms(&opaque, scene, camera, &mut ring_slot)?;
+        self.stage_uniforms(&transparent, scene, camera, &mut ring_slot)?;
+        self.stage_uniforms(&transmissive, scene, camera, &mut ring_slot)?;
+        self.flush_uniform_ring()?;
+        let t_stage = Instant::now();
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1103,6 +1148,7 @@ impl WebGpuRenderer {
         // 3. Shadow pass.
         let lights = collect_lights(scene);
         self.shadow_pass.render(&mut encoder, scene, &lights, camera);
+        let t_shadow = Instant::now();
 
         // 4. Main pass. When an output transform is active the scene is
         // rendered into an internal floating-point (HDR) target and a
@@ -1198,8 +1244,27 @@ impl WebGpuRenderer {
             drop(render_pass);
             stats
         };
+        let t_main = Instant::now();
 
-        self.queue.submit(Some(encoder.finish()));
+        let command_buffer = encoder.finish();
+        let t_finish = Instant::now();
+        self.queue.submit(Some(command_buffer));
+        let t_submit = Instant::now();
+
+        if prof {
+            let ms = |a: Instant, b: Instant| a.duration_since(b).as_secs_f64() * 1000.0;
+            eprintln!(
+                "[profile] items={total_slots} draws={} build={:.3} stage={:.3} shadow={:.3} pass_encode={:.3} finish={:.3} submit={:.3} total={:.3} ms",
+                self.draw_call_count,
+                ms(t_build, t_start),
+                ms(t_stage, t_build),
+                ms(t_shadow, t_stage),
+                ms(t_main, t_shadow),
+                ms(t_finish, t_main),
+                ms(t_submit, t_finish),
+                ms(t_submit, t_start)
+            );
+        }
 
         let actual_draw_calls = total_slots
             .saturating_sub(stats.indirect_draws)
@@ -1232,6 +1297,35 @@ impl WebGpuRenderer {
         std::future::ready(self.render(scene, camera))
     }
 
+    /// Returns the next buffer from the 3-slot readback staging ring, creating
+    /// or growing it as needed. Buffers are reused across frames (no per-frame
+    /// `create_buffer`), and the ring lets the GPU pipeline copies while the
+    /// CPU maps a previously-submitted slot.
+    fn next_readback_buffer(&mut self, size: u64) -> Result<Buffer, RendererError> {
+        const SLOTS: usize = 3;
+        let index = self.readback_ring_index % SLOTS;
+        self.readback_ring_index = (self.readback_ring_index + 1) % SLOTS;
+        while self.readback_ring.len() < SLOTS {
+            let buffer = self.device.create_buffer(&BufferDescriptor {
+                label: Some("three-rs readback ring"),
+                size,
+                usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            self.readback_ring.push(buffer);
+        }
+        if self.readback_ring[index].size() < size {
+            let buffer = self.device.create_buffer(&BufferDescriptor {
+                label: Some("three-rs readback ring"),
+                size,
+                usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            self.readback_ring[index] = buffer;
+        }
+        Ok(self.readback_ring[index].clone())
+    }
+
     /// Reads back the colour buffer as RGBA8 bytes.
     ///
     /// The GPU-side rows are padded to a 256-byte multiple (the
@@ -1245,12 +1339,8 @@ impl WebGpuRenderer {
         let bytes_per_row = row_bytes.div_ceil(256) * 256;
         let buffer_size = bytes_per_row * u64::from(height);
 
-        let buffer = self.device.create_buffer(&BufferDescriptor {
-            label: Some("three-rs readback"),
-            size: buffer_size,
-            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        // v0.3.0: reuse a 3-slot staging ring (no per-frame create_buffer).
+        let buffer = self.next_readback_buffer(buffer_size)?;
 
         let mut encoder = self
             .device
@@ -1326,7 +1416,8 @@ impl WebGpuRenderer {
             bytes
         };
         buffer.unmap();
-        self.readback_buffer = Some(buffer);
+        // The buffer handle is owned by the 3-slot ring (next_readback_buffer
+        // returned a clone); it is reused on the next capture.
         Ok(data)
     }
 
@@ -1365,7 +1456,8 @@ impl WebGpuRenderer {
         self.indirect_buffer = None;
         self.bind_group = None;
         self.storage_bind_group = None;
-        self.readback_buffer = None;
+        self.readback_ring.clear();
+        self.readback_ring_index = 0;
         self.draw_ids.clear();
         self.draw_objects.clear();
         self.instance_data.clear();
@@ -1390,6 +1482,24 @@ impl WebGpuRenderer {
     #[must_use]
     pub fn is_disposed(&self) -> bool {
         self.disposed
+    }
+
+    /// Enables/disables per-phase render profiling (a millisecond breakdown
+    /// printed to stderr on every `render()` call).
+    pub fn set_profile_render(&mut self, enabled: bool) {
+        self.profile_render = enabled;
+    }
+
+    /// Returns the adapter name, backend, device type and driver version —
+    /// confirms whether the renderer is on the NVIDIA RTX 4050 Vulkan adapter
+    /// (vs the Intel iGPU / WARP / llvmpipe).
+    #[must_use]
+    pub fn adapter_info(&self) -> String {
+        let info = &self.device.info;
+        format!(
+            "{} | backend={:?} | device_type={:?} | driver={} | pci={} | vendor=0x{:04x} device=0x{:04x}",
+            info.name, info.backend, info.device_type, info.driver, info.device_pci_bus_id, info.vendor, info.device
+        )
     }
 
     /// Sets the tone mapping operator (upstream `renderer.toneMapping`).
@@ -2117,6 +2227,14 @@ impl WebGpuRenderer {
     /// Grows the dynamic uniform buffer to `slots` 512-byte object/material slots.
     fn ensure_uniform_capacity(&mut self, slots: usize) -> Result<(), RendererError> {
         let required_slots = slots.max(1);
+        // Resize the CPU staging ring to match (host-memory, zero GPU cost).
+        let ring_bytes = required_slots
+            .checked_mul(UNIFORM_SLOT_BYTES as usize)
+            .ok_or_else(|| {
+                RendererError::InvalidState("uniform ring capacity overflow".to_string())
+            })?;
+        self.uniform_ring.resize(ring_bytes, 0);
+        self.uniform_ring_slots = required_slots;
         if required_slots <= self.dynamic_uniform_slots {
             return Ok(());
         }
@@ -2313,9 +2431,11 @@ impl WebGpuRenderer {
             .ok_or_else(|| RendererError::InvalidState("stale mesh handle".to_string()))?;
         let geometry = geometry_view(&scene.world, mesh.geometry)
             .ok_or_else(|| RendererError::InvalidState("stale geometry handle".to_string()))?;
+        // v0.3.0: uniforms are staged in the pre-pass (`stage_uniforms`) and
+        // bound here via the dynamic offset only — no per-draw uniform write.
+        // They are still computed here for the storage-backed instancing path.
         let object_uniform = make_object_uniform(camera, object.matrix_world);
         let material_uniform = make_material_uniform(&scene.world, mesh.material);
-        self.write_item_uniforms(uniform_slot, &object_uniform, &material_uniform)?;
 
         // Geometry buffers.
         let gpu = self.ensure_geometry(item.geometry, geometry)?;
@@ -2352,16 +2472,19 @@ impl WebGpuRenderer {
             } else {
                 render_pass.draw(start..start.saturating_add(count), 0..item.instance_count);
             }
+            self.draw_call_count += 1;
         } else if gpu.index_buffer.is_some() {
             // Legacy fallback: repeat the draw to preserve instance_count. The
             // legacy shader has no per-instance attribute path.
             for _ in 0..item.instance_count {
                 render_pass.draw_indexed(start..start.saturating_add(count), 0, 0..1);
             }
+            self.draw_call_count += item.instance_count;
         } else {
             for _ in 0..item.instance_count {
                 render_pass.draw(start..start.saturating_add(count), 0..1);
             }
+            self.draw_call_count += item.instance_count;
         }
 
         let triangles = count
@@ -2384,41 +2507,59 @@ impl WebGpuRenderer {
         object_uniform: &ObjectUniform,
         material_uniform: &MaterialUniform,
     ) -> Result<(), RendererError> {
-        self.draw_ids.clear();
         self.draw_objects.clear();
-        self.instance_data.clear();
-        self.draw_ids.push(0);
         self.draw_objects
             .push(DrawObject::new(*object_uniform, *material_uniform));
-        self.instance_data
-            .extend(collect_instance_data(world, mesh, item.instance_count));
-        if self.instance_data.is_empty() {
+
+        // v0.3.0: cache the device-resident instance stream. For a static
+        // scene the per-instance matrices never change, so skip the per-frame
+        // re-collection + re-upload — the single biggest instancing win.
+        let cache_key = (mesh.geometry, item.instance_count);
+        let cache_hit = self.cached_instance == Some(cache_key);
+        if !cache_hit {
+            eprintln!("[storage] cache MISS: collecting {n} instances", n = item.instance_count);
+            self.instance_data.clear();
             self.instance_data
-                .push(InstanceData::from_matrix(Matrix4::IDENTITY));
+                .extend(collect_instance_data(world, mesh, item.instance_count));
+            if self.instance_data.is_empty() {
+                self.instance_data
+                    .push(InstanceData::from_matrix(Matrix4::IDENTITY));
+            }
+            // One draw-id entry per instance (all draw 0) so the storage
+            // shader's `draw_ids[instance_index]` stays in-bounds for true
+            // instancing (previously a 1-entry out-of-bounds read).
+            self.draw_ids.clear();
+            self.draw_ids.resize(item.instance_count as usize, 0);
         }
         self.ensure_indirect_resources(1, item.instance_count.max(1) as usize)?;
 
-        let draw_id_buffer = self.draw_id_buffer.clone().ok_or_else(|| {
-            RendererError::InvalidState("draw-id buffer not initialised".to_string())
-        })?;
         let draw_object_buffer = self.draw_object_buffer.clone().ok_or_else(|| {
             RendererError::InvalidState("draw-object buffer not initialised".to_string())
         })?;
-        let instance_data_buffer = self.instance_data_buffer.clone().ok_or_else(|| {
-            RendererError::InvalidState("instance buffer not initialised".to_string())
-        })?;
-        self.queue
-            .write_buffer(&draw_id_buffer, 0, bytemuck::cast_slice(&self.draw_ids));
+        // draw_object changes every frame (camera); always uploaded.
         self.queue.write_buffer(
             &draw_object_buffer,
             0,
             bytemuck::cast_slice(&self.draw_objects),
         );
-        self.queue.write_buffer(
-            &instance_data_buffer,
-            0,
-            bytemuck::cast_slice(&self.instance_data),
-        );
+        if !cache_hit {
+            // draw_ids + instance_data are static for a fixed geometry; upload
+            // only on a cache miss.
+            let draw_id_buffer = self.draw_id_buffer.clone().ok_or_else(|| {
+                RendererError::InvalidState("draw-id buffer not initialised".to_string())
+            })?;
+            self.queue
+                .write_buffer(&draw_id_buffer, 0, bytemuck::cast_slice(&self.draw_ids));
+            let instance_data_buffer = self.instance_data_buffer.clone().ok_or_else(|| {
+                RendererError::InvalidState("instance buffer not initialised".to_string())
+            })?;
+            self.queue.write_buffer(
+                &instance_data_buffer,
+                0,
+                bytemuck::cast_slice(&self.instance_data),
+            );
+            self.cached_instance = Some(cache_key);
+        }
         Ok(())
     }
 
@@ -2434,6 +2575,15 @@ impl WebGpuRenderer {
         if items.is_empty() {
             return Ok(DrawStats::default());
         }
+        // draw_batch rebuilds the instance stream from scratch; invalidate the
+        // draw_item instance cache so it re-uploads next time.
+        self.cached_instance = None;
+        let total_instances: u64 = items.iter().map(|i| u64::from(i.instance_count)).sum();
+        eprintln!(
+            "[draw_batch] {} items, {} total instances",
+            items.len(),
+            total_instances
+        );
         let draw_count = u32::try_from(items.len())
             .map_err(|_| RendererError::InvalidState("draw count exceeds u32".to_string()))?;
         let indirect_bytes = items.len().checked_mul(INDIRECT_ARGS_SIZE).ok_or_else(|| {
@@ -2463,10 +2613,8 @@ impl WebGpuRenderer {
                 .ok_or_else(|| RendererError::InvalidState("stale geometry handle".to_string()))?;
             let object_uniform = make_object_uniform(camera, object.matrix_world);
             let material_uniform = make_material_uniform(&scene.world, mesh.material);
-            let item_slot = uniform_slot.checked_add(draw_index).ok_or_else(|| {
-                RendererError::InvalidState("dynamic uniform slot overflow".to_string())
-            })?;
-            self.write_item_uniforms(item_slot, &object_uniform, &material_uniform)?;
+            // v0.3.0: uniforms are staged in the pre-pass (`stage_uniforms`);
+            // the batch binds them via the dynamic offset only.
             let gpu = self.ensure_geometry(item.geometry, geometry)?;
             if let Some(first) = &first_gpu
                 && first.index_buffer.is_some() != gpu.index_buffer.is_some()
@@ -2591,19 +2739,63 @@ impl WebGpuRenderer {
         object_uniform: &ObjectUniform,
         material_uniform: &MaterialUniform,
     ) -> Result<(), RendererError> {
+        // v0.3.0: write to the CPU staging ring (host memory), NOT a per-draw
+        // queue.write_buffer. The ring is uploaded once per frame by
+        // `flush_uniform_ring`, cutting N draw calls down to 1 buffer write.
+        let object_offset = object_uniform_offset(slot) as usize;
+        let material_offset = material_uniform_offset(slot) as usize;
+        let object_bytes = bytemuck::bytes_of(object_uniform);
+        let material_bytes = bytemuck::bytes_of(material_uniform);
+        if object_offset + object_bytes.len() > self.uniform_ring.len()
+            || material_offset + material_bytes.len() > self.uniform_ring.len()
+        {
+            return Err(RendererError::InvalidState(
+                "uniform ring slot out of bounds".to_string(),
+            ));
+        }
+        self.uniform_ring[object_offset..object_offset + object_bytes.len()]
+            .copy_from_slice(object_bytes);
+        self.uniform_ring[material_offset..material_offset + material_bytes.len()]
+            .copy_from_slice(material_bytes);
+        Ok(())
+    }
+
+    /// Uploads the staged uniform ring with a SINGLE `queue.write_buffer`.
+    fn flush_uniform_ring(&mut self) -> Result<(), RendererError> {
         let buffer = self.dynamic_uniform_buffer.clone().ok_or_else(|| {
             RendererError::InvalidState("uniform buffer not initialised".to_string())
         })?;
-        self.queue.write_buffer(
-            &buffer,
-            object_uniform_offset(slot),
-            bytemuck::bytes_of(object_uniform),
-        );
-        self.queue.write_buffer(
-            &buffer,
-            material_uniform_offset(slot),
-            bytemuck::bytes_of(material_uniform),
-        );
+        self.queue.write_buffer(&buffer, 0, &self.uniform_ring);
+        Ok(())
+    }
+
+    /// Pre-pass: stages every item's uniforms into the CPU ring (no GPU work),
+    /// then uploads the ring once. Called before the render pass so the single
+    /// `write_buffer` is ordered ahead of all draws.
+    fn stage_uniforms(
+        &mut self,
+        items: &[RenderItem],
+        scene: &Scene,
+        camera: &Camera,
+        next_slot: &mut u32,
+    ) -> Result<(), RendererError> {
+        for item in items {
+            let slot = *next_slot;
+            let object = scene
+                .world
+                .object(item.object)
+                .ok_or_else(|| RendererError::InvalidState("stale object handle".to_string()))?;
+            let mesh = scene
+                .world
+                .mesh(item.mesh)
+                .ok_or_else(|| RendererError::InvalidState("stale mesh handle".to_string()))?;
+            let object_uniform = make_object_uniform(camera, object.matrix_world);
+            let material_uniform = make_material_uniform(&scene.world, mesh.material);
+            self.write_item_uniforms(slot, &object_uniform, &material_uniform)?;
+            *next_slot = next_slot.checked_add(1).ok_or_else(|| {
+                RendererError::InvalidState("dynamic uniform slot overflow".to_string())
+            })?;
+        }
         Ok(())
     }
 

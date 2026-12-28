@@ -33,5 +33,9 @@ ash = { workspace = true, optional = true }
 [dev-dependencies]
 anyhow = { workspace = true }
 
+[[example]]
+name = "arena_bench"
+required-features = ["cuda"]
+
 [lints]
 workspace = true

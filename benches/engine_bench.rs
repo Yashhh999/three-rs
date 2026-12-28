@@ -233,8 +233,107 @@ fn make_camera(
     camera
 }
 
+/// Builds a TRUE-instanced scene: ONE `InstancedBufferGeometry` carrying an
+/// `instanceMatrix` stream of `count` transforms, drawn as a single
+/// `draw_indexed(0..count, 0..instance_count)` — the Three.js InstancedMesh
+/// approach (1 draw call for N instances).
+fn build_instanced_scene(
+    count: usize,
+    name: &str,
+    width: u32,
+    height: u32,
+) -> GpuScene {
+    use three_core::{Background, LightKind, Scene};
+    use three_geometries::{
+        Attribute, BoxGeometry, BoxGeometryParameters, BufferGeometry, InstancedBufferGeometry,
+    };
+    use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
+    use three_math::{Color, Vector3};
+
+    let mut scene = Scene::new();
+    scene.background = Some(Background::Color(Color::new_hex(0x0b_0b_14)));
+
+    // 100k instanced CUBES (12 tris each = 1.2M tris) — the task's primary
+    // scene. Spheres (1920 tris) are GPU-vertex-bound; cubes isolate draw-call
+    // + instancing throughput.
+    let base: BufferGeometry = BoxGeometry::new(BoxGeometryParameters {
+        width: 0.12,
+        height: 0.12,
+        depth: 0.12,
+        ..BoxGeometryParameters::new()
+    })
+    .into_buffer_geometry();
+    // NOTE: the box's 6 face groups are intentionally LEFT IN PLACE — the
+    // v0.3.0 render-list root-cause fix makes a single-material mesh draw the
+    // whole geometry in ONE item regardless of geometry.groups.
+    let mut instanced = InstancedBufferGeometry::from_buffer_geometry(base);
+    let cols = (count as f64).sqrt().ceil() as usize;
+    let mut matrices = Vec::with_capacity(count * 16);
+    for i in 0..count {
+        let x = (i % cols) as f32 * 1.2 - (cols as f32 * 0.6);
+        let z = (i / cols) as f32 * 1.2 - (cols as f32 * 0.6);
+        // Column-major translation matrix.
+        let m = [
+            1.0, 0.0, 0.0, 0.0, //
+            0.0, 1.0, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0, //
+            x, 0.0, z, 1.0, //
+        ];
+        matrices.extend_from_slice(&m);
+    }
+    instanced.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
+    instanced.set_instance_count(count as u32);
+    instanced.compute_bounding_sphere();
+
+    let geometry_handle = scene.world.insert_geometry(instanced);
+    let material_handle = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xcc_d6_e8),
+            roughness: 0.45,
+            metalness: 0.35,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let mesh = scene.create_mesh(geometry_handle, material_handle);
+    scene.add(mesh);
+    scene.mesh_mut(mesh).instance_count = count as u32;
+
+    // Lights.
+    let light = scene.create_light();
+    scene.add(light);
+    {
+        let payload = scene.light_mut(light);
+        payload.kind = LightKind::Directional;
+        payload.color = Color::new_hex(0xff_f2_e0);
+        payload.intensity = 1.2;
+    }
+    scene.set_position(light, 4.0, 8.0, 6.0);
+
+    let camera = make_camera(
+        &mut scene,
+        Vector3::new(0.0, 6.0, 12.0),
+        Vector3::new(0.0, 0.0, 0.0),
+        width as f32 / height as f32,
+    );
+    GpuScene {
+        name: name.to_string(),
+        scene,
+        camera,
+        draw_calls: 1,
+    }
+}
+
 /// Builds a scene of `count` individual PBR spheres (draw-call scaling).
-fn build_sphere_scene(count: usize, name: &str, width: u32, height: u32) -> GpuScene {
+/// `shared=true` reuses one geometry+material (renderer instanced batching →
+/// 1 multi_draw_indirect); `shared=false` gives every mesh unique handles
+/// (the unbatched worst case, one draw per mesh).
+fn build_sphere_scene(
+    count: usize,
+    name: &str,
+    width: u32,
+    height: u32,
+    shared: bool,
+) -> GpuScene {
     use three_core::{Background, LightKind, Scene};
     use three_geometries::{BufferGeometry, SphereGeometry, SphereGeometryParameters};
     use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
@@ -243,28 +342,48 @@ fn build_sphere_scene(count: usize, name: &str, width: u32, height: u32) -> GpuS
     let mut scene = Scene::new();
     scene.background = Some(Background::Color(Color::new_hex(0x0b_0b_14)));
 
-    // One shared sphere geometry; one material per draw (varied colour).
     let sphere: BufferGeometry = SphereGeometry::new(SphereGeometryParameters {
         radius: 0.5,
         ..SphereGeometryParameters::new()
     })
     .into_buffer_geometry();
-
-    let cols = (count as f64).sqrt().ceil() as usize;
-    for i in 0..count {
-        let mat = MeshStandardMaterial::new(MeshStandardMaterialParameters {
-            color: Color::new_rgb(
-                (i % 7) as f32 / 7.0,
-                ((i / 7) % 7) as f32 / 7.0,
-                ((i / 49) % 7) as f32 / 7.0,
-            ),
+    // Shared handles for the batched path.
+    let shared_geometry = scene.world.insert_geometry(sphere.clone());
+    let shared_material = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xff_ff_ff),
             roughness: 0.4,
             metalness: 0.1,
             ..MeshStandardMaterialParameters::default()
-        });
+        },
+    ));
+
+    let cols = (count as f64).sqrt().ceil() as usize;
+    for i in 0..count {
+        let (geometry_handle, material_handle) = if shared {
+            (shared_geometry, shared_material)
+        } else {
+            // Unbatched: unique geometry + varied-colour material per mesh.
+            let g = scene.world.insert_geometry(sphere.clone());
+            let m = scene.world.insert_material(MeshStandardMaterial::new(
+                MeshStandardMaterialParameters {
+                    color: Color::new_rgb(
+                        (i % 7) as f32 / 7.0,
+                        ((i / 7) % 7) as f32 / 7.0,
+                        ((i / 49) % 7) as f32 / 7.0,
+                    ),
+                    roughness: 0.4,
+                    metalness: 0.1,
+                    ..MeshStandardMaterialParameters::default()
+                },
+            ));
+            (g, m)
+        };
+        let mesh = scene.create_mesh(geometry_handle, material_handle);
+        scene.add(mesh);
         let x = (i % cols) as f32 * 1.2 - (cols as f32 * 0.6);
         let z = (i / cols) as f32 * 1.2 - (cols as f32 * 0.6);
-        add_mesh(&mut scene, sphere.clone(), mat, Vector3::new(x, 0.0, z));
+        scene.set_position(mesh, x, 0.0, z);
     }
 
     // Lights.
@@ -447,9 +566,9 @@ fn main() {
     // Only run when an explicit, valid mode is given. This keeps the binary
     // inert when `cargo test --all-targets` builds/runs it without a mode.
     let mode = match args.get(1).map(String::as_str) {
-        Some(m @ ("cpu" | "gpu" | "render" | "cuda" | "all")) => m,
+        Some(m @ ("cpu" | "gpu" | "render" | "batch" | "instanced" | "profile" | "cuda" | "all")) => m,
         _ => {
-            eprintln!("usage: engine_bench <cpu|gpu|render|cuda|all> [--frames N] [--warmup N] [--width W] [--height H]");
+            eprintln!("usage: engine_bench <cpu|gpu|render|batch|instanced|profile|cuda|all> [--frames N] [--warmup N] [--width W] [--height H]");
             return;
         }
     };
@@ -503,7 +622,7 @@ fn main() {
             let scale = if count >= 10_000 { 0.2 } else { 1.0 };
             let eff_warmup = (warmup as f64 * scale).max(20.0) as usize;
             let eff_frames = (frames as f64 * scale).max(100.0) as usize;
-            let built = build_sphere_scene(count, name, width, height);
+            let built = build_sphere_scene(count, name, width, height, true);
             match bench_gpu_scene(built, eff_warmup, eff_frames, width, height) {
                 Ok((stats, draws, vram)) => {
                     eprintln!(
@@ -525,7 +644,7 @@ fn main() {
             ("spheres_10000", 10_000),
         ];
         for (name, count) in scenes {
-            let built = build_sphere_scene(count, name, width, height);
+            let built = build_sphere_scene(count, name, width, height, true);
             match bench_gpu_render_throughput(built, 100, 300, width, height) {
                 Ok((fps, ms, draws)) => {
                     eprintln!("{name}: draws={draws} renderFPS={fps:.1} ms_per_render={ms:.3}");
@@ -533,6 +652,76 @@ fn main() {
                 Err(e) => eprintln!("{name}: ERROR {e}"),
             }
         }
+    }
+
+    if mode == "batch" || mode == "all" {
+        eprintln!("\n--- GPU: batched vs unbatched (10k draws, render throughput) ---");
+        for shared in [true, false] {
+            let label = if shared { "batched" } else { "unbatched" };
+            let built = build_sphere_scene(10_000, label, width, height, shared);
+            match bench_gpu_render_throughput(built, 100, 300, width, height) {
+                Ok((fps, ms, draws)) => {
+                    eprintln!("{label}: draws={draws} renderFPS={fps:.1} ms_per_render={ms:.3}");
+                }
+                Err(e) => eprintln!("{label}: ERROR {e}"),
+            }
+        }
+    }
+
+    if mode == "instanced" || mode == "all" {
+        eprintln!("\n--- GPU: true instancing (1 draw, N instances) ---");
+        for count in [1_000usize, 10_000, 100_000] {
+            let built = build_instanced_scene(count, "instanced", width, height);
+            match bench_gpu_render_throughput(built, 100, 300, width, height) {
+                Ok((fps, ms, draws)) => {
+                    eprintln!("instanced_{count}: draws={draws} renderFPS={fps:.1} ms_per_render={ms:.3}");
+                }
+                Err(e) => eprintln!("instanced_{count}: ERROR {e}"),
+            }
+        }
+    }
+
+    if mode == "profile" {
+        eprintln!("\n--- PROFILE: instanced_100000, 10 frames (per-phase ms) ---");
+        use three_wgpu::WebGpuRenderer;
+        let mut built = build_instanced_scene(100_000, "instanced", width, height);
+        let mut renderer = match WebGpuRenderer::new_headless(width, height) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("renderer init failed: {e}");
+                return;
+            }
+        };
+        eprintln!("ADAPTER: {}", renderer.adapter_info());
+        renderer.set_profile_render(true);
+        // Warmup (lazy pipeline/target creation).
+        for _ in 0..3 {
+            built.update();
+            let cam = built.scene.camera(built.camera);
+            if renderer.render(black_box(&built.scene), cam).is_err() {
+                return;
+            }
+        }
+        let _ = renderer.capture_frame();
+        for i in 0..10 {
+            let t = Instant::now();
+            built.update();
+            let t_update = t.elapsed().as_secs_f64() * 1000.0;
+            let t = Instant::now();
+            let cam = built.scene.camera(built.camera);
+            if renderer.render(black_box(&built.scene), cam).is_err() {
+                return;
+            }
+            let t_render = t.elapsed().as_secs_f64() * 1000.0;
+            let t = Instant::now();
+            let _ = renderer.capture_frame();
+            let t_capture = t.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "frame {i}: update_matrix_world={t_update:.3} render(encode+submit)={t_render:.3} capture(poll+readback)={t_capture:.3} ms"
+            );
+        }
+        eprintln!("\n=== done ===");
+        return;
     }
 
     if mode == "cuda" || mode == "all" {

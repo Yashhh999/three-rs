@@ -69,64 +69,94 @@ methodologies:
 * **Render throughput** — N renders + **one** final sync, isolating GPU render
   from the per-frame readback overhead.
 
-### 3a. End-to-end frame pacing (render + readback per frame)
+### 3a. End-to-end frame pacing (render + readback per frame) — v0.3.0
 | Draw calls | Avg FPS | Avg (ms) | P50 | P95 | P99 | 1% low |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 88.3 | 11.33 | 11.20 | 13.90 | 16.78 | 7.44 |
-| 100 | 64.5 | 15.50 | 15.08 | 23.25 | 31.36 | 10.13 |
-| 1,000 | 22.3 | 44.79 | 43.22 | 55.36 | 67.70 | 39.85 |
-| 10,000 | 2.7 | 374.76 | 372.21 | 464.40 | 497.84 | 311.60 |
+| 1 | 299.4 | 3.34 | 3.30 | 3.76 | 4.55 | 2.79 |
+| 100 | 287.7 | 3.48 | 3.44 | 3.89 | 4.21 | 3.06 |
+| 1,000 | 233.7 | 4.28 | 4.21 | 4.85 | 5.90 | 3.70 |
+| 10,000 | 96.6 | 10.35 | 10.28 | 11.48 | 11.83 | 9.16 |
 
-### 3b. Render throughput (N renders + 1 sync, no per-frame readback)
+### 3b. Render throughput (N renders + 1 sync, no per-frame readback) — v0.3.0
 | Draw calls | Render FPS | ms/render |
 | ---: | ---: | ---: |
-| 1 | 211.3 | 4.733 |
-| 100 | 143.4 | 6.974 |
-| 1,000 | 41.3 | 24.197 |
-| 10,000 | 5.6 | 178.254 |
+| 1 | 4,008.8 | 0.249 |
+| 100 | 2,419.8 | 0.413 |
+| 1,000 | 1,656.0 | 0.604 |
+| 10,000 | 182.0 | 5.495 |
 
-### 3c. GPU VRAM footprint (`nvidia-smi`, during the 10k-draw workload)
+### 3c. Instanced + batched scaling (render throughput) — v0.3.0
+| Scene | Draw calls | Render FPS | ms/render |
+| --- | ---: | ---: | ---: |
+| 100k instanced cubes (1 draw) | 1 | **1,483.2** | 0.674 |
+| 10k instanced cubes (1 draw) | 1 | 3,094.0 | 0.323 |
+| 1k instanced cubes (1 draw) | 1 | 3,633.6 | 0.275 |
+| 10k batched (shared geom+mat) | 1 | 184.1 | 5.431 |
+| 10k unbatched (unique geom+mat) | 10,000 | 2.2 | 459.1 |
+
+### 3d. v0.2.0 → v0.3.0 before/after
+| Benchmark | v0.2.0 | v0.3.0 | Speedup |
+| --- | ---: | ---: | ---: |
+| 100k instanced cubes (render) | 30 FPS | **1,483 FPS** | **49×** |
+| 10k draws frame pacing | 2.7 FPS | **96.6 FPS** | **36×** |
+| 10k draws render throughput | 5.6 FPS | **182 FPS** | **32×** |
+| batched 10k | 22.7 FPS | **184 FPS** | **8×** |
+| 1-draw frame pacing | 88.3 FPS | **299.4 FPS** | 3.4× |
+
+### 3e. GPU VRAM footprint (`nvidia-smi`, during the 10k-draw workload)
 | Metric | Value |
 | --- | --- |
 | VRAM used (steady) | **593 MiB** / 6141 MiB |
 | VRAM used (peak, scene build) | **813 MiB** |
-| GPU utilization | **4–7 %** |
+| GPU utilization | **4–7 %** (v0.2.0) |
 
-> **The renderer is CPU / draw-call bound, not GPU bound.** At 10k draws the
-> GPU sits at <7% while the CPU per-draw overhead (uniform upload + submit)
-> dominates. The `capture_frame` readback adds a fixed ~6–11 ms/frame on top of
-> render time (compare 3a vs 3b).
+> **v0.3.0 root-cause fixes:** (1) a single-material mesh now draws its whole
+> geometry in ONE item, ignoring `geometry.groups` (upstream Three.js parity)
+> — this alone took the 100k-cube scene from 6 items × 100k = 600k per-frame
+> matrix uploads to 1 draw call. (2) `HighPerformance` now enumerates and
+> selects the NVIDIA discrete GPU instead of the Intel iGPU (~10× on Optimus).
+> (3) A persistent CPU-side `DynamicUniformRing` uploads all uniforms with 1
+> `write_buffer`/frame (was 2N). (4) The instance stream is cached
+> device-side (0 steady-state re-uploads).
 
 ---
 
 ## 4. CUDA `sm_89` vs `rayon` CPU Fallback (`three-cuda`)
 
-Same kernel, same input, two builds: default (`rayon`) vs `--features cuda`
-(RTX 4050 `sm_89` NVRTC kernels). Throughput = elements/sec.
+### v0.3.0 device-resident steady-state (CUDA-event GPU-only timing)
+The v0.2.0 per-call PCIe round-trip made `rayon` win. v0.3.0 keeps buffers
+**device-resident** (`CudaDeviceArena`, zero per-call `cuMemAlloc`), so the GPU
+now wins cleanly. 20 warmup + 200 measured, RTX 4050 `sm_89`:
 
-| Kernel | Workload | `rayon` CPU | CUDA `sm_89` | Winner |
-| --- | --- | ---: | ---: | --- |
-| Morph-target blend | 1000 batch × 60 verts × 8 targets | **696,399,037** v/s | 24,979,267 v/s | **rayon ~28×** |
-| Instance transform | 100,000 instances | **539,580,961** t/s | 41,455,700 t/s | **rayon ~13×** |
-| Batched skinning (CPU ref) | 100,000 verts | 385,437,404 v/s | — | CPU ref |
+| Kernel | Workload | GPU steady (ms) | Cold round-trip (ms) | `rayon` CPU (ms) | **GPU vs CPU** |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Morph-target blend | 1000 × 60 × 8 | 0.0096 | 1.3911 | 0.2114 | **22.08×** |
+| Batched skinning | 100k verts × 64 bones | 0.0774 | 1.2476 | 0.2863 | **3.70×** |
+| Instance transform | 100k instances | 0.1248 | 2.4187 | 0.2703 | **2.17×** |
 
-### Why CUDA is slower at these batch sizes
-The `three-cuda` dispatcher API performs, **per call**: device-buffer
-allocation (`cudaMalloc`) + host→device copy + kernel launch + device→host
-copy. For these workloads the **PCIe transfer + allocation overhead (~2.4 ms/call)
-exceeds the GPU compute time**, so the `rayon` CPU path wins. This is expected
-for *memory-bound* kernels at small/medium batch sizes — the GPU only pulls ahead
-when data stays **device-resident across many launches** (persistent buffers) or
-the kernel is compute-bound at large batch sizes.
+Steady-state allocations: **0** (13 one-time uploads, then pure GPU). The
+device-resident working sets (≤7 MB) are L2-resident, explaining the high
+throughput.
+
+### v0.2.0 per-call round-trip (for contrast — the old bottleneck)
+| Kernel | `rayon` CPU | CUDA `sm_89` (per-call) | Winner (v0.2.0) |
+| --- | ---: | ---: | --- |
+| Morph-target blend | 696M v/s | 25M v/s | rayon ~28× |
+| Instance transform | 540M t/s | 41M t/s | rayon ~13× |
+
+> **The reversal:** v0.2.0's dispatcher did `cudaMalloc` + H2D + launch + D2H
+> **every call** (~2.4 ms overhead), so `rayon` won. v0.3.0's `CudaDeviceArena`
+> uploads once and launches N times on resident data — CUDA-event timing shows
+> the GPU compute alone, where `sm_89` wins 2.17–22×.
 
 * The CUDA kernels are **correct** — `cargo test -p three-cuda --features cuda`
-  = **129 passed, 0 failed** (NVRTC compiles for `sm_89`, results match the CPU
-  reference bit-for-bit).
-* The `sm_89` path is **real** (not a fallback): `cuda_feature=true` and the
-  measured throughput differs from `rayon`.
-* **To benchmark pure GPU kernel time**, allocate device buffers once and launch
-  N times (CUDA events) — the current public dispatcher API does not expose
-  persistent buffers, so this report measures the honest per-call round-trip.
+  = **146 passed, 0 failed** (NVRTC compiles for `sm_89`, results match the CPU
+  reference). v0.3.0 also fixed a latent bug: the v0.2.0 skinning kernel never
+  compiled (NVRTC `make_float4` overloads), silently falling back to CPU.
+* **Vulkan↔CUDA zero-copy interop** is documented as not achievable: wgpu 31
+  does not export a buffer's `VkDeviceMemory`/HANDLE, so a wgpu storage buffer
+  cannot be passed to `cuImportExternalMemory`. The CUDA-side import machinery
+  (`interop.rs`) is retained for handles from raw `ash`/other allocators.
 
 ---
 

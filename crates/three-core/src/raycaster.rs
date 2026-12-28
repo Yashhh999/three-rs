@@ -51,13 +51,17 @@
 //! assert!((hits[0].distance - 4.0).abs() < 1e-4);
 //! ```
 
+use std::any::{Any, TypeId};
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Mutex, OnceLock};
 
 use three_math::triangle::{get_barycoord, get_normal};
 use three_math::{Matrix4, Ray, Vector2, Vector3};
 
 use crate::camera::{Camera, CameraKind};
-use crate::handle::{CameraHandle, MeshHandle, ObjectHandle};
+use crate::handle::{CameraHandle, GeometryHandle, MeshHandle, ObjectHandle};
 use crate::layers::Layers;
 use crate::object3d::{Object3D, ObjectKind};
 use crate::scene::Scene;
@@ -229,6 +233,48 @@ pub struct GeometryGroup {
     pub material_index: u32,
 }
 
+/// A triangle hit reported by a [`BoundsTree`].
+///
+/// Mirrors the closest-hit result of a BVH traversal: the source triangle
+/// index, its three vertex indices, the ray parameter `t` (in the local space
+/// of the ray that was traversed) and the barycentric coordinates of the hit
+/// point within the triangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoundsTreeHit {
+    /// Index of the hit triangle in the geometry's triangle order.
+    pub triangle: u32,
+    /// The triangle's three vertex indices in the source geometry.
+    pub vertices: [u32; 3],
+    /// Ray parameter of the hit, in the local space of the traversed ray.
+    pub t: f32,
+    /// Barycentric coordinates of the hit point within the triangle.
+    pub barycentric: Vector3,
+}
+
+/// A type-erased bounds tree that accelerates triangle raycasting.
+///
+/// `three-core` stores geometries type-erased and must not depend on
+/// `three-geometries`, so an acceleration structure is accessed through this
+/// object-safe trait. Implement it for your BVH (see `three-geometries::Bvh`)
+/// and expose it from [`GeometryRaycast::bounds_tree`].
+///
+/// `ray_t` is the valid `t` range of `ray`; on success the implementation
+/// should shrink `ray_t.end` to the hit parameter so callers can chain
+/// queries.
+pub trait BoundsTree: Send + Sync {
+    /// Intersects `ray` with the tree, returning the closest triangle hit.
+    ///
+    /// `side` selects which faces are intersected (mirroring
+    /// [`RaycastSide`]). Returns `None` when the ray misses the tree or every
+    /// candidate triangle.
+    fn intersect(
+        &self,
+        ray: &Ray,
+        ray_t: &mut Range<f32>,
+        side: RaycastSide,
+    ) -> Option<BoundsTreeHit>;
+}
+
 /// A geometry that supports triangle-level raycasting.
 ///
 /// Implement this trait for your geometry type (for example
@@ -238,9 +284,9 @@ pub struct GeometryGroup {
 /// so `three-core` never needs to name a concrete geometry type.
 ///
 /// The default implementations make the optional accessors (normals, UVs,
-/// index buffer, groups) genuinely optional: a geometry that only provides
-/// positions still raycasts, it just produces no `uv` / `normal` on the
-/// resulting [`Intersection`].
+/// index buffer, groups, bounds tree) genuinely optional: a geometry that only
+/// provides positions still raycasts, it just produces no `uv` / `normal` on
+/// the resulting [`Intersection`].
 pub trait GeometryRaycast: Send + Sync {
     /// Number of vertices in the geometry.
     fn vertex_count(&self) -> u32;
@@ -288,9 +334,23 @@ pub trait GeometryRaycast: Send + Sync {
         None
     }
 
-    /// Triangle groups (multi-material meshes). Empty for single-material.
-    fn groups(&self) -> &[GeometryGroup] {
-        &[]
+    /// Number of draw groups (multi-material meshes). Zero for single-material.
+    fn group_count(&self) -> u32 {
+        0
+    }
+
+    /// The `i`-th draw group, or `None` when `i >= group_count()`.
+    fn group(&self, i: u32) -> Option<GeometryGroup> {
+        let _ = i;
+        None
+    }
+
+    /// The bounds tree, if one has been built for this geometry.
+    ///
+    /// When present, [`Raycaster::intersect_object`] uses it to answer
+    /// triangle-accurate queries instead of the bounding-sphere broad phase.
+    fn bounds_tree(&self) -> Option<&dyn BoundsTree> {
+        None
     }
 }
 
@@ -318,6 +378,13 @@ pub struct Raycaster {
     pub layers: Layers,
     /// Object-specific raycasting parameters.
     pub params: RaycasterParams,
+    /// Which faces of a triangle are intersected by the triangle-accurate
+    /// (BVH) path. Mirrors Three.js `Material.side`; defaults to
+    /// [`RaycastSide::Front`].
+    ///
+    /// The bounding-sphere broad phase is not face-aware, so this field only
+    /// affects geometries that expose a [`GeometryRaycast::bounds_tree`].
+    pub side: RaycastSide,
 }
 
 impl Raycaster {
@@ -339,6 +406,7 @@ impl Raycaster {
             camera: None,
             layers: Layers::new(),
             params: RaycasterParams::default(),
+            side: RaycastSide::Front,
         }
     }
 
@@ -559,6 +627,65 @@ impl Default for Raycaster {
     }
 }
 
+/// A type-erased downcast from `&dyn Any` to `&dyn GeometryRaycast`.
+type RaycastEraser = fn(&dyn Any) -> Option<&dyn GeometryRaycast>;
+
+/// The registry of concrete geometry types that implement [`GeometryRaycast`].
+///
+/// `three-core` stores geometries type-erased (`Arena<Box<dyn Resource>>`) and
+/// must not depend on `three-geometries`, so recovering a `&dyn GeometryRaycast`
+/// from a resource handle needs a `TypeId`-keyed downcast function. Concrete
+/// geometry crates register their type once with [`register_raycast_type`];
+/// the raycaster then resolves handles without naming the concrete type.
+fn raycast_erasers() -> &'static Mutex<HashMap<TypeId, RaycastEraser>> {
+    static ERASERS: OnceLock<Mutex<HashMap<TypeId, RaycastEraser>>> = OnceLock::new();
+    ERASERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Erases the concrete type `T` of `any` into a [`GeometryRaycast`] trait
+/// object, returning `None` when the type does not match.
+fn erase_raycast<T: GeometryRaycast + 'static>(any: &dyn Any) -> Option<&dyn GeometryRaycast> {
+    let value = any.downcast_ref::<T>()?;
+    Some(value)
+}
+
+/// Registers the concrete geometry type `T` as raycastable.
+///
+/// `three-core` stores geometries type-erased, so a `TypeId`-keyed downcast
+/// function is the only way to recover a `&dyn GeometryRaycast` from a resource
+/// handle without a dependency on `three-geometries`. Call this once before
+/// raycasting geometry of type `T` through [`Raycaster`]; `three-geometries`
+/// does it automatically from `BufferGeometry::compute_bounds_tree`.
+/// Registering an already-registered type is a no-op.
+pub fn register_raycast_type<T: GeometryRaycast + 'static>() {
+    let Ok(mut erasers) = raycast_erasers().lock() else {
+        return;
+    };
+    erasers
+        .entry(TypeId::of::<T>())
+        .or_insert(erase_raycast::<T>);
+}
+
+impl World {
+    /// Returns the geometry resource addressed by `handle` as a
+    /// [`GeometryRaycast`] trait object.
+    ///
+    /// The concrete type must have been registered with
+    /// [`register_raycast_type`] (three-geometries does this when a bounds
+    /// tree is built). Returns `None` for stale handles, unregistered types
+    /// and poisoned locks.
+    #[must_use]
+    pub fn geometry_raycast(&self, handle: GeometryHandle) -> Option<&dyn GeometryRaycast> {
+        let resource = self.geometries.get_handle(handle.get())?;
+        let any = resource.as_ref().as_any();
+        let eraser = {
+            let erasers = raycast_erasers().lock().ok()?;
+            erasers.get(&any.type_id()).copied()?
+        };
+        eraser(any)
+    }
+}
+
 /// Sorts intersections by distance, closest first.
 ///
 /// Mirrors upstream `ascSort(a, b) { return a.distance - b.distance; }`. Rust's
@@ -611,10 +738,204 @@ fn raycast_object(
 ) -> bool {
     match &obj.kind {
         ObjectKind::Mesh(mesh_handle) => {
-            raycast_mesh_broad_phase(world, object, *mesh_handle, obj, raycaster, intersects)
+            raycast_mesh(world, object, *mesh_handle, obj, raycaster, intersects)
         }
         _ => true,
     }
+}
+
+/// Dispatches a mesh intersection: BVH-accelerated when the geometry exposes a
+/// bounds tree, otherwise the bounding-sphere broad phase.
+///
+/// The BVH covers every triangle, so it can answer the query directly only
+/// when the draw range is the full range. Partial draw ranges fall back to the
+/// brute-force path, which honours `draw_range` and groups exactly.
+///
+/// Returns `true` so that traversal continues into children.
+fn raycast_mesh(
+    world: &World,
+    object: ObjectHandle,
+    mesh_handle: MeshHandle,
+    obj: &Object3D,
+    raycaster: &Raycaster,
+    intersects: &mut Vec<Intersection>,
+) -> bool {
+    let Some(mesh) = world.mesh(mesh_handle) else {
+        return true;
+    };
+    let Some(geometry) = world.geometry_raycast(mesh.geometry) else {
+        return raycast_mesh_broad_phase(world, object, mesh_handle, obj, raycaster, intersects);
+    };
+
+    if geometry.bounds_tree().is_some() {
+        let total = geometry.draw_count();
+        let (draw_start, draw_count) = mesh.draw_range;
+        let full_range = draw_start == 0
+            && (draw_count == u32::MAX || draw_start.saturating_add(draw_count) >= total);
+        if full_range {
+            return raycast_mesh_with_bvh(
+                raycaster,
+                object,
+                &obj.matrix_world,
+                geometry,
+                intersects,
+            );
+        }
+        return raycast_mesh_triangles(
+            raycaster,
+            mesh,
+            object,
+            &obj.matrix_world,
+            geometry,
+            raycaster.side,
+            intersects,
+        );
+    }
+
+    raycast_mesh_broad_phase(world, object, mesh_handle, obj, raycaster, intersects)
+}
+
+/// BVH-accelerated mesh intersection.
+///
+/// Transforms the ray into the mesh's local space, queries the bounds tree for
+/// the closest triangle, then converts the hit back to world space and fills in
+/// the interpolated normal / UV exactly like [`raycast_mesh_triangles`].
+///
+/// Returns `true` so that traversal continues into children.
+fn raycast_mesh_with_bvh(
+    raycaster: &Raycaster,
+    object: ObjectHandle,
+    matrix_world: &Matrix4,
+    geometry: &dyn GeometryRaycast,
+    intersects: &mut Vec<Intersection>,
+) -> bool {
+    let Some(tree) = geometry.bounds_tree() else {
+        return true;
+    };
+
+    // Transform the ray into the mesh's local space.
+    let mut inverse = *matrix_world;
+    inverse.invert();
+    let local_ray = raycaster.ray.apply_matrix4(&inverse);
+
+    let mut t_range = 0.0..f32::INFINITY;
+    let Some(hit) = tree.intersect(&local_ray, &mut t_range, raycaster.side) else {
+        return true;
+    };
+
+    // `push_triangle_intersection` converts the hit back to world space and
+    // applies the near / far range.
+    let local_point = local_ray.at(hit.t);
+    let material_index = material_index_for_triangle(geometry, hit.triangle);
+    push_triangle_intersection(
+        raycaster,
+        &local_ray,
+        matrix_world,
+        geometry,
+        object,
+        hit.vertices[0],
+        hit.vertices[1],
+        hit.vertices[2],
+        material_index,
+        local_point,
+        Some(hit.barycentric),
+        intersects,
+    );
+    true
+}
+
+/// Returns the material index of the draw group containing `triangle`.
+fn material_index_for_triangle(geometry: &dyn GeometryRaycast, triangle: u32) -> u32 {
+    let index = triangle.saturating_mul(3);
+    for i in 0..geometry.group_count() {
+        let Some(group) = geometry.group(i) else {
+            continue;
+        };
+        let start = group.start;
+        let end = start.saturating_add(group.count);
+        if index >= start && index < end {
+            return group.material_index;
+        }
+    }
+    0
+}
+
+/// Pushes a triangle intersection onto `intersects`.
+///
+/// `local_hit` is the hit point in local space and `barycoord` its barycentric
+/// coordinates with respect to `(a, b, c)`. The world-space distance is
+/// measured from the original ray origin, and the [`Raycaster::near`] /
+/// [`Raycaster::far`] range is applied.
+#[allow(clippy::too_many_arguments)]
+fn push_triangle_intersection(
+    raycaster: &Raycaster,
+    local_ray: &Ray,
+    matrix_world: &Matrix4,
+    geometry: &dyn GeometryRaycast,
+    object: ObjectHandle,
+    a: u32,
+    b: u32,
+    c: u32,
+    material_index: u32,
+    local_hit: Vector3,
+    barycoord: Option<Vector3>,
+    intersects: &mut Vec<Intersection>,
+) {
+    let (Some(pa), Some(pb), Some(pc)) = (
+        geometry.position(a),
+        geometry.position(b),
+        geometry.position(c),
+    ) else {
+        return;
+    };
+
+    let world_point = local_hit.apply_matrix4(matrix_world);
+    let distance = raycaster.ray.origin.distance_to(&world_point);
+    if distance < raycaster.near || distance > raycaster.far {
+        return;
+    }
+
+    let uv = barycoord.and_then(|bary| {
+        let (uva, uvb, uvc) = (geometry.uv(a), geometry.uv(b), geometry.uv(c));
+        match (uva, uvb, uvc) {
+            (Some(uva), Some(uvb), Some(uvc)) => Some(interpolate_vec2(uva, uvb, uvc, bary)),
+            _ => None,
+        }
+    });
+
+    let normal = barycoord.and_then(|bary| {
+        let (na, nb, nc) = (geometry.normal(a), geometry.normal(b), geometry.normal(c));
+        match (na, nb, nc) {
+            (Some(na), Some(nb), Some(nc)) => {
+                let mut normal = interpolate_vec3(na, nb, nc, bary);
+                // Flip the normal so it faces against the ray direction.
+                if normal.dot(&local_ray.direction) > 0.0 {
+                    normal = normal.negate();
+                }
+                Some(normal)
+            }
+            _ => None,
+        }
+    });
+
+    let face = Face {
+        a,
+        b,
+        c,
+        normal: get_normal(&pa, &pb, &pc),
+        material_index,
+    };
+
+    intersects.push(Intersection {
+        distance,
+        distance_to_ray: None,
+        point: world_point,
+        normal,
+        face: Some(face),
+        object,
+        uv,
+        instance_id: None,
+    });
 }
 
 /// Broad-phase mesh intersection: tests the ray against the mesh's
@@ -700,9 +1021,9 @@ fn max_scale_on_axis(m: &Matrix4) -> f32 {
 /// geometry type.
 ///
 /// `side` selects which faces are intersected (mirroring `Material.side`).
-/// `mesh.draw_range` and `geometry.groups()` are honored. Hits are appended to
-/// `intersects` unsorted; the caller is responsible for sorting (see
-/// [`Raycaster::intersect_object`]).
+/// `mesh.draw_range` and the geometry's draw groups are honored. Hits are
+/// appended to `intersects` unsorted; the caller is responsible for sorting
+/// (see [`Raycaster::intersect_object`]).
 ///
 /// Returns `true` so that traversal continues into children.
 #[allow(clippy::too_many_arguments)]
@@ -746,8 +1067,8 @@ pub fn raycast_mesh_triangles(
     };
     let draw_start = draw_start.min(total);
 
-    let groups = geometry.groups();
-    if groups.is_empty() {
+    let group_count = geometry.group_count();
+    if group_count == 0 {
         process_triangle_range(
             raycaster,
             &local_ray,
@@ -762,7 +1083,10 @@ pub fn raycast_mesh_triangles(
             intersects,
         );
     } else {
-        for group in groups {
+        for i in 0..group_count {
+            let Some(group) = geometry.group(i) else {
+                continue;
+            };
             let start = group.start.max(draw_start).min(total);
             let end = group
                 .start
@@ -873,59 +1197,24 @@ fn intersect_triangle_indices(
         return;
     };
 
-    // Transform the hit point to world space and measure the distance from the
-    // original ray origin.
-    let world_point = local_hit.apply_matrix4(matrix_world);
-    let distance = raycaster.ray.origin.distance_to(&world_point);
-    if distance < raycaster.near || distance > raycaster.far {
-        return;
-    }
-
     // Barycentric coordinates in local space (affine-invariant, so the same
     // weights interpolate world-space attributes).
     let barycoord = get_barycoord(&local_hit, &pa, &pb, &pc);
 
-    let uv = barycoord.and_then(|bary| {
-        let (uva, uvb, uvc) = (geometry.uv(a), geometry.uv(b), geometry.uv(c));
-        match (uva, uvb, uvc) {
-            (Some(uva), Some(uvb), Some(uvc)) => Some(interpolate_vec2(uva, uvb, uvc, bary)),
-            _ => None,
-        }
-    });
-
-    let normal = barycoord.and_then(|bary| {
-        let (na, nb, nc) = (geometry.normal(a), geometry.normal(b), geometry.normal(c));
-        match (na, nb, nc) {
-            (Some(na), Some(nb), Some(nc)) => {
-                let mut normal = interpolate_vec3(na, nb, nc, bary);
-                // Flip the normal so it faces against the ray direction.
-                if normal.dot(&local_ray.direction) > 0.0 {
-                    normal = normal.negate();
-                }
-                Some(normal)
-            }
-            _ => None,
-        }
-    });
-
-    let face = Face {
+    push_triangle_intersection(
+        raycaster,
+        local_ray,
+        matrix_world,
+        geometry,
+        object,
         a,
         b,
         c,
-        normal: get_normal(&pa, &pb, &pc),
         material_index,
-    };
-
-    intersects.push(Intersection {
-        distance,
-        distance_to_ray: None,
-        point: world_point,
-        normal,
-        face: Some(face),
-        object,
-        uv,
-        instance_id: None,
-    });
+        local_hit,
+        barycoord,
+        intersects,
+    );
 }
 
 /// Interpolates a `Vector2` attribute with barycentric weights.
@@ -987,6 +1276,24 @@ mod tests {
             self.scene.add(group);
             self.scene.object_mut(group).name = name.to_string();
             group
+        }
+
+        /// Adds a mesh object with a typed geometry resource and a local
+        /// bounding sphere.
+        fn add_mesh_with_geometry<G: 'static + Send + Sync>(
+            &mut self,
+            name: &str,
+            geometry: G,
+            sphere: Sphere,
+        ) -> ObjectHandle {
+            let geometry = self.scene.world.insert_geometry(geometry);
+            let material = self.scene.world.insert_material(());
+            let mesh = self.scene.create_mesh(geometry, material);
+            let object: ObjectHandle = mesh.into();
+            self.scene.add(object);
+            self.scene.object_mut(object).name = name.to_string();
+            self.scene.world.bounding_spheres[object.index()] = sphere;
+            object
         }
     }
 
@@ -1603,7 +1910,9 @@ mod tests {
         assert_eq!(cloud.index_count(), 0);
         assert_eq!(cloud.bounding_sphere(), None);
         assert_eq!(cloud.bounding_box(), None);
-        assert!(cloud.groups().is_empty());
+        assert_eq!(cloud.group_count(), 0);
+        assert_eq!(cloud.group(0), None);
+        assert!(cloud.bounds_tree().is_none());
     }
 
     #[test]
@@ -1707,7 +2016,7 @@ mod tests {
         }
     }
 
-    fn mesh_for(geometry_handle: crate::handle::GeometryHandle) -> Mesh {
+    fn mesh_for(geometry_handle: GeometryHandle) -> Mesh {
         Mesh {
             geometry: geometry_handle,
             material: crate::handle::MaterialHandle::NULL,
@@ -1718,7 +2027,7 @@ mod tests {
     #[test]
     fn raycast_mesh_triangles_hits_triangle() {
         let geometry = SoupGeometry::single_triangle();
-        let mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mesh = mesh_for(GeometryHandle::NULL);
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         let matrix_world = Matrix4::identity();
 
@@ -1763,7 +2072,7 @@ mod tests {
     #[test]
     fn raycast_mesh_triangles_miss() {
         let geometry = SoupGeometry::single_triangle();
-        let mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mesh = mesh_for(GeometryHandle::NULL);
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         let matrix_world = Matrix4::identity();
 
@@ -1799,7 +2108,7 @@ mod tests {
     #[test]
     fn raycast_mesh_triangles_side_modes() {
         let geometry = SoupGeometry::single_triangle();
-        let mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mesh = mesh_for(GeometryHandle::NULL);
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         let matrix_world = Matrix4::identity();
 
@@ -1856,7 +2165,7 @@ mod tests {
             ],
             indices: vec![0, 1, 2, 0, 2, 3],
         };
-        let mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mesh = mesh_for(GeometryHandle::NULL);
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         let matrix_world = Matrix4::identity();
 
@@ -1882,7 +2191,7 @@ mod tests {
     #[test]
     fn raycast_mesh_triangles_world_transform() {
         let geometry = SoupGeometry::single_triangle();
-        let mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mesh = mesh_for(GeometryHandle::NULL);
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         // Move the triangle to (10, 0, 0).
         let matrix_world = Matrix4::make_translation(10.0, 0.0, 0.0);
@@ -1907,7 +2216,7 @@ mod tests {
     #[test]
     fn raycast_mesh_triangles_near_far() {
         let geometry = SoupGeometry::single_triangle();
-        let mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mesh = mesh_for(GeometryHandle::NULL);
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         let matrix_world = Matrix4::identity();
 
@@ -1974,7 +2283,7 @@ mod tests {
             bounding_sphere: None,
             bounding_box: None,
         };
-        let mut mesh = mesh_for(crate::handle::GeometryHandle::NULL);
+        let mut mesh = mesh_for(GeometryHandle::NULL);
         mesh.draw_range = (0, 3); // only the first triangle
         let object = ObjectHandle::from_handle(crate::handle::Handle::new(0, 0));
         let matrix_world = Matrix4::identity();
@@ -1993,5 +2302,330 @@ mod tests {
         );
         assert_eq!(intersects.len(), 1);
         assert!((intersects[0].distance - 5.0).abs() < 1e-4);
+    }
+
+    // ------------------------------------------------------------------
+    // BVH-accelerated raycasting
+    // ------------------------------------------------------------------
+
+    /// A brute-force [`BoundsTree`] over a triangle soup.
+    struct BvhTestTree {
+        triangles: Vec<([Vector3; 3], [u32; 3])>,
+    }
+
+    impl BoundsTree for BvhTestTree {
+        fn intersect(
+            &self,
+            ray: &Ray,
+            ray_t: &mut Range<f32>,
+            side: RaycastSide,
+        ) -> Option<BoundsTreeHit> {
+            let mut best: Option<BoundsTreeHit> = None;
+            let mut best_t = ray_t.end;
+            for (triangle, (positions, vertices)) in self.triangles.iter().enumerate() {
+                let (a, b, c) = (positions[0], positions[1], positions[2]);
+                let (ta, tb, tc, cull) = match side {
+                    RaycastSide::Front => (a, b, c, true),
+                    RaycastSide::Back => (c, b, a, true),
+                    RaycastSide::Double => (a, b, c, false),
+                };
+                let Some(point) = ray.intersect_triangle(&ta, &tb, &tc, cull) else {
+                    continue;
+                };
+                let t =
+                    (point - ray.origin).dot(&ray.direction) / ray.direction.dot(&ray.direction);
+                if t < ray_t.start || t > best_t {
+                    continue;
+                }
+                let Some(barycentric) = get_barycoord(&point, &a, &b, &c) else {
+                    continue;
+                };
+                best_t = t;
+                best = Some(BoundsTreeHit {
+                    triangle: triangle as u32,
+                    vertices: *vertices,
+                    t,
+                    barycentric,
+                });
+            }
+            if best.is_some() {
+                ray_t.end = best_t;
+            }
+            best
+        }
+    }
+
+    /// A triangle-soup geometry with a brute-force [`BoundsTree`], used to
+    /// exercise the BVH-accelerated `Raycaster` path without depending on
+    /// `three-geometries`.
+    struct BvhTestGeometry {
+        vertices: Vec<Vector3>,
+        normals: Vec<Vector3>,
+        uvs: Vec<Vector2>,
+        /// Flat vertex-index buffer (3 per triangle).
+        indices: Vec<u32>,
+        groups: Vec<GeometryGroup>,
+        tree: BvhTestTree,
+    }
+
+    impl BvhTestGeometry {
+        /// A CCW quad in the `z = 0` plane with normals and UVs.
+        fn quad() -> Self {
+            let vertices = vec![
+                Vector3::new(0.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(1.0, 1.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            ];
+            let normals = vec![Vector3::UNIT_Z; 4];
+            let uvs = vec![
+                Vector2::new(0.0, 0.0),
+                Vector2::new(1.0, 0.0),
+                Vector2::new(1.0, 1.0),
+                Vector2::new(0.0, 1.0),
+            ];
+            let indices = vec![0, 1, 2, 0, 2, 3];
+            let triangles = indices
+                .chunks_exact(3)
+                .map(|tri| {
+                    (
+                        [
+                            vertices[tri[0] as usize],
+                            vertices[tri[1] as usize],
+                            vertices[tri[2] as usize],
+                        ],
+                        [tri[0], tri[1], tri[2]],
+                    )
+                })
+                .collect::<Vec<_>>();
+            Self {
+                vertices,
+                normals,
+                uvs,
+                indices,
+                groups: Vec::new(),
+                tree: BvhTestTree { triangles },
+            }
+        }
+    }
+
+    impl GeometryRaycast for BvhTestGeometry {
+        fn vertex_count(&self) -> u32 {
+            self.vertices.len() as u32
+        }
+        fn position(&self, index: u32) -> Option<Vector3> {
+            self.vertices.get(index as usize).copied()
+        }
+        fn normal(&self, index: u32) -> Option<Vector3> {
+            self.normals.get(index as usize).copied()
+        }
+        fn uv(&self, index: u32) -> Option<Vector2> {
+            self.uvs.get(index as usize).copied()
+        }
+        fn index(&self, i: u32) -> Option<u32> {
+            self.indices.get(i as usize).copied()
+        }
+        fn index_count(&self) -> u32 {
+            self.indices.len() as u32
+        }
+        fn bounding_sphere(&self) -> Option<Sphere> {
+            Some(Sphere {
+                center: Vector3::new(0.5, 0.5, 0.0),
+                radius: 1.0,
+            })
+        }
+        fn bounding_box(&self) -> Option<Box3> {
+            Some(Box3 {
+                min: Vector3::ZERO,
+                max: Vector3::new(1.0, 1.0, 0.0),
+            })
+        }
+        fn group_count(&self) -> u32 {
+            self.groups.len() as u32
+        }
+        fn group(&self, i: u32) -> Option<GeometryGroup> {
+            self.groups.get(i as usize).copied()
+        }
+        fn bounds_tree(&self) -> Option<&dyn BoundsTree> {
+            Some(&self.tree)
+        }
+    }
+
+    /// Builds a scene with a single quad mesh accelerated by a bounds tree.
+    fn bvh_quad_scene() -> (TestScene, ObjectHandle) {
+        register_raycast_type::<BvhTestGeometry>();
+        let mut ts = TestScene::new();
+        let mesh = ts.add_mesh_with_geometry(
+            "mesh",
+            BvhTestGeometry::quad(),
+            unit_sphere([0.5, 0.5, 0.0], 2.0),
+        );
+        (ts, mesh)
+    }
+
+    #[test]
+    fn raycaster_uses_bounds_tree() {
+        let (ts, mesh) = bvh_quad_scene();
+
+        let mut raycaster = Raycaster::new();
+        raycaster.set(Vector3::new(0.5, 0.25, 5.0), Vector3::NEG_UNIT_Z);
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        assert_eq!(hits.len(), 1);
+        let hit = hits[0];
+        assert_eq!(hit.object, mesh);
+        // Triangle-accurate: the hit is at z = 0 (distance 5), not on the
+        // bounding sphere (which would be at z = 2, distance 3).
+        assert!((hit.distance - 5.0).abs() < 1e-4, "distance = {}", hit.distance);
+        assert!(hit.point.z.abs() < 1e-4);
+        let face = hit.face.expect("face");
+        assert_eq!((face.a, face.b, face.c), (0, 1, 2));
+        assert!((face.normal.z - 1.0).abs() < 1e-4);
+        let normal = hit.normal.expect("normal");
+        assert!(normal.z > 0.0, "normal = {normal:?}");
+        let uv = hit.uv.expect("uv");
+        assert!((uv.x - 0.5).abs() < 1e-3, "uv = {uv:?}");
+        assert!((uv.y - 0.25).abs() < 1e-3, "uv = {uv:?}");
+    }
+
+    #[test]
+    fn raycaster_bounds_tree_miss() {
+        let (ts, mesh) = bvh_quad_scene();
+        let mut raycaster = Raycaster::new();
+        raycaster.set(Vector3::new(5.0, 5.0, 5.0), Vector3::NEG_UNIT_Z);
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, mesh, true)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn raycaster_bounds_tree_side() {
+        let (ts, mesh) = bvh_quad_scene();
+        let mut raycaster = Raycaster::new();
+        // From behind the quad, looking towards +Z.
+        raycaster.set(Vector3::new(0.5, 0.25, -5.0), Vector3::UNIT_Z);
+
+        // Default side is Front: back faces are culled.
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, mesh, true)
+                .is_empty()
+        );
+
+        raycaster.side = RaycastSide::Double;
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].distance - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn raycaster_bounds_tree_world_transform() {
+        let (mut ts, mesh) = bvh_quad_scene();
+        ts.scene.object_mut(mesh).position = Vector3::new(10.0, 0.0, 0.0);
+        ts.scene.update_matrix_world(true);
+
+        let mut raycaster = Raycaster::new();
+        raycaster.set(Vector3::new(10.5, 0.25, 5.0), Vector3::NEG_UNIT_Z);
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].point.x - 10.5).abs() < 1e-4);
+        assert!((hits[0].distance - 5.0).abs() < 1e-4);
+
+        // A ray at the un-translated position misses.
+        raycaster.set(Vector3::new(0.5, 0.25, 5.0), Vector3::NEG_UNIT_Z);
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, mesh, true)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn raycaster_bounds_tree_near_far() {
+        let (ts, mesh) = bvh_quad_scene();
+        let mut raycaster = Raycaster::new();
+        raycaster.set(Vector3::new(0.5, 0.25, 5.0), Vector3::NEG_UNIT_Z);
+
+        // far before the hit.
+        raycaster.far = 4.0;
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, mesh, true)
+                .is_empty()
+        );
+
+        // near beyond the hit.
+        raycaster.far = f32::INFINITY;
+        raycaster.near = 6.0;
+        assert!(
+            raycaster
+                .intersect_object(&ts.scene, mesh, true)
+                .is_empty()
+        );
+
+        // A range that contains the hit.
+        raycaster.near = 4.0;
+        raycaster.far = 6.0;
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].distance - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn raycaster_bounds_tree_groups() {
+        register_raycast_type::<BvhTestGeometry>();
+        let mut ts = TestScene::new();
+        let mut geometry = BvhTestGeometry::quad();
+        geometry.groups = vec![
+            GeometryGroup {
+                start: 0,
+                count: 3,
+                material_index: 7,
+            },
+            GeometryGroup {
+                start: 3,
+                count: 3,
+                material_index: 9,
+            },
+        ];
+        let mesh = ts.add_mesh_with_geometry(
+            "mesh",
+            geometry,
+            unit_sphere([0.5, 0.5, 0.0], 2.0),
+        );
+
+        let mut raycaster = Raycaster::new();
+        // Hits the first triangle (indices 0..3) -> material 7.
+        raycaster.set(Vector3::new(0.5, 0.25, 5.0), Vector3::NEG_UNIT_Z);
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].face.expect("face").material_index, 7);
+
+        // Hits the second triangle (indices 3..6) -> material 9.
+        raycaster.set(Vector3::new(0.25, 0.5, 5.0), Vector3::NEG_UNIT_Z);
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].face.expect("face").material_index, 9);
+    }
+
+    #[test]
+    fn raycaster_falls_back_without_bounds_tree() {
+        register_raycast_type::<SoupGeometry>();
+        let mut ts = TestScene::new();
+        let mesh = ts.add_mesh_with_geometry(
+            "mesh",
+            SoupGeometry::single_triangle(),
+            unit_sphere([0.0, 0.0, 0.0], 2.0),
+        );
+
+        let mut raycaster = Raycaster::new();
+        raycaster.set(Vector3::new(0.0, 0.0, 5.0), Vector3::NEG_UNIT_Z);
+        let hits = raycaster.intersect_object(&ts.scene, mesh, true);
+        // Broad phase: the hit is on the bounding sphere (z = 2, distance 3),
+        // not the triangle (z = 0, distance 5).
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].distance - 3.0).abs() < 1e-4);
+        assert!(hits[0].face.is_none());
     }
 }

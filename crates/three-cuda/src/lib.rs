@@ -30,9 +30,14 @@ pub mod interop;
 pub mod kernels;
 pub mod prelude;
 
+#[cfg(feature = "cuda")]
+pub mod arena;
+
 pub use backend::*;
 pub use interop::*;
 pub use kernels::*;
+#[cfg(feature = "cuda")]
+pub use arena::*;
 
 /// Errors produced by the CUDA accelerator.
 #[derive(Debug, thiserror::Error)]

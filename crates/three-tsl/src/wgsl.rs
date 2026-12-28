@@ -29,6 +29,11 @@
 //! function calls) append to the stage flow and return the name of the value
 //! they produced.
 //!
+//! Shared subexpressions (referenced more than once) whose snippet is at least
+//! [`HOIST_MIN_SNIPPET_LEN`] characters are hoisted into a `let` binding at the
+//! top level of the current function. This keeps deep DAGs with 3-5× sharing
+//! (the simplex-noise graphs) linear-sized instead of exponentially inlined.
+//!
 //! # Validity guarantees
 //!
 //! * Every uniform lives in `@group(0)` with bindings `0..N`.
@@ -46,11 +51,20 @@ use std::fmt;
 use hashbrown::{HashMap, HashSet};
 
 use crate::context::{
-    Context, FunctionBody, FunctionEntry, Interpolation, Result, Shader, ShaderStage, TslError,
-    UniformDecl, UniformTypeExt, VertexLayout,
+    Context, FunctionBody, FunctionEntry, Interpolation, Result, Shader, ShaderStage, StructMember,
+    TslError, UniformDecl, UniformTypeExt, VertexLayout,
 };
-use crate::node::{FunctionId, Node, NodeId};
+use crate::node::{FunctionId, Node, NodeArena, NodeId};
 use crate::types::{SwizzleMask, UniformType, VarId};
+
+/// Minimum snippet length (in characters) for a shared subexpression to be
+/// hoisted into a `let` binding.
+///
+/// Hoisting every shared node would bloat the flow with trivial bindings
+/// (`let tsl_tmp_0 = 1.0;`), while hoisting none of them lets a deep DAG with
+/// 3-5× sharing (the simplex-noise graphs) expand exponentially. A node whose
+/// snippet is shorter than this threshold is always cheaper to inline.
+const HOIST_MIN_SNIPPET_LEN: usize = 64;
 
 /// The compiled output of a [`Shader`].
 #[derive(Clone, Debug)]
@@ -246,9 +260,9 @@ impl WgslEmitter {
         let vertex = Self::build_stage(ctx, shader.vertex, ShaderStage::Vertex, Some(&inherited))?;
         ctx.validate()?;
 
-        let module = assemble(ctx, Some(&vertex), Some(&fragment));
-        let vertex_wgsl = assemble(ctx, Some(&vertex), None);
-        let fragment_wgsl = assemble(ctx, None, Some(&fragment));
+        let module = assemble(ctx, Some(&vertex), Some(&fragment), &shader.defines);
+        let vertex_wgsl = assemble(ctx, Some(&vertex), None, &shader.defines);
+        let fragment_wgsl = assemble(ctx, None, Some(&fragment), &shader.defines);
 
         let uniforms = ctx
             .uniforms
@@ -316,7 +330,7 @@ impl WgslEmitter {
         } else {
             None
         };
-        Ok(assemble(ctx, vertex, fragment))
+        Ok(assemble(ctx, vertex, fragment, &shader.defines))
     }
 
     /// Emits a single node as a standalone expression in `stage`.
@@ -339,6 +353,7 @@ impl WgslEmitter {
         inherited_varyings: Option<&[bool]>,
     ) -> Result<StageOutput> {
         let mut emitter = Emitter::new(ctx, stage);
+        emitter.hoist = true;
         if let Some(inherited) = inherited_varyings {
             emitter.inherit_varyings(inherited);
         }
@@ -389,6 +404,22 @@ struct StageOutput {
     used_codes: HashSet<String>,
 }
 
+/// Counts how many times each node is referenced as a child in `arena`.
+///
+/// The emitter uses this to decide which shared subexpressions are worth
+/// hoisting into `let` bindings (see [`Emitter::emit_expression`]). The count
+/// covers the whole arena, so it may over-approximate the reachable subgraph;
+/// hoisting one extra node is harmless.
+fn compute_use_counts(arena: &NodeArena) -> HashMap<NodeId, u32> {
+    let mut counts = HashMap::new();
+    for (_, node) in arena.iter() {
+        for child in node.children() {
+            *counts.entry(child).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
 /// The recursive emitter.
 struct Emitter<'a, 'b> {
     /// The build context.
@@ -397,6 +428,8 @@ struct Emitter<'a, 'b> {
     stage: ShaderStage,
     /// Common-subexpression cache: node -> snippet.
     cache: HashMap<NodeId, String>,
+    /// Child-reference count per node (see [`compute_use_counts`]).
+    use_counts: HashMap<NodeId, u32>,
     /// The current indentation depth.
     tab: usize,
     /// Function-local variables already declared in the flow.
@@ -421,6 +454,12 @@ struct Emitter<'a, 'b> {
     used_vars: Vec<bool>,
     /// Which polyfill codes were used.
     used_codes: HashSet<String>,
+    /// Whether shared subexpressions may be hoisted into `let` bindings.
+    ///
+    /// Enabled for full-stage builds (the flow is emitted); disabled for the
+    /// standalone [`WgslEmitter::emit_expression`] API, which returns only a
+    /// snippet and cannot carry the hoisted bindings.
+    hoist: bool,
     /// Counter for generated statement names.
     statement_counter: u32,
 }
@@ -428,10 +467,12 @@ struct Emitter<'a, 'b> {
 impl<'a, 'b> Emitter<'a, 'b> {
     /// Creates a new emitter for `stage`.
     fn new(ctx: &'a mut Context<'b>, stage: ShaderStage) -> Self {
+        let use_counts = compute_use_counts(ctx.arena);
         let mut emitter = Self {
             ctx,
             stage,
             cache: HashMap::new(),
+            use_counts,
             tab: 1,
             declared_vars: HashSet::new(),
             assigned_vars: HashSet::new(),
@@ -444,6 +485,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             used_functions: Vec::new(),
             used_vars: Vec::new(),
             used_codes: HashSet::new(),
+            hoist: false,
             statement_counter: 0,
         };
         emitter.resize_used();
@@ -579,7 +621,34 @@ impl<'a, 'b> Emitter<'a, 'b> {
         if self.stage == ShaderStage::Vertex {
             self.emit_varying_producers()?;
         }
+        // A struct-typed uniform has no member-access node, so it cannot be
+        // emitted as a plain identifier: the stage root must be a `vec4<f32>`.
+        // Flatten the struct's members into a `vec4<f32>` instead.
+        if let Some((name, members)) = self.struct_uniform_root(root) {
+            if let Some(index) = self.ctx.uniform_by_node.get(&root).copied() {
+                self.mark_uniform(index);
+                if let Some(struct_name) = &self.ctx.uniforms[index].wgsl_type
+                    && let Some(struct_index) = self.ctx.struct_index(struct_name)
+                {
+                    self.mark_struct(struct_index);
+                }
+            }
+            return Ok(flatten_struct_to_vec4(&name, &members));
+        }
         self.emit_expression(root)
+    }
+
+    /// Returns the uniform name and members when `root` is a struct-typed
+    /// uniform, otherwise `None`.
+    fn struct_uniform_root(&self, root: NodeId) -> Option<(String, Vec<StructMember>)> {
+        let index = *self.ctx.uniform_by_node.get(&root)?;
+        let uniform = &self.ctx.uniforms[index];
+        let struct_name = uniform.wgsl_type.as_ref()?;
+        let struct_index = self.ctx.struct_index(struct_name)?;
+        Some((
+            uniform.decl.name.clone(),
+            self.ctx.structs[struct_index].members.clone(),
+        ))
     }
 
     /// Emits every used user function (transitively).
@@ -609,11 +678,17 @@ impl<'a, 'b> Emitter<'a, 'b> {
 
     /// Finalizes the stage, appending the return statement.
     fn finish(mut self, root: NodeId, result: String) -> Result<StageOutput> {
+        // Struct-uniform roots are already flattened to `vec4<f32>`.
+        let is_struct_root = self.struct_uniform_root(root).is_some();
         match self.stage {
             ShaderStage::Vertex => {
                 if !result.is_empty() {
                     let ty = self.infer_type(root)?;
-                    let formatted = Self::format(&result, ty, UniformType::Vec4);
+                    let formatted = if is_struct_root {
+                        result
+                    } else {
+                        Self::format(&result, ty, UniformType::Vec4)
+                    };
                     self.add_line_flow_code(&format!("varyings.builtinClipSpace = {formatted}"));
                 }
                 self.add_line_flow_code("return varyings");
@@ -623,7 +698,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     return Err(TslError::VoidExpression(root));
                 }
                 let ty = self.infer_type(root)?;
-                let formatted = Self::format(&result, ty, UniformType::Vec4);
+                let formatted = if is_struct_root {
+                    result
+                } else {
+                    Self::format(&result, ty, UniformType::Vec4)
+                };
                 self.add_line_flow_code(&format!("return {formatted}"));
             }
             ShaderStage::Compute | ShaderStage::Any => {}
@@ -694,6 +773,12 @@ impl<'a, 'b> Emitter<'a, 'b> {
     }
 
     /// Emits a node, caching the result.
+    ///
+    /// Shared subexpressions (referenced more than once) whose snippet is at
+    /// least [`HOIST_MIN_SNIPPET_LEN`] characters are hoisted into a `let`
+    /// binding at the top level of the current function. Without this, a deep
+    /// DAG with 3-5× sharing (the simplex-noise graphs) inlines every use and
+    /// grows exponentially — measured at >1 GiB for `snoise`.
     fn emit_expression(&mut self, node: NodeId) -> Result<String> {
         if let Some(cached) = self.cache.get(&node) {
             return Ok(cached.clone());
@@ -706,8 +791,16 @@ impl<'a, 'b> Emitter<'a, 'b> {
             }
             let name = self.ctx.uniforms[index].decl.name.clone();
             self.mark_uniform(index);
-            self.cache.insert(node, name.clone());
-            return Ok(name);
+            // `bool` is not a host-shareable uniform-buffer type, so the
+            // declaration is emitted as `u32` (see `assemble`) and references
+            // compare against zero.
+            let snippet = if self.ctx.uniforms[index].decl.ty == UniformType::Bool {
+                format!("( {name} != 0u )")
+            } else {
+                name
+            };
+            self.cache.insert(node, snippet.clone());
+            return Ok(snippet);
         }
         if let Some(index) = self.ctx.varying_by_node.get(&node).copied() {
             let name = self.varying_property(index);
@@ -717,8 +810,24 @@ impl<'a, 'b> Emitter<'a, 'b> {
         }
         let node_ref = self.ctx.node(node)?;
         let snippet = self.emit_node(node, &node_ref)?;
-        self.cache.insert(node, snippet.clone());
-        Ok(snippet)
+        if snippet.is_empty() {
+            self.cache.insert(node, snippet.clone());
+            return Ok(snippet);
+        }
+        let hoist = self.hoist
+            && self.tab == 1
+            && self.use_counts.get(&node).copied().unwrap_or(0) >= 2
+            && snippet.len() >= HOIST_MIN_SNIPPET_LEN;
+        let result = if hoist {
+            let name = format!("tsl_tmp_{}", self.statement_counter);
+            self.statement_counter += 1;
+            self.add_line_flow_code(&format!("let {name} = {snippet}"));
+            name
+        } else {
+            snippet
+        };
+        self.cache.insert(node, result.clone());
+        Ok(result)
     }
 
     /// Returns the property name of a varying in the current stage.
@@ -1914,12 +2023,15 @@ pub fn format_float(value: f32) -> String {
         return "0.0".to_string();
     }
     if value.is_infinite() {
+        // ±∞ is outside the `f32` range; naga rejects `1.0e39` with "the
+        // concrete type `f32` cannot represent the abstract value `1e39`
+        // accurately". Clamp to ±`f32::MAX` instead.
+        let max = format!("{:e}", f32::MAX);
         return if value.is_sign_negative() {
-            "-1.0e39"
+            format!("-{max}")
         } else {
-            "1.0e39"
-        }
-        .to_string();
+            max
+        };
     }
     let abs = value.abs();
     if abs > 0.0 && (abs >= 1e21 || abs < 1e-6) {
@@ -1931,6 +2043,64 @@ pub fn format_float(value: f32) -> String {
     } else {
         text
     }
+}
+
+/// Flattens a struct-typed uniform into a `vec4<f32>` expression.
+///
+/// The AST has no member-access node, so a struct-uniform node used as a stage
+/// root cannot be emitted as a plain identifier (the stage root must be a
+/// `vec4<f32>`). This helper concatenates the scalar components of the struct's
+/// members in declaration order, pads with `0.0` and truncates to four
+/// components. For example `{ a: vec3, b: f32 }` becomes
+/// `vec4<f32>( u.a, u.b )`.
+#[must_use]
+fn flatten_struct_to_vec4(name: &str, members: &[StructMember]) -> String {
+    const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
+    let mut args: Vec<String> = Vec::new();
+    for member in members {
+        if args.len() >= 4 {
+            break;
+        }
+        let access = format!("{name}.{}", member.name);
+        let ty = member.ty;
+        let convert = |expr: String| -> String {
+            match ty {
+                UniformType::I32 | UniformType::U32 => format!("f32( {expr} )"),
+                UniformType::Bool => format!("select( 1.0, 0.0, {expr} )"),
+                _ => expr,
+            }
+        };
+        if ty.is_matrix() {
+            let (columns, rows) = match ty {
+                UniformType::Mat2 => (2, 2),
+                UniformType::Mat3 => (3, 3),
+                _ => (4, 4),
+            };
+            'matrix: for column in 0..columns {
+                for component in COMPONENTS.iter().take(rows) {
+                    if args.len() >= 4 {
+                        break 'matrix;
+                    }
+                    let expr = format!("{access}[ {column} ].{component}");
+                    args.push(convert(expr));
+                }
+            }
+        } else if ty.is_vector() {
+            for component in COMPONENTS.iter().take(ty.length()) {
+                if args.len() >= 4 {
+                    break;
+                }
+                let expr = format!("{access}.{component}");
+                args.push(convert(expr));
+            }
+        } else if ty.is_scalar() {
+            args.push(convert(access));
+        }
+    }
+    while args.len() < 4 {
+        args.push("0.0".to_string());
+    }
+    format!("vec4<f32>( {} )", args.join(", "))
 }
 
 /// Returns the WGSL swizzle string for a mask.
@@ -2022,9 +2192,21 @@ fn assemble(
     ctx: &Context<'_>,
     vertex: Option<&StageOutput>,
     fragment: Option<&StageOutput>,
+    defines: &[(String, String)],
 ) -> String {
     let mut out = String::new();
     out.push_str("// Three.js r188 - Node System\n");
+
+    // ---- defines ----
+    // WGSL has no preprocessor, so `Shader::defines` are emitted as comments
+    // (the field doc promises this). They are still useful for debugging and
+    // for tooling that diffs generated modules.
+    if !defines.is_empty() {
+        out.push_str("\n// defines\n");
+        for (name, value) in defines {
+            out.push_str(&format!("// #define {name} {value}\n"));
+        }
+    }
 
     // ---- directives ----
     out.push_str("// directives\n");
@@ -2038,6 +2220,14 @@ fn assemble(
     ] {
         if let Some(directives) = ctx.directives.get(&stage) {
             for directive in directives {
+                // naga 31 models `subgroups` as
+                // `UnimplementedEnableExtension::Subgroups`; emitting
+                // `enable subgroups;` is a parse error. Preserve the intent as
+                // a comment instead.
+                if directive == "subgroups" {
+                    out.push_str("// enable subgroups; (unsupported by naga 31)\n");
+                    continue;
+                }
                 out.push_str(&format!("enable {directive};\n"));
             }
         }
@@ -2086,10 +2276,16 @@ fn assemble(
         if !used {
             continue;
         }
-        let ty = uniform
-            .wgsl_type
-            .clone()
-            .unwrap_or_else(|| uniform.decl.ty.wgsl_type());
+        let ty = uniform.wgsl_type.clone().unwrap_or_else(|| {
+            if uniform.decl.ty == UniformType::Bool {
+                // `bool` is not a host-shareable uniform-buffer type
+                // (`MissingTypeFlags { HOST_SHAREABLE }`); pack it into `u32`
+                // and compare references against zero (see `emit_expression`).
+                UniformType::U32.wgsl_type()
+            } else {
+                uniform.decl.ty.wgsl_type()
+            }
+        });
         if uniform.decl.ty.is_texture() || uniform.decl.ty.is_sampler() {
             out.push_str(&format!(
                 "@binding( {} ) @group( 0 ) var {} : {};\n",
@@ -2370,9 +2566,20 @@ mod tests {
         assert_eq!(format_float(-0.0), "-0.0");
         assert_eq!(format_float(2.0), "2.0");
         assert_eq!(format_float(-3.25), "-3.25");
-        assert_eq!(format_float(f32::INFINITY), "1.0e39");
-        assert_eq!(format_float(f32::NEG_INFINITY), "-1.0e39");
+        // ±∞ is clamped to ±f32::MAX (outside f32 range is rejected by naga).
+        assert_eq!(format_float(f32::INFINITY), "3.4028235e38");
+        assert_eq!(format_float(f32::NEG_INFINITY), "-3.4028235e38");
         assert_eq!(format_float(f32::NAN), "0.0");
+    }
+
+    #[test]
+    fn test_format_float_infinity_is_f32_range() {
+        for value in [f32::INFINITY, f32::NEG_INFINITY] {
+            let literal = format_float(value);
+            let parsed: f32 = literal.parse().expect("literal parses as f32");
+            assert!(parsed.is_finite(), "{literal} must be finite");
+            assert_eq!(parsed.abs(), f32::MAX, "{literal} must clamp to f32::MAX");
+        }
     }
 
     #[test]
@@ -2950,10 +3157,14 @@ mod tests {
         layout.add_attribute("position".to_string(), UniformType::Vec3);
         let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena)
             .with_define("FOO", "1")
+            .with_define("BAR", "2")
             .with_vertex_layout(layout)
             .with_render_target_format("rgba8unorm");
         let source = shader.compile_to_wgsl().unwrap();
         assert!(source.contains("// Three.js r188 - Node System"));
+        assert!(source.contains("// defines"));
+        assert!(source.contains("// #define FOO 1"));
+        assert!(source.contains("// #define BAR 2"));
         validate_wgsl(&source);
     }
 
@@ -3373,6 +3584,126 @@ mod tests {
             "{source}",
             source = compiled.module
         );
+        // The struct-uniform root is flattened to a vec4<f32> (the stage root
+        // must be a vec4; there is no member-access node).
+        assert!(
+            compiled
+                .module
+                .contains("return vec4<f32>( camera.view_proj[ 0 ].x, camera.view_proj[ 0 ].y, camera.view_proj[ 0 ].z, camera.view_proj[ 0 ].w );"),
+            "{source}",
+            source = compiled.module
+        );
+        validate_wgsl(&compiled.module);
+        Ok(())
+    }
+
+    #[test]
+    fn wgsl_struct_uniform_multi_member() -> Result<()> {
+        // `{ a: vec3, b: f32 }` flattens to `vec4<f32>( u.a.x, u.a.y, u.a.z, u.b )`.
+        let nodes = vec![Node::Vec4([1.0, 1.0, 1.0, 1.0])];
+        let arena = arena_with(nodes);
+        let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena);
+        let mut builder = NodeBuilder::new(&shader.arena);
+        builder.context.add_struct(
+            "MyStruct",
+            vec![
+                StructMember::new("a".to_string(), UniformType::Vec3, None),
+                StructMember::new("b".to_string(), UniformType::F32, None),
+            ],
+            false,
+        )?;
+        builder
+            .context
+            .struct_uniform_from_node(NodeId(0), "MyStruct", "u", 0)?;
+        let compiled = builder.build(&shader)?;
+        assert!(
+            compiled
+                .module
+                .contains("return vec4<f32>( u.a.x, u.a.y, u.a.z, u.b );"),
+            "{source}",
+            source = compiled.module
+        );
+        validate_wgsl(&compiled.module);
+        Ok(())
+    }
+
+    #[test]
+    fn wgsl_bool_uniform() -> Result<()> {
+        // `bool` is not host-shareable: the declaration is `u32` and the
+        // reference is `( u != 0u )`.
+        let nodes = vec![Node::Bool(true)];
+        let arena = arena_with(nodes);
+        let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena);
+        let mut builder = NodeBuilder::new(&shader.arena);
+        builder
+            .context
+            .uniform_from_node(NodeId(0), UniformType::Bool, Some("flag"))?;
+        let compiled = builder.build(&shader)?;
+        assert!(
+            compiled
+                .module
+                .contains("var<uniform> flag : u32;"),
+            "{source}",
+            source = compiled.module
+        );
+        assert!(
+            compiled.module.contains("( flag != 0u )"),
+            "{source}",
+            source = compiled.module
+        );
+        assert!(!compiled.module.contains("var<uniform> flag : bool;"));
+        validate_wgsl(&compiled.module);
+        Ok(())
+    }
+
+    #[test]
+    fn wgsl_shared_subexpression_hoisting() -> Result<()> {
+        // A deep DAG with 3-5x sharing per level must emit linear-sized WGSL.
+        // Build `x_{n+1} = x_n * x_n + x_n` for 12 levels; naive inlining is
+        // 3^12 ~ 530k leaves.
+        let mut nodes = vec![Node::Float(1.5)];
+        let mut current = NodeId(0);
+        for _ in 0..12 {
+            let squared = Node::Mul(current, current);
+            nodes.push(squared);
+            let index = nodes.len() - 1;
+            let added = Node::Add(NodeId(index as u32), current);
+            nodes.push(added);
+            current = NodeId(nodes.len() as u32 - 1);
+        }
+        let source = compile_fragment(nodes, current, noop)?;
+        // The hoisted form is a handful of `let` bindings, not 530k leaves.
+        assert!(source.len() < 8 * 1024, "WGSL is {} bytes", source.len());
+        assert!(source.contains("let tsl_tmp_"), "{source}");
+        validate_wgsl(&source);
+        Ok(())
+    }
+
+    #[test]
+    fn wgsl_subgroups_directive_dropped() -> Result<()> {
+        let arena = arena_with(vec![Node::Float(1.0)]);
+        let shader = Shader::new("test".to_string(), NodeId(0), NodeId(0), arena);
+        let mut builder = NodeBuilder::new(&shader.arena);
+        builder
+            .context
+            .enable_directive("subgroups", ShaderStage::Compute);
+        let compiled = builder.build(&shader)?;
+        assert!(
+            !compiled
+                .module
+                .lines()
+                .any(|line| line.trim_start().starts_with("enable subgroups;")),
+            "{source}",
+            source = compiled.module
+        );
+        assert!(
+            compiled
+                .module
+                .contains("// enable subgroups; (unsupported by naga 31)"),
+            "{source}",
+            source = compiled.module
+        );
+        validate_wgsl(&compiled.module);
         Ok(())
     }
 

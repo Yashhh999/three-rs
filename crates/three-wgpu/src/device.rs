@@ -149,6 +149,29 @@ pub fn request_adapter(
     power_preference: PowerPreference,
 ) -> Result<Adapter, RendererError> {
     log::debug!("requesting adapter (backends={backends:?}, power={power_preference:?})");
+    // v0.3.0: explicitly select the adapter by device type. On Optimus
+    // laptops, `request_adapter(HighPerformance)` can still return the
+    // integrated iGPU (the first Vulkan adapter); enumerate and pick the
+    // DISCRETE GPU (NVIDIA RTX 4050) for HighPerformance, the iGPU for
+    // LowPower. This is the difference between ~30 FPS and ~300 FPS.
+    let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+    let want_discrete = power_preference == PowerPreference::HighPerformance;
+    if let Some(adapter) = adapters.iter().find(|adapter| {
+        let device_type = adapter.get_info().device_type;
+        if want_discrete {
+            device_type == wgpu::DeviceType::DiscreteGpu
+        } else {
+            device_type == wgpu::DeviceType::IntegratedGpu
+        }
+    }) {
+        log::debug!(
+            "selected {} adapter: {}",
+            if want_discrete { "discrete" } else { "integrated" },
+            adapter.get_info().name
+        );
+        return Ok(adapter.clone());
+    }
+
     // First attempt: normal adapter request.
     let options = RequestAdapterOptions {
         power_preference,

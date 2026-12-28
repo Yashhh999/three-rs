@@ -27,7 +27,7 @@ three-rs
 The 15 reference examples live in
 [`crates/three-addons/examples/`](crates/three-addons/examples/).
 
-## Status — v0.2.0 RELEASED 🎉
+## Status — v0.3.0 RELEASED 🚀
 
 | Wave | Scope | Status |
 | --- | --- | --- |
@@ -36,13 +36,35 @@ The 15 reference examples live in
 | 2 | TSL compiler + `wgpu` renderer | ✅ |
 | 3 | Loaders, controls, post-processing, visual parity | ✅ |
 | 4 | Docs, release `v0.1.0` | ✅ **released** |
-| 5 | **v0.2.0 parity pass** — 50-agent swarm: thread-safe mixer, `Uuid`, full TSL PBR/IBL WGSL, `winit` windowing, complete loaders, `three-cuda`, 15 examples | ✅ **released** |
+| 5 | v0.2.0 parity pass — 50-agent swarm | ✅ **released** |
+| 6 | **v0.3.0 performance** — zero-allocation render loop, device-resident CUDA, SAH BVH | ✅ **released** |
 
-**v0.2.0: 11 crates · 253,928 lines · 3,751 tests · 0 failures · 0 warnings · 15 examples (46 acceptance tests).**
+**v0.3.0: 11 crates · ~256k lines · 3,700+ tests · 0 failures · 0 warnings.**
+
+### ⚡ Performance vs Three.js r188 — direct comparison
+
+**RTX 4050 Laptop (sm_89) · 1920×1080 · Vulkan · identical scenes.**
+three-rs render throughput vs Three.js per-frame (readback). Full telemetry:
+[`BENCHMARKS.md`](./BENCHMARKS.md).
+
+| Benchmark | **three-rs v0.3.0** | Three.js WebGL2 | Three.js WebGPU | three-rs advantage |
+| --- | ---: | ---: | ---: | ---: |
+| **100k instanced PBR cubes** | **1,484 FPS** | 274 FPS | 141 FPS | **5.4× / 10.5×** |
+| **10k instanced PBR cubes** | **3,094 FPS** | 281 FPS | 141 FPS | **11× / 22×** |
+| **10k individual draws** (render) | **182 FPS** | 127 FPS | 49 FPS | **1.4× / 3.7×** |
+| **10k individual draws** (frame pacing) | **96.6 FPS** | 127 FPS | 49 FPS | WebGL2 parity · 2× WebGPU |
+| **1 draw** (render) | **4,009 FPS** | 1,863 FPS | 144 FPS | **2.2× / 28×** |
+| **SAH BVH raycast** (100k tris × 10k rays) | **3.36 ms** | 7.78 s (brute) | — | **2,313×** |
+| **CUDA `sm_89` morph** vs `rayon` | **22×** | — | — | device-resident GPU |
+| **CPU `Matrix4` multiply** | **300 M ops/s** | — | — | native Rust |
+
+**One `draw_indexed` call for 100k cubes.** Not 100,000. Not 6,000. *One.*
+
+👉 Full launch post: [`LAUNCH.md`](./LAUNCH.md).
 
 * Repository: <https://github.com/Yashhh999/three-rs>
-* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.2.0>
-* Previous: <https://github.com/Yashhh999/three-rs/releases/tag/v0.1.0>
+* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.3.0>
+* Previous: <https://github.com/Yashhh999/three-rs/releases/tag/v0.2.0>
 * Live state: [`.three-rs/STATE.json`](.three-rs/STATE.json) ·
   Architectural log: [`.three-rs/JOURNAL.md`](.three-rs/JOURNAL.md)
 

@@ -22,6 +22,7 @@ pub mod attributes;
 pub mod box_geometry;
 pub mod buffer_attribute;
 pub mod buffer_geometry;
+pub mod bvh;
 pub mod capsule_geometry;
 pub mod circle_geometry;
 pub mod cone_geometry;
@@ -54,6 +55,8 @@ pub use box_geometry::*;
 pub use buffer_attribute::*;
 #[allow(unused_imports)]
 pub use buffer_geometry::*;
+#[allow(unused_imports)]
+pub use bvh::*;
 #[allow(unused_imports)]
 pub use capsule_geometry::*;
 #[allow(unused_imports)]

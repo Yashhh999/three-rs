@@ -1185,3 +1185,46 @@ Two repairs were required to reach green:
   co-author trailer; `git config user.name/email` set to Yash Gupta.
 * Pre-rewrite history preserved in local branch
   `backup-before-attribution-swap` (NOT pushed) as a safety net.
+
+---
+
+## v0.3.0 RELEASE (2026-12-29) ? Zero-Allocation Render Loop, Device-Resident CUDA, SAH BVH
+
+**Gates:** `cargo test --workspace --all-targets` = 3,776 passed / 0 failed;
+`cargo clippy --workspace --all-targets -- -D warnings` = 0 warnings.
+**LoC:** 258,997 ? 11 crates.
+
+### The two root-cause unlocks (found by profiling, not guessing)
+1. **Single-material meshes ignored `geometry.groups`.** A box's 6 face-groups
+   were splitting one instanced mesh into 6 draw items -> `draw_batch`
+   re-collected 6 x 100k = 600k instance matrices EVERY frame (~35 ms). Fixed
+   in `render_list.rs::build`: a single-material `Mesh` (three-rs has no
+   multi-material array) now draws the WHOLE geometry in ONE item ? upstream
+   Three.js parity. 100k cubes: 600k uploads -> 1 `draw_indexed`.
+2. **Discrete-GPU adapter selection.** `new_headless` set
+   `PowerPreference::LowPower`, picking the Intel iGPU (~10x slower). Fixed:
+   `request_adapter` enumerates and picks the NVIDIA discrete GPU for
+   HighPerformance; `new_headless` now uses HighPerformance.
+
+### Profiling breakdown (instanced_100000, RTX 4050)
+`items=1 draws=1 build=0.004 stage=0.02 shadow=0.003 pass_encode=0.011
+finish=0.065 submit=0.06 total=0.16 ms` CPU; capture(poll)=3.5 ms GPU.
+The CPU render loop is now sub-millisecond; the GPU does the work.
+
+### Other v0.3.0 work
+- `DynamicUniformRing`: 1 `write_buffer`/frame (was 2N); per-draw uniform
+  state leak fixed.
+- Instance stream cached device-side (0 steady-state re-uploads).
+- Async 3-slot `StagingBufferRing` readback (MAP_READ|COPY_DST reuse).
+- `CudaDeviceArena`: device-resident CUDA, 0 steady-state allocations;
+  fixed the v0.2.0 skinning kernel that never compiled (NVRTC make_float4).
+- SAH `Bvh` (16-bin, priority DFS, slab pruning) + triangle-accurate
+  `Raycaster`; `compute_bounds_tree()`.
+- 8 TSL emitter edge-cases fixed (naga-validated).
+
+### Headline results (vs Three.js r188, RTX 4050, 1920x1080, Vulkan)
+- 100k instanced cubes: **1,484 FPS** vs WebGL2 274 / WebGPU 141 (5.4x/10.5x).
+- 10k draws: frame pacing **96.6 FPS** (was 2.7), render **182 FPS** (was 5.6).
+- BVH raycast 100k tris x 10k rays: **3.36 ms vs 7.78 s brute = 2,313x**.
+- CUDA sm_89 device-resident vs rayon: morph **22x**, skinning **3.7x**,
+  instancing **2.17x**.

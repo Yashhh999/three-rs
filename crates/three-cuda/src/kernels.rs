@@ -896,6 +896,11 @@ pub fn bone_matrices_len(bone_count: usize) -> usize {
 pub const SKINNING_CUDA_SRC: &str = r#"
 // three-rs — batched linear-blend skinning, sm_89 (Ada Lovelace).
 // 1:1 transcription of the three.js r188 vertex-shader skinning chunk.
+//
+// NOTE: NVRTC only provides the *primitive* make_floatN constructors; the
+// compound make_float4(float3, float) / make_float4(float2, float2) overloads
+// are absent. Every float4 is therefore built from its four scalar components
+// explicitly (numerically identical).
 
 __device__ __forceinline__ float4 three_rs_mat4_mul_vec4(const float* m, float4 v) {
     float4 r;
@@ -912,7 +917,7 @@ __device__ __forceinline__ float4 three_rs_mat4_mul_vec4(const float* m, float4 
         float w_ = (WEIGHT);                                                        \
         if (b_ < (unsigned int)bone_count && w_ != 0.0f) {                          \
             float4 t_ = three_rs_mat4_mul_vec4(                                     \
-                bone_matrices + (size_t)b_ * 16u, make_float4(base, base_w));       \
+                bone_matrices + (size_t)b_ * 16u, make_float4(base.x, base.y, base.z, base_w)); \
             acc.x += w_ * t_.x;                                                     \
             acc.y += w_ * t_.y;                                                     \
             acc.z += w_ * t_.z;                                                     \
@@ -949,7 +954,8 @@ extern "C" __global__ void three_rs_skinning_positions(
 
     const size_t v = (size_t)i * 3u;
     float3 position = make_float3(vertices[v], vertices[v + 1u], vertices[v + 2u]);
-    float4 base4 = three_rs_mat4_mul_vec4(bind_matrix, make_float4(position, 1.0f));
+    float4 base4 = three_rs_mat4_mul_vec4(
+        bind_matrix, make_float4(position.x, position.y, position.z, 1.0f));
 
     const unsigned int* idx = bone_indices + (size_t)i * 4u;
     const float* wts = weights + (size_t)i * 4u;
@@ -980,7 +986,8 @@ extern "C" __global__ void three_rs_skinning_normals(
 
     const size_t v = (size_t)i * 3u;
     float3 normal = make_float3(normals[v], normals[v + 1u], normals[v + 2u]);
-    float4 base4 = three_rs_mat4_mul_vec4(bind_matrix, make_float4(normal, 0.0f));
+    float4 base4 = three_rs_mat4_mul_vec4(
+        bind_matrix, make_float4(normal.x, normal.y, normal.z, 0.0f));
 
     const unsigned int* idx = bone_indices + (size_t)i * 4u;
     const float* wts = weights + (size_t)i * 4u;
@@ -1056,16 +1063,25 @@ impl CudaSkinningKernel {
     }
 
     /// Validates the device-buffer lengths for a launch.
-    fn validate_launch(
+    ///
+    /// Generic over the bind-matrix element type `B`: the kernel always reads
+    /// 16 contiguous `f32` (one column-major [`Mat4`]) per bind matrix, so `B`
+    /// only sizes the host-side buffer. `B = f32` with 16 elements and
+    /// `B = Mat4` with one element both validate; any other `B` is accepted as
+    /// long as the buffer holds at least 64 bytes.
+    fn validate_launch<B>(
         vertices: &cudarc::driver::CudaSlice<f32>,
         bone_matrices: &cudarc::driver::CudaSlice<f32>,
         bone_indices: &cudarc::driver::CudaSlice<u32>,
         weights: &cudarc::driver::CudaSlice<f32>,
-        bind_matrix: &cudarc::driver::CudaSlice<f32>,
-        bind_matrix_inverse: &cudarc::driver::CudaSlice<f32>,
+        bind_matrix: &cudarc::driver::CudaSlice<B>,
+        bind_matrix_inverse: &cudarc::driver::CudaSlice<B>,
         vertex_count: u32,
         bone_count: u32,
-    ) -> Result<(), ComputeError> {
+    ) -> Result<(), ComputeError>
+    where
+        B: cudarc::driver::DeviceRepr,
+    {
         let vertices_needed = (vertex_count as usize)
             .checked_mul(3)
             .ok_or_else(|| ComputeError::Kernel("vertex count overflow".into()))?;
@@ -1090,7 +1106,9 @@ impl CudaSkinningKernel {
                 "bone_matrices buffer too small for bone_count".into(),
             ));
         }
-        if bind_matrix.len() < 16 || bind_matrix_inverse.len() < 16 {
+        if bind_matrix.num_bytes() < 16 * size_of::<f32>()
+            || bind_matrix_inverse.num_bytes() < 16 * size_of::<f32>()
+        {
             return Err(ComputeError::Kernel(
                 "bind matrices must hold 16 floats".into(),
             ));
@@ -1162,6 +1180,76 @@ impl CudaSkinningKernel {
         .map_err(|e| ComputeError::Kernel(format!("CUDA skinning position launch failed: {e}")))
     }
 
+    /// Launch the position kernel with `Mat4`-typed bind matrices.
+    ///
+    /// Device-resident counterpart of [`CudaSkinningKernel::launch_positions`]
+    /// for bind matrices uploaded as [`Mat4`] (one element per matrix) instead
+    /// of flat `f32` (16 elements per matrix). The kernel reads the same 16
+    /// contiguous `f32` per bind matrix; only the host-side element type
+    /// differs. See [`CudaSkinningKernel::launch_positions`] for the full
+    /// contract.
+    ///
+    /// # Errors
+    /// * [`ComputeError::Kernel`] — a buffer is too short, `vertex_count` is
+    ///   zero, or the launch failed (invalid arguments, device pointer, or an
+    ///   out-of-memory condition).
+    pub fn launch_positions_mat4(
+        &self,
+        stream: &std::sync::Arc<cudarc::driver::CudaStream>,
+        vertices: &mut cudarc::driver::CudaSlice<f32>,
+        bone_matrices: &cudarc::driver::CudaSlice<f32>,
+        bone_indices: &cudarc::driver::CudaSlice<u32>,
+        weights: &cudarc::driver::CudaSlice<f32>,
+        bind_matrix: &cudarc::driver::CudaSlice<Mat4>,
+        bind_matrix_inverse: &cudarc::driver::CudaSlice<Mat4>,
+        vertex_count: u32,
+        bone_count: u32,
+    ) -> Result<(), ComputeError> {
+        Self::validate_launch(
+            vertices,
+            bone_matrices,
+            bone_indices,
+            weights,
+            bind_matrix,
+            bind_matrix_inverse,
+            vertex_count,
+            bone_count,
+        )?;
+        if vertex_count == 0 {
+            return Ok(());
+        }
+        let config = cudarc::driver::LaunchConfig::for_num_elems(vertex_count);
+        // SAFETY: `cudarc`'s `LaunchArgs::launch` is unsafe because it cannot
+        // prove that the device pointers, argument types and launch
+        // configuration match the PTX. Here:
+        // * every argument is a live `CudaSlice` borrowed for the duration of
+        //   the (synchronous) argument marshaling;
+        // * `vertices` holds at least `vertex_count * 3` f32, `bone_indices`
+        //   and `weights` at least `vertex_count * 4`, `bone_matrices` at
+        //   least `bone_count * 16` f32, and both bind matrices at least 64
+        //   bytes (all validated by `validate_launch`);
+        // * `Mat4` is `[f32; 16]` with no padding, so a `CudaSlice<Mat4>`
+        //   marshals the same device address as a 16-element `CudaSlice<f32>`
+        //   and the kernel reads 16 contiguous f32 per bind matrix;
+        // * the launch config covers exactly `vertex_count` threads, matching
+        //   the kernel's `int vertex_count` / `int bone_count` parameters.
+        unsafe {
+            stream
+                .launch_builder(&self.positions)
+                .arg(vertices)
+                .arg(bone_matrices)
+                .arg(bone_indices)
+                .arg(weights)
+                .arg(bind_matrix)
+                .arg(bind_matrix_inverse)
+                .arg(&vertex_count)
+                .arg(&bone_count)
+                .launch(config)
+        }
+        .map(|_| ())
+        .map_err(|e| ComputeError::Kernel(format!("CUDA skinning position launch failed: {e}")))
+    }
+
     /// Launch the normal (direction, `w = 0`) kernel.
     ///
     /// Same contract as [`CudaSkinningKernel::launch_positions`].
@@ -1196,6 +1284,63 @@ impl CudaSkinningKernel {
         }
         let config = cudarc::driver::LaunchConfig::for_num_elems(vertex_count);
         // SAFETY: see `launch_positions`.
+        unsafe {
+            stream
+                .launch_builder(&self.normals)
+                .arg(normals)
+                .arg(bone_matrices)
+                .arg(bone_indices)
+                .arg(weights)
+                .arg(bind_matrix)
+                .arg(bind_matrix_inverse)
+                .arg(&vertex_count)
+                .arg(&bone_count)
+                .launch(config)
+        }
+        .map(|_| ())
+        .map_err(|e| ComputeError::Kernel(format!("CUDA skinning normal launch failed: {e}")))
+    }
+
+    /// Launch the normal kernel with `Mat4`-typed bind matrices.
+    ///
+    /// Device-resident counterpart of [`CudaSkinningKernel::launch_normals`]
+    /// for bind matrices uploaded as [`Mat4`] (one element per matrix) instead
+    /// of flat `f32` (16 elements per matrix). See
+    /// [`CudaSkinningKernel::launch_positions_mat4`] for the full contract.
+    ///
+    /// # Errors
+    /// * [`ComputeError::Kernel`] — a buffer is too short, `vertex_count` is
+    ///   zero, or the launch failed.
+    pub fn launch_normals_mat4(
+        &self,
+        stream: &std::sync::Arc<cudarc::driver::CudaStream>,
+        normals: &mut cudarc::driver::CudaSlice<f32>,
+        bone_matrices: &cudarc::driver::CudaSlice<f32>,
+        bone_indices: &cudarc::driver::CudaSlice<u32>,
+        weights: &cudarc::driver::CudaSlice<f32>,
+        bind_matrix: &cudarc::driver::CudaSlice<Mat4>,
+        bind_matrix_inverse: &cudarc::driver::CudaSlice<Mat4>,
+        vertex_count: u32,
+        bone_count: u32,
+    ) -> Result<(), ComputeError> {
+        Self::validate_launch(
+            normals,
+            bone_matrices,
+            bone_indices,
+            weights,
+            bind_matrix,
+            bind_matrix_inverse,
+            vertex_count,
+            bone_count,
+        )?;
+        if vertex_count == 0 {
+            return Ok(());
+        }
+        let config = cudarc::driver::LaunchConfig::for_num_elems(vertex_count);
+        // SAFETY: see `launch_positions_mat4`. The normal kernel has the same
+        // argument layout as the position kernel; `normals` holds at least
+        // `vertex_count * 3` f32 and is written in place with `w = 0`
+        // (direction transform).
         unsafe {
             stream
                 .launch_builder(&self.normals)
@@ -1854,6 +1999,22 @@ impl MorphKernel {
         if major < 8 || (major == 8 && minor < 9) {
             return Err(ComputeError::UnsupportedArch);
         }
+        Self::from_context(ctx)
+    }
+
+    /// Creates the kernel on an existing CUDA context.
+    ///
+    /// The context is shared (an [`std::sync::Arc`] clone is stored); the
+    /// returned kernel uses the context's *default* stream for the copying
+    /// dispatchers ([`MorphKernel::blend`], [`MorphKernel::blend_batch`]).
+    /// Device-resident launches ([`MorphKernel::blend_device`],
+    /// [`MorphKernel::blend_batch_device`]) accept any stream, so a
+    /// [`crate::arena::CudaDeviceArena`] can reuse its own persistent stream.
+    ///
+    /// # Errors
+    /// * [`ComputeError::Kernel`] — NVRTC compilation or module/function
+    ///   loading failed.
+    pub fn from_context(ctx: std::sync::Arc<cudarc::driver::CudaContext>) -> ComputeResult<Self> {
         let ptx = compile_morph_ptx()?;
         let module = ctx
             .load_module(ptx)
@@ -2048,6 +2209,126 @@ impl MorphKernel {
             .synchronize()
             .map_err(|e| ComputeError::Kernel(format!("morph batch sync: {e}")))?;
         Ok(())
+    }
+
+    /// Blends one morph-target set directly on device buffers (asynchronous).
+    ///
+    /// Device-resident counterpart of [`MorphKernel::blend`]: no allocation
+    /// and no host↔device copy happens here. `base` and `out` must hold
+    /// exactly `params.count` elements, `targets` exactly
+    /// `params.target_count * params.count`, and `influences` exactly
+    /// `params.target_count`. The launch is enqueued on `stream`; call
+    /// `stream.synchronize()` (or [`crate::arena::CudaDeviceArena::download`])
+    /// before reading `out`.
+    ///
+    /// # Errors
+    /// * [`ComputeError::Kernel`] — the device-buffer lengths are
+    ///   inconsistent, or the launch failed.
+    pub fn blend_device(
+        &self,
+        stream: &std::sync::Arc<cudarc::driver::CudaStream>,
+        base: &cudarc::driver::CudaSlice<f32>,
+        targets: &cudarc::driver::CudaSlice<f32>,
+        influences: &cudarc::driver::CudaSlice<f32>,
+        out: &mut cudarc::driver::CudaSlice<f32>,
+        params: &MorphBlendParams,
+    ) -> ComputeResult<()> {
+        let count = usize::try_from(params.count)
+            .map_err(|_| ComputeError::Kernel("morph count exceeds usize".into()))?;
+        let target_count = usize::try_from(params.target_count)
+            .map_err(|_| ComputeError::Kernel("morph target count exceeds usize".into()))?;
+        let targets_needed = target_count
+            .checked_mul(count)
+            .ok_or_else(|| ComputeError::Kernel("morph target count overflow".into()))?;
+        if base.len() != count || out.len() != count {
+            return Err(ComputeError::Kernel(
+                "morph base/out must hold exactly params.count elements".into(),
+            ));
+        }
+        if targets.len() != targets_needed {
+            return Err(ComputeError::Kernel(
+                "morph targets must hold params.target_count * params.count elements".into(),
+            ));
+        }
+        if influences.len() != target_count {
+            return Err(ComputeError::Kernel(
+                "morph influences must hold exactly params.target_count elements".into(),
+            ));
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        launch_morph(stream, &self.func, base, targets, influences, out, params)
+    }
+
+    /// Batched morph-target blending directly on device buffers (asynchronous).
+    ///
+    /// Device-resident counterpart of [`MorphKernel::blend_batch`]. See
+    /// [`morph_blend_batch`] for the memory layout and
+    /// [`MorphKernel::blend_device`] for the asynchronous contract.
+    ///
+    /// # Errors
+    /// * [`ComputeError::Kernel`] — the device-buffer lengths are
+    ///   inconsistent, or the launch failed.
+    pub fn blend_batch_device(
+        &self,
+        stream: &std::sync::Arc<cudarc::driver::CudaStream>,
+        base: &cudarc::driver::CudaSlice<f32>,
+        targets: &cudarc::driver::CudaSlice<f32>,
+        influences: &cudarc::driver::CudaSlice<f32>,
+        base_influences: &cudarc::driver::CudaSlice<f32>,
+        out: &mut cudarc::driver::CudaSlice<f32>,
+        params: &MorphBlendBatchParams,
+    ) -> ComputeResult<()> {
+        let batch_count = usize::try_from(params.batch_count)
+            .map_err(|_| ComputeError::Kernel("morph batch count exceeds usize".into()))?;
+        let count = usize::try_from(params.count)
+            .map_err(|_| ComputeError::Kernel("morph count exceeds usize".into()))?;
+        let target_count = usize::try_from(params.target_count)
+            .map_err(|_| ComputeError::Kernel("morph target count exceeds usize".into()))?;
+        let total = batch_count
+            .checked_mul(count)
+            .ok_or_else(|| ComputeError::Kernel("morph batch total overflow".into()))?;
+        let targets_needed = batch_count
+            .checked_mul(target_count)
+            .and_then(|n| n.checked_mul(count))
+            .ok_or_else(|| ComputeError::Kernel("morph batch targets overflow".into()))?;
+        let influences_needed = batch_count
+            .checked_mul(target_count)
+            .ok_or_else(|| ComputeError::Kernel("morph batch influences overflow".into()))?;
+        if base.len() != total || out.len() != total {
+            return Err(ComputeError::Kernel(
+                "morph base/out must hold exactly batch_count * count elements".into(),
+            ));
+        }
+        if targets.len() != targets_needed {
+            return Err(ComputeError::Kernel(
+                "morph targets must hold batch_count * target_count * count elements".into(),
+            ));
+        }
+        if influences.len() != influences_needed {
+            return Err(ComputeError::Kernel(
+                "morph influences must hold batch_count * target_count elements".into(),
+            ));
+        }
+        if base_influences.len() != batch_count {
+            return Err(ComputeError::Kernel(
+                "morph base_influences must hold exactly batch_count elements".into(),
+            ));
+        }
+        if total == 0 {
+            return Ok(());
+        }
+        launch_morph_batch(
+            stream,
+            &self.batch_func,
+            base,
+            targets,
+            influences,
+            base_influences,
+            out,
+            params,
+        )
     }
 }
 
@@ -2904,11 +3185,14 @@ pub fn transform_points_single_cuda(points: &mut [f32], model: &Mat4) -> Compute
 #[allow(unsafe_code)]
 mod cuda {
     use super::{
-        CUDA_KERNEL_SOURCE, ComputeError, Mat4, MAT4_LEN, SM_89_ARCH, THREADS_PER_BLOCK,
+        CUDA_KERNEL_SOURCE, ComputeError, ComputeResult, Mat4, MAT4_LEN, SM_89_ARCH,
+        THREADS_PER_BLOCK,
     };
     use std::sync::{Arc, OnceLock};
 
-    use cudarc::driver::{CudaContext, CudaFunction, CudaStream, LaunchConfig, PushKernelArg};
+    use cudarc::driver::{
+        CudaContext, CudaFunction, CudaSlice, CudaStream, DeviceRepr, LaunchConfig, PushKernelArg,
+    };
     use cudarc::nvrtc::{compile_ptx_with_opts, CompileOptions};
 
     /// Why CUDA could not be initialised.
@@ -3179,7 +3463,299 @@ mod cuda {
             .map_err(driver_error)?;
         Ok(true)
     }
+
+    /// Compiled `sm_89` instancing kernels bound to an existing CUDA context.
+    ///
+    /// Unlike the process-wide dispatchers ([`transform_instances_cuda`],
+    /// [`transform_instances_batched_cuda`], [`transform_points_cuda`],
+    /// [`transform_points_single_cuda`]), which allocate + upload + launch +
+    /// download on **every** call, `InstancingKernels` launches directly on
+    /// device-resident [`CudaSlice`] buffers. Create once (NVRTC compilation
+    /// is expensive) and reuse across thousands of launches — this is the
+    /// path [`crate::arena::CudaDeviceArena`] uses to keep data in VRAM.
+    ///
+    /// The matrix arguments are generic over their element type `M`: the
+    /// kernels always read 16 contiguous `f32` (one column-major [`Mat4`])
+    /// per matrix, so `M = f32` (16 elements) and `M = Mat4` (one element)
+    /// are both valid; `M` only sizes the host-side buffer.
+    #[derive(Debug)]
+    pub struct InstancingKernels {
+        transform_instances: CudaFunction,
+        transform_instances_batched: CudaFunction,
+        transform_points: CudaFunction,
+        transform_points_single: CudaFunction,
+    }
+
+    impl InstancingKernels {
+        /// Compiles [`CUDA_KERNEL_SOURCE`] for `sm_89` into `context`.
+        ///
+        /// # Errors
+        /// * [`ComputeError::Kernel`] — NVRTC compilation or module/function
+        ///   loading failed.
+        pub fn from_context(context: &Arc<CudaContext>) -> ComputeResult<Self> {
+            let options = CompileOptions {
+                arch: Some(SM_89_ARCH),
+                // Keep the kernel bit-identical to the CPU reference: no FMA
+                // contraction, so `acc += a * b` is a separate mul and add.
+                fmad: Some(false),
+                name: Some("three_rs_instancing".into()),
+                ..Default::default()
+            };
+            let ptx = compile_ptx_with_opts(CUDA_KERNEL_SOURCE, options).map_err(|err| {
+                ComputeError::Kernel(format!("NVRTC instancing compile failed: {err}"))
+            })?;
+            let module = context.load_module(ptx).map_err(|err| {
+                ComputeError::Kernel(format!("cuModuleLoadData (instancing): {err}"))
+            })?;
+            let function = |name: &str| {
+                module.load_function(name).map_err(|err| {
+                    ComputeError::Kernel(format!("cuModuleGetFunction({name}): {err}"))
+                })
+            };
+            Ok(Self {
+                transform_instances: function("transform_instances_kernel")?,
+                transform_instances_batched: function("transform_instances_batched_kernel")?,
+                transform_points: function("transform_points_kernel")?,
+                transform_points_single: function("transform_points_single_kernel")?,
+            })
+        }
+
+        /// Launch `transform_instances_kernel`: `instances[i] = model * instances[i]`.
+        ///
+        /// `instances` holds `count` column-major `mat4` blocks
+        /// (`count * 16` `f32`) and is updated in place. `model` holds at
+        /// least one `mat4` (64 bytes). The launch is asynchronous on
+        /// `stream`; synchronise before reading the result.
+        ///
+        /// # Errors
+        /// * [`ComputeError::Kernel`] — `instances` is too short, `model`
+        ///   does not hold a full `mat4`, `count` exceeds the grid limit, or
+        ///   the launch failed.
+        pub fn launch_transform_instances<M>(
+            &self,
+            stream: &Arc<CudaStream>,
+            instances: &mut CudaSlice<f32>,
+            model: &CudaSlice<M>,
+            count: usize,
+        ) -> ComputeResult<()>
+        where
+            M: DeviceRepr,
+        {
+            if count == 0 {
+                return Ok(());
+            }
+            let needed = count
+                .checked_mul(MAT4_LEN)
+                .ok_or_else(|| ComputeError::Kernel("instance count overflow".into()))?;
+            if instances.len() < needed {
+                return Err(ComputeError::Kernel(
+                    "instances buffer too small for count".into(),
+                ));
+            }
+            if model.num_bytes() < MAT4_LEN * size_of::<f32>() {
+                return Err(ComputeError::Kernel(
+                    "model buffer must hold at least one mat4 (16 f32)".into(),
+                ));
+            }
+            let n = count_i32(count)?;
+            let cfg = launch_config(count)?;
+            // SAFETY: `cudarc`'s `LaunchArgs::launch` is unsafe because it
+            // cannot prove that the device pointers, argument types and
+            // launch configuration match the PTX. Here:
+            // * `instances` is a live `CudaSlice<f32>` with at least
+            //   `count * 16` elements (validated above), allocated on the
+            //   same stream the launch is enqueued on;
+            // * `model` is a live `CudaSlice<M>` with at least 64 bytes — `M`
+            //   only sizes the host-side buffer, the kernel reads 16
+            //   contiguous f32 regardless of `M`;
+            // * `n` is a positive `i32` (validated by `count_i32`) matching
+            //   the kernel's `int count` parameter;
+            // * the launch config covers all `count` elements with
+            //   `THREADS_PER_BLOCK` threads per block;
+            // * the kernel only reads/writes within `instances[..count * 16]`
+            //   and reads `model[..16]`, so no out-of-bounds device access is
+            //   possible.
+            unsafe {
+                stream
+                    .launch_builder(&self.transform_instances)
+                    .arg(instances)
+                    .arg(model)
+                    .arg(&n)
+                    .launch(cfg)
+            }
+            .map(|_| ())
+            .map_err(|e| ComputeError::Kernel(format!("instancing transform launch failed: {e}")))
+        }
+
+        /// Launch `transform_instances_batched_kernel`:
+        /// `instances[i] = models[i] * instances[i]`.
+        ///
+        /// `instances` and `models` each hold `count` column-major `mat4`
+        /// blocks (`count * 16` `f32`); `instances` is updated in place. The
+        /// launch is asynchronous on `stream`.
+        ///
+        /// # Errors
+        /// * [`ComputeError::Kernel`] — either buffer is too short, `count`
+        ///   exceeds the grid limit, or the launch failed.
+        pub fn launch_transform_instances_batched<M>(
+            &self,
+            stream: &Arc<CudaStream>,
+            instances: &mut CudaSlice<f32>,
+            models: &CudaSlice<M>,
+            count: usize,
+        ) -> ComputeResult<()>
+        where
+            M: DeviceRepr,
+        {
+            if count == 0 {
+                return Ok(());
+            }
+            let needed = count
+                .checked_mul(MAT4_LEN)
+                .ok_or_else(|| ComputeError::Kernel("instance count overflow".into()))?;
+            if instances.len() < needed {
+                return Err(ComputeError::Kernel(
+                    "instances buffer too small for count".into(),
+                ));
+            }
+            if models.num_bytes() < needed * size_of::<f32>() {
+                return Err(ComputeError::Kernel(
+                    "models buffer must hold one mat4 per instance".into(),
+                ));
+            }
+            let n = count_i32(count)?;
+            let cfg = launch_config(count)?;
+            // SAFETY: see `launch_transform_instances`. Both `instances` and
+            // `models` hold at least `count * 16` f32 (validated above); the
+            // kernel reads `models[i * 16..]` and reads/writes
+            // `instances[i * 16..]` for `i < count`.
+            unsafe {
+                stream
+                    .launch_builder(&self.transform_instances_batched)
+                    .arg(instances)
+                    .arg(models)
+                    .arg(&n)
+                    .launch(cfg)
+            }
+            .map(|_| ())
+            .map_err(|e| ComputeError::Kernel(format!("instancing batched launch failed: {e}")))
+        }
+
+        /// Launch `transform_points_kernel`: `points[i] = matrices[i] * points[i]`.
+        ///
+        /// `points` holds `count` `xyz` triples (`count * 3` `f32`) and is
+        /// updated in place; `matrices` holds `count` column-major `mat4`
+        /// blocks. The launch is asynchronous on `stream`.
+        ///
+        /// # Errors
+        /// * [`ComputeError::Kernel`] — either buffer is too short, `count`
+        ///   exceeds the grid limit, or the launch failed.
+        pub fn launch_transform_points<M>(
+            &self,
+            stream: &Arc<CudaStream>,
+            points: &mut CudaSlice<f32>,
+            matrices: &CudaSlice<M>,
+            count: usize,
+        ) -> ComputeResult<()>
+        where
+            M: DeviceRepr,
+        {
+            if count == 0 {
+                return Ok(());
+            }
+            let points_needed = count
+                .checked_mul(3)
+                .ok_or_else(|| ComputeError::Kernel("point count overflow".into()))?;
+            let matrices_needed = count
+                .checked_mul(MAT4_LEN)
+                .ok_or_else(|| ComputeError::Kernel("point count overflow".into()))?;
+            if points.len() < points_needed {
+                return Err(ComputeError::Kernel(
+                    "points buffer too small for count".into(),
+                ));
+            }
+            if matrices.num_bytes() < matrices_needed * size_of::<f32>() {
+                return Err(ComputeError::Kernel(
+                    "matrices buffer must hold one mat4 per point".into(),
+                ));
+            }
+            let n = count_i32(count)?;
+            let cfg = launch_config(count)?;
+            // SAFETY: see `launch_transform_instances`. `points` holds at
+            // least `count * 3` f32 and `matrices` at least `count * 16` f32
+            // (validated above); the kernel reads `matrices[i * 16..i * 16 +
+            // 16]` and reads/writes `points[i * 3..i * 3 + 3]`.
+            unsafe {
+                stream
+                    .launch_builder(&self.transform_points)
+                    .arg(points)
+                    .arg(matrices)
+                    .arg(&n)
+                    .launch(cfg)
+            }
+            .map(|_| ())
+            .map_err(|e| ComputeError::Kernel(format!("instancing points launch failed: {e}")))
+        }
+
+        /// Launch `transform_points_single_kernel`:
+        /// `points[i] = model * points[i]`.
+        ///
+        /// `points` holds `count` `xyz` triples (`count * 3` `f32`) and is
+        /// updated in place; `model` holds at least one `mat4` (64 bytes).
+        /// The launch is asynchronous on `stream`.
+        ///
+        /// # Errors
+        /// * [`ComputeError::Kernel`] — `points` is too short, `model` does
+        ///   not hold a full `mat4`, `count` exceeds the grid limit, or the
+        ///   launch failed.
+        pub fn launch_transform_points_single<M>(
+            &self,
+            stream: &Arc<CudaStream>,
+            points: &mut CudaSlice<f32>,
+            model: &CudaSlice<M>,
+            count: usize,
+        ) -> ComputeResult<()>
+        where
+            M: DeviceRepr,
+        {
+            if count == 0 {
+                return Ok(());
+            }
+            let points_needed = count
+                .checked_mul(3)
+                .ok_or_else(|| ComputeError::Kernel("point count overflow".into()))?;
+            if points.len() < points_needed {
+                return Err(ComputeError::Kernel(
+                    "points buffer too small for count".into(),
+                ));
+            }
+            if model.num_bytes() < MAT4_LEN * size_of::<f32>() {
+                return Err(ComputeError::Kernel(
+                    "model buffer must hold at least one mat4 (16 f32)".into(),
+                ));
+            }
+            let n = count_i32(count)?;
+            let cfg = launch_config(count)?;
+            // SAFETY: see `launch_transform_instances`. `points` holds at
+            // least `count * 3` f32 and `model` at least 64 bytes (validated
+            // above); the kernel reads `model[..16]` and reads/writes
+            // `points[i * 3..i * 3 + 3]`.
+            unsafe {
+                stream
+                    .launch_builder(&self.transform_points_single)
+                    .arg(points)
+                    .arg(model)
+                    .arg(&n)
+                    .launch(cfg)
+            }
+            .map(|_| ())
+            .map_err(|e| ComputeError::Kernel(format!("instancing points-single launch failed: {e}")))
+        }
+    }
 }
+
+#[cfg(feature = "cuda")]
+pub use cuda::InstancingKernels;
 
 /// BVH refit: recompute the bounds of every node bottom-up.
 ///

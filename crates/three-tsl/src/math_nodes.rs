@@ -1155,12 +1155,16 @@ pub fn parabola(arena: &mut NodeArena, x: NodeId, k: NodeId) -> NodeId {
 }
 
 /// `gain(x, k)` — expands the sides, compresses the center.  Upstream: `MathUtils.js`.
+///
+/// The condition is `step(x, 0.5)`, a `f32`; `select` requires a `bool`, so it
+/// is wrapped in [`to_bool`] (`!= 0.0`).
 #[must_use]
 pub fn gain(arena: &mut NodeArena, x: NodeId, k: NodeId) -> NodeId {
     let half = float(arena, 0.5);
     let two = float(arena, 2.0);
     let one = float(arena, 1.0);
-    let cond = step(arena, x, half);
+    let step_cond = step(arena, x, half);
+    let cond = to_bool(arena, step_cond);
     let two_x = mul(arena, two, x);
     let left_pow = pow(arena, two_x, k);
     let left = mul(arena, left_pow, half);

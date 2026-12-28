@@ -50,8 +50,8 @@
 //! * [`RenderItem::group`] — the draw group (`{ start, count, materialIndex }`)
 //!   for multi-group geometries. Upstream only splits a mesh into per-group
 //!   render items when the material is an array; the frozen `Mesh` has a
-//!   single material, so a non-empty `geometry.groups` is expanded into one
-//!   item per group (all sharing the mesh material).
+//!   single material, so `geometry.groups` is IGNORED and the whole geometry
+//!   is drawn in one item (v0.3.0 root-cause fix — 1 draw call, not N).
 //! * [`RenderItem::instance_count`] — the effective instance count (`1` for
 //!   non-instanced draws), mirroring `RenderObject#getDrawParameters`.
 //! * [`RenderItem::needs_double_pass`] — the upstream
@@ -606,48 +606,32 @@ impl RenderList {
         let id = object_handle.index() as u64;
         let render_order = object.render_order;
 
-        let groups = geometry_groups(world, geometry_handle);
-        if groups.is_empty() {
-            self.push_classified(
-                &material,
-                RenderItem {
-                    object: object_handle,
-                    mesh: mesh_handle,
-                    geometry: geometry_handle,
-                    material: material_handle,
-                    z,
-                    group_order,
-                    render_order,
-                    program_id,
-                    material_id,
-                    id,
-                    group: None,
-                    instance_count,
-                    needs_double_pass,
-                },
-            );
-        } else {
-            for &group in groups {
-                self.push_classified(
-                    &material,
-                    RenderItem {
-                        object: object_handle,
-                        mesh: mesh_handle,
-                        geometry: geometry_handle,
-                        material: material_handle,
-                        z,
-                        group_order,
-                        render_order,
-                        program_id,
-                        material_id,
-                        id,
-                        group: Some(group),
-                        instance_count,
-                        needs_double_pass,
-                    },
-                );
-            }
-        }
+        // v0.3.0 root-cause fix: three-rs's `Mesh` carries a SINGLE
+        // `MaterialHandle` (no multi-material array), so `geometry.groups`
+        // cannot map to distinct materials. Upstream Three.js only splits a
+        // mesh into per-group draw items when it has a multi-material array;
+        // a single-material mesh draws the WHOLE geometry in one item. Always
+        // emit one whole-geometry item here — this is what makes instanced and
+        // grouped meshes render as 1 draw call instead of N.
+        let _groups = geometry_groups(world, geometry_handle);
+        self.push_classified(
+            &material,
+            RenderItem {
+                object: object_handle,
+                mesh: mesh_handle,
+                geometry: geometry_handle,
+                material: material_handle,
+                z,
+                group_order,
+                render_order,
+                program_id,
+                material_id,
+                id,
+                group: None,
+                instance_count,
+                needs_double_pass,
+            },
+        );
     }
 
     /// Pushes `item` into the bucket selected by `material`.
@@ -1454,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn render_list_groups_expands_draw_groups() {
+    fn render_list_single_material_ignores_draw_groups() {
         let device = require_device();
         let camera = test_camera();
         let mut geometry = test_geometry();
@@ -1466,12 +1450,14 @@ mod tests {
         finish(&mut scene);
 
         let list = build(&scene, &camera, &device);
-        assert_eq!(list.opaque.len(), 2);
-        let groups: Vec<Group> = list.opaque.iter().map(|item| item.group.unwrap()).collect();
-        assert_eq!(groups[0], Group::new(0, 3, 0));
-        assert_eq!(groups[1], Group::new(3, 3, 1));
-        assert!(list.opaque.iter().all(|item| item.object == mesh));
-        assert!(list.opaque.iter().all(|item| item.instance_count == 1));
+        // v0.3.0 root-cause fix: a single-material mesh draws the WHOLE
+        // geometry in ONE item, ignoring geometry.groups. Upstream Three.js
+        // only splits per-group for multi-material arrays, which three-rs's
+        // single-material `Mesh` does not have.
+        assert_eq!(list.opaque.len(), 1);
+        assert!(list.opaque[0].group.is_none());
+        assert_eq!(list.opaque[0].object, mesh);
+        assert_eq!(list.opaque[0].instance_count, 1);
     }
 
     #[test]

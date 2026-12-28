@@ -52,6 +52,7 @@ use three_math::{Box3, Matrix4, Quaternion, Sphere, Vector3, generate_uuid};
 
 use crate::attributes::Attribute;
 use crate::buffer_attribute::{BufferAttribute, Usage, normal_matrix_from_matrix4, normalize_vec};
+use crate::bvh::Bvh;
 
 /// Errors produced by [`BufferGeometry`] operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -455,6 +456,11 @@ pub struct BufferGeometry {
     pub bounding_box: Option<Box3>,
     /// The lazily-computed bounding sphere.
     pub bounding_sphere: Option<Sphere>,
+    /// The optional SAH bounds tree, built by [`BufferGeometry::compute_bounds_tree`].
+    ///
+    /// Invalidated (set to `None`) whenever the `position` attribute or the
+    /// index buffer is mutated.
+    pub bounds_tree: Option<Bvh>,
     /// `(start, count)` of the drawn range; `count == u32::MAX` means `Infinity`.
     pub draw_range: (u32, u32),
     /// Arbitrary user data.
@@ -478,6 +484,7 @@ impl Default for BufferGeometry {
             groups: Vec::new(),
             bounding_box: None,
             bounding_sphere: None,
+            bounds_tree: None,
             draw_range: (0, u32::MAX),
             user_data: Value::default(),
             morph_targets_relative: false,
@@ -496,7 +503,13 @@ impl BufferGeometry {
     }
 
     /// Sets the attribute `name` to `attribute`.
+    ///
+    /// Replacing the `position` attribute invalidates any bounds tree built by
+    /// [`BufferGeometry::compute_bounds_tree`].
     pub fn set_attribute(&mut self, name: &str, attribute: Attribute) {
+        if name == "position" {
+            self.bounds_tree = None;
+        }
         let _ = self.attributes.insert(name.to_owned(), attribute);
     }
 
@@ -525,7 +538,11 @@ impl BufferGeometry {
     }
 
     /// Sets the index buffer.
+    ///
+    /// Invalidates any bounds tree built by
+    /// [`BufferGeometry::compute_bounds_tree`].
     pub fn set_index(&mut self, index: IndexArray) {
+        self.bounds_tree = None;
         self.index = Some(index);
     }
 
@@ -542,12 +559,20 @@ impl BufferGeometry {
     }
 
     /// Builds an index buffer from `values` (choosing `U16` or `U32`) and sets it.
+    ///
+    /// Invalidates any bounds tree built by
+    /// [`BufferGeometry::compute_bounds_tree`].
     pub fn set_index_from_slice(&mut self, values: &[u32]) {
+        self.bounds_tree = None;
         self.index = Some(IndexArray::from_slice(values));
     }
 
     /// Builds an index buffer from `values` (choosing `U16` or `U32`) and sets it.
+    ///
+    /// Invalidates any bounds tree built by
+    /// [`BufferGeometry::compute_bounds_tree`].
     pub fn set_index_from_vec(&mut self, values: Vec<u32>) {
+        self.bounds_tree = None;
         self.index = Some(IndexArray::from_vec(values));
     }
 
@@ -684,6 +709,24 @@ impl BufferGeometry {
             sphere.radius = max_radius_sq.sqrt();
         }
         self.bounding_sphere = Some(sphere);
+    }
+
+    /// Builds a surface-area-heuristic bounding volume hierarchy over the
+    /// geometry's triangles and stores it in [`BufferGeometry::bounds_tree`].
+    ///
+    /// The returned [`Bvh`] is a clone of the stored tree; keep it when you
+    /// need a handle that outlives mutable borrows of the geometry. Building
+    /// is `O(n log n)` in the number of triangles.
+    ///
+    /// The tree is invalidated (set to `None`) by any operation that mutates
+    /// the `position` attribute or the index buffer.
+    pub fn compute_bounds_tree(&mut self) -> Bvh {
+        let tree = Bvh::build(self);
+        self.bounds_tree = Some(tree.clone());
+        // Register the concrete type so `three-core`'s raycaster can recover a
+        // `&dyn GeometryRaycast` from the type-erased resource arena.
+        three_core::raycaster::register_raycast_type::<BufferGeometry>();
+        tree
     }
 
     /// Computes per-vertex normals.
@@ -992,6 +1035,7 @@ impl BufferGeometry {
 
         self.bounding_box = None;
         self.bounding_sphere = None;
+        self.bounds_tree = None;
         Ok(())
     }
 
@@ -1015,8 +1059,10 @@ impl BufferGeometry {
 
     /// Applies the 4x4 transformation `m` to `position`, `normal` and `tangent`.
     ///
-    /// Bounds are recomputed only when they were already present.
+    /// Bounds are recomputed only when they were already present. The bounds
+    /// tree is invalidated because the `position` attribute changes.
     pub fn apply_matrix4(&mut self, m: &Matrix4) {
+        self.bounds_tree = None;
         if let Some(position) = self.attributes.get_mut("position") {
             position.apply_matrix4(m);
             position.needs_update();
@@ -1071,7 +1117,11 @@ impl BufferGeometry {
 
     /// Defines the `position` attribute from `points` (3D points; the
     /// JavaScript `z || 0` fallback for 2D points is not needed).
+    ///
+    /// Invalidates any bounds tree built by
+    /// [`BufferGeometry::compute_bounds_tree`].
     pub fn set_from_points(&mut self, points: &[Vector3]) {
+        self.bounds_tree = None;
         if let Some(position) = self.attributes.get_mut("position") {
             let len = points.len().min(position.count() as usize);
             for (i, point) in points.iter().take(len).enumerate() {
@@ -1184,6 +1234,7 @@ impl BufferGeometry {
         self.groups.clone_from(&source.groups);
         self.bounding_box = source.bounding_box;
         self.bounding_sphere = source.bounding_sphere;
+        self.bounds_tree.clone_from(&source.bounds_tree);
         self.name.clone_from(&source.name);
         self.morph_targets_relative = source.morph_targets_relative;
         self.draw_range = source.draw_range;

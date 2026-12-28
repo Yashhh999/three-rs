@@ -995,6 +995,10 @@ pub enum UniformType {
 impl UniformType {
     /// Returns the full WGSL type name including generic arguments
     /// (for example `"vec3<f32>"`, `"mat4x4<f32>"`, `"texture_2d<f32>"`).
+    ///
+    /// Integer vectors use the WGSL 2.0 spelling (`vec2<i32>` / `vec2<u32>`).
+    /// The legacy `ivec2` / `uvec2` names were removed from WGSL 2.0 and are
+    /// rejected by naga 31 with "no definition in scope".
     #[must_use]
     pub fn wgsl_type(self) -> String {
         match self {
@@ -1005,12 +1009,12 @@ impl UniformType {
             UniformType::Vec2 => "vec2<f32>".to_string(),
             UniformType::Vec3 | UniformType::Color => "vec3<f32>".to_string(),
             UniformType::Vec4 => "vec4<f32>".to_string(),
-            UniformType::Ivec2 => "ivec2<i32>".to_string(),
-            UniformType::Ivec3 => "ivec3<i32>".to_string(),
-            UniformType::Ivec4 => "ivec4<i32>".to_string(),
-            UniformType::Uvec2 => "uvec2<u32>".to_string(),
-            UniformType::Uvec3 => "uvec3<u32>".to_string(),
-            UniformType::Uvec4 => "uvec4<u32>".to_string(),
+            UniformType::Ivec2 => "vec2<i32>".to_string(),
+            UniformType::Ivec3 => "vec3<i32>".to_string(),
+            UniformType::Ivec4 => "vec4<i32>".to_string(),
+            UniformType::Uvec2 => "vec2<u32>".to_string(),
+            UniformType::Uvec3 => "vec3<u32>".to_string(),
+            UniformType::Uvec4 => "vec4<u32>".to_string(),
             UniformType::Mat2 => "mat2x2<f32>".to_string(),
             UniformType::Mat3 => "mat3x3<f32>".to_string(),
             UniformType::Mat4 => "mat4x4<f32>".to_string(),
@@ -1025,6 +1029,9 @@ impl UniformType {
     }
 
     /// Returns the WGSL base type name without generic arguments.
+    ///
+    /// Integer vectors use the WGSL 2.0 base name (`"vec2"` / `"vec3"` /
+    /// `"vec4"`); the legacy `"ivec2"` / `"uvec2"` spellings no longer exist.
     #[must_use]
     pub fn wgsl_base_name(self) -> &'static str {
         match self {
@@ -1035,12 +1042,9 @@ impl UniformType {
             UniformType::Vec2 => "vec2",
             UniformType::Vec3 | UniformType::Color => "vec3",
             UniformType::Vec4 => "vec4",
-            UniformType::Ivec2 => "ivec2",
-            UniformType::Ivec3 => "ivec3",
-            UniformType::Ivec4 => "ivec4",
-            UniformType::Uvec2 => "uvec2",
-            UniformType::Uvec3 => "uvec3",
-            UniformType::Uvec4 => "uvec4",
+            UniformType::Ivec2 | UniformType::Uvec2 => "vec2",
+            UniformType::Ivec3 | UniformType::Uvec3 => "vec3",
+            UniformType::Ivec4 | UniformType::Uvec4 => "vec4",
             UniformType::Mat2 => "mat2x2",
             UniformType::Mat3 => "mat3x3",
             UniformType::Mat4 => "mat4x4",
@@ -1714,6 +1718,15 @@ mod tests {
         assert_eq!(UniformType::Bool.wgsl_type(), "bool");
         assert_eq!(UniformType::I32.wgsl_type(), "i32");
         assert_eq!(UniformType::U32.wgsl_type(), "u32");
+        // WGSL 2.0 spelling (naga 31 rejects the legacy `ivec2` / `uvec2`).
+        assert_eq!(UniformType::Ivec2.wgsl_type(), "vec2<i32>");
+        assert_eq!(UniformType::Ivec3.wgsl_type(), "vec3<i32>");
+        assert_eq!(UniformType::Ivec4.wgsl_type(), "vec4<i32>");
+        assert_eq!(UniformType::Uvec2.wgsl_type(), "vec2<u32>");
+        assert_eq!(UniformType::Uvec3.wgsl_type(), "vec3<u32>");
+        assert_eq!(UniformType::Uvec4.wgsl_type(), "vec4<u32>");
+        assert_eq!(UniformType::Ivec2.wgsl_base_name(), "vec2");
+        assert_eq!(UniformType::Uvec4.wgsl_base_name(), "vec4");
     }
 
     #[test]

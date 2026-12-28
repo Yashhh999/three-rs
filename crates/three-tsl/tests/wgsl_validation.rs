@@ -35,6 +35,7 @@
 //! | graph | `node_arena_graph_validate`, `type_inference_validate`, `global_arena_validate` |
 //! | stability | `wgsl_validation_deterministic*`, `all_categories_deterministic` |
 //! | errors | `wgsl_validation_rejects_invalid_wgsl`, `compile_errors_are_reported` |
+//! | v0.2.1 emitter edge cases | `literal_edge_cases_validate` (∞ clamp), `all_uniform_types_validate` (WGSL 2.0 `vecN<i32>`/`vecN<u32>`, `bool`→`u32`), `curve_functions_validate` (`gain` `to_bool`), `noise_functions_validate` / `snoise_dag_structure_validate` (CSE `let`-hoisting), `struct_uniform_validate` (struct-root flattening), `defines_validate` (comment emission), `directives_validate` (`subgroups` downgrade) |
 //!
 //! Run with:
 //!
@@ -626,12 +627,11 @@ fn all_literals_validate() {
     fragment_shader("literal_mat4", root, arena);
 }
 
-/// Edge-case float literals (-0.0, subnormals, large, tiny) emit valid WGSL.
+/// Edge-case float literals (-0.0, subnormals, large, tiny, ±∞) emit valid WGSL.
 ///
-/// [`format_float`] maps ±∞ to `±1.0e39`, which is outside the `f32` range and
-/// rejected by naga ("the concrete type `f32` cannot represent the abstract
-/// value `1e39` accurately"). Non-finite inputs are therefore excluded here;
-/// see the contract-issue report.
+/// [`format_float`] clamps ±∞ to ±`f32::MAX` (`3.4028235e38`): the previous
+/// `±1.0e39` spelling is outside the `f32` range and naga rejects it with "the
+/// concrete type `f32` cannot represent the abstract value `1e39` accurately".
 #[test]
 fn literal_edge_cases_validate() {
     let values = [
@@ -643,6 +643,8 @@ fn literal_edge_cases_validate() {
         1e21,
         0.0,
         f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
     ];
     for (index, value) in values.into_iter().enumerate() {
         let mut arena = NodeArena::new();
@@ -651,6 +653,17 @@ fn literal_edge_cases_validate() {
         // Non-finite inputs must never leak into the source as `NaN`/`inf`.
         assert!(!wgsl.contains("NaN"), "{wgsl}");
         assert!(!wgsl.contains("inf"), "{wgsl}");
+        // ±∞ must be clamped to ±f32::MAX, not the out-of-range ±1.0e39.
+        assert!(!wgsl.contains("1.0e39"), "{wgsl}");
+        assert!(!wgsl.contains("-1.0e39"), "{wgsl}");
+        if value.is_infinite() {
+            let expected = if value.is_sign_negative() {
+                "-3.4028235e38"
+            } else {
+                "3.4028235e38"
+            };
+            assert!(wgsl.contains(expected), "{wgsl}");
+        }
     }
 }
 
@@ -1766,13 +1779,10 @@ fn transform_functions_validate() {
     fragment_shader("transform_functions", root, arena);
 }
 
-/// Curve helpers (parabola, pcurve, sinc).
+/// Curve helpers (parabola, gain, pcurve, sinc).
 ///
-/// `gain` is intentionally absent: it drives `select` with a `step()` result
-/// (a `f32`) instead of a `bool`, so naga rejects the condition ("Expected
-/// boolean expression for condition argument of `select`"). Fixing it requires
-/// wrapping the condition in `to_bool` (math_nodes.rs, not owned by this task);
-/// see the contract-issue report.
+/// `gain` drives `select` with `step(x, 0.5)`, a `f32`; the emitter wraps it in
+/// `to_bool` (`!= 0.0`) so naga accepts the `select` condition.
 #[test]
 fn curve_functions_validate() {
     let mut arena = NodeArena::new();
@@ -1782,21 +1792,25 @@ fn curve_functions_validate() {
     let b = float(&mut arena, 0.9);
 
     let p = parabola(&mut arena, x, k);
+    let g = gain(&mut arena, x, k);
     let pc = pcurve(&mut arena, x, a, b);
     let s = sinc(&mut arena, x, k);
-    let root = fold(&mut arena, &[p, pc, s]);
-    fragment_shader("curve_functions", root, arena);
+    let root = fold(&mut arena, &[p, g, pc, s]);
+    let wgsl = fragment_shader("curve_functions", root, arena);
+    assert!(wgsl.contains("select( "), "{wgsl}");
+    assert!(wgsl.contains("!= 0.0"), "{wgsl}");
 }
 
-/// Noise helpers (`rand`, `hash`, `perlin_noise`, `tri_noise_3d`).
+/// Noise helpers (`rand`, `hash`, `perlin_noise`, `tri_noise_3d`, `snoise`,
+/// `snoise_vec3`).
 ///
-/// Each noise function is compiled in its **own** shader: the emitter inlines
-/// shared subexpressions rather than hoisting them into `let` bindings, so
-/// folding several large noise DAGs into one expression would produce an
-/// exponentially large WGSL string.
+/// Each noise function is compiled in its **own** shader. The emitter hoists
+/// shared subexpressions into `let` bindings (CSE), so the simplex-noise DAGs
+/// (~10 levels of 3-5× sharing) emit linear-sized WGSL instead of inlining to
+/// >1 GiB.
 #[test]
 fn noise_functions_validate() {
-    let cases: [(&str, fn(&mut NodeArena) -> NodeId); 4] = [
+    let cases: [(&str, fn(&mut NodeArena) -> NodeId); 6] = [
         ("rand", |arena| {
             let v2 = vec2(arena, 0.5, 0.25);
             rand(arena, v2)
@@ -1815,25 +1829,41 @@ fn noise_functions_validate() {
             let time = float(arena, 0.5);
             tri_noise_3d(arena, v3, speed, time)
         }),
+        ("snoise", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            snoise(arena, v3)
+        }),
+        ("snoise_vec3", |arena| {
+            let v3 = vec3(arena, 0.5, 0.25, 0.75);
+            snoise_vec3(arena, v3)
+        }),
     ];
     for (name, build) in cases {
         let mut arena = NodeArena::new();
         let root = build(&mut arena);
         let wgsl = fragment_shader(&format!("noise_{name}"), root, arena);
         assert!(wgsl.contains("@fragment"), "{name}: {wgsl}");
+        // The simplex DAGs must be hoisted, not inlined exponentially.
+        if name.starts_with("snoise") {
+            assert!(
+                wgsl.contains("let tsl_tmp_"),
+                "{name}: shared subexpressions must be hoisted:\n{wgsl}"
+            );
+            assert!(
+                wgsl.len() < 256 * 1024,
+                "{name}: WGSL is {} bytes (expected hoisted, linear-sized output)",
+                wgsl.len()
+            );
+        }
     }
 }
 
-/// `snoise` / `snoise_vec3` DAG structure.
+/// `snoise` / `snoise_vec3` DAG structure **and** emitted WGSL.
 ///
 /// The simplex-noise DAGs have ~10 levels of 3-5× shared subexpressions. The
-/// emitter memoizes snippets but does not hoist them into `let` bindings, so
-/// emitting `snoise` to WGSL inlines the shared subexpressions at every use
-/// site and grows exponentially (measured: >1 GiB of WGSL, aborting the
-/// allocator). The DAGs are therefore validated **structurally** here —
-/// acyclicity, recursive type inference, and deterministic construction — and
-/// the WGSL-emission gap is reported as a contract issue (the emitter needs
-/// CSE hoisting to handle large noise DAGs).
+/// emitter memoizes snippets and hoists shared nodes into `let` bindings, so
+/// the emitted WGSL is linear-sized and naga-valid (previously it inlined to
+/// >1 GiB and aborted the allocator).
 #[test]
 fn snoise_dag_structure_validate() {
     let cases: [(&str, fn(&mut NodeArena) -> NodeId, NodeType); 2] = [
@@ -1877,6 +1907,18 @@ fn snoise_dag_structure_validate() {
             arena.node_type(root),
             arena2.node_type(root2),
             "{name}: deterministic type"
+        );
+
+        // The emitted WGSL is hoisted (linear-sized) and naga-valid.
+        let wgsl = fragment_shader(&format!("snoise_dag_{name}"), root, arena);
+        assert!(
+            wgsl.contains("let tsl_tmp_"),
+            "{name}: shared subexpressions must be hoisted:\n{wgsl}"
+        );
+        assert!(
+            wgsl.len() < 256 * 1024,
+            "{name}: WGSL is {} bytes (expected hoisted, linear-sized output)",
+            wgsl.len()
         );
     }
 }
@@ -2457,12 +2499,12 @@ fn lights_node_all_kinds_validate() {
 fn all_uniform_types_validate() {
     // Scalar / vector / matrix types: reference the uniform node directly.
     //
-    // NOTE: `Ivec*` / `Uvec*` are intentionally absent. `UniformType::wgsl_type`
-    // spells them `ivec2<i32>` / `uvec2<u32>`, but naga 31 implements WGSL 2.0
-    // where those legacy names were removed in favour of `vec2<i32>` /
-    // `vec2<u32>`. Emitting them is a parse error ("no definition in scope for
-    // identifier: `ivec2`"). Fixing it requires changing `types.rs` (not owned
-    // by this task); see the contract-issue report.
+    // `Ivec*` / `Uvec*` use the WGSL 2.0 spelling (`vec2<i32>` / `vec2<u32>`);
+    // the legacy `ivec2` / `uvec2` names were removed from WGSL 2.0 and naga 31
+    // rejects them with "no definition in scope".
+    //
+    // `bool` is not host-shareable, so it is packed into `u32` and referenced
+    // as `( u != 0u )`.
     let numeric = [
         ("f32", UniformType::F32),
         ("i32", UniformType::I32),
@@ -2470,10 +2512,17 @@ fn all_uniform_types_validate() {
         ("vec2", UniformType::Vec2),
         ("vec3", UniformType::Vec3),
         ("vec4", UniformType::Vec4),
+        ("ivec2", UniformType::Ivec2),
+        ("ivec3", UniformType::Ivec3),
+        ("ivec4", UniformType::Ivec4),
+        ("uvec2", UniformType::Uvec2),
+        ("uvec3", UniformType::Uvec3),
+        ("uvec4", UniformType::Uvec4),
         ("mat2", UniformType::Mat2),
         ("mat3", UniformType::Mat3),
         ("mat4", UniformType::Mat4),
         ("color", UniformType::Color),
+        ("bool", UniformType::Bool),
     ];
     for (name, ty) in numeric {
         let mut arena = NodeArena::new();
@@ -2492,7 +2541,14 @@ fn all_uniform_types_validate() {
                 let v = vec4(&mut arena, 1.0, 1.0, 1.0, 1.0);
                 mat4_mul_vec4(&mut arena, node, v)
             }
-            UniformType::I32 | UniformType::U32 => to_vec4(&mut arena, node),
+            UniformType::I32
+            | UniformType::U32
+            | UniformType::Ivec2
+            | UniformType::Ivec3
+            | UniformType::Ivec4
+            | UniformType::Uvec2
+            | UniformType::Uvec3
+            | UniformType::Uvec4 => to_vec4(&mut arena, node),
             _ => node,
         };
         let shader = Shader::new(name.to_owned(), root, root, arena);
@@ -2503,20 +2559,35 @@ fn all_uniform_types_validate() {
             .expect("register uniform");
         let compiled = builder.build(&shader).expect("build");
         assert_valid(&compiled.module);
+        // `bool` is emitted as `u32` (not host-shareable).
+        let decl_ty = if ty == UniformType::Bool {
+            "u32".to_string()
+        } else {
+            ty.wgsl_type()
+        };
         assert!(
             compiled
                 .module
-                .contains(&format!("var<uniform> u : {}", ty.wgsl_type())),
+                .contains(&format!("var<uniform> u : {decl_ty}")),
             "{name}: missing uniform declaration:\n{}",
             compiled.module
         );
+        if ty == UniformType::Bool {
+            assert!(
+                compiled.module.contains("( u != 0u )"),
+                "bool uniform must be compared against zero:\n{}",
+                compiled.module
+            );
+        }
+        if ty.is_integer() {
+            // The legacy WGSL 1.0 spellings must never be emitted.
+            assert!(
+                !compiled.module.contains("ivec") && !compiled.module.contains("uvec"),
+                "{name}: legacy ivec/uvec spelling leaked:\n{}",
+                compiled.module
+            );
+        }
     }
-
-    // NOTE: a `bool` uniform (`var<uniform> u : bool;`) is **not** valid WGSL:
-    // `bool` is not a host-shareable type, so naga rejects the global variable
-    // (`MissingTypeFlags { required: ... HOST_SHAREABLE ... }`). Bool uniforms
-    // must be packed into a struct or an integer. Emitting a host-shareable
-    // bool uniform is a contract gap; see the contract-issue report.
 
     // Texture uniforms.
     for (name, ty, wgsl_type) in [
@@ -2673,12 +2744,9 @@ fn context_options_validate() {
 
 /// Struct-typed uniforms emit a `struct` declaration and a uniform binding.
 ///
-/// NOTE: this is a compile-and-inspect test. A struct-uniform node used as the
-/// stage root is emitted as the bare struct name (`return vec4<f32>( camera );`),
-/// which naga rejects (a struct is not a `vec4`). There is no member-access node
-/// in the frozen AST, so a struct uniform cannot be consumed type-correctly
-/// through the public API. Emitting a type-correct struct-uniform access is a
-/// contract gap; see the contract-issue report.
+/// A struct-uniform node used as the stage root is flattened into a
+/// type-correct `vec4<f32>` (there is no member-access node in the frozen AST,
+/// so the emitter concatenates the struct's members in declaration order).
 #[test]
 fn struct_uniform_validate() {
     // The stage root *is* the struct-uniform node, so the emitter marks the
@@ -2715,15 +2783,20 @@ fn struct_uniform_validate() {
         "{}",
         compiled.module
     );
+    assert!(
+        compiled
+            .module
+            .contains("return vec4<f32>( my_uniform.a.x, my_uniform.a.y, my_uniform.a.z, my_uniform.b );"),
+        "{}",
+        compiled.module
+    );
+    assert_valid(&compiled.module);
 }
 
-/// Shader defines are accepted by the builder and do not break validation.
+/// Shader defines are emitted as comments (WGSL has no preprocessor).
 ///
-/// NOTE: WGSL has no preprocessor, and the emitter currently drops
-/// [`Shader::defines`] entirely (they are not emitted as comments despite the
-/// field doc). The test therefore only asserts that a shader carrying defines
-/// still compiles to valid WGSL. Emitting them is a contract gap; see the
-/// contract-issue report.
+/// [`Shader::defines`] are written to the module header as `// #define NAME VALUE`
+/// lines, preserving the intent for debugging and tooling.
 #[test]
 fn defines_validate() {
     let mut arena = NodeArena::new();
@@ -2733,6 +2806,9 @@ fn defines_validate() {
         .with_define("BAR", "2");
     assert_eq!(shader.defines.len(), 2);
     let wgsl = shader.compile_to_wgsl().expect("defines");
+    assert!(wgsl.contains("// defines"), "{wgsl}");
+    assert!(wgsl.contains("// #define FOO 1"), "{wgsl}");
+    assert!(wgsl.contains("// #define BAR 2"), "{wgsl}");
     assert_valid(&wgsl);
 }
 
@@ -2756,8 +2832,9 @@ fn render_target_format_validate() {
 
 /// Stage directives (`enable dual_source_blending;`) emit valid WGSL.
 ///
-/// NOTE: `subgroups` is rejected by naga 31 ("the `subgroups` enable-extension
-/// is not yet supported"); `dual_source_blending` is a supported extension.
+/// `subgroups` is rejected by naga 31 ("the `subgroups` enable-extension is not
+/// yet supported" — `UnimplementedEnableExtension::Subgroups`), so the emitter
+/// downgrades it to a comment. `dual_source_blending` is a supported extension.
 #[test]
 fn directives_validate() {
     let mut arena = NodeArena::new();
@@ -2774,6 +2851,28 @@ fn directives_validate() {
         "{}",
         compiled.module
     );
+
+    // `subgroups` must not be emitted as an `enable` directive.
+    let mut arena = NodeArena::new();
+    let root = vec3(&mut arena, 1.0, 1.0, 1.0);
+    let shader = Shader::new("subgroups".to_owned(), root, root, arena);
+    let mut builder = NodeBuilder::new(&shader.arena);
+    builder
+        .context
+        .enable_directive("subgroups", ShaderStage::Compute);
+    let compiled = builder.build(&shader).expect("build");
+    assert!(!compiled
+        .module
+        .lines()
+        .any(|line| line.trim_start().starts_with("enable subgroups;")));
+    assert!(
+        compiled
+            .module
+            .contains("// enable subgroups; (unsupported by naga 31)"),
+        "{}",
+        compiled.module
+    );
+    assert_valid(&compiled.module);
 }
 
 // ---------------------------------------------------------------------------
