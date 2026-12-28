@@ -79,7 +79,7 @@ material_parameters! {
 /// See the [module documentation](self) for the upstream example.
 ///
 /// ```
-/// use three_materials::{ShadowMaterial, ShadowMaterialParameters};
+/// use three_materials::{ShadowMaterial, ShadowMaterialParameters, Material};
 /// use three_math::Color;
 ///
 /// let material = ShadowMaterial::new(ShadowMaterialParameters::default());

@@ -89,7 +89,7 @@ material_parameters! {
 /// See the [module documentation](self) for the upstream example.
 ///
 /// ```
-/// use three_materials::{SpriteMaterial, SpriteMaterialParameters};
+/// use three_materials::{SpriteMaterial, SpriteMaterialParameters, Material};
 /// use three_math::Color;
 ///
 /// let material = SpriteMaterial::new(SpriteMaterialParameters {

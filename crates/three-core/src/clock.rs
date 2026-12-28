@@ -375,6 +375,9 @@ mod tests {
     // Builder-style `update` / `set_timescale` / `connect` return `&mut Self`
     // and are routinely discarded in tests.
     #![allow(unused_results)]
+    // Emptiness assertions are the clearest way to express these checks; the
+    // lint is about failure diagnostics, not correctness.
+    #![allow(clippy::assert_is_empty)]
 
     use super::*;
     use std::thread::sleep;

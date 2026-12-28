@@ -39,8 +39,8 @@
 //! [`AnimationAction::interpolant_settings`] but cannot yet be pushed into the
 //! interpolants. This affects only smooth (Catmull-Rom) tracks; linear,
 //! discrete and quaternion tracks are unaffected. Extending `KeyframeInterpolant`
-//! with a settings accessor would make [`set_endings`](AnimationAction::set_endings)
-//! fully functional.
+//! with a settings accessor would make the internal `set_endings` step fully
+//! functional.
 
 //! JS-parity lint allowlist (the upstream algorithms rely on exact `==`
 //! comparisons, float-to-int loop counts and six independent boolean flags):
@@ -633,6 +633,18 @@ impl AnimationAction {
     #[must_use]
     pub fn loop_mode(&self) -> LoopMode {
         self.loop_mode
+    }
+
+    /// Returns the number of repetitions.
+    #[must_use]
+    pub fn repetitions(&self) -> f32 {
+        self.repetitions
+    }
+
+    /// Returns the blend mode.
+    #[must_use]
+    pub fn blend_mode(&self) -> AnimationBlendMode {
+        self.blend_mode
     }
 
     /// Returns the `clamp_when_finished` flag.

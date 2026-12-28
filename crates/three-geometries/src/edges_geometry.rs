@@ -369,7 +369,11 @@ mod tests {
                 .chunks_exact(3)
                 .map(|chunk| [chunk[0], chunk[1], chunk[2]])
                 .collect(),
-            other => panic!("expected F32 position attribute, got {other:?}"),
+            Some(Attribute::V3(attribute)) => attribute.array.clone(),
+            // An empty source geometry produces no position attribute at all
+            // (mirroring the JavaScript `if (geometry !== null)` guard).
+            None => Vec::new(),
+            other => panic!("expected position attribute, got {other:?}"),
         }
     }
 
@@ -394,11 +398,12 @@ mod tests {
 
     #[test]
     fn edges_geometry_zero_threshold_keeps_all() {
-        // A threshold of 0 keeps every edge of the box.
+        // A threshold of 0 keeps every edge whose face angle >= 0, including
+        // the 6 coplanar face diagonals: 12 box edges + 6 diagonals = 18.
         let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());
         let edges = EdgesGeometry::from_geometry(box_geometry.into_buffer_geometry(), 0.0);
         let positions = positions(&edges.geometry);
-        assert_eq!(positions.len(), 24);
+        assert_eq!(positions.len(), 36);
     }
 
     #[test]

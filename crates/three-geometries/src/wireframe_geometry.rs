@@ -293,17 +293,21 @@ mod tests {
                 .chunks_exact(3)
                 .map(|chunk| [chunk[0], chunk[1], chunk[2]])
                 .collect(),
-            other => panic!("expected F32 position attribute, got {other:?}"),
+            Some(Attribute::V3(attribute)) => attribute.array.clone(),
+            // An empty source geometry produces no position attribute at all.
+            None => Vec::new(),
+            other => panic!("expected position attribute, got {other:?}"),
         }
     }
 
     #[test]
     fn wireframe_geometry_box() {
-        // A box has 12 unique edges.
+        // A box has 12 box edges + 6 coplanar face diagonals = 18 unique
+        // triangle edges (WireframeGeometry does not threshold by angle).
         let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());
         let wireframe = WireframeGeometry::from_geometry(box_geometry.into_buffer_geometry());
         let positions = positions(&wireframe.geometry);
-        assert_eq!(positions.len(), 24); // 12 edges * 2 vertices
+        assert_eq!(positions.len(), 36); // 18 edges * 2 vertices
     }
 
     #[test]
@@ -380,9 +384,9 @@ mod tests {
         let box_geometry = BoxGeometry::new(BoxGeometryParameters::new());
         let wireframe = WireframeGeometry::from_geometry(box_geometry.into_buffer_geometry());
         let _: &BufferGeometry = &wireframe;
-        assert_eq!(wireframe.vertex_count(), 24);
+        assert_eq!(wireframe.vertex_count(), 36);
         let into: BufferGeometry = wireframe.into_buffer_geometry();
-        assert_eq!(into.vertex_count(), 24);
+        assert_eq!(into.vertex_count(), 36);
     }
 
     #[test]

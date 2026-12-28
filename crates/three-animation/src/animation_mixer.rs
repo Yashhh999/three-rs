@@ -2316,3 +2316,956 @@ pub fn handle_key(handle: ObjectHandle) -> u64 {
     let raw = handle.get();
     ((raw.index as u64) << 32) | (raw.generation as u64)
 }
+
+#[cfg(test)]
+mod tests {
+    // Test assertions intentionally use `assert!(x.is_empty())` for readability.
+    #![allow(clippy::assert_is_empty, reason = "readability of the assertions")]
+
+    use super::*;
+    use crate::animation_action::LoopMode;
+    use crate::animation_clip::AnimationBlendMode;
+    use crate::keyframe_track::{
+        KeyframeTrack, NumberKeyframeTrack, QuaternionKeyframeTrack,
+    };
+    use three_core::handle::Handle;
+
+    fn obj(i: u32) -> ObjectHandle {
+        ObjectHandle::from_handle(Handle::new(i, 0))
+    }
+
+    /// A minimal number track used by the tests.
+    fn number_track(name: &str, times: Vec<f32>, values: Vec<f32>) -> KeyframeTrack {
+        KeyframeTrack::Number(
+            NumberKeyframeTrack::new(name, times, values),
+        )
+    }
+
+    /// A minimal quaternion track used by the tests.
+    fn quaternion_track(name: &str, times: Vec<f32>, values: Vec<f32>) -> KeyframeTrack {
+        KeyframeTrack::Quaternion(
+            QuaternionKeyframeTrack::new(name, times, values),
+        )
+    }
+
+    /// A minimal number clip used by the tests.
+    fn number_clip(name: &str, times: &[f32], values: &[f32]) -> AnimationClip {
+        AnimationClip::new(name).with_track(number_track(
+            ".position[x]",
+            times.to_vec(),
+            values.to_vec(),
+        ))
+    }
+
+    // -----------------------------------------------------------------------
+    // slerp_flat / multiply_quaternions_flat
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn slerp_flat_identity_when_equal() {
+        let mut dst = [0.0f32; 4];
+        let src = [1.0f32, 2.0, 3.0, 4.0];
+        slerp_flat(&mut dst, 0, &src, 0, &src, 0, 0.5);
+        assert_eq!(dst, [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn slerp_flat_endpoints() {
+        // 90 degree rotation about Z: identity -> (0,0,sin45,cos45)
+        let a = [0.0f32, 0.0, 0.0, 1.0];
+        let b = [0.0f32, 0.0, 2.0f32.sqrt() / 2.0, 2.0f32.sqrt() / 2.0];
+
+        let mut dst = [0.0f32; 4];
+        slerp_flat(&mut dst, 0, &a, 0, &b, 0, 0.0);
+        assert!((dst[0] - a[0]).abs() < 1e-6);
+        assert!((dst[3] - a[3]).abs() < 1e-6);
+
+        slerp_flat(&mut dst, 0, &a, 0, &b, 0, 1.0);
+        assert!((dst[2] - b[2]).abs() < 1e-6);
+        assert!((dst[3] - b[3]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slerp_flat_midpoint_is_normalized() {
+        let a = [1.0f32, 0.0, 0.0, 0.0];
+        let b = [0.0f32, 1.0, 0.0, 0.0];
+        let mut dst = [0.0f32; 4];
+        slerp_flat(&mut dst, 0, &a, 0, &b, 0, 0.5);
+        let length = (dst[0] * dst[0] + dst[1] * dst[1] + dst[2] * dst[2] + dst[3] * dst[3]).sqrt();
+        assert!((length - 1.0).abs() < 1e-5, "length = {length}");
+        assert!((dst[0] - dst[1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slerp_flat_antipodal_flips_sign() {
+        let a = [1.0f32, 0.0, 0.0, 0.0];
+        let b = [-1.0f32, 0.0, 0.0, 0.0];
+        let mut dst = [0.0f32; 4];
+        slerp_flat(&mut dst, 0, &a, 0, &b, 0, 0.5);
+        // dot < 0 -> b is negated, so the result is close to `a`
+        assert!(dst[0] > 0.99);
+    }
+
+    #[test]
+    fn multiply_quaternions_flat_identity() {
+        let q = [0.25f32, -0.5, 0.75, 0.3];
+        let mut dst = [0.0f32; 4];
+        multiply_quaternions_flat(&mut dst, 0, &q, 0, &[0.0, 0.0, 0.0, 1.0], 0);
+        for i in 0..4 {
+            assert!((dst[i] - q[i]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn multiply_quaternions_flat_matches_hard_coded_product() {
+        let a = [0.1f32, 0.2, 0.3, 0.9];
+        let b = [-0.4f32, 0.5, 0.6, 0.7];
+        let mut dst = [0.0f32; 4];
+        multiply_quaternions_flat(&mut dst, 0, &a, 0, &b, 0);
+
+        // Hand-computed a * b (Three.js quaternion multiplication order).
+        let expected = [-0.32f32, 0.41, 0.88, 0.39];
+        for i in 0..4 {
+            assert!((dst[i] - expected[i]).abs() < 1e-5, "component {i}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // PropertyMixer
+    // -----------------------------------------------------------------------
+
+    fn property_mixer(type_name: &str, value_size: usize) -> PropertyMixer {
+        PropertyMixer::new(
+            PropertyBinding::parse(".position[x]"),
+            type_name,
+            value_size,
+            handle_key(obj(1)),
+            ".position[x]",
+        )
+    }
+
+    #[test]
+    fn property_mixer_new_numeric_layout() {
+        let mixer = property_mixer("number", 1);
+        assert_eq!(mixer.value_size, 1);
+        assert_eq!(mixer.buffer.len(), 5);
+        assert!(!mixer.is_discrete);
+        assert_eq!(mixer.cumulative_weight, 0.0);
+        assert_eq!(mixer.use_count, 0);
+        assert_eq!(mixer.reference_count, 0);
+        assert_eq!(mixer.bound_value, vec![0.0]);
+    }
+
+    #[test]
+    fn property_mixer_new_quaternion_layout() {
+        let mixer = property_mixer("quaternion", 4);
+        assert_eq!(mixer.buffer.len(), 4 * 6);
+        assert_eq!(mixer.work_index, Some(5));
+    }
+
+    #[test]
+    fn property_mixer_new_discrete_layout() {
+        let mixer = property_mixer("bool", 1);
+        assert!(mixer.is_discrete);
+        assert_eq!(mixer.discrete_buffer.len(), 5);
+        assert!(mixer.buffer.is_empty());
+    }
+
+    #[test]
+    fn property_mixer_accumulate_first_weight_copies() {
+        let mut mixer = property_mixer("number", 1);
+        mixer.buffer[0] = 3.0;
+        mixer.accumulate(0, 0.5);
+        assert_eq!(mixer.buffer[1], 3.0);
+        assert_eq!(mixer.cumulative_weight, 0.5);
+    }
+
+    #[test]
+    fn property_mixer_accumulate_blends_weights() {
+        let mut mixer = property_mixer("number", 1);
+
+        mixer.buffer[0] = 10.0;
+        mixer.accumulate(0, 1.0);
+        assert_eq!(mixer.buffer[1], 10.0);
+
+        mixer.buffer[0] = 20.0;
+        mixer.accumulate(0, 1.0);
+        // mix = 1 / 2 -> 10 * 0.5 + 20 * 0.5
+        assert!((mixer.buffer[1] - 15.0).abs() < 1e-5);
+        assert_eq!(mixer.cumulative_weight, 2.0);
+    }
+
+    #[test]
+    fn property_mixer_apply_restores_original_when_weight_below_one() {
+        let mut mixer = property_mixer("number", 1);
+
+        // original = 7
+        mixer.buffer[3] = 7.0;
+        // accu0 = 10, cumulative weight 0.5
+        mixer.buffer[1] = 10.0;
+        mixer.cumulative_weight = 0.5;
+
+        mixer.apply(0);
+        // accu0 := accu0 * (1 - t) + orig * t with t = 1 - 0.5 = 0.5
+        //          = 10 * 0.5 + 7 * 0.5 = 8.5
+        assert!((mixer.buffer[1] - 8.5).abs() < 1e-5);
+        assert_eq!(mixer.cumulative_weight, 0.0);
+    }
+
+    #[test]
+    fn property_mixer_apply_no_change_when_accu_matches() {
+        let mut mixer = property_mixer("number", 1);
+        mixer.buffer[1] = 5.0;
+        mixer.buffer[2] = 5.0;
+        // full weight: no blending against the original state
+        mixer.cumulative_weight = 1.0;
+        mixer.apply(0);
+        assert_eq!(mixer.buffer[1], 5.0);
+    }
+
+    #[test]
+    fn property_mixer_apply_writes_bound_value() {
+        let mut mixer = property_mixer("number", 1);
+        mixer.buffer[1] = 5.0;
+        mixer.buffer[2] = 5.0;
+        mixer.cumulative_weight = 1.0;
+        mixer.apply(0);
+        assert_eq!(mixer.bound_value, vec![5.0]);
+    }
+
+    #[test]
+    fn property_mixer_accumulate_additive_numeric() {
+        let mut mixer = property_mixer("number", 1);
+
+        mixer.buffer[0] = 2.0;
+        mixer.accumulate_additive(0.5);
+        // identity is 0 -> add = 0 + 2 * 0.5 = 1
+        assert!((mixer.buffer[4] - 1.0).abs() < 1e-5);
+        assert_eq!(mixer.cumulative_weight_additive, 0.5);
+
+        mixer.buffer[0] = 4.0;
+        mixer.accumulate_additive(0.5);
+        assert!((mixer.buffer[4] - 3.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn property_mixer_accumulate_additive_quaternion_identity() {
+        let mut mixer = property_mixer("quaternion", 4);
+        mixer.buffer[0..4].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
+        mixer.accumulate_additive(1.0);
+        // identity quaternion is (0,0,0,1)
+        assert!((mixer.buffer[16] - 0.0).abs() < 1e-5);
+        assert!((mixer.buffer[19] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn property_mixer_save_and_restore_original_state() {
+        let mut mixer = property_mixer("number", 1);
+        mixer.bound_value = vec![42.0];
+        // `save_original_state` reads the bound property into the `orig` region
+        // and then copies `orig` into both accus.
+        mixer.save_original_state();
+        assert_eq!(mixer.buffer[3], 42.0);
+        assert_eq!(mixer.buffer[1], 42.0);
+        assert_eq!(mixer.buffer[2], 42.0);
+        assert_eq!(mixer.cumulative_weight, 0.0);
+        assert_eq!(mixer.cumulative_weight_additive, 0.0);
+
+        mixer.restore_original_state();
+        assert_eq!(mixer.bound_value, vec![42.0]);
+    }
+
+    #[test]
+    fn property_mixer_discrete_select() {
+        let mut mixer = property_mixer("bool", 1);
+        mixer.discrete_buffer[0] = MixerValue::Boolean(true);
+        mixer.accumulate(0, 1.0);
+        assert_eq!(mixer.discrete_buffer[1], MixerValue::Boolean(true));
+    }
+
+    #[test]
+    fn property_mixer_slerp_in_place() {
+        let mut mixer = property_mixer("quaternion", 4);
+        // accu0 = identity, incoming = 90deg about Z
+        mixer.buffer[4..8].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
+        mixer.buffer[0..4]
+            .copy_from_slice(&[0.0, 0.0, 2.0f32.sqrt() / 2.0, 2.0f32.sqrt() / 2.0]);
+        mixer.accumulate(0, 1.0);
+        // cumulative weight was 0 -> copy, so accu0 == incoming
+        assert!((mixer.buffer[6] - 2.0f32.sqrt() / 2.0).abs() < 1e-6);
+    }
+
+    // -----------------------------------------------------------------------
+    // AnimationMixer
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn mixer_new_defaults() {
+        let mixer = AnimationMixer::new();
+        assert_eq!(mixer.time(), 0.0);
+        assert_eq!(mixer.time_scale(), 1.0);
+        assert_eq!(mixer.stats_actions_total(), 0);
+        assert_eq!(mixer.stats_actions_in_use(), 0);
+        assert_eq!(mixer.stats_bindings_total(), 0);
+        assert_eq!(mixer.stats_bindings_in_use(), 0);
+        assert_eq!(mixer.stats_control_interpolants_total(), 0);
+        assert_eq!(mixer.stats_control_interpolants_in_use(), 0);
+        assert!(mixer.existing_action(&number_clip("a", &[0.0], &[0.0])).is_none());
+    }
+
+    #[test]
+    fn mixer_with_root() {
+        let mixer = AnimationMixer::with_root(obj(7));
+        assert_eq!(mixer.get_root(), obj(7));
+    }
+
+    #[test]
+    fn mixer_clip_action_caches_by_clip_uuid() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+
+        let a = mixer.clip_action(&clip);
+        let b = mixer.clip_action(&clip);
+
+        assert_eq!(a.get_clip().uuid, b.get_clip().uuid);
+        assert_eq!(mixer.stats_actions_total(), 1);
+        assert_eq!(mixer.stats_actions_in_use(), 1);
+
+        let existing = mixer.existing_action(&clip).expect("action");
+        assert_eq!(existing.get_clip().uuid, a.get_clip().uuid);
+    }
+
+    #[test]
+    fn mixer_existing_action_before_creation() {
+        let mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        assert!(mixer.existing_action(&clip).is_none());
+    }
+
+    #[test]
+    fn mixer_clip_action_distinct_clips_are_distinct() {
+        let mut mixer = AnimationMixer::new();
+        let a = number_clip("a", &[0.0, 1.0], &[0.0, 1.0]);
+        let b = number_clip("b", &[0.0, 1.0], &[0.0, 1.0]);
+
+        let _action_a = mixer.clip_action(&a);
+        let _action_b = mixer.clip_action(&b);
+        assert_eq!(mixer.stats_actions_total(), 2);
+    }
+
+    #[test]
+    fn mixer_stop_all_action() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+
+        let _action = mixer.clip_action(&clip);
+        assert_eq!(mixer.stats_actions_in_use(), 1);
+
+        mixer.stop_all_action();
+        assert_eq!(mixer.stats_actions_in_use(), 0);
+        assert_eq!(mixer.stats_bindings_in_use(), 0);
+    }
+
+    #[test]
+    fn mixer_update_advances_time() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.update(0.5);
+        assert!((mixer.time() - 0.5).abs() < 1e-6);
+
+        mixer.update(0.25);
+        assert!((mixer.time() - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixer_update_without_actions() {
+        let mut mixer = AnimationMixer::new();
+        mixer.update(1.0);
+        assert_eq!(mixer.time(), 1.0);
+        assert_eq!(mixer.stats_actions_in_use(), 0);
+    }
+
+    #[test]
+    fn mixer_time_scale() {
+        let mut mixer = AnimationMixer::new();
+        // a two-second clip so that one second of playback does not wrap
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.set_time_scale(2.0);
+        mixer.update(0.5);
+        assert_eq!(mixer.time(), 1.0);
+
+        // time_scale 0 pauses everything
+        mixer.set_time_scale(0.0);
+        mixer.update(1.0);
+        assert_eq!(mixer.time(), 1.0);
+    }
+
+    #[test]
+    fn mixer_set_time() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.update(0.5);
+        assert!((mixer.time() - 0.5).abs() < 1e-6);
+
+        mixer.set_time(0.25);
+        assert!((mixer.time() - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixer_uncache_clip() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+
+        let _action = mixer.clip_action(&clip);
+        assert_eq!(mixer.stats_actions_total(), 1);
+
+        mixer.stop_all_action();
+        mixer.uncache_clip(&clip);
+
+        assert_eq!(mixer.stats_actions_total(), 0);
+        assert!(mixer.existing_action(&clip).is_none());
+        assert_eq!(mixer.stats_bindings_total(), 0);
+    }
+
+    #[test]
+    fn mixer_uncache_action() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+
+        let _action = mixer.clip_action(&clip);
+        mixer.stop_all_action();
+
+        mixer.uncache_action(&clip);
+        assert_eq!(mixer.stats_actions_total(), 0);
+        assert!(mixer.existing_action(&clip).is_none());
+    }
+
+    #[test]
+    fn mixer_uncache_root() {
+        let mut mixer = AnimationMixer::with_root(obj(3));
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+
+        let _action = mixer.clip_action(&clip);
+        mixer.stop_all_action();
+
+        mixer.uncache_root(obj(3));
+        assert_eq!(mixer.stats_actions_total(), 0);
+        assert_eq!(mixer.stats_bindings_total(), 0);
+    }
+
+    #[test]
+    fn mixer_multiple_actions_weight() {
+        let mut mixer = AnimationMixer::new();
+        let clip_a = number_clip("a", &[0.0, 2.0], &[0.0, 1.0]);
+        let clip_b = number_clip("b", &[0.0, 2.0], &[0.0, 1.0]);
+
+        let _action_a = mixer.clip_action(&clip_a);
+        let _action_b = mixer.clip_action(&clip_b);
+
+        assert_eq!(mixer.stats_actions_in_use(), 2);
+
+        mixer.with_action(0, |action| {
+            action.set_effective_weight(0.25);
+        });
+        mixer.with_action(1, |action| {
+            action.set_effective_weight(0.75);
+        });
+
+        mixer.update(0.5);
+        assert_eq!(mixer.stats_actions_in_use(), 2);
+
+        let weight_a = mixer
+            .action(0)
+            .map_or(0.0, |action| action.get_effective_weight());
+        let weight_b = mixer
+            .action(1)
+            .map_or(0.0, |action| action.get_effective_weight());
+        assert!((weight_a - 0.25).abs() < 1e-6);
+        assert!((weight_b - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixer_action_play_pause_stop_reset() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            assert!(action.is_running());
+            action.set_paused(true);
+        });
+        assert!(!mixer.action(0).expect("action").is_running());
+
+        mixer.with_action(0, |action| {
+            action.set_paused(false);
+        });
+        assert!(mixer.action(0).expect("action").is_running());
+
+        mixer.with_action(0, |action| {
+            action.stop();
+        });
+        assert!(!mixer.action(0).expect("action").is_scheduled());
+        assert_eq!(mixer.action(0).expect("action").time(), 0.0);
+        assert!(mixer.action(0).expect("action").enabled());
+    }
+
+    #[test]
+    fn mixer_action_set_loop_once() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.set_loop(LoopMode::Once, 1.0);
+        });
+
+        mixer.update(2.0);
+        let action = mixer.action(0).expect("action");
+        // LoopOnce clamps at the duration and disables the action
+        assert!((action.time() - 1.0).abs() < 1e-6);
+        assert!(!action.enabled());
+    }
+
+    #[test]
+    fn mixer_action_clamp_when_finished() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.set_loop(LoopMode::Once, 1.0);
+            action.set_clamp_when_finished(true);
+        });
+
+        mixer.update(2.0);
+        let action = mixer.action(0).expect("action");
+        assert!((action.time() - 1.0).abs() < 1e-6);
+        assert!(action.paused());
+        assert!(action.enabled());
+    }
+
+    #[test]
+    fn mixer_action_set_duration() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.set_duration(2.0);
+        });
+        assert!((mixer.action(0).expect("action").time_scale() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixer_action_sync_with() {
+        let mut mixer = AnimationMixer::new();
+        let clip_a = number_clip("a", &[0.0, 2.0], &[0.0, 1.0]);
+        let clip_b = number_clip("b", &[0.0, 2.0], &[0.0, 1.0]);
+
+        let _action_a = mixer.clip_action(&clip_a);
+        let _action_b = mixer.clip_action(&clip_b);
+
+        mixer.update(0.4);
+        mixer.with_action(0, |action| {
+            action.set_time_scale(2.0);
+        });
+        let source = mixer.action(0).expect("action");
+        mixer.with_action(1, |action| {
+            action.sync_with(&source);
+        });
+        let action_b = mixer.action(1).expect("action");
+        assert!((action_b.time_scale() - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixer_action_fade_in_out() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.fade_in(1.0);
+        });
+
+        mixer.update(0.5);
+        let weight = mixer
+            .action(0)
+            .map_or(0.0, |action| action.get_effective_weight());
+        assert!((weight - 0.5).abs() < 1e-4);
+
+        mixer.update(0.6);
+        let weight = mixer
+            .action(0)
+            .map_or(0.0, |action| action.get_effective_weight());
+        assert!((weight - 1.0).abs() < 1e-4);
+
+        mixer.with_action(0, |action| {
+            action.fade_out(1.0);
+        });
+        mixer.update(1.1);
+        assert!(!mixer.action(0).expect("action").enabled());
+    }
+
+    #[test]
+    fn mixer_action_warp_and_halt() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.warp(1.0, 0.0, 1.0);
+        });
+        mixer.update(1.5);
+        assert!(mixer.action(0).expect("action").paused());
+    }
+
+    #[test]
+    fn mixer_action_start_at() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 2.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.start_at(1.0);
+        });
+
+        mixer.update(0.5);
+        assert_eq!(mixer.action(0).expect("action").time(), 0.0);
+
+        mixer.update(0.5);
+        assert!((mixer.action(0).expect("action").time() - 0.0).abs() < 1e-6);
+
+        mixer.update(0.5);
+        assert!((mixer.action(0).expect("action").time() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixer_action_events() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        mixer.with_action(0, |action| {
+            action.set_loop(LoopMode::Once, 1.0);
+        });
+
+        let finished = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&finished);
+        let id = mixer.add_event_listener(AnimationEventType::Finished, Box::new(move |event| {
+            sink.borrow_mut().push(event.direction);
+        }));
+        assert!(mixer.has_event_listener(AnimationEventType::Finished, id));
+
+        mixer.update(2.0);
+        assert_eq!(*finished.borrow(), vec![1.0]);
+
+        assert!(mixer.remove_event_listener(AnimationEventType::Finished, id));
+        assert!(!mixer.has_event_listener(AnimationEventType::Finished, id));
+    }
+
+    #[test]
+    fn mixer_loop_event() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        let loops = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&loops);
+        let _listener_id = mixer.add_event_listener(AnimationEventType::Loop, Box::new(move |event| {
+            sink.borrow_mut().push(event.loop_delta);
+        }));
+
+        mixer.update(2.5);
+        let observed = loops.borrow().clone();
+        assert!(!observed.is_empty());
+        assert!(observed.iter().all(|d| *d > 0.0));
+    }
+
+    #[test]
+    fn mixer_action_getters() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+
+        let action = mixer.action(0).expect("action");
+        assert_eq!(action.get_clip().name, "walk");
+        assert_eq!(action.local_root(), Some(obj(0)));
+        assert_eq!(action.loop_mode(), LoopMode::Repeat);
+        assert_eq!(action.repetitions, f32::INFINITY);
+        assert!(!action.clamp_when_finished());
+        assert!(!action.zero_slerp());
+        assert_eq!(action.weight(), 1.0);
+        assert_eq!(action.time_scale(), 1.0);
+        assert!(action.enabled());
+        assert!(!action.paused());
+        assert_eq!(action.interpolant_count(), 1);
+    }
+
+    #[test]
+    fn mixer_action_debug() {
+        let mut mixer = AnimationMixer::new();
+        let clip = number_clip("walk", &[0.0, 1.0], &[0.0, 1.0]);
+        let _action = mixer.clip_action(&clip);
+        let debug = format!("{:?}", mixer.action(0).expect("action"));
+        assert!(debug.contains("AnimationAction"));
+        assert!(debug.contains("walk"));
+    }
+
+    #[test]
+    fn mixer_debug() {
+        let mixer = AnimationMixer::new();
+        let debug = format!("{mixer:?}");
+        assert!(debug.contains("AnimationMixer"));
+    }
+
+    #[test]
+    fn mixer_default() {
+        let mixer = AnimationMixer::default();
+        assert_eq!(mixer.time(), 0.0);
+    }
+
+    #[test]
+    fn mixer_with_action_returns_false_for_missing_index() {
+        let mut mixer = AnimationMixer::new();
+        assert!(!mixer.with_action(0, |_| {}));
+        assert!(mixer.action(0).is_none());
+    }
+
+    #[test]
+    fn control_interpolant_evaluate() {
+        let mut interpolant = ControlInterpolant::new();
+        interpolant.parameter_positions = [0.0, 1.0];
+        interpolant.sample_values = [10.0, 20.0];
+        assert!((interpolant.evaluate(0.0) - 10.0).abs() < 1e-6);
+        assert!((interpolant.evaluate(0.5) - 15.0).abs() < 1e-6);
+        assert!((interpolant.evaluate(1.0) - 20.0).abs() < 1e-6);
+        assert_eq!(interpolant.result_buffer[0], 20.0);
+    }
+
+    #[test]
+    fn control_interpolant_degenerate_interval() {
+        let mut interpolant = ControlInterpolant::new();
+        interpolant.parameter_positions = [1.0, 1.0];
+        interpolant.sample_values = [10.0, 20.0];
+        assert_eq!(interpolant.evaluate(1.0), 10.0);
+    }
+
+    // -----------------------------------------------------------------------
+    // AnimationUtils
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn animation_utils_get_keyframe_order() {
+        let times = [1.0f32, 0.0, 2.0, 0.5];
+        let order = get_keyframe_order(&times);
+        assert_eq!(order, vec![1, 3, 0, 2]);
+    }
+
+    #[test]
+    fn animation_utils_get_keyframe_order_empty() {
+        assert!(get_keyframe_order(&[]).is_empty());
+    }
+
+    #[test]
+    fn animation_utils_sorted_array() {
+        let values = [10.0f32, 11.0, 20.0, 21.0, 30.0, 31.0];
+        let order = [2, 0, 1];
+        let sorted = sorted_array(&values, 2, &order);
+        assert_eq!(sorted, vec![30.0, 31.0, 10.0, 11.0, 20.0, 21.0]);
+    }
+
+    #[test]
+    fn animation_utils_has_tangents() {
+        assert!(!has_tangents(None, None));
+        assert!(!has_tangents(Some(&[0.0]), None));
+        assert!(has_tangents(Some(&[0.0]), Some(&[0.0])));
+    }
+
+    #[test]
+    fn animation_utils_convert_array() {
+        let source = [1.0f32, 2.0, 3.0];
+        let converted = convert_array(&source);
+        assert_eq!(converted, vec![1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn animation_utils_is_typed_array() {
+        let values = vec![1.0f32, 2.0];
+        assert!(is_typed_array(&values));
+        let text = vec!["a".to_string()];
+        assert!(!is_typed_array(&text));
+    }
+
+    #[test]
+    fn animation_utils_subclip() {
+        let clip = AnimationClip::new("source").with_track(number_track(
+            ".position[x]",
+            vec![0.0, 1.0, 2.0, 3.0],
+            vec![0.0, 10.0, 20.0, 30.0],
+        ));
+
+        let sub = subclip(&clip, "sub", 1.0, 3.0, 1.0);
+        assert_eq!(sub.name, "sub");
+        assert_eq!(sub.tracks.len(), 1);
+        // frames 1 and 2 are kept (endFrame is exclusive), shifted to start at 0
+        assert_eq!(sub.tracks[0].times(), &[0.0, 1.0]);
+        assert_eq!(sub.tracks[0].values(), &[10.0, 20.0]);
+    }
+
+    #[test]
+    fn animation_utils_subclip_empty() {
+        let clip = number_clip("source", &[0.0, 1.0], &[0.0, 1.0]);
+        let sub = subclip(&clip, "sub", 5.0, 10.0, 1.0);
+        assert!(sub.tracks.is_empty());
+    }
+
+    #[test]
+    fn animation_utils_make_clip_additive_number() {
+        let mut clip = AnimationClip::new("source").with_track(number_track(
+            ".position[x]",
+            vec![0.0, 1.0, 2.0],
+            vec![10.0, 20.0, 30.0],
+        ));
+
+        let result = make_clip_additive(&mut clip, 0.0, None, 1.0);
+        assert_eq!(result.blend_mode, AnimationBlendMode::Additive);
+        // reference value at frame 0 is 10 -> subtract from every keyframe
+        assert_eq!(result.tracks[0].values(), &[0.0, 10.0, 20.0]);
+    }
+
+    #[test]
+    fn animation_utils_make_clip_additive_reference_clip() {
+        let reference = AnimationClip::new("ref").with_track(number_track(
+            ".position[x]",
+            vec![0.0, 1.0],
+            vec![100.0, 200.0],
+        ));
+        let mut target = AnimationClip::new("target").with_track(number_track(
+            ".position[x]",
+            vec![0.0, 1.0],
+            vec![10.0, 20.0],
+        ));
+
+        let result = make_clip_additive(&mut target, 0.0, Some(&reference), 1.0);
+        assert_eq!(result.blend_mode, AnimationBlendMode::Additive);
+        // a single reference value (100 at frame 0) is subtracted from every keyframe
+        assert_eq!(result.tracks[0].values(), &[-90.0, -80.0]);
+    }
+
+    #[test]
+    fn animation_utils_make_clip_additive_interpolated_reference() {
+        // reference frame 0.5 falls between keyframes -> interpolated value 15
+        let mut clip = AnimationClip::new("source").with_track(number_track(
+            ".position[x]",
+            vec![0.0, 1.0],
+            vec![10.0, 20.0],
+        ));
+
+        let result = make_clip_additive(&mut clip, 0.5, None, 1.0);
+        assert_eq!(result.tracks[0].values(), &[-5.0, 5.0]);
+    }
+
+    #[test]
+    fn animation_utils_make_clip_additive_non_positive_fps() {
+        let mut clip = number_clip("source", &[0.0, 1.0], &[10.0, 20.0]);
+        let result = make_clip_additive(&mut clip, 0.0, None, 0.0);
+        assert_eq!(result.tracks[0].values(), &[0.0, 10.0]);
+    }
+
+    #[test]
+    fn animation_utils_make_clip_additive_quaternion() {
+        // 90 degree rotation about Z at frame 0, identity at frame 1.
+        let s = 2.0f32.sqrt() / 2.0;
+        let mut clip = AnimationClip::new("source").with_track(quaternion_track(
+            ".quaternion",
+            vec![0.0, 1.0],
+            vec![0.0, 0.0, s, s, 0.0, 0.0, 0.0, 1.0],
+        ));
+
+        let result = make_clip_additive(&mut clip, 0.0, None, 1.0);
+        assert_eq!(result.blend_mode, AnimationBlendMode::Additive);
+        // q * conjugate(q) == identity for the first keyframe
+        let values = result.tracks[0].values();
+        assert!((values[0] - 0.0).abs() < 1e-5);
+        assert!((values[1] - 0.0).abs() < 1e-5);
+        assert!((values[2] - 0.0).abs() < 1e-5);
+        assert!((values[3] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn animation_utils_flatten_json() {
+        struct Key {
+            time: f32,
+            value: Option<f32>,
+        }
+        impl JsonKeyframe for Key {
+            fn time(&self) -> f32 {
+                self.time
+            }
+            fn value(&self, _property: &str) -> Option<JsonValue> {
+                self.value.map(JsonValue::Scalar)
+            }
+        }
+
+        let keys = [
+            Key {
+                time: 0.0,
+                value: None,
+            },
+            Key {
+                time: 1.0,
+                value: Some(5.0),
+            },
+            Key {
+                time: 2.0,
+                value: Some(6.0),
+            },
+        ];
+
+        let mut times = Vec::new();
+        let mut values = Vec::new();
+        flatten_json(&keys, &mut times, &mut values, "x");
+        assert_eq!(times, vec![1.0, 2.0]);
+        assert_eq!(values, vec![5.0, 6.0]);
+    }
+
+    #[test]
+    fn animation_utils_flatten_json_no_data() {
+        struct Key {
+            time: f32,
+        }
+        impl JsonKeyframe for Key {
+            fn time(&self) -> f32 {
+                self.time
+            }
+            fn value(&self, _property: &str) -> Option<JsonValue> {
+                None
+            }
+        }
+
+        let keys = [Key { time: 0.0 }, Key { time: 1.0 }];
+        let mut times = Vec::new();
+        let mut values = Vec::new();
+        flatten_json(&keys, &mut times, &mut values, "x");
+        assert!(times.is_empty());
+        assert!(values.is_empty());
+    }
+
+    // -----------------------------------------------------------------------
+    // handle_key
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn handle_key_is_unique() {
+        let a = obj(1);
+        let b = obj(2);
+        assert_ne!(handle_key(a), handle_key(b));
+        assert_eq!(handle_key(a), handle_key(a));
+    }
+}

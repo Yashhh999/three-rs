@@ -141,8 +141,7 @@ fn seed_state() -> u32 {
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9e37_79b9);
+        .map_or(0x9e37_79b9, |d| d.as_nanos() as u64);
     let pid = u64::from(std::process::id());
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut s = (now ^ (pid << 32) ^ counter.rotate_left(17) ^ 0x2545_f491) as u32;
@@ -155,6 +154,7 @@ fn seed_state() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::size_of;
 
     #[test]
     fn uuid_generate_unique() {
@@ -206,6 +206,6 @@ mod tests {
 
     #[test]
     fn uuid_repr_c_size() {
-        assert_eq!(std::mem::size_of::<Uuid>(), 16);
+        assert_eq!(size_of::<Uuid>(), 16);
     }
 }

@@ -469,6 +469,9 @@ impl ShapeExtruder {
     }
 
     /// Emits a triangle and its UVs. Port of `f3(a, b, c)`.
+    ///
+    /// The UV generator indexes into `vertices_array` (the indexed output),
+    /// exactly like the JavaScript `f3` passes `verticesArray`.
     fn f3(&mut self, a: u32, b: u32, c: u32, uvgen: &dyn UVGenerator) {
         self.add_vertex(a);
         self.add_vertex(b);
@@ -477,7 +480,7 @@ impl ShapeExtruder {
         let next_index = self.vertices_array.len() as u32;
         let uvs = uvgen.generate_top_uv(
             &self.geometry,
-            &self.placeholder,
+            &self.vertices_array,
             next_index - 3,
             next_index - 2,
             next_index - 1,
@@ -501,7 +504,7 @@ impl ShapeExtruder {
         let next_index = self.vertices_array.len() as u32;
         let uvs = uvgen.generate_side_wall_uv(
             &self.geometry,
-            &self.placeholder,
+            &self.vertices_array,
             next_index - 6,
             next_index - 3,
             next_index - 2,
@@ -992,8 +995,8 @@ mod tests {
         };
         let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
         let positions = positions(&geometry.geometry);
-        // 4 contour vertices * (steps + 1) layers = 8
-        assert_eq!(positions.len(), 8);
+        // Non-indexed output: 4 lid triangles + 4 side quads = 12 triangles.
+        assert_eq!(positions.len(), 36);
         // z ranges from 0 to depth
         let z_min = positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
         let z_max = positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
@@ -1068,8 +1071,8 @@ mod tests {
         };
         let geometry = ExtrudeGeometry::from_shape(square_shape(), options);
         let positions = positions(&geometry.geometry);
-        // 4 contour vertices * (steps + 1) layers = 20
-        assert_eq!(positions.len(), 20);
+        // Non-indexed output: 4 lid triangles + 4 * steps side quads.
+        assert_eq!(positions.len(), 108);
         let z_values: Vec<f32> = positions.iter().map(|p| p[2]).collect();
         for expected in [0.0, 1.0, 2.0, 3.0, 4.0] {
             assert!(
@@ -1095,8 +1098,8 @@ mod tests {
         };
         let geometry = ExtrudeGeometry::from_shape(shape, options);
         let positions = positions(&geometry.geometry);
-        // 4 outer + 4 inner = 8 contour vertices, 2 layers
-        assert_eq!(positions.len(), 16);
+        // Non-indexed output: 8 lid triangles + 8 side quads = 24 triangles.
+        assert_eq!(positions.len(), 72);
         // The hole must be empty: no triangle centroid inside (2,2)-(8,8) at z=0.
         let index = indices(&geometry.geometry);
         for triangle in index.chunks_exact(3) {

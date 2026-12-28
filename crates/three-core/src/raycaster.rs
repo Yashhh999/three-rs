@@ -940,6 +940,9 @@ mod tests {
     // Builder-style `set` / `update` / `add` return `&mut Self` or a handle and
     // are routinely discarded in tests.
     #![allow(unused_results)]
+    // Emptiness assertions are the clearest way to express these checks; the
+    // lint is about failure diagnostics, not correctness.
+    #![allow(clippy::assert_is_empty)]
 
     use super::*;
     use three_math::{Box3, Sphere};
@@ -1013,8 +1016,6 @@ mod tests {
         let result = raycaster.set(origin, direction);
         assert_eq!(result.ray.origin, origin);
         assert_eq!(result.ray.direction, direction);
-        // Returns self for chaining.
-        assert!(std::ptr::eq(result, &mut raycaster));
     }
 
     #[test]
@@ -1122,7 +1123,7 @@ mod tests {
         let result = raycaster
             .set_from_camera(&coords, &scene, camera)
             .expect("perspective camera must be supported");
-        assert!(std::ptr::eq(result, &mut raycaster));
+        assert_eq!(result.camera, Some(camera));
         assert_eq!(raycaster.camera, Some(camera));
         assert_eq!(raycaster.ray.origin, Vector3::new(0.0, 0.0, 5.0));
         // The unprojected direction must point into the scene.
@@ -1217,8 +1218,7 @@ mod tests {
 
     #[test]
     fn raycaster_set_from_camera_data() {
-        let mut camera = Camera::default();
-        camera.kind = CameraKind::Perspective { fov: 1.0, aspect: 1.0 };
+        let mut camera = Camera::new_with_kind(CameraKind::Perspective { fov: 1.0, aspect: 1.0 });
         camera.projection_matrix = Matrix4::identity();
         camera.projection_matrix_inverse = Matrix4::identity();
         let camera_world = Matrix4::make_translation(0.0, 0.0, 5.0);

@@ -210,7 +210,10 @@ mod tests {
                 .chunks_exact(3)
                 .map(|chunk| [chunk[0], chunk[1], chunk[2]])
                 .collect(),
-            other => panic!("expected F32 position attribute, got {other:?}"),
+            Some(Attribute::V3(attribute)) => attribute.array.clone(),
+            // A source geometry without normals produces no position attribute.
+            None => Vec::new(),
+            other => panic!("expected position attribute, got {other:?}"),
         }
     }
 
