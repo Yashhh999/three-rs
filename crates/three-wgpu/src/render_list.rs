@@ -467,6 +467,13 @@ impl RenderList {
         batch_instanced(&self.opaque)
     }
 
+    /// Alias of [`RenderList::batch_instanced`] for callers that prefer the
+    /// plural noun form.
+    #[must_use]
+    pub fn instanced_batches(&self) -> Vec<InstancedBatch<'_>> {
+        self.batch_instanced()
+    }
+
     /// Pushes a light handle (upstream `RenderList#pushLight`).
     pub fn push_light(&mut self, light: LightHandle) {
         self.lights.push(light);

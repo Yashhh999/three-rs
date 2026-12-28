@@ -42,6 +42,8 @@
 //! cargo test --example morph_targets           # headless verification test
 //! ```
 
+#![allow(clippy::float_cmp)] // exact f32 equality is intentional (Three.js parity)
+
 use std::path::{Path, PathBuf};
 
 use three_core::{Background, Camera, CameraKind, LightKind, Mesh, Scene};
@@ -499,6 +501,24 @@ fn positions_of(geometry: &BufferGeometry) -> Vec<[f32; 3]> {
     }
 }
 
+/// Extracts a `V3` attribute as `xyz` triples (empty for any other layout).
+fn attribute_positions(attribute: &Attribute) -> Vec<[f32; 3]> {
+    if let Attribute::V3(attribute) = attribute {
+        attribute.as_slice().to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Extracts the `"position"` morph attributes as `xyz` triples.
+fn morph_positions(geometry: &BufferGeometry) -> Vec<Vec<[f32; 3]>> {
+    geometry
+        .morph_attributes
+        .get("position")
+        .map(|attributes| attributes.iter().map(attribute_positions).collect())
+        .unwrap_or_default()
+}
+
 /// `"pulse"` morph target: radial expansion (`base × factor`).
 fn pulse_morph(base: &[[f32; 3]], factor: f32) -> Vec<[f32; 3]> {
     base.iter()
@@ -564,19 +584,7 @@ fn blend_morph(
 fn bake_morph(base: &BufferGeometry, influences: &[f32]) -> BufferGeometry {
     let mut geometry = base.clone();
     let base_positions = positions_of(base);
-    let morphs: Vec<Vec<[f32; 3]>> = base
-        .morph_attributes
-        .get("position")
-        .map(|attributes| {
-            attributes
-                .iter()
-                .map(|attribute| match attribute {
-                    Attribute::V3(attribute) => attribute.as_slice().to_vec(),
-                    _ => Vec::new(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let morphs = morph_positions(base);
     let blended = blend_morph(&base_positions, &morphs, influences);
     geometry.set_attribute("position", Attribute::V3(BufferAttribute::new(blended, 3)));
     geometry.compute_vertex_normals();
@@ -698,16 +706,7 @@ mod tests {
     fn test_blend_zero_influences() {
         let geometry = build_morph_geometry();
         let base = positions_of(&geometry);
-        let morphs: Vec<Vec<[f32; 3]>> = geometry
-            .morph_attributes
-            .get("position")
-            .expect("morphs")
-            .iter()
-            .map(|attribute| match attribute {
-                Attribute::V3(attribute) => attribute.as_slice().to_vec(),
-                _ => Vec::new(),
-            })
-            .collect();
+        let morphs = morph_positions(&geometry);
         let blended = blend_morph(&base, &morphs, &[0.0, 0.0]);
         assert_eq!(blended, base);
     }
@@ -717,16 +716,7 @@ mod tests {
     fn test_blend_unit_influences() {
         let geometry = build_morph_geometry();
         let base = positions_of(&geometry);
-        let morphs: Vec<Vec<[f32; 3]>> = geometry
-            .morph_attributes
-            .get("position")
-            .expect("morphs")
-            .iter()
-            .map(|attribute| match attribute {
-                Attribute::V3(attribute) => attribute.as_slice().to_vec(),
-                _ => Vec::new(),
-            })
-            .collect();
+        let morphs = morph_positions(&geometry);
         let pulse = blend_morph(&base, &morphs, &[1.0, 0.0]);
         assert_eq!(pulse, morphs[0], "pulse influence must select the pulse target");
         let twist = blend_morph(&base, &morphs, &[0.0, 1.0]);

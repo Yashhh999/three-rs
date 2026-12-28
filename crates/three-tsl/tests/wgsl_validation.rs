@@ -2265,7 +2265,7 @@ fn lights_node_all_kinds_validate() {
             .with_intensity(2.0)
             .with_matrix_world(Matrix4::make_translation(1.0, 2.0, 3.0));
         let mut lights_node = LightsNode::new();
-        lights_node.set_lights(vec![light]);
+        let _ = lights_node.set_lights(vec![light]);
         let mut context = LightingContext::new();
         context.normal_view = Vector3::new(0.0, 1.0, 0.0);
         context.view_direction = Vector3::new(0.0, 0.0, 1.0);

@@ -39,10 +39,13 @@
 //! ```
 //!
 //! The interactive mode is a real-time animation loop over the headless
-//! renderer (orbit camera, PNG snapshots). The v0.2.0 `winit` surface
-//! (`three-wgpu` objective 3) is not yet wired into any crate manifest, so a
-//! native window cannot be opened from this example yet; see
-//! `.three-rs/JOURNAL.md` decision D-008 (headless-first renderer).
+//! renderer (orbit camera, PNG snapshots). `winit` is a dependency of
+//! `three-wgpu` (agent 19's `window` module) but not of `three-addons`, so a
+//! native window cannot be opened from this example without a manifest change;
+//! see `.three-rs/JOURNAL.md` decision D-008 (headless-first renderer) and the
+//! agent-48 report.
+
+#![allow(clippy::float_cmp)] // exact f32 equality is intentional (Three.js parity)
 
 use std::path::{Path, PathBuf};
 

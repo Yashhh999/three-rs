@@ -1182,11 +1182,11 @@ pub fn tone_mapping_wgsl(mode: ToneMappingMode) -> String {
     );
     write!(
         wgsl,
-        "    let rgb = tsl_tone_mapping_dispatch( {}u, color.rgb, tone_mapping_exposure );\n",
+        "    let rgb = tsl_tone_mapping_dispatch( {}u, color.rgb, tone_mapping_exposure );",
         mode.to_three_js()
     )
     .expect("writing to a String is infallible");
-    wgsl.push_str("    return vec4<f32>( rgb, color.a );\n}\n");
+    wgsl.push_str("\n    return vec4<f32>( rgb, color.a );\n}\n");
     wgsl
 }
 

@@ -174,9 +174,7 @@ pub struct BoneInfluence {
 /// Each component indexes a `mat4` in the bone-matrix storage buffer. The
 /// layout is `#[repr(C)]` and `bytemuck::Pod` so it can be uploaded to the
 /// GPU as a `vec4<u32>` / `uvec4` without a copy.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct SkinIndices {
     /// First bone index (three.js `skinIndex.x`).
@@ -230,9 +228,7 @@ impl From<SkinIndices> for [u32; 4] {
 ///
 /// The layout is `#[repr(C)]` and `bytemuck::Pod` so it can be uploaded to the
 /// GPU as a `vec4<f32>` without a copy.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct SkinWeights {
     /// First weight (three.js `skinWeight.x`).
@@ -799,9 +795,7 @@ pub fn skinning_normal(
 /// * [`ComputeError::Kernel`] — `weights` is not a multiple of 4.
 pub fn normalize_skin_weights(weights: &mut [f32]) -> ComputeResult<()> {
     if weights.len() % SKIN_INFLUENCES != 0 {
-        return Err(ComputeError::Kernel(
-            "weights must be flat vec4".into(),
-        ));
+        return Err(ComputeError::Kernel("weights must be flat vec4".into()));
     }
     use rayon::prelude::*;
     weights.par_chunks_mut(SKIN_INFLUENCES).for_each(|w| {
@@ -838,9 +832,7 @@ pub fn compute_bone_matrices(
         .checked_mul(16)
         .ok_or_else(|| ComputeError::Kernel("bone count overflow".into()))?;
     if out.len() < required {
-        return Err(ComputeError::Kernel(
-            "out must hold 16 f32 per bone".into(),
-        ));
+        return Err(ComputeError::Kernel("out must hold 16 f32 per bone".into()));
     }
     if bone_count == 0 {
         return Ok(());
@@ -1040,9 +1032,7 @@ impl CudaSkinningKernel {
         let positions = module
             .load_function("three_rs_skinning_positions")
             .map_err(|e| {
-                ComputeError::Kernel(format!(
-                    "CUDA skinning position kernel load failed: {e}"
-                ))
+                ComputeError::Kernel(format!("CUDA skinning position kernel load failed: {e}"))
             })?;
         let normals = module
             .load_function("three_rs_skinning_normals")
@@ -3723,14 +3713,7 @@ mod tests {
         let bind = rotation_z(std::f32::consts::FRAC_PI_2);
         let bind_inverse = rotation_z(-std::f32::consts::FRAC_PI_2);
         let options = SkinningOptions::default().with_bind_matrices(bind, bind_inverse);
-        skinning_normals(
-            &mut n,
-            &bone,
-            &[0, 0, 0, 0],
-            &[1.0, 0.0, 0.0, 0.0],
-            options,
-        )
-        .unwrap();
+        skinning_normals(&mut n, &bone, &[0, 0, 0, 0], &[1.0, 0.0, 0.0, 0.0], options).unwrap();
         assert_approx([n[0], n[1], n[2]], [1.0, 0.0, 0.0], 1e-5);
     }
 
@@ -3750,8 +3733,16 @@ mod tests {
             SkinningOptions::default(),
         )
         .unwrap();
-        assert_approx([positions[0], positions[1], positions[2]], [2.0, 0.0, 0.0], 1e-5);
-        assert_approx([positions[3], positions[4], positions[5]], [12.0, 0.0, 0.0], 1e-5);
+        assert_approx(
+            [positions[0], positions[1], positions[2]],
+            [2.0, 0.0, 0.0],
+            1e-5,
+        );
+        assert_approx(
+            [positions[3], positions[4], positions[5]],
+            [12.0, 0.0, 0.0],
+            1e-5,
+        );
         // Translation-only bones leave normals untouched.
         assert_approx([normals[0], normals[1], normals[2]], [1.0, 0.0, 0.0], 1e-5);
         assert_approx([normals[3], normals[4], normals[5]], [0.0, 1.0, 0.0], 1e-5);
@@ -4069,7 +4060,8 @@ mod tests {
         let err = compute_bone_matrices(&[identity(); 2], &[identity(); 1], &mut out).unwrap_err();
         assert!(matches!(err, ComputeError::Kernel(_)));
 
-        let err = compute_bone_matrices(&[identity(); 1], &[identity(); 1], &mut out[..15]).unwrap_err();
+        let err =
+            compute_bone_matrices(&[identity(); 1], &[identity(); 1], &mut out[..15]).unwrap_err();
         assert!(matches!(err, ComputeError::Kernel(_)));
     }
 
@@ -4144,8 +4136,10 @@ mod tests {
     fn cuda_source_contains_both_kernels() {
         assert!(SKINNING_CUDA_SRC.contains("three_rs_skinning_positions"));
         assert!(SKINNING_CUDA_SRC.contains("three_rs_skinning_normals"));
-        assert!(SKINNING_CUDA_SRC.contains("bindMatrixInverse")
-            || SKINNING_CUDA_SRC.contains("bind_matrix_inverse"));
+        assert!(
+            SKINNING_CUDA_SRC.contains("bindMatrixInverse")
+                || SKINNING_CUDA_SRC.contains("bind_matrix_inverse")
+        );
         assert!(SKINNING_CUDA_SRC.contains("fmaf"));
     }
 }

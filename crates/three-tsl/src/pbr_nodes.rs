@@ -37,6 +37,7 @@
 //! | `extras/PMREMGenerator.js` | [`pmrem::lod_to_roughness`], [`pmrem::lod_bias`] |
 //! | `functions/BSDF/LTC.js` | [`lobes::ltc`] |
 //! | `PhysicalLightingModel.js` (iridescence / transmission / sheen) | [`lobes`] |
+//! | `PhysicalLightingModel.js` (transmission / volume attenuation) | [`TransmissionNode`], [`VolumeAttenuationNode`], [`VolumeTransmissionRayNode`], [`transmission_library_wgsl`] |
 //!
 //! ## Layers
 //!
@@ -59,6 +60,13 @@
 //!   [`ENV_MAP_BINDINGS_WGSL`]: standalone, naga-validated split-sum IBL
 //!   (`EnvironmentBRDF`, `DFGLUT`) and PMREM convolution
 //!   (`ggxConvolution`, `sphericalGaussianBlur`, `ggxIntegration`) modules.
+//! * **Transmission / volume attenuation** — [`TransmissionNode`],
+//!   [`VolumeAttenuationNode`], [`VolumeTransmissionRayNode`],
+//!   [`transmission_library_wgsl`] and the `TRANSMISSION_*_WGSL` /
+//!   `*_TRANSMISSION_*_WGSL` constants: standalone, naga-validated
+//!   transmission modules (`getVolumeTransmissionRay`, `applyIorToRoughness`,
+//!   `volumeAttenuation`, `getIBLVolumeRefraction`) with the backdrop +
+//!   DFG-LUT textures bound at the first free bind-group-1 slots.
 //!
 //! [`NodeId`]: crate::node::NodeId
 

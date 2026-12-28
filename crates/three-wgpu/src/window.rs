@@ -82,11 +82,11 @@ use winit::{
     dpi::{LogicalPosition, PhysicalPosition, PhysicalSize, Position, Size},
     error::{CreateWindowError, EventLoopError},
     event::{
-        ButtonSource, DeviceEvent, ElementState, KeyEvent, Modifiers, MouseScrollDelta,
-        ScrollSource, StartCause, WindowEvent,
+        ButtonSource, DeviceEvent, ElementState, KeyEvent, MouseScrollDelta, StartCause,
+        WindowEvent,
     },
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
-    keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey},
+    keyboard::{Key, KeyCode, KeyLocation, ModifiersState, PhysicalKey},
     monitor::Fullscreen,
     window::{
         CursorGrabMode, Theme, Window as WinitWindow, WindowAttributes, WindowId, WindowLevel,
@@ -1200,14 +1200,14 @@ impl WheelEvent {
     #[inline]
     #[must_use]
     pub const fn is_pixel(&self) -> bool {
-        self.delta_mode == DeltaMode::Pixel
+        matches!(self.delta_mode, DeltaMode::Pixel)
     }
 
     /// Returns `true` if the delta is expressed in lines.
     #[inline]
     #[must_use]
     pub const fn is_line(&self) -> bool {
-        self.delta_mode == DeltaMode::Line
+        matches!(self.delta_mode, DeltaMode::Line)
     }
 }
 
@@ -1215,7 +1215,7 @@ impl WheelEvent {
 ///
 /// This is the native equivalent of Three.js `Renderer._onCanvasTargetResize`
 /// (the canvas `resize` DOM event).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ResizeEvent {
     /// The new physical width in pixels.
     pub width: u32,
@@ -3153,9 +3153,7 @@ impl AppHandler {
             frame_count: *frame_count,
             exit: false,
         };
-        if let Some(callback) = callback {
-            callback(&mut ctx);
-        }
+        callback(&mut ctx);
         *exit = ctx.exit;
     }
 }
@@ -3404,7 +3402,7 @@ mod tests {
             MouseScrollDelta as WinitMouseScrollDelta, PointerKind, PointerSource, ScrollSource,
             SurfaceSizeWriter, TouchPhase,
         },
-        keyboard::{ModifiersKeys, ModifiersState},
+        keyboard::{ModifiersKeys, ModifiersState, NamedKey},
     };
 
     /// Builds a winit [`KeyEvent`] for `code`.

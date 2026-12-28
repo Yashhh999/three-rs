@@ -45,6 +45,8 @@
 //! cargo test --example bloom_postprocessing           # headless verification test
 //! ```
 
+#![allow(clippy::float_cmp)] // exact f32 equality is intentional (Three.js parity)
+
 use std::path::{Path, PathBuf};
 
 use three_core::{Background, Camera, CameraKind, LightKind, Scene};

@@ -42,6 +42,8 @@
 //! cargo test --example fog_tonemapping           # headless verification test
 //! ```
 
+#![allow(clippy::float_cmp)] // exact f32 equality is intentional (Three.js parity)
+
 use std::path::{Path, PathBuf};
 
 use three_core::{Background, Camera, CameraKind, FogExp2, LightKind, Scene};
@@ -571,7 +573,7 @@ fn read_depth_buffer(renderer: &WebGpuRenderer) -> Result<Vec<f32>, RendererErro
             texture: &depth_texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::Depth,
+            aspect: wgpu::TextureAspect::DepthOnly,
         },
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
@@ -807,8 +809,8 @@ mod tests {
         let near = 0.1_f32;
         let far = 200.0_f32;
         // A single white pixel at the far plane (depth = 1.0).
-        let rgba = vec![255u8, 255, 255, 255];
-        let depths = vec![1.0_f32];
+        let rgba = [255u8, 255, 255, 255];
+        let depths = [1.0_f32];
         let fog_color = Color::new_hex(FOG_COLOR);
         let out = apply_fog_exp2(&rgba, &depths, 1, 1, fog_color, FOG_DENSITY, near, far);
         let expected = (f32::from(fog_color.r) * 255.0).round() as u8;

@@ -8,7 +8,9 @@
 //! (on a `cuda` build) an owned [`cudarc::driver::CudaContext`] + default
 //! stream so callers can launch kernels without re-probing the device.
 
-use crate::{ComputeError, ComputeResult};
+use crate::ComputeResult;
+#[cfg(feature = "cuda")]
+use crate::ComputeError;
 
 /// The active compute backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,13 +39,13 @@ impl CudaBackend {
 
     /// `true` when this is the real CUDA backend.
     #[must_use]
-    pub fn is_cuda(self) -> bool {
+    pub const fn is_cuda(self) -> bool {
         matches!(self, Self::Cuda)
     }
 
     /// `true` when this is the CPU fallback.
     #[must_use]
-    pub fn is_cpu(self) -> bool {
+    pub const fn is_cpu(self) -> bool {
         matches!(self, Self::Cpu)
     }
 
@@ -194,7 +196,7 @@ impl CudaCapabilities {
 
     /// A sensible default block size for element-wise kernels.
     #[must_use]
-    pub const fn recommended_block_size(&self) -> u32 {
+    pub fn recommended_block_size(&self) -> u32 {
         let block = if self.max_threads_per_block == 0 {
             1
         } else {
@@ -206,7 +208,7 @@ impl CudaCapabilities {
     /// The grid size needed to cover `elems` elements with the recommended
     /// block size.
     #[must_use]
-    pub const fn recommended_grid_size(&self, elems: u64) -> u64 {
+    pub fn recommended_grid_size(&self, elems: u64) -> u64 {
         let block = self.recommended_block_size() as u64;
         if block == 0 || elems == 0 {
             return 0;
@@ -528,7 +530,7 @@ mod tests {
             assert!(ctx.device().total_memory > 0);
             assert!(ctx.capabilities().can_run_kernels());
         } else {
-            assert_eq!(ctx.capabilities(), CudaCapabilities::default());
+            assert_eq!(ctx.capabilities(), &CudaCapabilities::default());
         }
     }
 }

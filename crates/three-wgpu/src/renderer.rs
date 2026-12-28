@@ -658,7 +658,22 @@ fn create_renderer_device(config: &RendererConfig) -> Result<Device, RendererErr
         features |= adapter.features() & optional;
     }
     let limits = default_limits();
-    let (inner, queue) = request_device(&adapter, features, limits.clone())?;
+    let (inner, queue, features) = match request_device(&adapter, features, limits.clone()) {
+        Ok((inner, queue)) => (inner, queue, features),
+        Err(error) => {
+            // Optional native features must never make an otherwise usable
+            // adapter unavailable. Retry with the plain WebGPU feature set and
+            // preserve the original error if that also fails.
+            let fallback_features = supported_features(&adapter);
+            if fallback_features == features {
+                return Err(error.into());
+            }
+            match request_device(&adapter, fallback_features, limits.clone()) {
+                Ok((inner, queue)) => (inner, queue, fallback_features),
+                Err(_) => return Err(error.into()),
+            }
+        }
+    };
     let info = adapter.get_info();
     Ok(Device::from_parts(
         inner, adapter, instance, queue, features, limits, info,
@@ -2675,6 +2690,17 @@ fn collect_instance_data(
     data
 }
 
+/// Returns `true` when an interleaved view can be indexed without reading
+/// outside its backing array.
+fn interleaved_layout_is_valid(
+    attribute: &three_geometries::InterleavedBufferAttribute,
+    item_size: u32,
+) -> bool {
+    attribute.item_size == item_size
+        && attribute.data.stride >= item_size
+        && attribute.offset <= attribute.data.stride - item_size
+}
+
 /// Reads one column-major instance matrix from a supported attribute layout.
 fn read_instance_matrix(attribute: Option<&Attribute>, index: u32) -> Option<Matrix4> {
     let attribute = attribute?;
@@ -2702,7 +2728,7 @@ fn read_instance_matrix(attribute: Option<&Attribute>, index: u32) -> Option<Mat
             }
             Some(Matrix4::from_array(&elements))
         }
-        Attribute::Interleaved(attribute) if attribute.item_size == 16 => {
+        Attribute::Interleaved(attribute) if interleaved_layout_is_valid(attribute, 16) => {
             if index >= attribute.count() {
                 return None;
             }
@@ -2742,7 +2768,7 @@ fn read_instance_color(attribute: Option<&Attribute>, index: u32) -> Option<Vect
                 1.0,
             ))
         }
-        Attribute::Interleaved(attribute) if attribute.item_size == 3 => {
+        Attribute::Interleaved(attribute) if interleaved_layout_is_valid(attribute, 3) => {
             if index >= attribute.count() {
                 return None;
             }
@@ -3460,7 +3486,7 @@ mod tests {
     #[test]
     fn instanced_batch() {
         let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
-        let (scene, camera_handle) = build_instanced_test_scene();
+        let (mut scene, camera_handle) = build_instanced_test_scene();
         let mesh = first_mesh(&scene);
         let (geometry_handle, mesh) = {
             let mesh = scene.world.mesh(mesh).expect("mesh");
@@ -3472,9 +3498,9 @@ mod tests {
             assert_eq!(data[index].matrix.matrix, Matrix4::make_translation(x, 0.0, 0.0));
             assert_eq!(data[index].color.w, 1.0);
         }
-        assert!((data[0].color.r - 1.0).abs() < 1e-6);
-        assert!((data[1].color.g - 1.0).abs() < 1e-6);
-        assert!((data[2].color.b - 1.0).abs() < 1e-6);
+        assert!((data[0].color.x - 1.0).abs() < 1e-6);
+        assert!((data[1].color.y - 1.0).abs() < 1e-6);
+        assert!((data[2].color.z - 1.0).abs() < 1e-6);
 
         let camera = scene.camera(camera_handle);
         renderer.render(&scene, camera).expect("instanced render");
@@ -3581,6 +3607,12 @@ mod tests {
         assert!(read_instance_matrix(None, 0).is_none());
         let malformed = Attribute::f32(vec![1.0], 16);
         assert!(read_instance_matrix(Some(&malformed), 0).is_none());
+        let invalid_interleaved = Attribute::interleaved(
+            three_geometries::InterleavedBuffer::new(vec![0.0], 1),
+            16,
+            0,
+        );
+        assert!(read_instance_matrix(Some(&invalid_interleaved), 0).is_none());
     }
 
     #[test]
@@ -4529,8 +4561,8 @@ mod hdr_tests {
     #[test]
     fn post_uniform_layout() {
         assert_eq!(PostUniform::SIZE, 16);
-        assert_eq!(std::mem::size_of::<PostUniform>(), 16);
-        assert_eq!(std::mem::align_of::<PostUniform>(), 4);
+        assert_eq!(size_of::<PostUniform>(), 16);
+        assert_eq!(align_of::<PostUniform>(), 4);
         assert_eq!(bytemuck::bytes_of(&PostUniform::default()).len(), 16);
         let uniform = PostUniform::new(2.0, ToneMappingMode::AcesFilmic, true);
         assert_eq!(uniform.exposure, 2.0);

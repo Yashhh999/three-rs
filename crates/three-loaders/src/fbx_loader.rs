@@ -6064,6 +6064,29 @@ mod tests {
         assert!(get_fbx_version("no version here").is_err());
     }
 
+    #[test]
+    fn test_fbx_get_version_regex_parity() {
+        // Upstream `/FBXVersion: (\d+)/` requires exactly one space.
+        assert!(get_fbx_version("FBXVersion:7400").is_err());
+        assert!(get_fbx_version("FBXVersion:  7400").is_err());
+        assert!(get_fbx_version("FBXVersion:\t7400").is_err());
+        // The first occurrence with trailing digits wins; occurrences without
+        // digits are skipped (regex backtracking).
+        assert_eq!(
+            get_fbx_version("FBXVersion: abc\nFBXVersion: 7400").unwrap(),
+            7400
+        );
+        assert_eq!(
+            get_fbx_version("FBXVersion: 7400 FBXVersion: 7500").unwrap(),
+            7400
+        );
+        // `parseInt` returns a double; oversized versions saturate.
+        assert_eq!(
+            get_fbx_version("FBXVersion: 99999999999999999999").unwrap(),
+            u32::MAX
+        );
+    }
+
     // -----------------------------------------------------------------
     // Binary parser
     // -----------------------------------------------------------------
@@ -6303,6 +6326,160 @@ mod tests {
         let ascii = "; comment\n\n\t\n; another\nFBXVersion: 7400\n";
         let tree = TextParser::parse(ascii);
         assert!(tree.children.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_ascii_node_property_stored() {
+        // Upstream `parseNodeProperty` sets both `currentNode.id` and
+        // `currentNode.Node` for a `Node: <id>` line.
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tPose: 1, \"BindPose\", \"BindPose\" {\n\
+                     \t\tNbPoseNodes: 1\n\
+                     \t\tPoseNode:  {\n\
+                     \t\t\tNode: 100\n\
+                     \t\t\tMatrix: *16 {\n\
+                     \t\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1\n\
+                     \t\t\t}\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii);
+        let pose = tree.child("Objects").unwrap().child("Pose").unwrap();
+        let pose_node = pose.child("PoseNode").unwrap();
+        assert_eq!(pose_node.id, Some(100));
+        assert_eq!(
+            pose_node.integer("Node"),
+            Some(100),
+            "`Node` must be readable as a named property (parsePoseNodes)"
+        );
+        assert_eq!(
+            pose_node.array("Matrix").unwrap(),
+            vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        );
+    }
+
+    #[test]
+    fn test_fbx_ascii_properties70_any_property() {
+        // Upstream checks only the parent name, so any property line inside a
+        // Properties70 container is parsed as a special property.
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3\n\
+                     \t\t\tVersion: 1000\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii);
+        let model = tree.child("Objects").unwrap().child("Model").unwrap();
+        // The P entry is flattened onto the model.
+        assert_eq!(
+            model
+                .prop_value("Lcl_Translation")
+                .and_then(FbxValue::as_f64_array),
+            Some(vec![1.0, 2.0, 3.0])
+        );
+        // `Version: 1000` inside Properties70 is parsed as a special property
+        // too (upstream parity): the value "1000" becomes a property name.
+        assert!(model.prop("1000").is_some());
+        // The Properties70 container itself is discarded.
+        assert!(model.child("Properties70").is_none());
+    }
+
+    #[test]
+    fn test_fbx_ascii_p_entry_accessors() {
+        // `value()` falls back to flattened Properties70 entries (upstream
+        // `.value`), so number/integer/string/array all read P entries.
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3\n\
+                     \t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,0,0\n\
+                     \t\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\",1,1,1\n\
+                     \t\t\tP: \"Shininess\", \"double\", \"Number\", \"\",30\n\
+                     \t\t\tP: \"Name\", \"string\", \"\", \"\",hello\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii);
+        let model = tree.child("Objects").unwrap().child("Model").unwrap();
+        assert_eq!(model.array("Lcl_Translation"), Some(vec![1.0, 2.0, 3.0]));
+        assert_eq!(model.array("Lcl_Rotation"), Some(vec![0.0, 0.0, 0.0]));
+        assert_eq!(model.array("Lcl_Scaling"), Some(vec![1.0, 1.0, 1.0]));
+        assert_eq!(model.number("Shininess"), Some(30.0));
+        assert_eq!(model.integer("Shininess"), Some(30));
+        assert_eq!(model.string("Name"), Some("hello"));
+    }
+
+    #[test]
+    fn test_fbx_ascii_duplicate_properties_last_wins() {
+        // Upstream overwrites duplicate property names (`node[name] = …`).
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"Shininess\", \"double\", \"Number\", \"\",30\n\
+                     \t\t\tP: \"Shininess\", \"double\", \"Number\", \"\",50\n\
+                     \t\t}\n\
+                     \t\tShininess: 10\n\
+                     \t\tShininess: 20\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii);
+        let model = tree.child("Objects").unwrap().child("Model").unwrap();
+        // Named properties overwrite: the last `Shininess: 20` wins.
+        assert_eq!(model.string("Shininess"), Some("20"));
+        // P entries overwrite too, but named properties take precedence in
+        // `value()` (direct properties are read before `.value`).
+        assert_eq!(model.number("Shininess"), Some(20.0));
+    }
+
+    #[test]
+    fn test_fbx_ascii_unicode_node_name_rejected() {
+        // Upstream `\w` is ASCII-only, so a non-ASCII node name does not match
+        // the node-begin regex.
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tMôdel: 1, \"Môdel::Cube\", \"Mesh\" {\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii);
+        let objects = tree.child("Objects").unwrap();
+        assert!(objects.child("Môdel").is_none());
+    }
+
+    #[test]
+    fn test_fbx_ascii_array_parse_float_prefix() {
+        // Upstream `parseNumberArray` uses `parseFloat`, which consumes the
+        // longest numeric prefix of each element.
+        let ascii = "; FBX 7.4\nFBXVersion: 7400\nObjects:  {\n\
+                     \tGeometry: 1, \"G\", \"Mesh\" {\n\
+                     \t\tVertices: *5 {\n\
+                     \t\t\ta: 1abc,2.5e1,-3,0x10,.5\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let tree = TextParser::parse(ascii);
+        let geo = tree.child("Objects").unwrap().child("Geometry").unwrap();
+        let vertices = geo.array("Vertices").unwrap();
+        assert_approx(vertices[0] as f32, 1.0);
+        assert_approx(vertices[1] as f32, 25.0);
+        assert_approx(vertices[2] as f32, -3.0);
+        assert_approx(vertices[3] as f32, 0.0); // parseFloat("0x10") === 0
+        assert_approx(vertices[4] as f32, 0.5);
+    }
+
+    #[test]
+    fn test_fbx_ascii_crlf_and_spaces() {
+        // `text.split(/[\r\n]+/)` handles CRLF; indentation is tab-based.
+        let ascii = "; FBX 7.4\r\nFBXVersion: 7400\r\nObjects:  {\r\n\
+                     \tGeometry: 1, \"G\", \"Mesh\" {\r\n\
+                     \t\tVertices: *2 {\r\n\
+                     \t\t\ta: 1,2\r\n\
+                     \t\t}\r\n\
+                     \t}\r\n\
+                     }\r\n";
+        let tree = TextParser::parse(ascii);
+        let geo = tree.child("Objects").unwrap().child("Geometry").unwrap();
+        assert_eq!(geo.array("Vertices"), Some(vec![1.0, 2.0]));
     }
 
     // -----------------------------------------------------------------
@@ -6763,6 +6940,307 @@ mod tests {
         let err = loader.load("C:\\definitely\\not\\here.fbx").unwrap_err();
         assert!(matches!(err, FbxError::Io(_)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fbx_loader_ascii_transforms() {
+        // Lcl_* P entries drive the model transform (upstream
+        // `getTransformData` reads `.value`).
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tModel: 200, \"Model::Cube\", \"Mesh\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3\n\
+                     \t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,0,0\n\
+                     \t\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\",2,2,2\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        let model = doc.scene.get_object_by_name("Cube").unwrap();
+        let object = doc.scene.world.object(model).unwrap();
+        assert_approx(object.position.x, 1.0);
+        assert_approx(object.position.y, 2.0);
+        assert_approx(object.position.z, 3.0);
+        assert_approx(object.scale.x, 2.0);
+        assert_approx(object.scale.y, 2.0);
+        assert_approx(object.scale.z, 2.0);
+    }
+
+    #[test]
+    fn test_fbx_loader_ascii_camera() {
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tNodeAttribute: 100, \"NodeAttribute::Camera\", \"Camera\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"CameraProjectionType\", \"enum\", \"\", \"\",0\n\
+                     \t\t\tP: \"FieldOfView\", \"FieldOfView\", \"\", \"A\",45\n\
+                     \t\t\tP: \"FocalLength\", \"double\", \"Number\", \"\",35\n\
+                     \t\t\tP: \"NearPlane\", \"double\", \"Number\", \"\",100\n\
+                     \t\t\tP: \"FarPlane\", \"double\", \"Number\", \"\",100000\n\
+                     \t\t\tP: \"AspectWidth\", \"double\", \"Number\", \"\",1080\n\
+                     \t\t\tP: \"AspectHeight\", \"double\", \"Number\", \"\",1080\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tModel: 200, \"Model::Camera\", \"Camera\" {\n\
+                     \t}\n\
+                     }\n\
+                     Connections:  {\n\
+                     \tC: \"OO\",100,200\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        let model = doc.scene.get_object_by_name("Camera").unwrap();
+        let CameraKind::Perspective { fov, aspect } = match doc
+            .scene
+            .world
+            .object(model)
+            .unwrap()
+            .kind
+        {
+            ObjectKind::Camera(handle) => doc.scene.world.camera(handle).unwrap().kind,
+            other => panic!("expected camera, got {other:?}"),
+        };
+        // `setFocalLength(35)` with aspect 1: fov = 2*atan(0.5*35/35).
+        assert_approx(fov, 53.130102);
+        assert_approx(aspect, 1.0);
+        let camera = match doc.scene.world.object(model).unwrap().kind {
+            ObjectKind::Camera(handle) => doc.scene.world.camera(handle).unwrap(),
+            other => panic!("expected camera, got {other:?}"),
+        };
+        assert_approx(camera.near, 0.1);
+        assert_approx(camera.far, 100.0);
+    }
+
+    #[test]
+    fn test_fbx_loader_ascii_camera_orthographic() {
+        // Upstream falls back to Object3D for orthographic cameras.
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tNodeAttribute: 100, \"NodeAttribute::Camera\", \"Camera\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"CameraProjectionType\", \"enum\", \"\", \"\",1\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tModel: 200, \"Model::Camera\", \"Camera\" {\n\
+                     \t}\n\
+                     }\n\
+                     Connections:  {\n\
+                     \tC: \"OO\",100,200\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        let model = doc.scene.get_object_by_name("Camera").unwrap();
+        assert!(matches!(
+            doc.scene.world.object(model).unwrap().kind,
+            ObjectKind::Group
+        ));
+    }
+
+    #[test]
+    fn test_fbx_loader_ascii_light() {
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tNodeAttribute: 100, \"NodeAttribute::Light\", \"Light\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"LightType\", \"enum\", \"\", \"\",2\n\
+                     \t\t\tP: \"Color\", \"Color\", \"\", \"A\",1,0,0\n\
+                     \t\t\tP: \"Intensity\", \"double\", \"Number\", \"\",100\n\
+                     \t\t\tP: \"CastShadows\", \"bool\", \"\", \"\",1\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tModel: 200, \"Model::Light\", \"Light\" {\n\
+                     \t}\n\
+                     }\n\
+                     Connections:  {\n\
+                     \tC: \"OO\",100,200\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        let model = doc.scene.get_object_by_name("Light").unwrap();
+        let handle = match doc.scene.world.object(model).unwrap().kind {
+            ObjectKind::Light(handle) => handle,
+            other => panic!("expected light, got {other:?}"),
+        };
+        let light = doc.scene.world.light(handle).unwrap();
+        assert_eq!(light.kind, LightKind::Spot);
+        assert_approx(light.color.r, 1.0);
+        assert_approx(light.color.g, 0.0);
+        assert_approx(light.intensity, 1.0);
+        assert!(light.cast_shadow);
+    }
+
+    #[test]
+    fn test_fbx_loader_ascii_look_at() {
+        // A camera with a LookAtProperty connection is rotated to face the
+        // target model's Lcl_Translation (upstream `setLookAtProperties`).
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tNodeAttribute: 100, \"NodeAttribute::Camera\", \"Camera\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"CameraProjectionType\", \"enum\", \"\", \"\",0\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tModel: 200, \"Model::Camera\", \"Camera\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"LookAtProperty\", \"LookAtProperty\", \"\", \"\",0\n\
+                     \t\t}\n\
+                     \t}\n\
+                     \tModel: 300, \"Model::Target\", \"Null\" {\n\
+                     \t\tProperties70:  {\n\
+                     \t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",10,0,0\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n\
+                     Connections:  {\n\
+                     \tC: \"OO\",100,200\n\
+                     \tC: \"OO\",300,200,\"LookAtProperty\"\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        let model = doc.scene.get_object_by_name("Camera").unwrap();
+        let object = doc.scene.world.object(model).unwrap();
+        // Camera at the origin looking at (10,0,0): -Z points at +X, a -90
+        // degree rotation around Y.
+        assert_approx(object.quaternion.x, 0.0);
+        assert_approx(object.quaternion.y, -std::f32::consts::FRAC_1_SQRT_2);
+        assert_approx(object.quaternion.z, 0.0);
+        assert_approx(object.quaternion.w, std::f32::consts::FRAC_1_SQRT_2);
+    }
+
+    #[test]
+    fn test_fbx_loader_ascii_bind_pose() {
+        // Bones outside a skin cluster take their rest pose from the BindPose
+        // section (upstream `parsePoseNodes`).
+        let ascii = "; FBX 7.4 project file\n\
+                     FBXVersion: 7400\n\
+                     Objects:  {\n\
+                     \tModel: 200, \"Model::Bone\", \"LimbNode\" {\n\
+                     \t}\n\
+                     \tPose: 1, \"BindPose\", \"BindPose\" {\n\
+                     \t\tNbPoseNodes: 1\n\
+                     \t\tPoseNode:  {\n\
+                     \t\t\tNode: 200\n\
+                     \t\t\tMatrix: *16 {\n\
+                     \t\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0,5,6,7,1\n\
+                     \t\t\t}\n\
+                     \t\t}\n\
+                     \t}\n\
+                     }\n";
+        let loader = FbxLoader::new();
+        let doc = loader.parse(ascii.as_bytes()).unwrap();
+        let bone = doc.scene.get_object_by_name("Bone").unwrap();
+        let object = doc.scene.world.object(bone).unwrap();
+        assert!(matches!(object.kind, ObjectKind::Bone));
+        assert_approx(object.position.x, 5.0);
+        assert_approx(object.position.y, 6.0);
+        assert_approx(object.position.z, 7.0);
+    }
+
+    #[test]
+    fn test_fbx_parse_images_basename() {
+        // Upstream `images[id].split('\\').pop()` for videos without content.
+        let mut video = FbxNode {
+            name: "Video".to_string(),
+            id: Some(1),
+            ..Default::default()
+        };
+        video.named.push((
+            "RelativeFilename".to_string(),
+            FbxValue::String("textures\\foo.png".to_string()),
+        ));
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
+        objects.children.push(video);
+        let mut tree = FbxNode::default();
+        tree.children.push(objects);
+        let parser = FbxTreeParser {
+            tree: &tree,
+            connections: HashMap::new(),
+            trim_animation_clips: false,
+        };
+        let images = parser.parse_images();
+        assert_eq!(images.by_id.get(&1).map(String::as_str), Some("foo.png"));
+        assert!(images.embedded.is_empty());
+    }
+
+    #[test]
+    fn test_fbx_parse_images_embedded() {
+        // Embedded content is keyed by the full filename (upstream
+        // `blobs.set(RelativeFilename, image)`).
+        let png = png_bytes();
+        let mut video = FbxNode {
+            name: "Video".to_string(),
+            id: Some(1),
+            ..Default::default()
+        };
+        video.named.push((
+            "RelativeFilename".to_string(),
+            FbxValue::String("textures\\foo.png".to_string()),
+        ));
+        video
+            .named
+            .push(("Content".to_string(), FbxValue::Bytes(png)));
+        let mut objects = FbxNode {
+            name: "Objects".to_string(),
+            ..Default::default()
+        };
+        objects.children.push(video);
+        let mut tree = FbxNode::default();
+        tree.children.push(objects);
+        let parser = FbxTreeParser {
+            tree: &tree,
+            connections: HashMap::new(),
+            trim_animation_clips: false,
+        };
+        let images = parser.parse_images();
+        assert_eq!(
+            images.by_id.get(&1).map(String::as_str),
+            Some("textures\\foo.png")
+        );
+        let texture = images
+            .embedded
+            .get("textures\\foo.png")
+            .expect("embedded texture");
+        // `DataTexture::into_texture` keeps the pixel buffer in the source.
+        match &texture.source.data {
+            three_materials::TextureData::Data(bytes) => assert_eq!(bytes.len(), 2 * 2 * 4),
+            other => panic!("expected texture data, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_fbx_decode_embedded_image_unsupported() {
+        // Upstream `parseImage` rejects everything except bmp/jpg/jpeg/png/
+        // tif/tga/webp (no tiff, no gif).
+        let header = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        assert!(decode_embedded_image(&header, "foo.tiff").is_none());
+        assert!(decode_embedded_image(&header, "foo.gif").is_none());
+        assert!(decode_embedded_image(&header, "foo.bmp").is_none()); // bad data
+        assert!(decode_embedded_image(&header, "foo.png").is_none()); // bad data
+    }
+
+    /// Encodes a 2x2 RGBA PNG (mirrors the image_loader test helper).
+    fn png_bytes() -> Vec<u8> {
+        let image = image::RgbaImage::from_fn(2, 2, |x, y| {
+            image::Rgba([(x * 128) as u8, (y * 128) as u8, 128, 255])
+        });
+        let mut buffer = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut buffer),
+                image::ImageFormat::Png,
+            )
+            .unwrap_or_else(|error| panic!("failed to encode PNG: {error}"));
+        buffer
     }
 
     // -----------------------------------------------------------------
@@ -7504,6 +7982,55 @@ mod tests {
         let empty = parse_number_array("");
         assert_eq!(empty.len(), 1);
         assert!(empty[0].is_nan());
+    }
+
+    #[test]
+    fn test_fbx_js_parse_float() {
+        // JavaScript parseFloat semantics: longest numeric prefix.
+        assert_eq!(js_parse_float("1.5"), 1.5);
+        assert_eq!(js_parse_float(" 1.5"), 1.5);
+        assert_eq!(js_parse_float("1.5abc"), 1.5);
+        assert_eq!(js_parse_float("abc"), f64::NAN);
+        assert_eq!(js_parse_float(""), f64::NAN);
+        assert_eq!(js_parse_float("0x10"), 0.0);
+        assert_eq!(js_parse_float(".5"), 0.5);
+        assert_eq!(js_parse_float("."), f64::NAN);
+        assert_eq!(js_parse_float("1e"), 1.0);
+        assert_eq!(js_parse_float("1e+"), 1.0);
+        assert_eq!(js_parse_float("1e3"), 1000.0);
+        assert_eq!(js_parse_float("-1.5"), -1.5);
+        assert_eq!(js_parse_float("+1.5"), 1.5);
+        assert_eq!(js_parse_float("Infinity"), f64::INFINITY);
+        assert_eq!(js_parse_float("-Infinity"), f64::NEG_INFINITY);
+        assert_eq!(js_parse_float("1.2.3"), 1.2);
+        assert_eq!(js_parse_float("1 2"), 1.0);
+        assert!(js_parse_float("NaN").is_nan());
+    }
+
+    #[test]
+    fn test_fbx_js_parse_int() {
+        assert_eq!(js_parse_int("123"), Some(123));
+        assert_eq!(js_parse_int(" 123"), Some(123));
+        assert_eq!(js_parse_int("123abc"), Some(123));
+        assert_eq!(js_parse_int("-123"), Some(-123));
+        assert_eq!(js_parse_int("+123"), Some(123));
+        assert_eq!(js_parse_int("abc"), None);
+        assert_eq!(js_parse_int(""), None);
+        assert_eq!(js_parse_int("0x10"), Some(0));
+        assert_eq!(js_parse_int("1.5"), Some(1));
+        assert_eq!(js_parse_int("-0"), Some(0));
+    }
+
+    #[test]
+    fn test_fbx_basename_windows() {
+        // Upstream `images[id].split('\\').pop()`.
+        assert_eq!(basename_windows("textures\\foo.png"), "foo.png");
+        assert_eq!(basename_windows("foo.png"), "foo.png");
+        assert_eq!(basename_windows("a\\b\\c.png"), "c.png");
+        assert_eq!(basename_windows("a\\"), "");
+        assert_eq!(basename_windows(""), "");
+        // Forward slashes are NOT split (upstream parity).
+        assert_eq!(basename_windows("textures/foo.png"), "textures/foo.png");
     }
 
     #[test]

@@ -799,12 +799,16 @@ impl RenderTarget {
 
     /// Returns `true` when the depth attachment has a stencil aspect.
     ///
-    /// Mirrors upstream `RenderTarget#stencilBuffer`.
+    /// Mirrors upstream `RenderTarget#stencilBuffer`. Uses
+    /// [`TextureFormat::is_combined_depth_stencil_format`] — **not**
+    /// [`TextureFormat::is_depth_stencil_format`], which in `wgpu` 31 means
+    /// "depth *and/or* stencil" and is therefore `true` for every depth-only
+    /// format (`Depth24Plus`, `Depth32Float`, …).
     #[must_use]
     pub fn stencil_buffer(&self) -> bool {
         self.depth
             .as_ref()
-            .is_some_and(|depth| depth.format().is_depth_stencil_format())
+            .is_some_and(|depth| depth.format().is_combined_depth_stencil_format())
     }
 
     /// Returns the number of colour attachments (always `1`).
@@ -2765,7 +2769,7 @@ mod tests {
 
         let id = {
             let context = contexts.get(Some(&target), None, 0, Some(camera));
-            assert_eq!(context.build_key, "1:Rgba8Unorm-default-perspective");
+            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-default-perspective");
             assert_eq!(context.sample_count, 1);
             assert_eq!(context.clear_depth_value.to_bits(), 1.0_f32.to_bits());
             assert_eq!(context.clear_stencil_value, 1);
@@ -2791,14 +2795,17 @@ mod tests {
             let context = contexts.get(Some(&target), Some(42), 0, Some(camera));
             assert_ne!(context.id, id);
             assert_eq!(context.mrt, Some(42));
-            assert_eq!(context.build_key, "1:Rgba8Unorm-42-perspective");
+            assert_eq!(
+                context.build_key,
+                "1:Rgba8Unorm:true:false-42-perspective"
+            );
         }
 
         // Orthographic camera -> different context.
         {
             let context = contexts.get(Some(&target), None, 0, Some(ortho));
             assert_ne!(context.id, id);
-            assert_eq!(context.build_key, "1:Rgba8Unorm-default-orthographic");
+            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-default-orthographic");
         }
 
         // Default framebuffer -> its own context.
@@ -2814,7 +2821,7 @@ mod tests {
             let context = contexts.get(Some(&msaa_target), None, 0, Some(camera));
             assert_ne!(context.id, id);
             assert_eq!(context.sample_count, 4);
-            assert_eq!(context.build_key, "1:Rgba8Unorm-default-perspective");
+            assert_eq!(context.build_key, "1:Rgba8Unorm:true:false-default-perspective");
         }
 
         assert_eq!(contexts.len(), 6);
@@ -2832,7 +2839,7 @@ mod tests {
         // get_by_key / iter.
         assert!(
             contexts
-                .get_by_key("1:Rgba8Unorm-default-perspective-1-0")
+                .get_by_key("1:Rgba8Unorm:true:false-default-perspective-1-0")
                 .is_some()
         );
         assert_eq!(contexts.iter().count(), contexts.len());
@@ -2842,7 +2849,7 @@ mod tests {
         assert_eq!(contexts.len(), 0);
         assert!(
             contexts
-                .get_by_key("1:Rgba8Unorm-default-perspective-1-0")
+                .get_by_key("1:Rgba8Unorm:true:false-default-perspective-1-0")
                 .is_none()
         );
     }
@@ -2919,7 +2926,7 @@ mod tests {
         assert_eq!(target.color_attachment_count(), 1);
         assert!(target.depth_buffer());
         assert!(!target.stencil_buffer());
-        assert_eq!(target.attachment_state(), "1:Rgba8Unorm:false:false");
+        assert_eq!(target.attachment_state(), "1:Rgba8Unorm:true:false");
 
         let stencil = RenderTarget::new_with_options(
             &device,
@@ -2931,7 +2938,7 @@ mod tests {
             },
         );
         assert!(stencil.stencil_buffer());
-        assert_eq!(stencil.attachment_state(), "1:Rgba8Unorm:false:true");
+        assert_eq!(stencil.attachment_state(), "1:Rgba8Unorm:true:true");
 
         let no_depth = RenderTarget::new_with_options(
             &device,

@@ -2696,6 +2696,7 @@ mod tests {
     use super::*;
 
     const KIB: usize = 1024;
+    const KIB64: u64 = 1024;
 
     // ---- handle types -----------------------------------------------------
 
@@ -2828,7 +2829,11 @@ mod tests {
 
     #[test]
     fn memory_requirements_alignment() {
-        let req = MemoryRequirements { size: 4 * KIB, alignment: 256, memory_type_bits: 0b101 };
+        let req = MemoryRequirements {
+            size: 4 * KIB64,
+            alignment: 256,
+            memory_type_bits: 0b101,
+        };
         assert!(req.is_valid());
         assert!(req.is_aligned(0));
         assert!(req.is_aligned(256));
@@ -2836,8 +2841,8 @@ mod tests {
         assert_eq!(req.align_up(1), 256);
         assert_eq!(req.align_up(256), 256);
         assert_eq!(req.align_up(257), 512);
-        assert!(req.contains(0, 4 * KIB));
-        assert!(!req.contains(0, 4 * KIB + 1));
+        assert!(req.contains(0, 4 * KIB64));
+        assert!(!req.contains(0, 4 * KIB64 + 1));
         assert!(req.overlaps(0, 100, 50, 100));
         assert!(!req.overlaps(0, 100, 100, 100));
         assert!(!MemoryRequirements::default().is_valid());
@@ -2990,40 +2995,43 @@ mod tests {
 
     #[test]
     fn buffer_config_defaults() {
-        let config = ExternalBufferConfig::new(4 * KIB, ExternalMemoryHandleType::OpaqueFd);
-        assert_eq!(config.size, 4 * KIB);
+        let handle_type = platform_native_handle_type();
+        let config = ExternalBufferConfig::new(4 * KIB64, handle_type);
+        assert_eq!(config.size, 4 * KIB64);
         assert_eq!(config.usage, buffer_usage::COMPUTE_STORAGE);
         assert!(!config.dedicated);
-        assert_eq!(config.aligned_size(), 4 * KIB);
+        assert_eq!(config.aligned_size(), 4 * KIB64);
         assert!(config.validate().is_ok());
-        let unaligned = ExternalBufferConfig::new(1000, ExternalMemoryHandleType::OpaqueFd);
+        let unaligned = ExternalBufferConfig::new(1000, handle_type);
         assert_eq!(unaligned.aligned_size(), 1024);
         assert!(unaligned.validate().is_ok());
     }
 
     #[test]
     fn buffer_config_usage_builder() {
-        let config = ExternalBufferConfig::new(4 * KIB, ExternalMemoryHandleType::OpaqueFd)
+        let handle_type = platform_native_handle_type();
+        let config = ExternalBufferConfig::new(4 * KIB64, handle_type)
             .usage(buffer_usage::STORAGE_BUFFER)
             .dedicated(true);
         assert_eq!(config.usage, buffer_usage::STORAGE_BUFFER);
         assert!(config.dedicated);
-        assert!(ExternalBufferConfig::new(4 * KIB, ExternalMemoryHandleType::OpaqueFd)
+        assert!(ExternalBufferConfig::new(4 * KIB64, handle_type)
             .usage(0)
             .validate()
             .is_err());
-        assert!(ExternalBufferConfig::new(0, ExternalMemoryHandleType::OpaqueFd)
+        assert!(ExternalBufferConfig::new(0, handle_type)
             .validate()
             .is_err());
     }
 
     #[test]
     fn semaphore_config() {
-        let binary = ExternalSemaphoreConfig::binary(ExternalSemaphoreHandleType::OpaqueFd);
+        let handle_type = platform_native_semaphore_type();
+        let binary = ExternalSemaphoreConfig::binary(handle_type);
         assert!(!binary.timeline);
         assert_eq!(binary.initial_value, 0);
         assert!(binary.validate().is_ok());
-        let timeline = ExternalSemaphoreConfig::timeline(ExternalSemaphoreHandleType::OpaqueFd, 42);
+        let timeline = ExternalSemaphoreConfig::timeline(handle_type, 42);
         assert!(timeline.timeline);
         assert_eq!(timeline.initial_value, 42);
         assert!(timeline.validate().is_ok());

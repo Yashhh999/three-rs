@@ -1064,9 +1064,10 @@ impl fmt::Debug for ShaderPass {
 /// ```rust
 /// # use three_core::{Camera, Scene};
 /// # use three_wgpu::postprocessing::RenderPass;
+/// # use three_wgpu::Pass;
 /// # fn example(scene: &Scene, camera: &Camera) {
 /// let pass = RenderPass::new(scene, camera);
-/// assert!(pass.clear);
+/// assert!(pass.clear());
 /// assert!(!pass.needs_swap());
 /// # }
 /// ```
@@ -1218,6 +1219,7 @@ impl fmt::Debug for RenderPass<'_> {
 /// ```rust
 /// # use three_math::Color;
 /// # use three_wgpu::postprocessing::ClearPass;
+/// # use three_wgpu::Pass;
 /// let pass = ClearPass::new(Color::new_hex(0x00_00_00), 0.0);
 /// assert!(!pass.needs_swap());
 /// ```
@@ -1735,8 +1737,6 @@ impl<'a> EffectComposer<'a> {
         let delta = delta_time.unwrap_or_else(|| self.timer.get_delta());
 
         let saved_target = renderer.render_target.clone();
-        let write = self.write_buffer();
-        let read = self.read_buffer();
         let render_to_screen = self.render_to_screen;
         let last_flags: Vec<bool> = (0..self.passes.len())
             .map(|index| self.is_last_enabled_pass(index))
@@ -1747,6 +1747,11 @@ impl<'a> EffectComposer<'a> {
             if !self.passes[index].enabled() {
                 continue;
             }
+            // The buffer roles ping-pong: re-read them every pass so a swap in
+            // an earlier iteration is observed by the next pass (upstream
+            // passes `this.writeBuffer` / `this.readBuffer` by reference).
+            let write = self.write_buffer();
+            let read = self.read_buffer();
             {
                 let pass = self.passes[index].as_mut();
                 pass.set_render_to_screen(render_to_screen && last_flags[index]);
@@ -1884,11 +1889,13 @@ impl<'a> EffectComposer<'a> {
 #[cfg(test)]
 mod tests {
     use std::mem::{align_of, size_of};
+    use std::sync::{Arc, Mutex};
 
     use super::*;
     use three_core::{CameraKind, ObjectHandle};
     use three_geometries::{Attribute, BufferGeometry};
     use three_materials::{MeshBasicMaterial, MeshBasicMaterialParameters};
+    use wgpu::TextureView;
 
     /// Creates a headless wgpu device + queue, or `None` when no adapter is
     /// available (CI without a GPU / software rasteriser).
@@ -2215,6 +2222,71 @@ mod tests {
         assert_eq!(composer.read_buffer().view, composer.render_target2.view);
 
         composer.dispose();
+    }
+
+    /// A test-only pass that records the read buffer it receives on every
+    /// render. Used to assert the composer's ping-pong buffer roles.
+    struct RecordingPass {
+        base: PassBase,
+        reads: Arc<Mutex<Vec<TextureView>>>,
+    }
+
+    impl RecordingPass {
+        fn new(reads: Arc<Mutex<Vec<TextureView>>>) -> Self {
+            Self {
+                base: PassBase::new(),
+                reads,
+            }
+        }
+    }
+
+    impl Pass for RecordingPass {
+        fn base(&self) -> &PassBase {
+            &self.base
+        }
+
+        fn base_mut(&mut self) -> &mut PassBase {
+            &mut self.base
+        }
+
+        fn render(
+            &mut self,
+            _renderer: &mut WebGpuRenderer,
+            _write_buffer: &RenderTarget,
+            read_buffer: &RenderTarget,
+            _delta_time: f64,
+            _mask_active: bool,
+        ) -> Result<(), RendererError> {
+            self.reads
+                .lock()
+                .expect("recording mutex")
+                .push(read_buffer.view.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn composer_ping_pong_reads_alternate() {
+        let Some(renderer) = headless_renderer() else {
+            eprintln!("composer_ping_pong_reads_alternate: no adapter, skipping");
+            return;
+        };
+        let mut composer = composer_on(&renderer);
+        let rt1 = composer.render_target1.view.clone();
+        let rt2 = composer.render_target2.view.clone();
+        let reads: Arc<Mutex<Vec<TextureView>>> = Arc::new(Mutex::new(Vec::new()));
+        // Three passes, each with needs_swap = true (the PassBase default).
+        for _ in 0..3 {
+            composer.add_pass(Box::new(RecordingPass::new(reads.clone())));
+        }
+        composer
+            .render(&mut renderer, Some(0.0))
+            .expect("composer render");
+        let recorded = reads.lock().expect("recording mutex").clone();
+        // write = rt1, read = rt2 initially; every pass swaps, so the read
+        // buffer alternates rt2, rt1, rt2. A stale pre-loop buffer snapshot
+        // would instead yield [rt2, rt2, rt2].
+        assert_eq!(recorded, vec![rt2, rt1, rt2]);
     }
 
     #[test]

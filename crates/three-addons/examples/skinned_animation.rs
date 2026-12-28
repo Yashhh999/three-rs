@@ -451,7 +451,7 @@ impl App {
                 &self.store,
             );
             let rest = Vector3::from_array(position);
-            max_deformation = max_deformation.max(vertex.distance_to(rest));
+            max_deformation = max_deformation.max(vertex.distance_to(&rest));
             deformed.push(vertex);
         }
         self.max_deformation = max_deformation;

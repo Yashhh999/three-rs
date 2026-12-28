@@ -6430,9 +6430,13 @@ mod tests {
         );
 
         // The default Lambert model accumulates the same radiance through
-        // LightModel::indirect_radiance's default body.
+        // LightModel::indirect_radiance's default body: the context must carry
+        // normal_view = UNIT_Y and roughness = 1 so the reflection direction
+        // collapses to UNIT_Y (the sky direction) at roughness 1.
         let mut context = LightingContext::new();
         context.normal_world = Vector3::UNIT_Y;
+        context.normal_view = Vector3::UNIT_Y;
+        context.roughness = 1.0;
         node.setup(&mut context, &LambertLightingModel);
         assert_color_approx(
             context.radiance,
@@ -6567,18 +6571,23 @@ mod tests {
     fn view_z_depth_round_trips() {
         let (near, far) = (0.5f32, 500.0f32);
         for view_z in [-0.5f32, -1.0, -10.0, -250.25, -499.0] {
+            // Normal depth <-> normal inverse.
             let depth = view_z_to_orthographic_depth(view_z, near, far);
             let back = orthographic_depth_to_view_z(depth, near, far, false);
             assert!((back - view_z).abs() < 1e-3, "ortho {view_z} -> {depth} -> {back}");
-            let back_rev = orthographic_depth_to_view_z(depth, near, far, true);
-            assert!((back_rev - view_z).abs() < 1e-3, "ortho rev {view_z} -> {back_rev}");
+            // Reversed depth <-> reversed inverse (a normal depth does NOT
+            // invert through the reversed formula).
+            let depth_rev = view_z_to_reversed_orthographic_depth(view_z, near, far);
+            let back_rev = orthographic_depth_to_view_z(depth_rev, near, far, true);
+            assert!((back_rev - view_z).abs() < 1e-3, "ortho rev {view_z} -> {depth_rev} -> {back_rev}");
         }
         for view_z in [-1.0f32, -10.0, -100.0] {
             let depth = view_z_to_perspective_depth(view_z, near, far);
             let back = perspective_depth_to_view_z(depth, near, far, false);
             assert!((back - view_z).abs() < 1e-3, "persp {view_z} -> {depth} -> {back}");
-            let back_rev = perspective_depth_to_view_z(depth, near, far, true);
-            assert!((back_rev - view_z).abs() < 1e-3, "persp rev {view_z} -> {back_rev}");
+            let depth_rev = view_z_to_reversed_perspective_depth(view_z, near, far);
+            let back_rev = perspective_depth_to_view_z(depth_rev, near, far, true);
+            assert!((back_rev - view_z).abs() < 1e-3, "persp rev {view_z} -> {depth_rev} -> {back_rev}");
         }
         for view_z in [-0.5f32, -1.0, -10.0, -100.0] {
             let depth = view_z_to_logarithmic_depth(view_z, near, far);
@@ -6624,7 +6633,7 @@ mod tests {
         // Every value is in [0, 1).
         for x in 0..8 {
             for y in 0..8 {
-                let n = interleaved_gradient_noise(Vector2::new(f32::from(x), f32::from(y)));
+                let n = interleaved_gradient_noise(Vector2::new(x as f32, y as f32));
                 assert!(n >= 0.0 && n < 1.0, "IGN({x},{y}) = {n}");
             }
         }
@@ -6643,7 +6652,7 @@ mod tests {
         // Every sample lies on the Vogel disk: |p| = sqrt((i + 0.5) / count).
         for i in 0..5 {
             let sample = vogel_disk_sample(i, 5, 0.0);
-            let expected_r = ((f32::from(i) + 0.5) / 5.0).sqrt();
+            let expected_r = ((i as f32 + 0.5) / 5.0).sqrt();
             assert!((sample.length() - expected_r).abs() < 1e-6, "{i}: {sample:?}");
         }
         // phi rotates the pattern (i = 0, phi = PI/2 -> (0, r)).
@@ -6762,10 +6771,17 @@ mod tests {
         let coord = Vector3::new(0.5, 0.5, 0.5);
         let output = vsm_shadow_filter(distribution_at, coord, false);
         assert!((output - 0.3076923).abs() < 1e-5, "{output}");
-        // Reversed depth flips the hard-shadow step.
+        // Reversed depth flips the hard-shadow step: step(mean, z) = z >= mean.
+        // mean = 0.4, z = 0.5 -> hard = 1 (fully lit).
+        let distribution_at = |_uv: Vector2| Vector2::new(0.4, 0.1);
+        let coord = Vector3::new(0.5, 0.5, 0.5);
+        assert_eq!(vsm_shadow_filter(distribution_at, coord, true), 1.0);
+        // mean = 0.5, z = 0.4 -> hard = 0 -> Chebyshev (the mirror of the
+        // normal mean = 0.4 / z = 0.5 case above).
         let distribution_at = |_uv: Vector2| Vector2::new(0.5, 0.1);
         let coord = Vector3::new(0.5, 0.5, 0.4);
-        assert_eq!(vsm_shadow_filter(distribution_at, coord, true), 1.0);
+        let output = vsm_shadow_filter(distribution_at, coord, true);
+        assert!((output - 0.3076923).abs() < 1e-5, "{output}");
         // Variance is clamped to 1e-7 (no division by zero).
         let distribution_at = |_uv: Vector2| Vector2::new(0.0, 0.0);
         let coord = Vector3::new(0.5, 0.5, 0.5);
@@ -6818,13 +6834,13 @@ mod tests {
             0.0
         );
         // The compare callback receives the perspective depth for the sample.
-        let mut seen_dp = None;
+        let seen_dp = std::cell::RefCell::new(None);
         let compare = |_dir: Vector3, dp: f32| {
-            seen_dp = Some(dp);
+            *seen_dp.borrow_mut() = Some(dp);
             1.0
         };
         point_shadow_filter(compare, position, &sampler, Vector2::ZERO);
-        assert!(seen_dp.is_some());
+        assert!(seen_dp.borrow().is_some());
     }
 
     // ── ShadowSamplingNode ───────────────────────────────────────────────────
@@ -7029,8 +7045,8 @@ mod tests {
             .with_mode(CsmSplitMode::Uniform);
         node.update_frustums();
         // bounds [(0, 0.5), (0.5, 1.0)].
-        assert_eq!(node.sample_standard(&[0.2, 0.8], 0.25), 0.2);
-        assert_eq!(node.sample_standard(&[0.2, 0.8], 0.75), 0.8);
+        assert!((node.sample_standard(&[0.2, 0.8], 0.25) - 0.2).abs() < 1e-6);
+        assert!((node.sample_standard(&[0.2, 0.8], 0.75) - 0.8).abs() < 1e-6);
         assert_eq!(node.sample_standard(&[0.2, 0.8], 1.5), 1.0);
         // intensity scales the selected cascade: mix(1, value, intensity).
         let node = node.with_intensity(0.5);
@@ -7050,9 +7066,11 @@ mod tests {
         // Both cascades fully shadowed: deep inside either -> 0.
         assert!((node.sample_fade(&[0.0, 0.0], 0.25) - 0.0).abs() < 1e-6);
         assert!((node.sample_fade(&[0.0, 0.0], 0.75) - 0.0).abs() < 1e-6);
-        // At the shared boundary the blend is 0.5 (ratio 0.5 in cascade 0,
-        // ratio 0 in cascade 1).
-        assert!((node.sample_fade(&[0.0, 0.0], 0.5) - 0.5).abs() < 1e-6);
+        // At the shared boundary both cascades blend with ratio 0.5: cascade 0
+        // shadowed (0) and cascade 1 lit (1) -> 1 - 0.5*(1-0) - 0.5*(1-1) = 0.5.
+        assert!((node.sample_fade(&[0.0, 1.0], 0.5) - 0.5).abs() < 1e-6);
+        // Both shadowed at the boundary -> 0 (1 - 0.5 - 0.5).
+        assert!((node.sample_fade(&[0.0, 0.0], 0.5) - 0.0).abs() < 1e-6);
         // Both cascades fully lit -> 1.0 everywhere.
         assert!((node.sample_fade(&[1.0, 1.0], 0.25) - 1.0).abs() < 1e-6);
         assert!((node.sample_fade(&[1.0, 1.0], 0.75) - 1.0).abs() < 1e-6);

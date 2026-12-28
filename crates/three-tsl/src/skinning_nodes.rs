@@ -3675,7 +3675,7 @@ mod tests {
         // and validate. naga 31 rejects nested `mat4x4<f32>(...)`
         // constructors inside arrays, hence the flattened form + getter.
         let source = format!(
-            "{}\n{}\n{}\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(F[0] + M_matrix(0)[0], 0.0, 0.0, 1.0); }}\n",
+            "{}\n{}\n{}\n@vertex\nfn main() -> @builtin(position) vec4<f32> {{ return vec4<f32>(F[0] + M_matrix(0)[0][0], 0.0, 0.0, 1.0); }}\n",
             wgsl_f32_array_const("F", &[0.5, 0.25]),
             wgsl_mat4_array_const("M", &[Matrix4::IDENTITY, Matrix4::IDENTITY]),
             wgsl_mat4_array_getter("M")

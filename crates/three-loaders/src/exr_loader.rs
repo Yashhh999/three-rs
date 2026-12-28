@@ -916,6 +916,9 @@ impl ExrData {
 mod tests {
     use super::*;
     use exr::prelude::*;
+    // Rust 1.100 introduces an unstable primitive `f16` that shadows the
+    // `half::f16` re-exported by `exr::prelude`; alias it explicitly.
+    use exr::prelude::f16 as HalfF16;
     use std::path::{Path, PathBuf};
 
     fn temp_dir() -> PathBuf {
@@ -1568,11 +1571,11 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("f16_to_float.exr");
         let pixels = SpecificChannels::build()
-            .with_channel::<f16>("R")
-            .with_channel::<f16>("G")
-            .with_channel::<f16>("B")
+            .with_channel::<HalfF16>("R")
+            .with_channel::<HalfF16>("G")
+            .with_channel::<HalfF16>("B")
             .with_pixel_fn(|_pos| {
-                (f16::from_f32(1.0), f16::from_f32(0.5), f16::from_f32(0.25))
+                (HalfF16::from_f32(1.0), HalfF16::from_f32(0.5), HalfF16::from_f32(0.25))
             });
         let image = Image::from_channels((1, 1), pixels);
         image.write().to_file(&path).unwrap();
@@ -1594,16 +1597,16 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("scanline_half.exr");
         let pixels = SpecificChannels::build()
-            .with_channel::<f16>("R")
-            .with_channel::<f16>("G")
-            .with_channel::<f16>("B")
-            .with_channel::<f16>("A")
+            .with_channel::<HalfF16>("R")
+            .with_channel::<HalfF16>("G")
+            .with_channel::<HalfF16>("B")
+            .with_channel::<HalfF16>("A")
             .with_pixel_fn(|pos| {
                 (
-                    f16::from_f32(0.5 + pos.0 as f32 * 0.1),
-                    f16::from_f32(0.25 + pos.1 as f32 * 0.1),
-                    f16::from_f32(0.125),
-                    f16::from_f32(1.0),
+                    HalfF16::from_f32(0.5 + pos.0 as f32 * 0.1),
+                    HalfF16::from_f32(0.25 + pos.1 as f32 * 0.1),
+                    HalfF16::from_f32(0.125),
+                    HalfF16::from_f32(1.0),
                 )
             });
         let image = Image::from_encoded_channels(
@@ -1643,7 +1646,14 @@ mod tests {
                 blocks: Blocks::Tiles(Vec2(64, 64)),
                 line_order: LineOrder::Increasing,
             },
-            SpecificChannels::rgba(|_pos| (1.0f16, 0.5f16, 0.25f16, 1.0f16)),
+            SpecificChannels::rgba(|_pos| {
+                (
+                    HalfF16::from_f32(1.0),
+                    HalfF16::from_f32(0.5),
+                    HalfF16::from_f32(0.25),
+                    HalfF16::from_f32(1.0),
+                )
+            }),
         );
         let attributes = ImageAttributes::new(IntegerBounds::from_dimensions(Vec2(2, 2)));
         let image = Image::empty(attributes).with_layer(layer);
