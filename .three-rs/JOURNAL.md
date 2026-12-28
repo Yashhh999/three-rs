@@ -958,3 +958,21 @@ exit=0 warnings=0 tests_passed=0 tests_failed=0 tests_ignored=0
 9. Root `Cargo.toml` is virtual — `cargo test --example <name>` from
    workspace root fails; examples need `[[example]]` entries or a root
    package (agent 49 report).
+
+### Ownership-conflict audit (2026-12-29T02:25Z)
+`gen_v2_tasks.py` assigned 9 files to multiple agents. Status:
+| File | Agents | Status |
+| --- | --- | --- |
+| three-addons/src/lib.rs | 37, 39 | ✅ resolved (both complete) |
+| three-cuda/src/kernels.rs | 43, 44, 45 | ✅ resolved (all complete) |
+| three-loaders/src/fbx_loader.rs | 32, 33 | ✅ resolved (both complete) |
+| three-loaders/src/gltf_loader.rs | 29, 30, 31 | ✅ resolved (all complete) |
+| three-tsl/src/lighting_nodes.rs | 12, 15, 16 | ✅ resolved (all complete) |
+| three-tsl/src/pbr_nodes.rs | 7, 8, 9, 10, 11 | ✅ resolved (all complete) |
+| three-wgpu/src/render_target.rs | 23, 24, 25 | ✅ resolved (all complete) |
+| three-wgpu/src/renderer.rs | 21, 23 | ⚠️ 23 complete, 21 running (sole writer now) |
+| three-wgpu/src/window.rs | 19, 27 | ⚠️ BOTH running — highest-risk file |
+
+**Follow-up:** split `gen_v2_tasks.py` so each file has exactly one owner
+(serialise window.rs / renderer.rs / kernels.rs / gltf_loader.rs /
+pbr_nodes.rs / lighting_nodes.rs / render_target.rs in future waves).

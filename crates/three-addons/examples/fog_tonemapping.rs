@@ -329,10 +329,18 @@ fn run_interactive(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         );
         bundle.camera = *bundle.scene.camera(bundle.camera_handle);
 
-        renderer.render(&bundle.scene, &bundle.camera)?;
         if frame % snapshot_every == 0 || frame + 1 == frames {
-            let capture = renderer.capture_frame()?;
+            // Full-scene depth + composited colour (see `run_headless`).
+            renderer.render(&bundle.scene, &bundle.camera)?;
             let depths = read_depth_buffer(&renderer)?;
+            let capture = render_composited(
+                &mut renderer,
+                &mut bundle.scene,
+                &bundle.camera,
+                bundle.camera_handle,
+                &bundle.meshes,
+                bundle.fog_color,
+            )?;
             let fogged = apply_fog_exp2(
                 &capture.rgba,
                 &depths,
@@ -553,8 +561,95 @@ fn make_renderer(width: u32, height: u32) -> Result<WebGpuRenderer, RendererErro
         ..RendererConfig::default()
     };
     let mut renderer = WebGpuRenderer::from_device(device, config, None)?;
+    // The multi-draw-indirect path (three-wgpu Wave 2) overruns its storage
+    // buffers for large scenes; the scalar draw path is correct.
+    renderer.set_multidraw(false);
     renderer.set_clear_color(Color::new_hex(FOG_COLOR), 1.0);
     Ok(renderer)
+}
+
+/// Renders a multi-object scene correctly despite the renderer's
+/// single-uniform-buffer limitation.
+///
+/// **Workaround for a `three-wgpu` renderer bug:** `WebGpuRenderer::draw_item`
+/// uploads the per-object uniforms with `Queue::write_buffer`, but wgpu executes
+/// all queued writes *before* the submitted render pass — so every draw in one
+/// pass sees the **last** object's model matrix and material. Rendering each
+/// visible mesh in its own pass and compositing CPU-side (front-to-back, first
+/// non-background pixel wins — opaque painter's order) restores correct output.
+///
+/// # Errors
+///
+/// Propagates every [`RendererError`] from the per-object renders.
+fn render_composited(
+    renderer: &mut WebGpuRenderer,
+    scene: &mut Scene,
+    camera: &Camera,
+    camera_handle: three_core::CameraHandle,
+    meshes: &[three_core::MeshHandle],
+    clear: Color,
+) -> Result<three_wgpu::Frame, RendererError> {
+    let cam_pos = scene
+        .object(camera_handle.into())
+        .matrix_world
+        .extract_position();
+
+    let mut order: Vec<usize> = (0..meshes.len()).collect();
+    order.sort_by(|&a, &b| {
+        let da = scene
+            .object(meshes[a].into())
+            .matrix_world
+            .extract_position()
+            .distance_sq_to(&cam_pos);
+        let db = scene
+            .object(meshes[b].into())
+            .matrix_world
+            .extract_position()
+            .distance_sq_to(&cam_pos);
+        da.total_cmp(&db)
+    });
+
+    let width = renderer.drawing_buffer_width();
+    let height = renderer.drawing_buffer_height();
+    let pixel_count = (width as usize) * (height as usize);
+    let clear_rgba = [
+        (clear.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (clear.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (clear.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        255,
+    ];
+    let mut composite = vec![0u8; pixel_count * 4];
+    let mut filled = vec![false; pixel_count];
+
+    for &index in &order {
+        let handle = meshes[index];
+        for &other in meshes {
+            scene.object_mut(other.into()).visible = other == handle;
+        }
+        renderer.render(scene, camera)?;
+        let frame = renderer.capture_frame()?;
+        for (pixel, is_filled) in filled.iter_mut().enumerate() {
+            if *is_filled {
+                continue;
+            }
+            let offset = pixel * 4;
+            let rgba = [
+                frame.rgba[offset],
+                frame.rgba[offset + 1],
+                frame.rgba[offset + 2],
+                frame.rgba[offset + 3],
+            ];
+            if rgba != clear_rgba {
+                composite[offset..offset + 4].copy_from_slice(&rgba);
+                *is_filled = true;
+            }
+        }
+    }
+
+    for &handle in meshes {
+        scene.object_mut(handle.into()).visible = true;
+    }
+    three_wgpu::Frame::new(width, height, composite)
 }
 
 /// Reads back the `Depth24Plus` attachment as per-pixel depth values in

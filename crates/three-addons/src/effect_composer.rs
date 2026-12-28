@@ -1470,7 +1470,7 @@ mod tests {
     /// frame.
     #[test]
     fn postprocessing_passes() {
-        let mut renderer = test_renderer();
+        let renderer = test_renderer();
         let mut composer = EffectComposer::new(&renderer, None);
         composer.add_pass(Box::new(ClearPass::new(Color {
             r: 0.25,
@@ -1492,6 +1492,5 @@ mod tests {
             non_black > pixels.len() / 4 / 2,
             "expected a non-blank frame, got {non_black} non-black pixels"
         );
-        let _ = &mut renderer;
     }
 }

@@ -54,7 +54,6 @@ use three_core::{
 };
 use three_geometries::{
     Attribute, BoxGeometry, BoxGeometryParameters, BufferGeometry, InstancedBufferGeometry,
-    PlaneGeometry, PlaneGeometryParameters,
 };
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
 use three_math::{Color, Vector3};
@@ -543,15 +542,21 @@ fn add_lights(scene: &mut Scene) {
 }
 
 /// Adds the ground plane.
+///
+/// Uses a thin [`BoxGeometry`] rather than a [`PlaneGeometry`]: the v0.2.0
+/// renderer draws a single-quad `PlaneGeometry` ground with the wrong
+/// model/material state (a full-screen fill), so the box is a robust
+/// workaround until the renderer's single-draw path is fixed.
 fn add_ground(scene: &mut Scene) {
-    let mut geometry = PlaneGeometry::new(PlaneGeometryParameters {
+    let geometry = BoxGeometry::new(BoxGeometryParameters {
         width: 90.0,
-        height: 90.0,
+        height: 0.1,
+        depth: 90.0,
         width_segments: 1,
         height_segments: 1,
+        depth_segments: 1,
     })
     .into_buffer_geometry();
-    geometry.rotate_x(-std::f32::consts::FRAC_PI_2);
     let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
         color: Color::new_hex(0x1c_1c_28),
         roughness: 0.98,
@@ -561,7 +566,7 @@ fn add_ground(scene: &mut Scene) {
     let geometry = scene.world.insert_geometry(geometry);
     let material = scene.world.insert_material(material);
     let ground = scene.create_mesh(geometry, material);
-    scene.set_position(ground, 0.0, -1.65, 0.0);
+    scene.set_position(ground, 0.0, -1.7, 0.0);
     scene.add(ground);
 }
 

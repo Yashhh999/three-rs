@@ -15,17 +15,14 @@
     "version": "0.2.0",
     "wave": 1,
     "agents_dispatched": 50,
-    "agents_complete": 38,
+    "agents_complete": 41,
     "agents_running": [
-      "04",
       "18",
       "19",
       "21",
-      "23",
       "27",
       "28",
       "40",
-      "41",
       "47",
       "48",
       "50"
