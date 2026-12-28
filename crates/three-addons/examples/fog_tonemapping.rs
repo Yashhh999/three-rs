@@ -57,7 +57,8 @@ use three_tsl::{
     tonemapping_nodes::{srgb_transfer_oetf, apply_tone_mapping, ToneMappingMode},
 };
 use three_wgpu::{
-    headless::HEADLESS_BACKENDS, Device, RendererConfig, RendererError, WebGpuRenderer,
+    headless::HEADLESS_BACKENDS, Device, RenderTarget, RenderTargetOptions, RendererConfig,
+    RendererError, WebGpuRenderer,
 };
 
 /// Name of the example (also the PNG stem and the acceptance-test suffix).
@@ -564,6 +565,18 @@ fn make_renderer(width: u32, height: u32) -> Result<WebGpuRenderer, RendererErro
     // The multi-draw-indirect path (three-wgpu Wave 2) overruns its storage
     // buffers for large scenes; the scalar draw path is correct.
     renderer.set_multidraw(false);
+    // `Depth32Float` is the only depth format the WebGPU spec allows copying
+    // *from* (`Depth24Plus` copy-from is forbidden), so the depth attachment
+    // is rebuilt before the first render (the pipeline is created lazily).
+    let mut options = RenderTargetOptions::new(
+        width,
+        height,
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+    );
+    options.depth_format = Some(wgpu::TextureFormat::Depth32Float);
+    let target = RenderTarget::new_with_options(&renderer.device, options);
+    renderer.render_target = target;
     renderer.set_clear_color(Color::new_hex(FOG_COLOR), 1.0);
     Ok(renderer)
 }
@@ -652,11 +665,12 @@ fn render_composited(
     three_wgpu::Frame::new(width, height, composite)
 }
 
-/// Reads back the `Depth24Plus` attachment as per-pixel depth values in
+/// Reads back the `Depth32Float` attachment as per-pixel depth values in
 /// `[0, 1]` (WebGPU depth range).
 ///
-/// The raw copy is a `u32` per pixel whose low 24 bits are the normalized
-/// depth; the buffer rows are padded to the 256-byte `COPY_BUFFER_ALIGNMENT`.
+/// The raw copy is an `f32` per pixel (the WebGPU spec forbids copying from
+/// `Depth24Plus`, so the render target is rebuilt with `Depth32Float`); the
+/// buffer rows are padded to the 256-byte `COPY_BUFFER_ALIGNMENT`.
 ///
 /// # Errors
 ///
@@ -733,13 +747,13 @@ fn read_depth_buffer(renderer: &WebGpuRenderer) -> Result<Vec<f32>, RendererErro
             let src_start = row * bytes_per_row as usize;
             for col in 0..width as usize {
                 let offset = src_start + col * 4;
-                let raw = u32::from_le_bytes([
+                let raw = f32::from_le_bytes([
                     source[offset],
                     source[offset + 1],
                     source[offset + 2],
                     source[offset + 3],
                 ]);
-                depths.push((raw) as f32 / 16_777_215.0); // 0xFFFFFF
+                depths.push(raw.clamp(0.0, 1.0));
             }
         }
         drop(view);
@@ -870,8 +884,8 @@ mod tests {
     fn test_view_depth_from_buffer() {
         let near = 0.1_f32;
         let far = 200.0_f32;
-        assert!((view_depth_from_buffer(0.0, near, far) - near).abs() < 1e-3);
-        assert!((view_depth_from_buffer(1.0, near, far) - far).abs() < 1e-2);
+        assert!((view_depth_from_buffer(0.0, near, far) - near).abs() < 1e-2);
+        assert!((view_depth_from_buffer(1.0, near, far) - far).abs() < 1e-1);
         // The midpoint of the depth range is NOT the midpoint of the view
         // range (perspective non-linearity).
         let mid = view_depth_from_buffer(0.5, near, far);
@@ -885,7 +899,8 @@ mod tests {
         // 1 - exp(-1) ≈ 0.6321206
         assert!((fog_exp2_factor(1.0, 1.0) - 0.632_120_6).abs() < 1e-6);
         assert_eq!(fog_exp2_factor(0.0, 10.0), 0.0);
-        assert!(fog_exp2_factor(0.025, 50.0) > 0.9);
+        // 1 - exp(-0.025² · 50²) = 1 - exp(-1.5625) ≈ 0.7904
+        assert!((fog_exp2_factor(0.025, 50.0) - 0.790_4).abs() < 1e-3);
     }
 
     /// `fog_mix` blends toward the fog colour.

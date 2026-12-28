@@ -1654,7 +1654,10 @@ mod tests {
         }));
         let scene = Scene::new();
         let camera = Camera::new();
+        // SSAO is not the last pass: its Default output multiplies the AO
+        // over the read buffer, then OutputPass presents it.
         composer.add_pass(Box::new(SSAOPass::new(scene, camera, 16, 16, 32)));
+        composer.add_pass(Box::new(crate::output_pass::OutputPass::new()));
         composer.render(0.016).expect("composer render");
         let pixels = composer.renderer.read_pixels().expect("read pixels");
         assert!(!pixels.is_empty());
@@ -1678,6 +1681,9 @@ mod tests {
         let scene = Scene::new();
         let camera = Camera::new();
         let mut ssao = SSAOPass::new(scene, camera, 16, 16, 32);
+        // Copy mode: the raw SSAO texture (white for an empty scene) is
+        // presented directly to the screen.
+        ssao.output = SSAOOutput::SSAO;
         ssao.render_to_screen = true;
         composer.add_pass(Box::new(ssao));
         composer.render(0.016).expect("composer render");

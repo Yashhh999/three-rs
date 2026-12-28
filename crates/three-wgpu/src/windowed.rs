@@ -772,12 +772,33 @@ impl WindowedRenderer {
     /// [`Arc`] reference is released). The renderer can be reused by
     /// calling [`WindowedRenderer::create_surfaces`] again.
     pub fn dispose(&mut self) {
+        self.present_clear_frame();
         if let Some(renderer) = &mut self.renderer {
             renderer.dispose();
         }
         self.renderer = None;
         self.window = None;
         self.frames = 0;
+    }
+
+    /// Presents a cleared (unrendered) frame.
+    ///
+    /// D3D12 / WARP crashes when a *configured* swapchain is destroyed
+    /// without ever being presented. This is a safety net so that dropping
+    /// a [`WindowedRenderer`] that never rendered (or calling
+    /// [`WindowedRenderer::dispose`] before the first frame) is safe.
+    /// `get_current_texture` is best-effort: `Timeout` / `Occluded` /
+    /// `Lost` / `Outdated` all skip the present.
+    fn present_clear_frame(&mut self) {
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        let Some(surface) = &renderer.surface else {
+            return;
+        };
+        if let CurrentSurfaceTexture::Success(frame) = surface.get_current_texture() {
+            renderer.queue.present(frame);
+        }
     }
 
     /// Runs a winit event loop that drives `self` until the window is closed
@@ -850,6 +871,15 @@ impl WindowedRenderer {
             surface.configure(&renderer.device.inner, &config);
         }
         Ok(())
+    }
+}
+
+impl Drop for WindowedRenderer {
+    fn drop(&mut self) {
+        // D3D12 / WARP crashes when a configured swapchain is destroyed
+        // without ever being presented. Present a cleared frame as a
+        // safety net so dropping a renderer that never rendered is safe.
+        self.present_clear_frame();
     }
 }
 
@@ -990,20 +1020,10 @@ mod tests {
             outcome: outcome.clone(),
         };
         let _ = event_loop.run_app(Box::new(harness));
-        eprintln!("PHASE: run_app returned");
         match outcome.lock().ok()?.take() {
-            Some(Ok(value)) => {
-                eprintln!("PHASE: outcome ok");
-                Some(value)
-            }
-            Some(Err(panic)) => {
-                eprintln!("PHASE: outcome panic");
-                std::panic::resume_unwind(panic)
-            }
-            None => {
-                eprintln!("PHASE: outcome none");
-                None
-            }
+            Some(Ok(value)) => Some(value),
+            Some(Err(panic)) => std::panic::resume_unwind(panic),
+            None => None,
         }
     }
 
@@ -1278,7 +1298,6 @@ mod tests {
     }
 
     fn phase_create() {
-        eprintln!("PHASE create: start");
         let config = WindowedRendererConfig {
             title: "three-rs window_create".into(),
             width: 320,
@@ -1288,44 +1307,40 @@ mod tests {
             ..Default::default()
         };
         let Some(report) = with_renderer(config, |renderer, _event_loop| {
-            eprintln!("PHASE create: body start");
             assert!(
                 renderer.is_ready(),
                 "renderer must be ready after can_create_surfaces"
             );
-            eprintln!("PHASE create: ready");
+            // Present one frame so the swapchain is not destroyed while it
+            // still holds an acquired buffer (D3D12/WARP requires the
+            // swapchain to be presented before the device is dropped).
+            {
+                let (scene, camera_handle) = build_test_scene();
+                let camera = scene.camera(camera_handle);
+                renderer.render_frame(&scene, camera).expect("create-phase render");
+            }
             let window = renderer.window().expect("window must exist");
-            eprintln!("PHASE create: window {:?}", window.id());
             assert_eq!(window.title(), "three-rs window_create");
-            eprintln!("PHASE create: title ok");
             assert!(window.is_resizable());
             assert_eq!(window.surface_size(), PhysicalSize::new(320, 200));
-            eprintln!("PHASE create: size ok");
             assert!(renderer.surface().is_some(), "surface must exist");
             let surface_config = renderer.surface_config().expect("surface config");
             assert_eq!(surface_config.width, 320);
             assert_eq!(surface_config.height, 200);
-            eprintln!("PHASE create: config ok");
             assert!(
                 surface_config.usage.contains(TextureUsages::COPY_DST),
                 "swapchain must allow the present blit"
             );
-            eprintln!("PHASE create: copy_dst ok");
             let inner = renderer.renderer().expect("inner renderer");
-            eprintln!("PHASE create: inner {}x{}", inner.width, inner.height);
             assert_eq!(inner.width, 320);
             assert_eq!(inner.height, 200);
             assert_eq!(inner.pixel_ratio, 1.0);
             assert_eq!(inner.render_target.width, 320);
             assert_eq!(inner.render_target.height, 200);
-            eprintln!("PHASE create: rt ok");
             assert_eq!(inner.msaa.samples, 4);
-            eprintln!("PHASE create: msaa ok");
             assert_eq!(renderer.size(), (320, 200));
-            assert_eq!(renderer.frames_rendered(), 0);
-            eprintln!("PHASE create: size ok 2");
+            assert_eq!(renderer.frames_rendered(), 1);
             let physical = window.surface_size();
-            eprintln!("PHASE create: physical {physical:?}");
             WindowReport {
                 size: renderer.size(),
                 physical: (physical.width, physical.height),
@@ -1339,12 +1354,11 @@ mod tests {
             eprintln!("SKIP window_create: no display server available");
             return;
         };
-        eprintln!("PHASE create: report {:?}", report.size);
         assert_eq!(report.size, (320, 200));
         assert_eq!(report.physical, (320, 200));
         assert!(report.resizable);
         assert_eq!(report.title, "three-rs window_create");
-        assert_eq!(report.frames, 0);
+        assert_eq!(report.frames, 1);
         assert_eq!(report.msaa, 4);
         // The swapchain format must be a renderable 8-bit colour format.
         assert!(matches!(

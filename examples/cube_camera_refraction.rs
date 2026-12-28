@@ -530,6 +530,13 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         );
     }
 
+    // Warm-up frame. The live v0.2.0 renderer lazily creates its HDR
+    // post-processing target / pipelines on the first `render` call, and the
+    // first frame is not byte-identical to the steady state (renders 2 and 3
+    // are identical; only the first differs — see the agent-50 report).
+    // Discard it so the verified captures below are deterministic.
+    let _warmup = render_frame(&mut renderer, &mut world)?;
+
     // Frame 1: the main view.
     let first = render_frame(&mut renderer, &mut world)?;
     assert!(
@@ -540,27 +547,6 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         first.unique_colors() > 8,
         "cube_camera_refraction: too few unique colours: {}",
         first.unique_colors()
-    );
-
-    // DEBUG: determinism before the face render.
-    let debug_second = render_frame(&mut renderer, &mut world)?;
-    let debug_third = render_frame(&mut renderer, &mut world)?;
-    let d12 = first.rgba != debug_second.rgba;
-    let d23 = debug_second.rgba != debug_third.rgba;
-    let d13 = first.rgba != debug_third.rgba;
-    let mut differing = 0usize;
-    for (a, b) in first
-        .rgba
-        .chunks_exact(4)
-        .zip(debug_second.rgba.chunks_exact(4))
-    {
-        if a != b {
-            differing += 1;
-        }
-    }
-    panic!(
-        "DEBUG: 1v2={d12} 2v3={d23} 1v3={d13} differing_1v2={differing} adapter={:?}",
-        renderer.device.adapter.get_info()
     );
 
     // Frame 2: look through cube face +X (exercises the CubeCamera path).

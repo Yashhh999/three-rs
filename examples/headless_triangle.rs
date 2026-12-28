@@ -338,6 +338,11 @@ pub fn render_frame(
 /// Headless verification: renders twice, asserts non-blank + deterministic
 /// output and writes a PNG.
 ///
+/// A discarded warm-up frame precedes the verified captures: the live v0.2.0
+/// renderer lazily creates its HDR post-processing target / pipelines on the
+/// first `render` call, and the first frame is not byte-identical to the
+/// steady state (see the agent-50 report).
+///
 /// # Errors
 ///
 /// Propagates renderer, PNG-encoding and I/O errors.
@@ -345,6 +350,9 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
     let mut renderer = WebGpuRenderer::new_headless(WIDTH, HEIGHT)?;
     renderer.set_clear_color(Color::new_hex(BACKGROUND), 1.0);
     let mut world = TriangleWorld::build();
+
+    // Warm-up frame (discarded — see the doc comment above).
+    let _warmup = render_frame(&mut renderer, &mut world)?;
 
     let first = render_frame(&mut renderer, &mut world)?;
     assert!(

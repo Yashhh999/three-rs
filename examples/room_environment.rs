@@ -630,6 +630,11 @@ pub fn render_frame(
 /// Headless verification: renders twice at a fixed animation time, asserts
 /// non-blank + deterministic output and writes a PNG.
 ///
+/// A discarded warm-up frame precedes the verified captures: the live v0.2.0
+/// renderer lazily creates its HDR post-processing target / pipelines on the
+/// first `render` call, and the first frame is not byte-identical to the
+/// steady state (see the agent-50 report).
+///
 /// # Errors
 ///
 /// Propagates renderer, PNG-encoding and I/O errors.
@@ -667,6 +672,9 @@ pub fn capture_headless() -> Result<(), Box<dyn Error>> {
         torus_geometry.bounding_sphere.is_some(),
         "room_environment: torus knot must have a bounding sphere"
     );
+
+    // Warm-up frame (discarded — see the doc comment above).
+    let _warmup = render_frame(&mut renderer, &mut world)?;
 
     // Frame 1.
     let first = render_frame(&mut renderer, &mut world)?;

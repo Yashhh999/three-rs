@@ -686,20 +686,22 @@ impl FullscreenShader {
         uniform_size: usize,
         blend: Option<BlendState>,
     ) -> Self {
+        // Interleaved binding scheme: texture `i` at binding `2*i`, its
+        // sampler at `2*i + 1`, and the parameter block at `2*num_textures`.
+        // This matches the upstream shader layout (`tDiffuse`, `s0`, `tArea`,
+        // `s1`, ...).
         let mut entries = Vec::with_capacity(2 * num_textures + 1);
         for i in 0..num_textures {
             entries.push(texture_entry(
-                i as u32,
+                (2 * i) as u32,
                 ShaderStages::FRAGMENT,
                 TextureSampleType::Float { filterable: true },
                 TextureViewDimension::D2,
                 false,
             ));
-        }
-        for i in 0..num_textures {
             let filtering = sampler_filtering.get(i).copied().unwrap_or(true);
             entries.push(sampler_entry(
-                (num_textures + i) as u32,
+                (2 * i + 1) as u32,
                 ShaderStages::FRAGMENT,
                 if filtering {
                     SamplerBindingType::Filtering
@@ -760,13 +762,13 @@ impl FullscreenShader {
         let mut entries = Vec::with_capacity(2 * self.num_textures + 1);
         for (i, view) in source_views.iter().enumerate() {
             entries.push(BindGroupEntry {
-                binding: i as u32,
+                binding: (2 * i) as u32,
                 resource: wgpu::BindingResource::TextureView(view),
             });
         }
         for (i, sampler) in self.samplers.iter().enumerate() {
             entries.push(BindGroupEntry {
-                binding: (self.num_textures + i) as u32,
+                binding: (2 * i + 1) as u32,
                 resource: wgpu::BindingResource::Sampler(sampler),
             });
         }
