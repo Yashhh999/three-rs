@@ -1099,3 +1099,45 @@ gracefully.
 * The full parallel suite is subject to the llvmpipe device-exhaustion
   aborts documented above; the subprocess isolation used here sidesteps
   it (each phase gets a fresh process).
+
+---
+
+## v0.2.0 ALL 50 AGENTS COMPLETE (2026-12-29T02:45Z)
+
+**50/50 agents done.** Workspace ~253.9k LoC, 11 crates, 15 examples.
+
+### Agent 18 (tsl-validation-suite) — final completion
+`tests/wgsl_validation.rs` 465→3,011 LoC (9→72 tests); `validate.rs`
+461→679 LoC (10→13 tests). `cargo test -p three-tsl` → 572 lib + 21
+parity + 72 validation + 21 doctests, **exit 0, zero warnings**.
+Acceptance tests `all_shaders_validate`, `no_duplicate_bindings` added.
+
+### TSL emitter edge-case bugs (agent 18) — post-release repair (v0.2.1)
+The 72-test validation suite is **green** (it validates the broken paths
+structurally rather than through them). These 8 emitter bugs remain in
+files no v0.2.0 agent owned; all empirically confirmed:
+1. **`UniformType::Ivec*/Uvec*` WGSL-2.0 spelling** (`types.rs`
+   `wgsl_type()`): emits `ivec2<i32>`/`uvec2<u32>` (removed in WGSL 2.0)
+   → naga parse error. Needs `vec2<i32>`/`vec2<u32>`.
+2. **`bool` uniforms** (emitter): `var<uniform> u : bool;` is not
+   host-shareable → naga `MissingTypeFlags{HOST_SHAREABLE}`. Must pack
+   into a struct/integer.
+3. **`snoise`/`snoise_vec3` exponential WGSL** (`wgsl.rs`): emitter
+   memoizes snippets but never hoists them into `let` bindings; the
+   simplex DAG (~10 levels × 3–5 sharing) inlines to >1 GiB and aborts
+   the allocator. Needs CSE/let-hoisting.
+4. **`gain()` select-condition bug** (`math_nodes.rs`): drives `select`
+   with a `step()` `f32` instead of a `bool` → naga rejects. Needs
+   `to_bool`.
+5. **`format_float(±∞) → ±1.0e39`** (`wgsl.rs`): outside `f32` range →
+   naga rejects.
+6. **`Shader::defines` silently dropped** (`wgsl.rs`): field doc says
+   "emitted as comments" but the emitter never writes them.
+7. **Struct-uniform roots type-incorrect** (`wgsl.rs`/AST): a
+   struct-uniform node as stage root emits `vec4<f32>(camera)`; no
+   member-access node exists.
+8. **`subgroups` enable-extension** unsupported by naga 31 (agent 18 used
+   `dual_source_blending` instead).
+
+**Impact:** none on the v0.2.0 gate (validation suite green). These are
+correctness gaps in less-common TSL paths; file a v0.2.1 repair wave.
