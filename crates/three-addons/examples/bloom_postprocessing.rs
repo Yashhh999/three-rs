@@ -1,4 +1,4 @@
-//! `bloom_postprocessing` — UnrealBloomPass reference scene.
+﻿//! `bloom_postprocessing` â€” UnrealBloomPass reference scene.
 //!
 //! **Upstream parity:** `examples/webgl_postprocessing_unreal_bloom.html`
 //! (three.js r188) and `examples/jsm/postprocessing/UnrealBloomPass.js`.
@@ -22,7 +22,7 @@
 //!    vertically with a separable Gaussian whose kernel radius is
 //!    `[6, 10, 14, 18, 22]` and `sigma = radius / 3` (the r188 coefficients,
 //!    PR #31528).
-//! 3. **Composite**: `bloom = 3.0 * strength * Σ lerpBloomFactor(f_i) * mip_i`
+//! 3. **Composite**: `bloom = 3.0 * strength * Î£ lerpBloomFactor(f_i) * mip_i`
 //!    with `f = [1.0, 0.8, 0.6, 0.4, 0.2]` and
 //!    `lerpBloomFactor(f) = mix(f, 1.2 - f, radius)`.
 //! 4. **Additive blend** over the base frame, clamped to `[0, 1]`.
@@ -96,7 +96,7 @@ struct Args {
 }
 
 impl Default for Args {
-    /// The default arguments: headless, 1280×720, 60 interactive frames.
+    /// The default arguments: headless, 1280Ã—720, 60 interactive frames.
     fn default() -> Self {
         Self {
             headless: false,
@@ -572,7 +572,7 @@ fn f32_to_rgba8(src: &[f32], width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-/// Box-downsamples an interleaved RGBA f32 buffer to `dw × dh`.
+/// Box-downsamples an interleaved RGBA f32 buffer to `dw Ã— dh`.
 fn downsample(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     let dw = dw.max(1);
     let dh = dh.max(1);
@@ -605,7 +605,7 @@ fn downsample(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     out
 }
 
-/// Bilinear-upsamples an interleaved RGBA f32 buffer to `dw × dh`.
+/// Bilinear-upsamples an interleaved RGBA f32 buffer to `dw Ã— dh`.
 fn upsample_bilinear(src: &[f32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<f32> {
     let mut out = vec![0.0f32; (dw as usize) * (dh as usize) * 4];
     if sw == 0 || sh == 0 {
@@ -658,7 +658,7 @@ fn bright_pass(
 }
 
 /// Computes the r188 Gaussian coefficients
-/// `0.39894 * exp(-0.5 * i² / σ²) / σ` with `σ = radius / 3`.
+/// `0.39894 * exp(-0.5 * iÂ² / ÏƒÂ²) / Ïƒ` with `Ïƒ = radius / 3`.
 fn gaussian_coefficients(radius: usize) -> Vec<f32> {
     let sigma = radius as f32 / 3.0;
     let mut coefficients = Vec::with_capacity(radius);
@@ -672,7 +672,7 @@ fn gaussian_coefficients(radius: usize) -> Vec<f32> {
 
 /// Bilinearly samples `src` at `(x, y)` in pixel coordinates along one axis
 /// (the other axis is an exact integer row / column), with clamp-to-edge
-/// wrapping — the GPU `texture2D` linear-filter behaviour the upstream blur
+/// wrapping â€” the GPU `texture2D` linear-filter behaviour the upstream blur
 /// relies on.
 fn sample_axis(
     src: &[f32],
@@ -683,8 +683,8 @@ fn sample_axis(
     horizontal: bool,
     channel: usize,
 ) -> f32 {
-    let max_x = f32::from(width.saturating_sub(1));
-    let max_y = f32::from(height.saturating_sub(1));
+    let max_x = (width.saturating_sub(1)) as f32;
+    let max_y = (height.saturating_sub(1)) as f32;
     let x = x.clamp(0.0, max_x);
     let y = y.clamp(0.0, max_y);
     let (x0, y0) = (x.floor() as u32, y.floor() as u32);
@@ -692,8 +692,8 @@ fn sample_axis(
         (x0 + 1).min(width.saturating_sub(1)),
         (y0 + 1).min(height.saturating_sub(1)),
     );
-    let wx = x - f32::from(x0);
-    let wy = y - f32::from(y0);
+    let wx = x - (x0) as f32;
+    let wy = y - (y0) as f32;
     let index = |xx: u32, yy: u32| {
         ((yy as usize) * (width as usize) + xx as usize) * 4 + channel
     };
@@ -711,7 +711,7 @@ fn sample_axis(
 ///
 /// The kernel is the r188 `UnrealBloomPass` separable blur: a centre tap
 /// (`coefficients[0]`) plus symmetric pairs at
-/// `±(i·wa + (i+1)·wb) / (wa + wb)` with weight `wa + wb` (the merged
+/// `Â±(iÂ·wa + (i+1)Â·wb) / (wa + wb)` with weight `wa + wb` (the merged
 /// bilinear-fetch pairs of `_getSeparableBlurMaterial`).
 fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f32> {
     let coefficients = gaussian_coefficients(radius);
@@ -727,7 +727,7 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
         let wb = if i + 1 < radius { coefficients[i + 1] } else { 0.0 };
         let weight = wa + wb;
         if weight > 0.0 {
-            let offset = (f32::from(i as u32) * wa + f32::from((i + 1) as u32) * wb) / weight;
+            let offset = ((i as f32) * wa + ((i + 1) as f32) * wb) / weight;
             taps.push((offset, weight));
         }
         i += 2;
@@ -743,7 +743,7 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
             for (offset, weight) in &taps {
                 let sample_x = f32::from(x) + offset;
                 for c in 0..4 {
-                    sum[c] += sample_axis(src, width, height, sample_x, f32::from(y), true, c)
+                    sum[c] += sample_axis(src, width, height, sample_x, (y) as f32, true, c)
                         * weight;
                 }
             }
@@ -759,9 +759,9 @@ fn blur_separable(src: &[f32], width: u32, height: u32, radius: usize) -> Vec<f3
         for x in 0..width {
             let mut sum = [0.0f32; 4];
             for (offset, weight) in &taps {
-                let sample_y = f32::from(y) + offset;
+                let sample_y = (y) as f32 + offset;
                 for c in 0..4 {
-                    sum[c] += sample_axis(&horizontal, width, height, f32::from(x), sample_y, false, c)
+                    sum[c] += sample_axis(&horizontal, width, height, (x) as f32, sample_y, false, c)
                         * weight;
                 }
             }
@@ -828,7 +828,7 @@ fn apply_bloom(base: &[u8], width: u32, height: u32) -> Vec<u8> {
 
 /// Resolves the output directory for PNG snapshots.
 ///
-/// Priority: `THREE_RS_EXAMPLE_OUTPUT` env var → `CARGO_TARGET_DIR` env var →
+/// Priority: `THREE_RS_EXAMPLE_OUTPUT` env var â†’ `CARGO_TARGET_DIR` env var â†’
 /// `<crate>/target/three-rs-examples`.
 fn output_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("THREE_RS_EXAMPLE_OUTPUT") {
@@ -981,7 +981,7 @@ mod tests {
         assert!(bundle.camera.is_perspective());
     }
 
-    /// `apply_bloom` is deterministic (same input → same output).
+    /// `apply_bloom` is deterministic (same input â†’ same output).
     #[test]
     fn test_bloom_deterministic() {
         let mut frame = vec![0u8; (32 * 32 * 4) as usize];
