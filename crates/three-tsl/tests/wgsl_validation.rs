@@ -1837,7 +1837,10 @@ fn snoise_dag_structure_validate() {
         snoise_vec3(arena, v3)
     };
 
-    for (name, build) in [("snoise", build_snoise as fn(&mut NodeArena) -> NodeId), ("snoise_vec3", build_snoise_vec3)] {
+    for (name, build, expected) in [
+        ("snoise", build_snoise as fn(&mut NodeArena) -> NodeId, NodeType::Float),
+        ("snoise_vec3", build_snoise_vec3, NodeType::Vec3),
+    ] {
         // The DAG is acyclic and fully type-inferable.
         let mut arena = NodeArena::new();
         let root = build(&mut arena);
@@ -1845,12 +1848,16 @@ fn snoise_dag_structure_validate() {
         assert!(arena.is_dag(), "{name}: DAG must be acyclic");
         assert!(arena.topo_sort().is_ok(), "{name}: topo sort");
         let ty = arena.node_type(root).expect("{name}: type inference");
-        assert_eq!(ty, NodeType::Float, "{name}: snoise returns f32");
+        assert_eq!(ty, expected, "{name}: result type");
 
         // Construction is deterministic (same node count, same root type).
         let mut arena2 = NodeArena::new();
         let root2 = build(&mut arena2);
-        assert_eq!(arena.len(), arena2.len(), "{name}: deterministic node count");
+        assert_eq!(
+            arena.len(),
+            arena2.len(),
+            "{name}: deterministic node count"
+        );
         assert_eq!(
             arena.node_type(root),
             arena2.node_type(root2),
@@ -1873,6 +1880,9 @@ fn node_math_trait_validate() {
     // does not reject it.
     let v = with_global_arena(|arena| vec3(arena, 0.5, 0.25, 0.75));
     let m = with_global_arena(|arena| mat4(arena, IDENTITY_4X4));
+    // `acosh` requires its argument >= 1 (`sqrt(x^2 - 1)`); the asin/acos-safe
+    // operand above would constant-fold to `sqrt(-0.75)`.
+    let acosh_v = with_global_arena(|arena| vec3(arena, 2.0, 1.5, 1.25));
     let nodes = [
         v.sin(), v.cos(), v.tan(), v.asin(), v.acos(), v.atan(), v.sinh(),
         v.cosh(), v.tanh(), v.exp(), v.exp2(), v.log(), v.log2(), v.sqrt(),
@@ -1880,10 +1890,10 @@ fn node_math_trait_validate() {
         v.round(), v.normalize(), v.length(), v.length_sq(), v.negate(),
         v.one_minus(), v.reciprocal(), v.trunc(), v.radians(), v.degrees(),
         v.saturate(), v.cbrt(), v.pow2(), v.pow3(), v.pow4(), v.asinh(),
-        v.acosh(), v.atanh(), v.dot(v), v.cross(v), v.distance(v), v.reflect(v),
-        v.pow(v), NodeMath::min(v, v), NodeMath::max(v, v), v.step(v),
-        v.mix(v, v), NodeMath::clamp(v, v, v), v.smoothstep(v, v), v.add(v),
-        v.sub(v), v.mul(v), v.div(v), v.rem(v),
+        acosh_v.acosh(), v.atanh(), v.dot(v), v.cross(v), v.distance(v),
+        v.reflect(v), v.pow(v), NodeMath::min(v, v), NodeMath::max(v, v),
+        v.step(v), v.mix(v, v), NodeMath::clamp(v, v, v), v.smoothstep(v, v),
+        v.add(v), v.sub(v), v.mul(v), v.div(v), v.rem(v),
     ];
     let transposed = m.transpose();
     let inverted = m.inverse();
