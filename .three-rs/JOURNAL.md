@@ -1339,3 +1339,34 @@ box+sphere shadow field, morph sphere. Native test + clippy gates re-run green.
 **Known limitation (pre-existing):** the renderer's main pass uses a minimal
 Lambertian shader, so shadow maps are cast but not sampled, and true PBR/IBL is
 approximated. Wiring the full TSL PBR shader into the main pass is future work.
+
+---
+
+## v0.4.2 (2026-12-29) ? uncapped render loop + Loop toggle + Three.js comparison
+
+### Uncapped FPS (the "stuck at 144" fix)
+`requestAnimationFrame` fires at most once per display frame (144 Hz), which
+caps the FPS counter at the refresh rate *regardless of vsync*. The render loop
+is now driven by a **`MessageChannel`** (a macrotask that yields to the event
+loop but runs as fast as the renderer can), so the HUD shows the engine's true
+throughput. Presents are non-blocking: when the compositor is busy
+`get_current_texture` returns `Timeout` and the frame is skipped, so the canvas
+still updates at the display rate while the FPS counter reflects render rate.
+Verified: spheres 241 FPS, shadows 209, morph 338 (vs the 144 rAF cap); the
+100k-cube scene is GPU/SwiftShader-bound, not rAF-bound.
+
+### Loop toggle (Uncapped ? Smooth)
+A HUD **Loop** button switches the driver: Uncapped (MessageChannel, max FPS)
+or Smooth (setTimeout-paced ~60 FPS, low CPU) ? so the demo isn't pegging the
+CPU when you just want to view it. The VSync toggle (Fifo ? AutoNoVsync) remains.
+
+### Three.js comparison page (`docs/threejs.html`)
+A **"? Compare with Three.js ?"** button opens a reference page that renders
+the *same* 100k-cube wave with Three.js r188's own `WebGPURenderer` (bundled
+`three.webgpu.js` + `three.core.js` + `three.nodes.js`, ES modules, offline).
+Same uncapped MessageChannel driver, same HUD, same orbit. Open both tabs side
+by side to compare FPS directly. A "? Compare with three-rs" link returns.
+
+### Build
+`docs/vendor/` bundles Three.js r188 (4 MB) so the comparison works offline.
+`three-wasm` wasm32 clippy clean.

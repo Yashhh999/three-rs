@@ -33,7 +33,7 @@ use std::cell::RefCell;
 
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{JsFuture, spawn_local};
+use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, HtmlCanvasElement, PointerEvent, WheelEvent};
 
 use three_math::Color;
@@ -74,6 +74,8 @@ struct App {
     auto_orbit: bool,
     /// Whether vsync is locked (`Fifo`). `false` = uncapped (`Immediate`).
     vsync_on: bool,
+    /// Whether the render loop is uncapped (MessageChannel) vs smooth (rAF-paced).
+    uncapped: bool,
 }
 
 thread_local! {
@@ -210,6 +212,7 @@ async fn run() -> Result<(), JsValue> {
         last_y: 0.0,
         auto_orbit: true,
         vsync_on: false,
+        uncapped: true,
     };
     app.renderer.set_clear_color(Color::new_hex(0x0b_0b_14), 1.0);
     // v0.4.0: vsync OFF by default (uncapped) — the user asked for it.
@@ -225,34 +228,54 @@ async fn run() -> Result<(), JsValue> {
     wire_pointer(&canvas, &window);
     wire_resize(&canvas, &window);
     wire_vsync();
+    wire_loop();
 
     set_loading(false);
     hide_fallback();
 
     // 6. Start the render loop.
-    spawn_local(render_loop());
+    start_render_loop();
     Ok(())
 }
 
-/// The `requestAnimationFrame` render loop (async, non-blocking).
-async fn render_loop() {
-    loop {
-        render_frame();
-        next_frame().await;
-    }
-}
-
-/// Awaits the next `requestAnimationFrame` tick.
-async fn next_frame() {
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        if let Ok(window) = get_window() {
-            let callback = Closure::once_into_js(move |_time: f64| {
-                let _ = resolve.call0(&JsValue::undefined());
+/// Starts the **uncapped** render loop, driven by a `MessageChannel` (not rAF).
+///
+/// `requestAnimationFrame` fires at most once per display frame (e.g. 144 Hz),
+/// which caps the FPS counter at the refresh rate regardless of vsync. A
+/// `MessageChannel` loop yields to the event loop (so the page stays
+/// responsive) but runs as fast as the renderer can, so the HUD shows the
+/// engine's *true* throughput. Presents are non-blocking: when the compositor
+/// is busy `get_current_texture` returns `Timeout` and the frame is skipped, so
+/// the canvas still updates at the display rate while the FPS counter reflects
+/// render throughput.
+fn start_render_loop() {
+    let Ok(channel) = web_sys::MessageChannel::new() else {
+        return;
+    };
+    let port1 = channel.port1();
+    let port2 = channel.port2();
+    let port2_cb = port2.clone();
+    let closure = Closure::wrap(Box::new(move |_event: web_sys::MessageEvent| {
+        let uncapped = APP.with(|slot| slot.borrow().as_ref().is_none_or(|a| a.uncapped));
+        if uncapped {
+            // Uncapped: render + reschedule immediately (max throughput).
+            render_frame();
+            let _ = port2_cb.post_message(&JsValue::NULL);
+        } else {
+            // Smooth: pace to ~60 FPS via setTimeout (yields, low CPU).
+            let port2_t = port2_cb.clone();
+            let cb = Closure::once_into_js(move |_t: f64| {
+                render_frame();
+                let _ = port2_t.post_message(&JsValue::NULL);
             });
-            let _ = window.request_animation_frame(callback.unchecked_ref());
+            if let Ok(window) = get_window() {
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 16);
+            }
         }
-    });
-    let _ = JsFuture::from(promise).await;
+    }) as Box<dyn FnMut(web_sys::MessageEvent)>);
+    port1.set_onmessage(Some(closure.as_ref().unchecked_ref()));
+    let _ = port2.post_message(&JsValue::NULL);
+    closure.forget();
 }
 
 /// Renders one frame and updates the HUD.
@@ -552,6 +575,36 @@ fn wire_vsync() {
                         let _ = button.set_attribute(
                             "class",
                             if app.vsync_on { "vsync-btn" } else { "vsync-btn off" },
+                        );
+                    }
+                }
+            }
+        });
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = button.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref());
+    closure.forget();
+}
+
+/// Wires the render-loop toggle button (`#loop-toggle`): Uncapped (max FPS) ↔
+/// Smooth (rAF-paced, low CPU).
+fn wire_loop() {
+    let Ok(window) = get_window() else { return; };
+    let Some(document) = window.document() else { return; };
+    let Some(button) = document.get_element_by_id("loop-toggle") else {
+        return;
+    };
+    let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        APP.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(app) = borrow.as_mut() else { return; };
+            app.uncapped = !app.uncapped;
+            if let Ok(window) = get_window() {
+                if let Some(document) = window.document() {
+                    if let Some(button) = document.get_element_by_id("loop-toggle") {
+                        set_text(&button, if app.uncapped { "Loop: Uncapped" } else { "Loop: Smooth" });
+                        let _ = button.set_attribute(
+                            "class",
+                            if app.uncapped { "vsync-btn" } else { "vsync-btn off" },
                         );
                     }
                 }

@@ -47,6 +47,9 @@ web-sys = { workspace = true, features = [
     "Performance",
     "console",
     "CssStyleDeclaration",
+    "MessageChannel",
+    "MessageEvent",
+    "MessagePort",
     "Window",
 ] }
 js-sys = { workspace = true }

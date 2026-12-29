@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Three.js r188 WebGPU reference — the same 100k instanced-cube scene as three-rs, for a direct side-by-side comparison." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2307070f'/%3E%3Cpath d='M50 18 82 50 50 82 18 50Z' fill='%23f0f0f0'/%3E%3C/svg%3E" />
+  <title>Three.js r188 · WebGPU — reference (compare with three-rs)</title>
+  <style>
+    :root {
+      --bg: #07070f; --panel: rgba(16,18,32,0.62); --panel-border: rgba(150,150,170,0.18);
+      --text: #e8ecf8; --muted: #9aa3c0; --accent: #e8ecf8; --good: #4ade80;
+      --font: "Segoe UI", system-ui, sans-serif; --mono: "Cascadia Code", Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body { background: radial-gradient(1200px 700px at 78% -10%, rgba(200,200,220,0.08), transparent 60%), var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+    #three-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; cursor: grab; }
+    #three-canvas:active { cursor: grabbing; }
+    .hud { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 8px 32px rgba(0,0,0,0.45); }
+    .brand { top: 18px; left: 18px; padding: 14px 18px; max-width: 360px; }
+    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: #fff; }
+    .brand p { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .brand .tag { display: inline-block; margin-top: 8px; padding: 2px 9px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--panel-border); border-radius: 999px; }
+    .brand a { color: #8ab4ff; text-decoration: none; font-weight: 600; }
+    .brand a:hover { text-decoration: underline; }
+    .stats { top: 18px; right: 18px; padding: 12px 14px; min-width: 210px; display: grid; gap: 7px; }
+    .stat { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+    .stat .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
+    .stat .value { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+    .stat:first-child .value { color: var(--good); font-size: 20px; }
+    .stats hr { border: 0; border-top: 1px solid var(--panel-border); margin: 2px 0; }
+    .hint { bottom: 20px; left: 18px; padding: 8px 13px; font-size: 11.5px; color: var(--muted); }
+    .hint b { color: var(--text); }
+    .footer { bottom: 20px; right: 18px; padding: 8px 13px; font-size: 11px; color: var(--muted); }
+    .footer a { color: #8ab4ff; text-decoration: none; }
+    .overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(7,7,15,0.82); backdrop-filter: blur(6px); }
+    .overlay .card { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 18px; padding: 30px 34px; max-width: 460px; text-align: center; }
+    .overlay h2 { font-size: 20px; margin-bottom: 10px; }
+    .overlay p { color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+    .spinner { width: 42px; height: 42px; margin: 0 auto 16px; border-radius: 50%; border: 3px solid rgba(200,200,220,0.2); border-top-color: #fff; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 720px) { .brand p { display: none; } .hint, .footer { display: none; } }
+  </style>
+</head>
+<body>
+  <canvas id="three-canvas"></canvas>
+
+  <header class="hud brand">
+    <h1>Three.js r188</h1>
+    <p>The <b>reference engine</b> — the same 100,000 instanced-cube wave as
+      <a href="./index.html">three-rs</a>, rendered with its own
+      <code>WebGPURenderer</code>. Open both tabs side by side to compare FPS.</p>
+    <span class="tag">WebGPU · JavaScript</span>
+    <p style="margin-top:8px"><a href="./index.html">← Compare with three-rs (Rust)</a></p>
+  </header>
+
+  <div class="hud stats">
+    <div class="stat"><span class="label">FPS</span><span id="hud-fps" class="value">—</span></div>
+    <div class="stat"><span class="label">frame</span><span id="hud-ms" class="value">—</span></div>
+    <div class="stat"><span class="label">draws</span><span id="hud-draws" class="value">—</span></div>
+    <div class="stat"><span class="label">triangles</span><span id="hud-tris" class="value">—</span></div>
+    <hr />
+    <div class="stat"><span class="label">engine</span><span class="value" style="font-size:11.5px;color:#8ab4ff">Three.js r188</span></div>
+  </div>
+
+  <div class="hud hint"><b>drag</b> to orbit · <b>scroll</b> to zoom · uncapped loop</div>
+  <div class="hud footer"><a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener">github.com/mrdoob/three.js</a></div>
+
+  <div id="loading" class="overlay"><div style="text-align:center"><div class="spinner"></div><p>Initialising Three.js WebGPU&hellip;</p></div></div>
+  <div id="fallback" class="overlay" style="display:none"><div class="card"><h2>WebGPU is unavailable</h2><p>Three.js WebGPURenderer needs WebGPU. Enable it (Chrome/Edge: <code>chrome://flags</code> → <em>Unsafe WebGPU</em>) and reload.</p></div></div>
+
+  <script type="module">
+    import * as THREE from './vendor/three.webgpu.js';
+
+    const $ = (id) => document.getElementById(id);
+    const setText = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+    const showFallback = () => { $('loading').style.display = 'none'; $('fallback').style.display = ''; };
+
+    async function main() {
+      if (!navigator.gpu) { showFallback(); return; }
+      const canvas = $('three-canvas');
+      const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+      await renderer.init();
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const w = canvas.clientWidth || 1280, h = canvas.clientHeight || 800;
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(w, h, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.NoToneMapping;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0b14);
+      const camera = new THREE.PerspectiveCamera(50, w / h, 0.1, 500);
+
+      // ---- the SAME 100k-cube wave as three-rs ----
+      const COUNT = 100000;
+      const geo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xccd6e8, roughness: 0.45, metalness: 0.35 });
+      const mesh = new THREE.InstancedMesh(geo, mat, COUNT);
+      const m = new THREE.Matrix4();
+      const cols = Math.ceil(Math.sqrt(COUNT));
+      for (let i = 0; i < COUNT; i++) {
+        const x = (i % cols) * 0.9 - cols * 0.45;
+        const z = Math.floor(i / cols) * 0.9 - cols * 0.45;
+        const y = 1.8 * Math.sin(x * 0.1) * Math.cos(z * 0.1);
+        m.makeTranslation(x, y, z);
+        mesh.setMatrixAt(i, m);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+
+      const key = new THREE.DirectionalLight(0xfff2e0, 1.4); key.position.set(12, 20, 8); scene.add(key);
+      const fill = new THREE.DirectionalLight(0x6688cc, 0.55); fill.position.set(-14, 8, -10); scene.add(fill);
+      scene.add(new THREE.AmbientLight(0x8890a8, 0.45));
+
+      // ---- orbit rig (drag + wheel) ----
+      const rig = { yaw: 0.6, pitch: 0.45, distance: 24, target: new THREE.Vector3(0, 0, 0) };
+      let dragging = false, lx = 0, ly = 0;
+      const applyCam = () => {
+        const cp = Math.cos(rig.pitch);
+        camera.position.set(
+          rig.target.x + rig.distance * Math.sin(rig.yaw) * cp,
+          rig.target.y + rig.distance * Math.sin(rig.pitch),
+          rig.target.z + rig.distance * Math.cos(rig.yaw) * cp);
+        camera.lookAt(rig.target);
+      };
+      applyCam();
+      canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+      window.addEventListener('pointermove', (e) => { if (!dragging) return; rig.yaw += (e.clientX - lx) * 0.006; rig.pitch = Math.max(-1.35, Math.min(1.35, rig.pitch + (e.clientY - ly) * 0.006)); lx = e.clientX; ly = e.clientY; applyCam(); });
+      window.addEventListener('pointerup', () => { dragging = false; });
+      canvas.addEventListener('wheel', (e) => { e.preventDefault(); rig.distance = Math.max(2, Math.min(120, rig.distance * (1 + e.deltaY * 0.001))); applyCam(); }, { passive: false });
+      window.addEventListener('resize', () => { const W = canvas.clientWidth || 1280, H = canvas.clientHeight || 800; renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix(); });
+
+      setText('hud-draws', '1');
+      setText('hud-tris', '1200000');
+      $('loading').style.display = 'none';
+
+      // ---- uncapped MessageChannel loop (same driver as three-rs) ----
+      let last = performance.now(), acc = 0, frames = 0, smoothed = 0;
+      const chan = new MessageChannel();
+      chan.port1.onmessage = () => {
+        const now = performance.now();
+        const dt = now - last; last = now;
+        if (dt > 0 && dt < 1000) smoothed = smoothed * 0.9 + dt * 0.1;
+        renderer.render(scene, camera);
+        frames++; acc += dt;
+        if (acc >= 500) { setText('hud-fps', String(Math.round(frames * 1000 / acc))); setText('hud-ms', smoothed.toFixed(2) + ' ms'); acc = 0; frames = 0; }
+        chan.port2.postMessage(0);
+      };
+      chan.port2.postMessage(0);
+    }
+    main().catch((e) => { console.error(e); showFallback(); });
+  </script>
+</body>
+</html>
