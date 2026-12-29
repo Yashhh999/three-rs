@@ -38,7 +38,9 @@ jobs:
       - name: Install Vulkan software driver (lavapipe)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - name: Test workspace
-        run: cargo test --workspace --exclude three-cuda
+        # Single-threaded: lavapipe (software Vulkan) crashes with SIGSEGV when
+        # multiple tests create wgpu devices concurrently.
+        run: cargo test --workspace --exclude three-cuda -- --test-threads=1
 
   clippy:
     name: cargo clippy
