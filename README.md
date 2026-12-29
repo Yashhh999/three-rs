@@ -13,6 +13,11 @@ zero-copy GPU buffers and native WGSL code generation.
 > WebGPU on GitHub Pages right now.** Drag to orbit, scroll to zoom, and switch
 > between four procedural scenes (**100k cubes · PBR + IBL · cascaded shadows ·
 > morph targets**) with a real-time FPS / frame-time / draw-call / adapter HUD.
+> **Uncapped render loop** (MessageChannel, not rAF) shows true throughput, with
+> a **Loop** toggle (Uncapped ↔ Smooth) and **VSync** toggle.
+>
+> ⚖ **[Compare with Three.js r188 ↗](https://Yashhh999.github.io/three-rs/threejs.html)** — the *same* 100k-cube wave rendered by Three.js's own `WebGPURenderer`. Open both tabs side by side.
+>
 > No install, no assets, no build — just a browser with WebGPU.
 >
 > **wasm bundle: 830 KB raw · ≈232 KB gzipped** · source: [`crates/three-wasm`](crates/three-wasm) · page: [`docs/index.html`](docs/index.html)
