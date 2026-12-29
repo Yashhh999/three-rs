@@ -552,7 +552,10 @@ fn parse_ascii_element(
                 } else {
                     count as usize
                 };
-                let mut list = Vec::with_capacity(count);
+                // Clamp preallocation to the tokens actually left; a malformed
+                // count must not reserve hundreds of MB before hitting EOF.
+                let remaining = stream.tokens.len().saturating_sub(stream.i);
+                let mut list = Vec::with_capacity(count.min(remaining));
                 for _ in 0..count {
                     if stream.empty() {
                         return None;
@@ -1273,7 +1276,12 @@ fn binary_read_element(
                 } else {
                     count as usize
                 };
-                let mut list = Vec::with_capacity(count);
+                // Clamp the preallocation to the remaining body bytes so a
+                // corrupt list count does not request an enormous allocation
+                // before the first out-of-bounds read fails.
+                let remaining_bytes = body.len().saturating_sub(at).saturating_sub(read);
+                let max_items = remaining_bytes / item_type.size().max(1);
+                let mut list = Vec::with_capacity(count.min(max_items));
                 for _ in 0..count {
                     let offset = at.checked_add(read).ok_or(PlyError::UnexpectedEof)?;
                     list.push(read_scalar(body, offset, *item_type, little_endian)?);
@@ -1818,5 +1826,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(document.geometry.vertex_count(), 1);
+    }
+
+    #[test]
+    fn ply_huge_list_counts_do_not_overallocate() {
+        let loader = PlyLoader::new();
+        let text = concat!(
+            "ply\n",
+            "format ascii 1.0\n",
+            "element vertex 3\n",
+            "property float x\n",
+            "property float y\n",
+            "property float z\n",
+            "element face 1\n",
+            "property list uchar int vertex_indices\n",
+            "end_header\n",
+            "0 0 0\n1 0 0\n0 1 0\n",
+            "4294967295 0 1 2\n",
+        );
+        let document = loader.parse(text.as_bytes()).unwrap();
+        assert_eq!(document.geometry.vertex_count(), 3);
+        assert_eq!(document.geometry.index_count(), 0);
+
+        let header = concat!(
+            "ply\n",
+            "format binary_little_endian 1.0\n",
+            "element vertex 3\n",
+            "property float x\n",
+            "property float y\n",
+            "property float z\n",
+            "element face 1\n",
+            "property list uint int vertex_indices\n",
+            "end_header\n",
+        );
+        let mut data = header.as_bytes().to_vec();
+        for vertex in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for value in vertex {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        data.extend_from_slice(&u32::MAX.to_le_bytes());
+        for index in [0_i32, 1, 2, 4] {
+            data.extend_from_slice(&index.to_le_bytes());
+        }
+        // The list count claims u32::MAX items but only 4 are present.
+        assert!(loader.parse(&data).is_err());
     }
 }

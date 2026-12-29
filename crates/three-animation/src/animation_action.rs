@@ -870,8 +870,24 @@ impl AnimationAction {
 
         if time >= duration || time < 0.0 {
             // wrap around
-            let loop_delta = (time / duration).floor(); // signed
-            time -= duration * loop_delta;
+            // A zero-duration clip has no finite loop delta (`time / 0` is
+            // NaN at t == 0 and +/-Inf otherwise); clamp to t = 0 and count
+            // one wrap per update in the travel direction.
+            let loop_delta = if duration == 0.0 {
+                time = 0.0;
+                if delta_time > 0.0 {
+                    1.0
+                } else if delta_time < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                }
+            } else {
+                (time / duration).floor() // signed
+            };
+            if duration != 0.0 {
+                time -= duration * loop_delta;
+            }
 
             loop_count += loop_delta.abs() as i32;
 
@@ -1305,6 +1321,80 @@ mod tests {
         action.update(0.0, 2.5, 1.0);
         assert!(!action.enabled);
         assert_eq!(action.time, 1.0);
+    }
+
+    #[test]
+    fn zero_duration_clip_stays_finite() {
+        // Infinite Repeat with a zero-length clip must keep time at 0 without
+        // producing NaN from `time / duration`.
+        let mut repeat = make_action(0.0);
+        repeat.set_loop(LoopMode::Repeat, f32::INFINITY);
+        assert_eq!(repeat.clip.duration, 0.0);
+        for _ in 0..3 {
+            let weight = repeat.update(0.0, 0.016, 1.0);
+            assert_eq!(weight, 1.0);
+            assert_eq!(repeat.time, 0.0);
+            assert!(repeat.enabled);
+        }
+        assert!(repeat.take_events().iter().all(|event| matches!(
+            event,
+            AnimationActionEvent::Loop { .. }
+        )));
+
+        // An update that lands exactly on t = 0 (delta cancels prior time)
+        // must not turn into 0 / 0.
+        let mut cancel = make_action(0.0);
+        cancel.set_loop(LoopMode::Repeat, f32::INFINITY);
+        cancel.time = -1.0;
+        let _ = cancel.advance(0.0, 1.0, 1.0);
+        assert!(cancel.time.is_finite());
+
+        // PingPong returns a finite clip time.
+        let mut ping_pong = make_action(0.0);
+        ping_pong.set_loop(LoopMode::PingPong, f32::INFINITY);
+        let (clip_time, _) = ping_pong.advance(0.0, 0.5, 1.0);
+        assert!(clip_time.is_finite());
+        assert_eq!(ping_pong.time, 0.0);
+
+        // Finite repetitions still complete and emit Finished.
+        let mut finite = make_action(0.0);
+        finite.set_loop(LoopMode::Repeat, 1.0);
+        finite.update(0.0, 0.5, 1.0);
+        assert!(!finite.enabled);
+        assert_eq!(finite.time, 0.0);
+        assert!(finite
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, AnimationActionEvent::Finished { .. })));
+
+        // Once already clamped safely; confirm it stays finite.
+        let mut once = make_action(0.0);
+        once.set_loop(LoopMode::Once, 1.0);
+        let (clip_time, _) = once.advance(0.0, 0.5, 1.0);
+        assert_eq!(clip_time, 0.0);
+        assert!(!once.enabled);
+    }
+
+    #[test]
+    fn duplicate_keyframe_times_evaluate_finite() {
+        let linear = NumberKeyframeTrack::new(
+            ".position[x]".into(),
+            vec![0.0, 0.0, 1.0],
+            vec![0.0, 10.0, 20.0],
+        );
+        let mut linear_i = linear.clone().create_interpolant();
+        for (t, expected) in [0.0, 0.5, 1.0].into_iter().zip([10.0, 15.0, 20.0]) {
+            let out = linear_i.evaluate(t).expect("numeric");
+            assert!((out[0] - expected).abs() < 1e-4);
+        }
+        let mut cubic = linear
+            .with_interpolation(InterpolateMode::Cubic)
+            .create_interpolant();
+        for t in [0.0, 0.5, 1.0] {
+            let out = cubic.evaluate(t).expect("numeric");
+            assert!(out[0].is_finite(), "Cubic at {t}: {}", out[0]);
+            assert!((10.0..=20.0).contains(&out[0]), "Cubic at {t}: {}", out[0]);
+        }
     }
 
     #[test]

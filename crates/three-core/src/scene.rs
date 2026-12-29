@@ -44,15 +44,15 @@
 //! assert_eq!(names, vec!["".to_string()]);
 //! ```
 
-use three_math::{Color, Vector3};
+use three_math::{Color, Matrix4, Vector3};
 
 use crate::camera::Camera;
 use crate::handle::{
-    CameraHandle, GeometryHandle, Handle, LightHandle, MaterialHandle, MeshHandle, ObjectHandle,
-    TextureHandle,
+    Arena, CameraHandle, GeometryHandle, Handle, LightHandle, MaterialHandle, MeshHandle,
+    ObjectHandle, TextureHandle,
 };
 use crate::object3d::{self, Object3D, ObjectKind};
-use crate::world::{Light, Mesh, World};
+use crate::world::{DirtyFlags, Light, Mesh, World};
 
 /// A value that can be converted into a [`Color`] by the fog constructors.
 ///
@@ -347,6 +347,7 @@ impl Scene {
         let object = object.into();
         let root = self.root();
         let _ = object3d::add(&mut self.world.objects, root, object);
+        self.world.mark_transform_dirty(object);
         object
     }
 
@@ -363,6 +364,7 @@ impl Scene {
         let parent = parent.into();
         let child = child.into();
         let _ = object3d::add(&mut self.world.objects, parent, child);
+        self.world.mark_transform_dirty(child);
         child
     }
 
@@ -379,7 +381,11 @@ impl Scene {
     ) -> bool {
         let parent = parent.into();
         let child = child.into();
-        object3d::attach(&mut self.world.objects, parent, child)
+        let attached = object3d::attach(&mut self.world.objects, parent, child);
+        if attached {
+            self.world.mark_transform_dirty(child);
+        }
+        attached
     }
 
     /// Removes `object` from its current parent and returns it.
@@ -504,24 +510,13 @@ impl Scene {
             return;
         }
         let root = self.root();
-        object3d::update_matrix_world(&mut self.world.objects, root, force);
-
-        // Sync the SoA hot array. `object3d::update_matrix_world` writes each
-        // node's `matrix_world` into the AoS arena; the renderer, frustum
-        // culling and `Raycaster::set_from_camera` read the contiguous
-        // `world_matrices` array instead. Without this sync they would observe
-        // the identity matrix seeded at insertion time.
         let World {
             objects,
             world_matrices,
+            dirty,
             ..
         } = &mut self.world;
-        for (index, object) in objects.iter() {
-            let i = usize::try_from(index).unwrap_or(usize::MAX);
-            if let Some(slot) = world_matrices.get_mut(i) {
-                *slot = object.matrix_world;
-            }
-        }
+        update_dirty_matrix_world(objects, world_matrices, dirty, root);
     }
 
     /// Creates a mesh object with the given geometry and material and returns
@@ -712,12 +707,83 @@ impl Scene {
     pub fn look_at(&mut self, h: impl Into<ObjectHandle>, target: Vector3) {
         let h = h.into();
         object3d::look_at(&mut self.world.objects, h, target);
+        self.world.mark_transform_dirty(h);
     }
 }
 
 impl Default for Scene {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Recomputes world matrices only for subtrees marked transform-dirty.
+///
+/// A fully clean scene returns immediately after a single flag check (O(1)).
+/// Dirty subtrees are walked top-down; when a node's world matrix changes its
+/// descendants are forced (their world matrices depend on the parent), while
+/// clean sibling subtrees are skipped. The contiguous `world_matrices` SoA is
+/// updated in place for every recomputed node.
+fn update_dirty_matrix_world(
+    objects: &mut Arena<Object3D>,
+    world_matrices: &mut [Matrix4],
+    dirty: &mut [DirtyFlags],
+    root: ObjectHandle,
+) {
+    let root_index = root.index();
+    if root_index >= dirty.len() || !dirty[root_index].contains(DirtyFlags::WORLD) {
+        return;
+    }
+    let mut stack: smallvec::SmallVec<(ObjectHandle, bool), 16> = smallvec::SmallVec::new();
+    stack.push((root, false));
+    while let Some((handle, parent_force)) = stack.pop() {
+        let index = handle.index();
+        let Some(flags) = dirty.get(index).copied() else {
+            continue;
+        };
+        if !parent_force && !flags.contains(DirtyFlags::WORLD) {
+            continue;
+        }
+        let parent_world = objects
+            .get_handle(handle.get())
+            .and_then(|object| object.parent)
+            .and_then(|parent| objects.get_handle(parent.get()).map(|object| object.matrix_world));
+        let Some(object) = objects.get_mut_handle(handle.get()) else {
+            continue;
+        };
+        let mut recomputed = false;
+        if object.matrix_world_needs_update || parent_force {
+            if object.matrix_auto_update {
+                object.update_matrix();
+            }
+            object.matrix_world = if let Some(parent_world) = parent_world {
+                let local = object.matrix;
+                let mut world = Matrix4::identity();
+                world.multiply_matrices(&parent_world, &local);
+                world
+            } else {
+                object.matrix
+            };
+            object.matrix_world_needs_update = false;
+            recomputed = true;
+        }
+        if let Some(slot) = world_matrices.get_mut(index) {
+            *slot = object.matrix_world;
+        }
+        if let Some(slot) = dirty.get_mut(index) {
+            slot.remove(DirtyFlags::WORLD);
+        }
+        let child_force = parent_force || recomputed;
+        if let Some(object) = objects.get_handle(handle.get()) {
+            for &child in object.children.iter().rev() {
+                let child_dirty = dirty
+                    .get(child.index())
+                    .is_some_and(|flags| flags.contains(DirtyFlags::WORLD));
+                if child_force || child_dirty {
+                    stack.push((child, child_force));
+                }
+            }
+        }
     }
 }
 
@@ -1100,6 +1166,52 @@ mod tests {
         scene.update_matrix_world(true);
         // matrix_auto_update == false means the local matrix is not recomposed.
         assert!((scene.object(group).matrix_world.elements[12] - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scene_update_matrix_world_static_scene_is_o1_noop() {
+        let mut scene = Scene::new();
+        let parent = scene.create_group();
+        let child = scene.create_group();
+        let sibling = scene.create_group();
+        let _ = scene.add(parent);
+        let _ = scene.add_child(parent, child);
+        let _ = scene.add(sibling);
+        scene.set_position(parent, 1.0, 0.0, 0.0);
+        scene.set_position(child, 0.0, 2.0, 0.0);
+        scene.set_position(sibling, 0.0, 0.0, 3.0);
+        scene.update_matrix_world(true);
+
+        // A clean scene's WORLD dirty flags are cleared.
+        let sibling_index = sibling.index();
+        assert!(!scene.world.dirty[sibling_index].contains(DirtyFlags::WORLD));
+
+        // Mutating one node marks only its ancestor path, not sibling subtrees.
+        scene.set_position(child, 0.0, 4.0, 0.0);
+        assert!(scene.world.dirty[child.index()].contains(DirtyFlags::WORLD));
+        assert!(scene.world.dirty[parent.index()].contains(DirtyFlags::WORLD));
+        assert!(scene.world.dirty[scene.root().index()].contains(DirtyFlags::WORLD));
+        assert!(!scene.world.dirty[sibling_index].contains(DirtyFlags::WORLD));
+        scene.update_matrix_world(true);
+        let child_world = scene.object(child).matrix_world;
+        assert!((child_world.elements[13] - 4.0).abs() < 1e-6);
+
+        // A second update with no changes returns before touching any matrix:
+        // overwrite the root's AoS matrix directly without dirtying flags and
+        // verify the O(1) early-out leaves it untouched under both force values.
+        let root = scene.root();
+        let sentinel = Matrix4::make_translation(7.0, 0.0, 0.0);
+        scene.world.objects.get_mut(root.index() as u32).unwrap().matrix_world = sentinel;
+        scene.update_matrix_world(false);
+        scene.update_matrix_world(true);
+        assert_eq!(scene.object(root).matrix_world, sentinel);
+
+        // Dirtying the root again recomputes it from its transform.
+        scene.object_mut(root).set_position(2.0, 0.0, 0.0);
+        scene.update_matrix_world(true);
+        assert!(
+            (scene.object(root).matrix_world.elements[12] - 2.0).abs() < 1e-6
+        );
     }
 
     // ------------------------------------------------------------------

@@ -67,7 +67,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use std::mem::align_of;
 
 use three_core::{
-    Camera, GeometryHandle, LightHandle, MaterialHandle, ObjectKind, Scene, TextureHandle, World,
+    Camera, GeometryHandle, MaterialHandle, Scene, TextureHandle, World,
 };
 use three_geometries::{Attribute, BufferGeometry, InstancedBufferGeometry};
 use three_materials::{
@@ -75,7 +75,7 @@ use three_materials::{
     MeshMatcapMaterial, MeshPhongMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
     MeshToonMaterial, PointsMaterial, ShadowMaterial, SpriteMaterial, Texture, TextureData,
 };
-use three_math::{Color, ColorManagement, ColorSpace, Matrix4, Vector2, Vector4};
+use three_math::{Color, ColorManagement, ColorSpace, Matrix3, Matrix4, Vector2, Vector4};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
     BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, CurrentSurfaceTexture,
@@ -623,10 +623,27 @@ impl RenderInfo {
     }
 }
 
-/// GPU-side geometry buffers (interleaved position + normal).
+/// Fingerprint of the CPU geometry data uploaded to a `GeometryGpu`.
+///
+/// The version fields are bumped by `needs_update()`; the UUID distinguishes
+/// handles from different scenes that happen to reuse the same arena slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GeometrySignature {
+    uuid_hash: u64,
+    position_version: u32,
+    normal_version: Option<u32>,
+    uv_version: Option<u32>,
+    index_version: Option<u32>,
+    position_count: u32,
+    normal_count: Option<u32>,
+    uv_count: Option<u32>,
+    index_count: Option<u32>,
+}
+
+/// GPU-side geometry buffers (interleaved position + normal + uv).
 #[derive(Clone, Debug)]
 pub struct GeometryGpu {
-    /// The interleaved vertex buffer (position + normal).
+    /// The interleaved vertex buffer (position + normal + uv).
     pub vertex_buffer: Buffer,
     /// The optional index buffer.
     pub index_buffer: Option<Buffer>,
@@ -636,6 +653,35 @@ pub struct GeometryGpu {
     pub vertex_count: u32,
     /// The index count.
     pub index_count: u32,
+    /// Signature of the CPU data this upload was built from.
+    signature: GeometrySignature,
+}
+
+/// One queued storage-path draw command (a direct draw or an indirect batch).
+#[derive(Clone, Copy, Debug)]
+struct DrawPlan {
+    /// Geometry whose vertex/index buffers are bound.
+    geometry: GeometryHandle,
+    /// Base-color map handle captured during staging (`None` = white).
+    texture: Option<TextureHandle>,
+    /// Draw range start (indices or vertices) for a direct draw.
+    start: u32,
+    /// Draw range count for a direct draw.
+    count: u32,
+    /// Global first instance index for a direct draw.
+    instance_offset: u32,
+    /// Instance count for a direct draw.
+    instance_count: u32,
+    /// Byte offset into the indirect argument buffer for a batch.
+    indirect_offset: u64,
+    /// Number of draws encoded in an indirect batch.
+    indirect_count: u32,
+    /// Whether the geometry uses an index buffer.
+    indexed: bool,
+    /// Whether the command is a multi-draw-indirect batch.
+    indirect: bool,
+    /// Whether the object transform is mirrored (flip front-face winding).
+    mirrored: bool,
 }
 
 /// Per-frame draw statistics accumulated across all three render buckets.
@@ -667,6 +713,8 @@ impl DrawStats {
 struct TextureBinding {
     /// The CPU texture version this binding was created for.
     version: u32,
+    /// The source texture UUID (guards against cross-scene handle collisions).
+    uuid: three_core::Uuid,
     /// The bind group holding the base-color texture view + sampler.
     bind_group: BindGroup,
 }
@@ -732,6 +780,14 @@ pub struct WebGpuRenderer {
     legacy_pipeline_layout: Option<PipelineLayout>,
     /// Legacy main pipeline for the HDR (floating-point) colour target.
     legacy_hdr_pipeline: Option<RenderPipeline>,
+    /// Storage pipeline with flipped front-face winding for mirrored transforms.
+    pipeline_mirrored: Option<RenderPipeline>,
+    /// Legacy pipeline with flipped front-face winding for mirrored transforms.
+    legacy_pipeline_mirrored: Option<RenderPipeline>,
+    /// HDR storage pipeline with flipped front-face winding.
+    hdr_pipeline_mirrored: Option<RenderPipeline>,
+    /// Legacy HDR pipeline with flipped front-face winding.
+    legacy_hdr_pipeline_mirrored: Option<RenderPipeline>,
     bind_group_layout: Option<BindGroupLayout>,
     pipeline_layout: Option<PipelineLayout>,
     storage_bind_group_layout: Option<BindGroupLayout>,
@@ -764,6 +820,8 @@ pub struct WebGpuRenderer {
     readback_ring: Vec<Buffer>,
     readback_ring_index: usize,
     geometry_cache: HashMap<GeometryHandle, GeometryGpu>,
+    /// Reusable per-frame storage-path draw plans (one per direct draw/batch).
+    plans: Vec<DrawPlan>,
     draw_ids: Vec<u32>,
     draw_objects: Vec<DrawObject>,
     instance_data: Vec<InstanceData>,
@@ -772,6 +830,10 @@ pub struct WebGpuRenderer {
     /// re-collection + re-upload of the (static) instance matrix buffer — the
     /// single biggest instancing win for static scenes.
     cached_instance: Option<(GeometryHandle, u32)>,
+    /// Cached instance stream for single-item storage frames (keyed by the
+    /// geometry UUID/handle, instance count and instance attribute versions).
+    cached_instance_key: Option<u64>,
+    cached_instance_data: Vec<InstanceData>,
     indirect_data: Vec<u8>,
     /// CPU-side staging ring for the dynamic object/material uniforms. All
     /// per-item uniforms are written here (host memory) and uploaded with a
@@ -1091,6 +1153,10 @@ impl WebGpuRenderer {
             legacy_pipeline: None,
             legacy_pipeline_layout: None,
             legacy_hdr_pipeline: None,
+            pipeline_mirrored: None,
+            legacy_pipeline_mirrored: None,
+            hdr_pipeline_mirrored: None,
+            legacy_hdr_pipeline_mirrored: None,
             bind_group_layout: None,
             pipeline_layout: None,
             storage_bind_group_layout: None,
@@ -1112,10 +1178,13 @@ impl WebGpuRenderer {
             readback_ring: Vec::new(),
             readback_ring_index: 0,
             geometry_cache: HashMap::new(),
+            plans: Vec::new(),
             draw_ids: Vec::new(),
             draw_objects: Vec::new(),
             instance_data: Vec::new(),
             cached_instance: None,
+            cached_instance_key: None,
+            cached_instance_data: Vec::new(),
             indirect_data: Vec::new(),
             uniform_ring: Vec::new(),
             uniform_ring_slots: 0,
@@ -1333,23 +1402,61 @@ impl WebGpuRenderer {
         // 2. Update the camera uniform.
         self.update_camera_uniform(camera);
 
-        // Collect the items (avoids borrow conflicts with the render pass).
-        let opaque = self.render_list.opaque.clone();
-        let transparent = self.render_list.transparent.clone();
-        let transmissive = self.render_list.transmissive.clone();
-        let total_slots = u32::try_from(self.render_list.len()).map_err(|_| {
-            RendererError::InvalidState("render list exceeds the u32 draw-item limit".to_string())
-        })?;
-        self.ensure_uniform_capacity(total_slots as usize)?;
+        // Move the buckets out (no Vec clone per frame); restore them even on
+        // the error path so the render list keeps its allocated capacity.
+        let opaque = std::mem::take(&mut self.render_list.opaque);
+        let transparent = std::mem::take(&mut self.render_list.transparent);
+        let transmissive = std::mem::take(&mut self.render_list.transmissive);
+        let result = self.render_buckets(
+            scene,
+            camera,
+            &opaque,
+            &transparent,
+            &transmissive,
+            prof,
+            t_start,
+            t_build,
+        );
+        self.render_list.opaque = opaque;
+        self.render_list.transparent = transparent;
+        self.render_list.transmissive = transmissive;
+        result
+    }
 
-        // v0.3.0 zero-allocation uniform ring: stage every item's uniforms into
-        // the CPU ring and upload ONCE (1 write_buffer), before the render pass.
-        // This replaces the v0.2.0 per-draw write_buffer calls (2N -> 1).
-        let mut ring_slot = 0u32;
-        self.stage_uniforms(&opaque, scene, camera, &mut ring_slot)?;
-        self.stage_uniforms(&transparent, scene, camera, &mut ring_slot)?;
-        self.stage_uniforms(&transmissive, scene, camera, &mut ring_slot)?;
-        self.flush_uniform_ring()?;
+    #[allow(clippy::too_many_arguments)]
+    fn render_buckets(
+        &mut self,
+        scene: &Scene,
+        camera: &Camera,
+        opaque: &[RenderItem],
+        transparent: &[RenderItem],
+        transmissive: &[RenderItem],
+        prof: bool,
+        t_start: Instant,
+        t_build: Instant,
+    ) -> Result<(), RendererError> {
+        let total_slots = u32::try_from(opaque.len() + transparent.len() + transmissive.len())
+            .map_err(|_| {
+                RendererError::InvalidState("render list exceeds the u32 draw-item limit".to_string())
+            })?;
+        let storage_path = self.storage_pipeline;
+        let prepared_stats = if storage_path {
+            Some(self.prepare_storage_frame(
+                scene,
+                camera,
+                &[opaque, transparent, transmissive],
+            )?)
+        } else {
+            self.ensure_uniform_capacity(total_slots as usize)?;
+            // Legacy uniform ring: stage every item's uniforms into the CPU
+            // ring and upload once (1 write_buffer) before the render pass.
+            let mut ring_slot = 0u32;
+            self.stage_uniforms(opaque, scene, camera, &mut ring_slot)?;
+            self.stage_uniforms(transparent, scene, camera, &mut ring_slot)?;
+            self.stage_uniforms(transmissive, scene, camera, &mut ring_slot)?;
+            self.flush_uniform_ring()?;
+            None
+        };
         let t_stage = Instant::now();
 
         let mut encoder = self
@@ -1358,21 +1465,20 @@ impl WebGpuRenderer {
                 label: Some("three-rs frame"),
             });
 
-        // 3. Shadow pass.
-        let lights = collect_lights(scene);
+        // 3. Shadow pass (the render-list traversal already collected lights).
+        let lights = std::mem::take(&mut self.render_list.lights);
         self.shadow_pass.render(&mut encoder, scene, &lights, camera);
+        self.render_list.lights = lights;
         let t_shadow = Instant::now();
 
         // 4. Main pass. When an output transform is active the scene is
         // rendered into an internal floating-point (HDR) target and a
         // fullscreen post pass applies exposure + tone mapping + colour-space
         // conversion before the 8-bit default framebuffer (mirrors Three.js
-        // `Renderer.js#needsFrameBufferTarget`). The views are cloned so the
-        // render pass does not borrow `self.render_target` while `draw_list`
-        // mutably borrows `self`.
+        // `Renderer.js#needsFrameBufferTarget`).
         let clear = self.clear_color_wgpu();
         let mut next_slot = 0u32;
-        let stats = if self.needs_output_transform() {
+        let draw_stats = if self.needs_output_transform() {
             self.ensure_hdr_target();
             self.ensure_hdr_pipeline();
             self.ensure_post_pipeline();
@@ -1381,6 +1487,7 @@ impl WebGpuRenderer {
                 .hdr_pipeline
                 .clone()
                 .ok_or_else(|| RendererError::InvalidState("HDR pipeline not initialised".to_string()))?;
+            let hdr_pipeline_mirrored = self.hdr_pipeline_mirrored.clone();
             let (colour_view, depth_view, resolve_target) = self.hdr_views();
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("three-rs main hdr"),
@@ -1405,16 +1512,26 @@ impl WebGpuRenderer {
                 }),
                 ..Default::default()
             });
-            let stats = self.draw_scene_with(
-                hdr_pipeline,
-                &mut render_pass,
-                scene,
-                camera,
-                &opaque,
-                &transparent,
-                &transmissive,
-                &mut next_slot,
-            )?;
+            let stats = if let Some(stats) = prepared_stats {
+                self.draw_storage_plans(
+                    &mut render_pass,
+                    scene,
+                    &hdr_pipeline,
+                    hdr_pipeline_mirrored.as_ref(),
+                )?;
+                stats
+            } else {
+                self.draw_scene_with(
+                    hdr_pipeline,
+                    &mut render_pass,
+                    scene,
+                    camera,
+                    opaque,
+                    transparent,
+                    transmissive,
+                    &mut next_slot,
+                )?
+            };
             drop(render_pass);
             self.render_post_pass(&mut encoder)?;
             stats
@@ -1445,15 +1562,25 @@ impl WebGpuRenderer {
                 }),
                 ..Default::default()
             });
-            let stats = self.draw_scene(
-                &mut render_pass,
-                scene,
-                camera,
-                &opaque,
-                &transparent,
-                &transmissive,
-                &mut next_slot,
-            )?;
+            let stats = if let Some(stats) = prepared_stats {
+                let pipeline = self
+                    .pipeline
+                    .clone()
+                    .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
+                let mirrored = self.pipeline_mirrored.clone();
+                self.draw_storage_plans(&mut render_pass, scene, &pipeline, mirrored.as_ref())?;
+                stats
+            } else {
+                self.draw_scene(
+                    &mut render_pass,
+                    scene,
+                    camera,
+                    opaque,
+                    transparent,
+                    transmissive,
+                    &mut next_slot,
+                )?
+            };
             drop(render_pass);
             stats
         };
@@ -1480,8 +1607,8 @@ impl WebGpuRenderer {
         }
 
         let actual_draw_calls = total_slots
-            .saturating_sub(stats.indirect_draws)
-            .saturating_add(stats.batches);
+            .saturating_sub(draw_stats.indirect_draws)
+            .saturating_add(draw_stats.batches);
         self.info.render.draw_calls = self
             .info
             .render
@@ -1491,10 +1618,10 @@ impl WebGpuRenderer {
             .info
             .render
             .triangles
-            .wrapping_add(stats.triangles);
-        self.frame_batches = stats.batches;
-        self.frame_indirect_draws = stats.indirect_draws;
-        self.frame_instances = stats.instances;
+            .wrapping_add(draw_stats.triangles);
+        self.frame_batches = draw_stats.batches;
+        self.frame_indirect_draws = draw_stats.indirect_draws;
+        self.frame_instances = draw_stats.instances;
         self.info.memory.geometries = self.geometry_cache.len() as u32;
         self.info.memory.programs = self.pipelines.len() as u32;
 
@@ -1545,6 +1672,14 @@ impl WebGpuRenderer {
     /// `COPY_BUFFER_ALIGNMENT` requirement of `copy_texture_to_buffer`);
     /// the returned Vec is tightly packed RGBA8.
     pub fn read_pixels(&mut self) -> Result<Vec<u8>, RendererError> {
+        let mut data = Vec::new();
+        self.read_pixels_into(&mut data)?;
+        Ok(data)
+    }
+
+    /// Reads back into a caller-supplied buffer, reusing its allocation and
+    /// already-faulted pages across calls.
+    fn read_pixels_into(&mut self, out: &mut Vec<u8>) -> Result<(), RendererError> {
         let width = self.render_target.width;
         let height = self.render_target.height;
         let row_bytes = u64::from(width) * 4;
@@ -1588,7 +1723,10 @@ impl WebGpuRenderer {
                 depth_or_array_layers: 1,
             },
         );
+        let prof = self.profile_render;
+        let t0 = Instant::now();
         self.queue.submit(Some(encoder.finish()));
+        let t_submit = Instant::now();
 
         // Map and read. `PollType::wait_indefinitely` blocks until the
         // submission completes *and* the mapping callback fires; a plain
@@ -1602,36 +1740,54 @@ impl WebGpuRenderer {
             .device
             .inner
             .poll(wgpu::PollType::wait_indefinitely());
+        let t_poll = Instant::now();
         let map_result = receiver
             .recv()
             .map_err(|_| RendererError::Gpu("map callback channel closed".to_string()))?;
         map_result
             .map_err(|error| RendererError::Gpu(format!("buffer map failed: {error}")))?;
+        let t_map = Instant::now();
 
-        let data = {
+        {
             let view = buffer_slice
                 .get_mapped_range()
                 .map_err(|error| RendererError::Gpu(format!("buffer map failed: {error}")))?;
             let source = view.as_ref();
-            // De-pad: copy `row_bytes` from each padded GPU row into the
-            // tightly-packed output.
-            let mut bytes = vec![0u8; (row_bytes * u64::from(height)) as usize];
-            for row in 0..height {
-                let src_start = (u64::from(row) * bytes_per_row) as usize;
-                let src_end = src_start + row_bytes as usize;
-                let dst_start = (u64::from(row) * row_bytes) as usize;
-                let dst_end = dst_start + row_bytes as usize;
-                if src_end <= source.len() && dst_end <= bytes.len() {
-                    bytes[dst_start..dst_end].copy_from_slice(&source[src_start..src_end]);
+            let tight_len = (row_bytes * u64::from(height)) as usize;
+            out.clear();
+            if bytes_per_row == row_bytes {
+                // Width*4 is already 256-byte aligned (e.g. 1920x1080): copy
+                // the mapped staging buffer straight into the result without a
+                // zero-initialised intermediate or per-row loop.
+                out.extend_from_slice(source.get(..tight_len).unwrap_or(source));
+            } else {
+                // De-pad: copy `row_bytes` from each padded GPU row into the
+                // tightly-packed output.
+                for row in 0..height {
+                    let src_start = (u64::from(row) * bytes_per_row) as usize;
+                    let src_end = src_start + row_bytes as usize;
+                    if src_end <= source.len() {
+                        out.extend_from_slice(&source[src_start..src_end]);
+                    }
                 }
             }
             drop(view);
-            bytes
-        };
+        }
         buffer.unmap();
+        if prof {
+            let ms = |a: Instant, b: Instant| a.duration_since(b).as_secs_f64() * 1000.0;
+            eprintln!(
+                "[profile-readback] submit={:.3} poll={:.3} map={:.3} copy={:.3} total={:.3} ms",
+                ms(t_submit, t0),
+                ms(t_poll, t_submit),
+                ms(t_map, t_poll),
+                ms(Instant::now(), t_map),
+                ms(Instant::now(), t0)
+            );
+        }
         // The buffer handle is owned by the 3-slot ring (next_readback_buffer
         // returned a clone); it is reused on the next capture.
-        Ok(data)
+        Ok(())
     }
 
     /// Presents the current offscreen render target to the configured surface.
@@ -1712,7 +1868,8 @@ impl WebGpuRenderer {
 
     /// Captures the current frame as a [`Frame`].
     pub fn capture_frame(&mut self) -> Result<Frame, RendererError> {
-        let rgba = self.read_pixels()?;
+        let mut rgba = crate::headless::acquire_frame_buffer();
+        self.read_pixels_into(&mut rgba)?;
         let timestamp_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
@@ -1735,10 +1892,15 @@ impl WebGpuRenderer {
     /// ring) are kept. Call this when switching the active scene.
     pub fn clear_scene_caches(&mut self) {
         self.geometry_cache.clear();
+        self.plans.clear();
         self.cached_instance = None;
+        self.cached_instance_key = None;
+        self.cached_instance_data.clear();
         self.draw_ids.clear();
         self.draw_objects.clear();
         self.instance_data.clear();
+        self.indirect_data.clear();
+        self.texture_bind_groups.clear();
         self.render_list.clear();
     }
 
@@ -1773,6 +1935,10 @@ impl WebGpuRenderer {
         self.legacy_pipeline = None;
         self.legacy_pipeline_layout = None;
         self.legacy_hdr_pipeline = None;
+        self.pipeline_mirrored = None;
+        self.legacy_pipeline_mirrored = None;
+        self.hdr_pipeline_mirrored = None;
+        self.legacy_hdr_pipeline_mirrored = None;
         self.bind_group_layout = None;
         self.pipeline_layout = None;
         self.storage_bind_group_layout = None;
@@ -1795,7 +1961,13 @@ impl WebGpuRenderer {
         self.draw_ids.clear();
         self.draw_objects.clear();
         self.instance_data.clear();
+        self.cached_instance_data.clear();
+        self.cached_instance_key = None;
         self.indirect_data.clear();
+        self.plans.clear();
+        self.uniform_ring.clear();
+        self.uniform_ring_slots = 0;
+        self.cached_instance = None;
         self.frame_batches = 0;
         self.frame_indirect_draws = 0;
         self.frame_instances = 0;
@@ -2361,6 +2533,17 @@ impl WebGpuRenderer {
             self.colour_format,
             depth_format,
             self.msaa.samples.max(1),
+            wgpu::FrontFace::Ccw,
+        );
+        let pipeline_mirrored = Self::build_main_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            "three-rs storage main mirrored",
+            self.colour_format,
+            depth_format,
+            self.msaa.samples.max(1),
+            wgpu::FrontFace::Cw,
         );
         // Legacy pipeline (singletons): the same bind-group-0 layout, but no
         // storage bind group. Its object/material uniforms are staged in the
@@ -2379,13 +2562,26 @@ impl WebGpuRenderer {
             self.colour_format,
             depth_format,
             self.msaa.samples.max(1),
+            wgpu::FrontFace::Ccw,
+        );
+        let legacy_pipeline_mirrored = Self::build_main_pipeline(
+            device,
+            &legacy_shader,
+            &legacy_pipeline_layout,
+            "three-rs legacy main mirrored",
+            self.colour_format,
+            depth_format,
+            self.msaa.samples.max(1),
+            wgpu::FrontFace::Cw,
         );
         self.bind_group_layout = Some(bind_group_layout);
         self.pipeline_layout = Some(pipeline_layout);
         self.storage_bind_group_layout = storage_bind_group_layout;
         self.texture_bind_group_layout = Some(texture_bind_group_layout);
         self.pipeline = Some(pipeline);
+        self.pipeline_mirrored = Some(pipeline_mirrored);
         self.legacy_pipeline = Some(legacy_pipeline);
+        self.legacy_pipeline_mirrored = Some(legacy_pipeline_mirrored);
         self.legacy_pipeline_layout = Some(legacy_pipeline_layout);
     }
 
@@ -2404,6 +2600,7 @@ impl WebGpuRenderer {
         format: TextureFormat,
         depth_format: TextureFormat,
         samples: u32,
+        front_face: wgpu::FrontFace,
     ) -> RenderPipeline {
         // Position (location 0) + normal (location 1) + uv (location 2),
         // 32-byte stride.
@@ -2448,7 +2645,7 @@ impl WebGpuRenderer {
             primitive: PrimitiveState {
                 topology: PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
+                front_face,
                 cull_mode: Some(Face::Back),
                 unclipped_depth: false,
                 polygon_mode: PolygonMode::Fill,
@@ -2507,6 +2704,17 @@ impl WebGpuRenderer {
             format,
             depth_format,
             samples,
+            wgpu::FrontFace::Ccw,
+        );
+        let pipeline_mirrored = Self::build_main_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            "three-rs hdr mirrored",
+            format,
+            depth_format,
+            samples,
+            wgpu::FrontFace::Cw,
         );
         // Legacy (singleton) HDR pipeline: same HDR target, bind-group-0 only.
         let legacy_hdr = if let Some(legacy_layout) = self.legacy_pipeline_layout.clone() {
@@ -2520,12 +2728,34 @@ impl WebGpuRenderer {
                 format,
                 depth_format,
                 samples,
+                wgpu::FrontFace::Ccw,
+            ))
+        } else {
+            None
+        };
+        let legacy_hdr_mirrored = if let (Some(legacy_layout), Some(legacy_shader_hdr)) =
+            (self.legacy_pipeline_layout.clone(), legacy_hdr.as_ref())
+        {
+            let _ = legacy_shader_hdr;
+            let legacy_shader =
+                device.create_shader_module_from_wgsl("three-rs legacy hdr mirrored", MAIN_SHADER_WGSL);
+            Some(Self::build_main_pipeline(
+                device,
+                &legacy_shader,
+                &legacy_layout,
+                "three-rs legacy hdr mirrored",
+                format,
+                depth_format,
+                samples,
+                wgpu::FrontFace::Cw,
             ))
         } else {
             None
         };
         self.hdr_pipeline = Some(pipeline);
+        self.hdr_pipeline_mirrored = Some(pipeline_mirrored);
         self.legacy_hdr_pipeline = legacy_hdr;
+        self.legacy_hdr_pipeline_mirrored = legacy_hdr_mirrored;
         self.hdr_pipeline_key = Some(key);
     }
 
@@ -2851,6 +3081,427 @@ impl WebGpuRenderer {
             .write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
+    /// Builds the per-frame storage-path arrays and draw plans.
+    ///
+    /// Every render item is staged exactly once: object/material uniforms and
+    /// instance data are appended to contiguous vectors (single `write_buffer`
+    /// per array), direct draws and compatible multi-draw runs are recorded as
+    /// [`DrawPlan`]s in submission order, and removed scene resources prune the
+    /// GPU caches. No per-item heap allocation occurs.
+    fn prepare_storage_frame(
+        &mut self,
+        scene: &Scene,
+        camera: &Camera,
+        buckets: &[&[RenderItem]],
+    ) -> Result<DrawStats, RendererError> {
+        // Drop GPU buffers/textures whose arena handles were removed (or
+        // reused across scene swaps), keeping the caches bounded.
+        let world = &scene.world;
+        if self.geometry_cache.len() > world.geometries.len() {
+            self.geometry_cache
+                .retain(|handle, _| world.geometries.contains_handle(handle.get()));
+        }
+        if self.texture_bind_groups.len() > world.textures.len() {
+            self.texture_bind_groups
+                .retain(|handle, _| world.textures.contains_handle(handle.get()));
+        }
+
+        self.plans.clear();
+        self.draw_objects.clear();
+        self.draw_ids.clear();
+        self.indirect_data.clear();
+        self.cached_instance = None;
+
+        let total_items: usize = buckets.iter().map(|items| items.len()).sum();
+        let single_key = if total_items == 1 {
+            buckets
+                .iter()
+                .find_map(|items| items.first())
+                .and_then(|item| {
+                    single_instance_cache_key(world, item.geometry, item.instance_count)
+                })
+        } else {
+            None
+        };
+        let reuse_single = single_key.is_some() && self.cached_instance_key == single_key;
+        if reuse_single {
+            self.instance_data = std::mem::take(&mut self.cached_instance_data);
+        } else {
+            self.instance_data.clear();
+            self.cached_instance_data.clear();
+            self.cached_instance_key = None;
+        }
+        let skip_instance_collect = reuse_single;
+        let skip_instance_upload = reuse_single;
+
+        let stage_clock = Instant::now();
+        let mut stats = DrawStats::default();
+        let mut material_cache: Option<(MaterialHandle, Color, Option<TextureHandle>)> = None;
+        let mut geometry_gpu_cache: Option<(GeometryHandle, bool, u32, (u32, u32))> = None;
+        let mut instance_flags_cache: Option<(GeometryHandle, bool)> = None;
+
+        for items in buckets {
+            let mut run_start = 0usize;
+            while run_start < items.len() {
+                let key = items[run_start].batch_key();
+                let mut run_end = run_start + 1;
+                while run_end < items.len() && items[run_end].batch_key() == key {
+                    run_end += 1;
+                }
+                let run = &items[run_start..run_end];
+                let use_batch = self.multidraw_active() && run.len() >= 2;
+                let indirect_offset = if use_batch {
+                    u64::try_from(self.indirect_data.len()).map_err(|_| {
+                        RendererError::InvalidState("indirect buffer offset overflow".to_string())
+                    })?
+                } else {
+                    0
+                };
+                let mut run_texture = None;
+                let mut run_indexed = false;
+                let mut run_triangles = 0u32;
+                let mut run_instances = 0u32;
+                let mut run_first_instance = 0u32;
+                let mut direct_plan = None;
+
+                for (run_index, item) in run.iter().enumerate() {
+                    let object = world
+                        .object(item.object)
+                        .ok_or_else(|| RendererError::InvalidState("stale object handle".to_string()))?;
+                    let (colour, map) = match material_cache {
+                        Some((handle, colour, map)) if handle == item.material => (colour, map),
+                        _ => {
+                            let colour = material_color(world, item.material);
+                            let map = material_map_handle(world, item.material);
+                            material_cache = Some((item.material, colour, map));
+                            (colour, map)
+                        }
+                    };
+                    if run_index == 0 {
+                        run_texture = map;
+                    }
+                    let object_uniform = make_object_uniform(camera, object.matrix_world);
+                    let material_uniform = make_material_uniform_from_color(colour);
+                    let draw_index = u32::try_from(self.draw_objects.len()).map_err(|_| {
+                        RendererError::InvalidState("draw object count exceeds u32".to_string())
+                    })?;
+                    self.draw_objects
+                        .push(DrawObject::new(object_uniform, material_uniform));
+
+                    let instance_offset = if skip_instance_collect {
+                        0
+                    } else {
+                        u32::try_from(self.instance_data.len()).map_err(|_| {
+                            RendererError::InvalidState("instance count exceeds u32".to_string())
+                        })?
+                    };
+                    if run_index == 0 {
+                        run_first_instance = instance_offset;
+                    }
+                    let has_instance_attributes = match instance_flags_cache {
+                        Some((handle, has)) if handle == item.geometry => has,
+                        _ => {
+                            let geometry = geometry_view(world, item.geometry).ok_or_else(|| {
+                                RendererError::InvalidState("stale geometry handle".to_string())
+                            })?;
+                            let has = geometry.has_attribute("instanceMatrix")
+                                || geometry.has_attribute("instanceColor");
+                            instance_flags_cache = Some((item.geometry, has));
+                            has
+                        }
+                    };
+                    if !skip_instance_collect {
+                        if !has_instance_attributes && item.instance_count == 1 {
+                            self.instance_data
+                                .push(InstanceData::from_matrix(Matrix4::IDENTITY));
+                        } else {
+                            collect_instance_data_for_geometry(
+                                world,
+                                item.geometry,
+                                item.instance_count,
+                                &mut self.instance_data,
+                            );
+                        }
+                    }
+                    if item.instance_count == 1 {
+                        self.draw_ids.push(draw_index);
+                    } else {
+                        let draw_id_count = usize::try_from(item.instance_count).map_err(|_| {
+                            RendererError::InvalidState("instance count exceeds usize".to_string())
+                        })?;
+                        let draw_id_len = self
+                            .draw_ids
+                            .len()
+                            .checked_add(draw_id_count)
+                            .ok_or_else(|| {
+                                RendererError::InvalidState(
+                                    "draw-id storage capacity overflow".to_string(),
+                                )
+                            })?;
+                        self.draw_ids.resize(draw_id_len, draw_index);
+                    }
+
+                    let (indexed, total, geometry_range) = match geometry_gpu_cache {
+                        Some((handle, indexed, total, geometry_range)) if handle == item.geometry => {
+                            (indexed, total, geometry_range)
+                        }
+                        _ => {
+                            let geometry = geometry_view(world, item.geometry).ok_or_else(|| {
+                                RendererError::InvalidState("stale geometry handle".to_string())
+                            })?;
+                            let gpu = self.ensure_geometry(item.geometry, geometry)?;
+                            let indexed = gpu.index_buffer.is_some();
+                            let total = geometry_draw_count(&gpu);
+                            let geometry_range = geometry.draw_range;
+                            geometry_gpu_cache =
+                                Some((item.geometry, indexed, total, geometry_range));
+                            (indexed, total, geometry_range)
+                        }
+                    };
+                    if run_index == 0 {
+                        run_indexed = indexed;
+                    }
+                    let (start, count) = draw_range_for(
+                        item.mesh_draw_range,
+                        geometry_range,
+                        item,
+                        total,
+                    );
+                    if use_batch {
+                        if indexed {
+                            let args = wgpu::util::DrawIndexedIndirectArgs {
+                                index_count: count,
+                                instance_count: item.instance_count,
+                                first_index: start,
+                                base_vertex: 0,
+                                first_instance: instance_offset,
+                            };
+                            self.indirect_data.extend_from_slice(args.as_bytes());
+                        } else {
+                            let args = wgpu::util::DrawIndirectArgs {
+                                vertex_count: count,
+                                instance_count: item.instance_count,
+                                first_vertex: start,
+                                first_instance: instance_offset,
+                            };
+                            self.indirect_data.extend_from_slice(args.as_bytes());
+                        }
+                    } else {
+                        direct_plan = Some(DrawPlan {
+                            geometry: item.geometry,
+                            texture: map,
+                            start,
+                            count,
+                            instance_offset,
+                            instance_count: item.instance_count,
+                            indirect_offset: 0,
+                            indirect_count: 0,
+                            indexed,
+                            indirect: false,
+                            mirrored: item.mirrored,
+                        });
+                    }
+                    run_triangles = run_triangles.saturating_add(
+                        count
+                            .saturating_div(3)
+                            .saturating_mul(item.instance_count),
+                    );
+                    run_instances = run_instances.saturating_add(item.instance_count);
+                }
+
+                if use_batch {
+                    let indirect_count = u32::try_from(run.len()).map_err(|_| {
+                        RendererError::InvalidState("draw count exceeds u32".to_string())
+                    })?;
+                    self.plans.push(DrawPlan {
+                        geometry: key.geometry,
+                        texture: run_texture,
+                        start: 0,
+                        count: 0,
+                        instance_offset: run_first_instance,
+                        instance_count: run_instances,
+                        indirect_offset,
+                        indirect_count,
+                        indexed: run_indexed,
+                        indirect: true,
+                        mirrored: key.mirrored,
+                    });
+                    stats.batches = stats.batches.saturating_add(1);
+                    stats.indirect_draws = stats.indirect_draws.saturating_add(indirect_count);
+                } else if let Some(plan) = direct_plan {
+                    self.plans.push(plan);
+                }
+                stats.triangles = stats.triangles.saturating_add(run_triangles);
+                stats.instances = stats.instances.saturating_add(run_instances);
+                run_start = run_end;
+            }
+        }
+
+        // Storage bind groups require non-empty buffers even for an empty
+        // scene (no draw plan is recorded, so these values are never read).
+        if self.draw_objects.is_empty() {
+            self.draw_objects.push(DrawObject::default());
+        }
+        if self.instance_data.is_empty() {
+            self.instance_data
+                .push(InstanceData::from_matrix(Matrix4::IDENTITY));
+        }
+        if self.draw_ids.is_empty() {
+            self.draw_ids.push(0);
+        }
+        let stage_loop_done = Instant::now();
+        self.ensure_indirect_resources(self.draw_objects.len(), self.instance_data.len())?;
+        let stage_res_done = Instant::now();
+        if !self.plans.is_empty() {
+            let draw_id_buffer = self.draw_id_buffer.clone().ok_or_else(|| {
+                RendererError::InvalidState("draw-id buffer not initialised".to_string())
+            })?;
+            let draw_object_buffer = self.draw_object_buffer.clone().ok_or_else(|| {
+                RendererError::InvalidState("draw-object buffer not initialised".to_string())
+            })?;
+            let instance_data_buffer = self.instance_data_buffer.clone().ok_or_else(|| {
+                RendererError::InvalidState("instance buffer not initialised".to_string())
+            })?;
+            self.queue
+                .write_buffer(&draw_id_buffer, 0, bytemuck::cast_slice(&self.draw_ids));
+            self.queue.write_buffer(
+                &draw_object_buffer,
+                0,
+                bytemuck::cast_slice(&self.draw_objects),
+            );
+            if !skip_instance_upload {
+                self.queue.write_buffer(
+                    &instance_data_buffer,
+                    0,
+                    bytemuck::cast_slice(&self.instance_data),
+                );
+            }
+            if !self.indirect_data.is_empty() {
+                let indirect_buffer = self.indirect_buffer.clone().ok_or_else(|| {
+                    RendererError::InvalidState("indirect buffer not initialised".to_string())
+                })?;
+                self.queue
+                    .write_buffer(&indirect_buffer, 0, &self.indirect_data);
+            }
+        }
+        if self.profile_render {
+            let ms = |a: Instant, b: Instant| a.duration_since(b).as_secs_f64() * 1000.0;
+            eprintln!(
+                "[profile-stage] loop={:.3} resources={:.3} upload={:.3} ms draws={} instances={} plans={}",
+                ms(stage_loop_done, stage_clock),
+                ms(stage_res_done, stage_loop_done),
+                ms(Instant::now(), stage_res_done),
+                self.draw_objects.len(),
+                self.instance_data.len(),
+                self.plans.len(),
+            );
+        }
+        if total_items == 1
+            && let Some(key) = single_key
+            && !self.instance_data.is_empty()
+        {
+            self.cached_instance_key = Some(key);
+            self.cached_instance_data = std::mem::take(&mut self.instance_data);
+        }
+        Ok(stats)
+    }
+
+    /// Records the prebuilt storage-path plans into `render_pass`.
+    fn draw_storage_plans(
+        &mut self,
+        render_pass: &mut RenderPass<'_>,
+        scene: &Scene,
+        pipeline: &RenderPipeline,
+        mirrored_pipeline: Option<&RenderPipeline>,
+    ) -> Result<(), RendererError> {
+        if self.plans.is_empty() {
+            return Ok(());
+        }
+        let bind_group = self.bind_group.clone().ok_or_else(|| {
+            RendererError::InvalidState("bind group not initialised".to_string())
+        })?;
+        let storage_bind_group = self.storage_bind_group.clone().ok_or_else(|| {
+            RendererError::InvalidState("storage bind group not initialised".to_string())
+        })?;
+        let indirect_buffer = self.indirect_buffer.clone();
+        render_pass.set_pipeline(pipeline);
+        // The storage shader reads per-draw transforms from storage buffers;
+        // the dynamic uniform offsets can stay at zero (one bind group bind).
+        render_pass.set_bind_group(0, &bind_group, &[0, 0]);
+        render_pass.set_bind_group(1, &storage_bind_group, &[]);
+        let world = &scene.world;
+        let mut mirrored_active = false;
+        let mut last_geometry: Option<GeometryHandle> = None;
+        let mut last_texture: Option<Option<(TextureHandle, three_core::Uuid)>> = None;
+        let mut last_texture_version = 0u32;
+        for index in 0..self.plans.len() {
+            let plan = self.plans[index];
+            if plan.mirrored != mirrored_active {
+                if let Some(mirrored) = mirrored_pipeline {
+                    render_pass.set_pipeline(if plan.mirrored { mirrored } else { pipeline });
+                }
+                mirrored_active = plan.mirrored;
+            }
+            let (texture_key, texture_version) = match plan.texture {
+                Some(handle) => match world_texture_identity(world, handle) {
+                    Some((version, uuid)) => (Some((handle, uuid)), version),
+                    None => (None, 0),
+                },
+                None => (None, 0),
+            };
+            if last_texture != Some(texture_key)
+                || (texture_key.is_some() && texture_version != last_texture_version)
+            {
+                let texture_group = if let Some((handle, _)) = texture_key {
+                    self.base_color_bind_group_for(world, handle)?
+                } else {
+                    self.white_bind_group()?
+                };
+                render_pass.set_bind_group(2, &texture_group, &[]);
+                last_texture = Some(texture_key);
+                last_texture_version = texture_version;
+            }
+            if last_geometry != Some(plan.geometry) {
+                let gpu = self.geometry_cache.get(&plan.geometry).ok_or_else(|| {
+                    RendererError::InvalidState("geometry not uploaded".to_string())
+                })?;
+                render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+                if let Some(index_buffer) = &gpu.index_buffer {
+                    render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
+                }
+                last_geometry = Some(plan.geometry);
+            }
+            if plan.indirect {
+                let buffer = indirect_buffer.as_ref().ok_or_else(|| {
+                    RendererError::InvalidState("indirect buffer not initialised".to_string())
+                })?;
+                if plan.indexed {
+                    render_pass.multi_draw_indexed_indirect(
+                        buffer,
+                        plan.indirect_offset,
+                        plan.indirect_count,
+                    );
+                } else {
+                    render_pass.multi_draw_indirect(
+                        buffer,
+                        plan.indirect_offset,
+                        plan.indirect_count,
+                    );
+                }
+            } else {
+                let end = plan.start.saturating_add(plan.count);
+                let instances = plan.instance_offset..plan.instance_offset.saturating_add(plan.instance_count);
+                if plan.indexed {
+                    render_pass.draw_indexed(plan.start..end, 0, instances);
+                } else {
+                    render_pass.draw(plan.start..end, instances);
+                }
+            }
+            self.draw_call_count = self.draw_call_count.wrapping_add(1);
+        }
+        Ok(())
+    }
+
     /// Draws one render bucket, using indirect batches whenever possible.
     ///
     /// `next_slot` assigns a unique dynamic-uniform slot to every render item.
@@ -2932,11 +3583,28 @@ impl WebGpuRenderer {
         // number of draws. See `legacy_pipeline` / `legacy_hdr_pipeline`.
         let use_storage = self.storage_pipeline && item.instance_count > 1;
         let pipeline = if use_storage {
-            self.pipeline.clone()
+            if item.mirrored {
+                self.pipeline_mirrored.clone().or_else(|| self.pipeline.clone())
+            } else {
+                self.pipeline.clone()
+            }
         } else if self.needs_output_transform() {
-            self.legacy_hdr_pipeline
-                .clone()
-                .or_else(|| self.legacy_pipeline.clone())
+            let hdr = if item.mirrored {
+                self.legacy_hdr_pipeline_mirrored
+                    .clone()
+                    .or_else(|| self.legacy_hdr_pipeline.clone())
+            } else {
+                self.legacy_hdr_pipeline.clone()
+            };
+            hdr.or_else(|| {
+                if item.mirrored {
+                    self.legacy_pipeline_mirrored.clone()
+                } else {
+                    self.legacy_pipeline.clone()
+                }
+            })
+        } else if item.mirrored {
+            self.legacy_pipeline_mirrored.clone()
         } else {
             self.legacy_pipeline.clone()
         }
@@ -3336,11 +4004,12 @@ impl WebGpuRenderer {
         let Some(handle) = material_map_handle(world, material) else {
             return self.white_bind_group();
         };
-        let Some(version) = world_texture_version(world, handle) else {
+        let Some((version, uuid)) = world_texture_identity(world, handle) else {
             return self.white_bind_group();
         };
         if let Some(binding) = self.texture_bind_groups.get(&handle)
             && binding.version == version
+            && binding.uuid == uuid
         {
             return Ok(binding.bind_group.clone());
         }
@@ -3351,6 +4020,37 @@ impl WebGpuRenderer {
             handle,
             TextureBinding {
                 version,
+                uuid,
+                bind_group: bind_group.clone(),
+            },
+        );
+        Ok(bind_group)
+    }
+
+    /// Returns the base-color bind group for an explicit texture handle,
+    /// validating both version and UUID (cross-scene safe).
+    fn base_color_bind_group_for(
+        &mut self,
+        world: &World,
+        handle: TextureHandle,
+    ) -> Result<BindGroup, RendererError> {
+        let Some((version, uuid)) = world_texture_identity(world, handle) else {
+            return self.white_bind_group();
+        };
+        if let Some(binding) = self.texture_bind_groups.get(&handle)
+            && binding.version == version
+            && binding.uuid == uuid
+        {
+            return Ok(binding.bind_group.clone());
+        }
+        let Some(bind_group) = self.create_base_color_bind_group(world, handle)? else {
+            return self.white_bind_group();
+        };
+        self.texture_bind_groups.insert(
+            handle,
+            TextureBinding {
+                version,
+                uuid,
                 bind_group: bind_group.clone(),
             },
         );
@@ -3446,15 +4146,27 @@ impl WebGpuRenderer {
         handle: GeometryHandle,
         geometry: &BufferGeometry,
     ) -> Result<GeometryGpu, RendererError> {
-        if let Some(gpu) = self.geometry_cache.get(&handle) {
-            return Ok(gpu.clone());
-        }
-
         let positions = geometry
             .get_attribute("position")
             .ok_or_else(|| RendererError::InvalidState("geometry has no position attribute".to_string()))?;
         let normals = geometry.get_attribute("normal");
         let uvs = geometry.get_attribute("uv");
+        let signature = GeometrySignature {
+            uuid_hash: fnv1a_str(&geometry.uuid),
+            position_version: positions.version(),
+            normal_version: normals.map(|attribute| attribute.version()),
+            uv_version: uvs.map(|attribute| attribute.version()),
+            index_version: geometry.index().map(|index| index.version()),
+            position_count: positions.count(),
+            normal_count: normals.map(|attribute| attribute.count()),
+            uv_count: uvs.map(|attribute| attribute.count()),
+            index_count: geometry.index().map(|index| index.count()),
+        };
+        if let Some(gpu) = self.geometry_cache.get(&handle)
+            && gpu.signature == signature
+        {
+            return Ok(gpu.clone());
+        }
         let count = positions.count();
 
         let mut vertices = Vec::with_capacity(count as usize * 8);
@@ -3512,6 +4224,7 @@ impl WebGpuRenderer {
             index_format,
             vertex_count: count,
             index_count,
+            signature,
         };
         self.geometry_cache.insert(handle, gpu.clone());
         Ok(gpu)
@@ -3548,9 +4261,9 @@ pub fn material_color(world: &World, handle: MaterialHandle) -> Color {
         };
     }
     try_color!(
-        MeshBasicMaterial,
         MeshStandardMaterial,
         MeshPhysicalMaterial,
+        MeshBasicMaterial,
         MeshLambertMaterial,
         MeshPhongMaterial,
         MeshToonMaterial,
@@ -3579,9 +4292,9 @@ fn material_map_handle(world: &World, handle: MaterialHandle) -> Option<TextureH
         };
     }
     try_map!(
-        MeshBasicMaterial,
         MeshStandardMaterial,
         MeshPhysicalMaterial,
+        MeshBasicMaterial,
         MeshLambertMaterial,
         MeshPhongMaterial,
         MeshToonMaterial,
@@ -3592,15 +4305,15 @@ fn material_map_handle(world: &World, handle: MaterialHandle) -> Option<TextureH
     None
 }
 
-/// Returns the CPU version of the World texture `handle`, or `None` when the
-/// handle is stale or does not address a 2D base-color texture.
-fn world_texture_version(world: &World, handle: TextureHandle) -> Option<u32> {
+/// Returns the CPU version and UUID of the World texture `handle`, or `None`
+/// when the handle is stale or does not address a 2D base-color texture.
+fn world_texture_identity(world: &World, handle: TextureHandle) -> Option<(u32, three_core::Uuid)> {
     if let Some(texture) = world.texture::<Texture>(handle) {
-        Some(texture.version)
+        Some((texture.version, texture.uuid))
     } else {
         world
             .texture::<DataTexture>(handle)
-            .map(|texture| texture.texture.version)
+            .map(|texture| (texture.texture.version, texture.texture.uuid))
     }
 }
 
@@ -3691,6 +4404,16 @@ fn upload_base_color_data_texture(
     Ok(gpu)
 }
 
+/// Fast 64-bit FNV-1a hash of a string (used for cache fingerprints).
+fn fnv1a_str(value: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in value.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 /// Returns the base `BufferGeometry` for either supported geometry resource type.
 fn geometry_view(world: &World, handle: GeometryHandle) -> Option<&BufferGeometry> {
     if let Some(geometry) = world.geometry::<BufferGeometry>(handle) {
@@ -3705,10 +4428,46 @@ fn geometry_view(world: &World, handle: GeometryHandle) -> Option<&BufferGeometr
 fn make_object_uniform(camera: &Camera, model: Matrix4) -> ObjectUniform {
     let mut model_view = Matrix4::identity();
     model_view.multiply_matrices(&camera.matrix_world_inverse, &model);
+    // World-space normals require the inverse transpose of the model's upper
+    // 3x3 so non-uniform scales and mirrored (negative determinant) transforms
+    // do not skew or invert lighting. Translation-only models keep the identity
+    // normal matrix, which is the common hot path.
+    let e = &model.elements;
+    let normal = if e[0] == 1.0
+        && e[1] == 0.0
+        && e[2] == 0.0
+        && e[4] == 0.0
+        && e[5] == 1.0
+        && e[6] == 0.0
+        && e[8] == 0.0
+        && e[9] == 0.0
+        && e[10] == 1.0
+    {
+        let mut identity = Matrix4::identity();
+        identity.elements[12] = e[12];
+        identity.elements[13] = e[13];
+        identity.elements[14] = e[14];
+        identity
+    } else {
+        let mut normal3 = Matrix3::IDENTITY;
+        normal3.get_normal_matrix(&model);
+        let n = &normal3.elements;
+        let mut normal = Matrix4::identity();
+        normal.elements[0] = n[0];
+        normal.elements[1] = n[1];
+        normal.elements[2] = n[2];
+        normal.elements[4] = n[3];
+        normal.elements[5] = n[4];
+        normal.elements[6] = n[5];
+        normal.elements[8] = n[6];
+        normal.elements[9] = n[7];
+        normal.elements[10] = n[8];
+        normal
+    };
     ObjectUniform {
         model,
         model_view,
-        normal: model,
+        normal,
         color: Vector4::new(1.0, 1.0, 1.0, 1.0),
         pad: Vector2::new(0.0, 0.0),
         pad2: Vector2::new(0.0, 0.0),
@@ -3717,7 +4476,11 @@ fn make_object_uniform(camera: &Camera, model: Matrix4) -> ObjectUniform {
 
 /// Builds the material uniform for `handle`.
 fn make_material_uniform(world: &World, handle: MaterialHandle) -> MaterialUniform {
-    let colour = material_color(world, handle);
+    make_material_uniform_from_color(material_color(world, handle))
+}
+
+/// Builds a material uniform from an already-resolved base colour.
+fn make_material_uniform_from_color(colour: Color) -> MaterialUniform {
     MaterialUniform {
         color: Vector4::new(colour.r, colour.g, colour.b, 1.0),
         emissive: Vector4::new(0.0, 0.0, 0.0, 1.0),
@@ -3748,12 +4511,23 @@ fn draw_range(
     item: &RenderItem,
     total: u32,
 ) -> (u32, u32) {
+    draw_range_for(mesh.draw_range, geometry.draw_range, item, total)
+}
+
+/// `draw_range` with the mesh and geometry ranges passed explicitly so hot
+/// loops can cache them without re-downcasting resources.
+fn draw_range_for(
+    mesh_range: (u32, u32),
+    geometry_range: (u32, u32),
+    item: &RenderItem,
+    total: u32,
+) -> (u32, u32) {
     let (start, count) = if let Some(group) = item.group {
         (group.start, group.count)
-    } else if mesh.draw_range != (0, u32::MAX) {
-        mesh.draw_range
+    } else if mesh_range != (0, u32::MAX) {
+        mesh_range
     } else {
-        geometry.draw_range
+        geometry_range
     };
     let start = start.min(total);
     let count = if count == u32::MAX {
@@ -3781,6 +4555,116 @@ fn material_uniform_offset(slot: u32) -> u64 {
 /// `V4` with four rows per instance, and interleaved attributes with item size
 /// 16. Supported colour layouts are `F32`, `V3`, or interleaved with item size
 /// 3.
+/// Feeds `value` into a cache fingerprint hash.
+fn mix_hash(mut hash: u64, value: u64) -> u64 {
+    hash ^= value.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    hash.rotate_left(27).wrapping_mul(0x3c79_ac49_2ba7_b653)
+}
+
+/// Fingerprints an instance attribute's layout, version and backing allocation.
+fn attribute_fingerprint(attribute: &Attribute) -> u64 {
+    macro_rules! buffer_fingerprint {
+        ($buffer:expr) => {{
+            let buffer = $buffer;
+            let mut hash = mix_hash(
+                buffer.version as u64,
+                buffer.count() as u64,
+            );
+            hash = mix_hash(hash, buffer.array.as_ptr() as usize as u64);
+            mix_hash(hash, buffer.item_size as u64)
+        }};
+    }
+    match attribute {
+        Attribute::F32(buffer) => buffer_fingerprint!(buffer),
+        Attribute::V2(buffer) => buffer_fingerprint!(buffer),
+        Attribute::V3(buffer) => buffer_fingerprint!(buffer),
+        Attribute::V4(buffer) => buffer_fingerprint!(buffer),
+        Attribute::U8(buffer) => buffer_fingerprint!(buffer),
+        Attribute::U16(buffer) => buffer_fingerprint!(buffer),
+        Attribute::U32(buffer) => buffer_fingerprint!(buffer),
+        Attribute::I8(buffer) => buffer_fingerprint!(buffer),
+        Attribute::I16(buffer) => buffer_fingerprint!(buffer),
+        Attribute::I32(buffer) => buffer_fingerprint!(buffer),
+        Attribute::NormU8(buffer) => buffer_fingerprint!(buffer),
+        Attribute::NormU16(buffer) => buffer_fingerprint!(buffer),
+        Attribute::Interleaved(attribute) => {
+            let data = &attribute.data;
+            let mut hash = mix_hash(data.version as u64, data.array.len() as u64);
+            hash = mix_hash(hash, data.array.as_ptr() as usize as u64);
+            mix_hash(
+                hash,
+                ((attribute.item_size as u64) << 32) | u64::from(attribute.offset),
+            )
+        }
+    }
+}
+
+/// Builds a cache key for the single-item instance stream, returning `None`
+/// when the geometry has no `instanceMatrix` attribute.
+fn single_instance_cache_key(
+    world: &World,
+    geometry_handle: GeometryHandle,
+    instance_count: u32,
+) -> Option<u64> {
+    let geometry = geometry_view(world, geometry_handle)?;
+    let matrices = geometry.get_attribute("instanceMatrix")?;
+    let mut hash = fnv1a_str(&geometry.uuid);
+    let raw = geometry_handle.get();
+    hash = mix_hash(hash, u64::from(raw.index));
+    hash = mix_hash(hash, u64::from(raw.generation));
+    hash = mix_hash(hash, u64::from(instance_count));
+    hash = mix_hash(hash, attribute_fingerprint(matrices));
+    if let Some(colors) = geometry.get_attribute("instanceColor") {
+        hash = mix_hash(hash, attribute_fingerprint(colors));
+    }
+    Some(hash)
+}
+
+/// Collects per-instance matrices and optional colours for `instance_count`,
+/// appending into `data` without allocating a temporary `Vec`.
+fn collect_instance_data_for_geometry(
+    world: &World,
+    geometry_handle: GeometryHandle,
+    instance_count: u32,
+    data: &mut Vec<InstanceData>,
+) {
+    let Some(geometry) = geometry_view(world, geometry_handle) else {
+        return;
+    };
+    let matrices = geometry.get_attribute("instanceMatrix");
+    let colors = geometry.get_attribute("instanceColor");
+    data.reserve(instance_count as usize);
+    // Fast path for the standard Float32x16 instance matrix stream: copy the
+    // 16-float rows directly instead of per-component enum dispatch.
+    if let Some(Attribute::F32(matrices)) = matrices
+        && matrices.item_size == 16
+        && matrices.array.len() >= instance_count as usize * 16
+    {
+        let has_colors = colors.is_some();
+        for index in 0..instance_count {
+            let start = index as usize * 16;
+            let mut elements = [0.0f32; 16];
+            elements.copy_from_slice(&matrices.array[start..start + 16]);
+            let mut instance = InstanceData::from_matrix(Matrix4::from_array(&elements));
+            if has_colors
+                && let Some(color) = read_instance_color(colors, index)
+            {
+                instance.color = color;
+            }
+            data.push(instance);
+        }
+        return;
+    }
+    for index in 0..instance_count {
+        let matrix = read_instance_matrix(matrices, index).unwrap_or(Matrix4::IDENTITY);
+        let mut instance = InstanceData::from_matrix(matrix);
+        if let Some(color) = read_instance_color(colors, index) {
+            instance.color = color;
+        }
+        data.push(instance);
+    }
+}
+
 fn collect_instance_data(
     world: &World,
     mesh: &three_core::Mesh,
@@ -3789,9 +4673,9 @@ fn collect_instance_data(
     let Some(geometry) = geometry_view(world, mesh.geometry) else {
         return Vec::new();
     };
+    let mut data = Vec::with_capacity(instance_count as usize);
     let matrices = geometry.get_attribute("instanceMatrix");
     let colors = geometry.get_attribute("instanceColor");
-    let mut data = Vec::with_capacity(instance_count as usize);
     for index in 0..instance_count {
         let matrix = read_instance_matrix(matrices, index).unwrap_or(Matrix4::IDENTITY);
         let mut instance = InstanceData::from_matrix(matrix);
@@ -3896,24 +4780,12 @@ fn read_instance_color(attribute: Option<&Attribute>, index: u32) -> Option<Vect
     }
 }
 
-/// Collects all light handles in the scene.
-fn collect_lights(scene: &Scene) -> Vec<LightHandle> {
-    let mut lights = Vec::new();
-    let root = scene.root();
-    scene.traverse(root, &mut |object| {
-        if let ObjectKind::Light(handle) = object.kind {
-            lights.push(handle);
-        }
-    });
-    lights
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pipeline_cache::{LayoutKey, PipelineKey};
     use crate::render_list::RenderItem;
-    use three_core::{CameraHandle, MeshHandle, ObjectHandle};
+    use three_core::{CameraHandle, MeshHandle, ObjectHandle, ObjectKind};
     use three_geometries::{Attribute, BufferGeometry, IndexArray};
     use three_materials::{
         MeshBasicMaterial, MeshBasicMaterialParameters, MeshStandardMaterialParameters,
@@ -4628,6 +5500,251 @@ mod tests {
         // Second render reuses the cache.
         renderer.render(&scene, camera).expect("render 2");
         assert_eq!(renderer.geometry_cache.len(), 1);
+    }
+
+    #[test]
+    fn geometry_needs_update_reuploads_gpu_buffer() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_test_scene();
+        let mesh = first_mesh(&scene);
+        let geometry_handle = scene.world.mesh(mesh).expect("mesh").geometry;
+        let camera = scene.camera(camera_handle).clone();
+        renderer.render(&scene, &camera).expect("render");
+        let before = renderer.capture_frame().expect("frame");
+        let centre_before = before.pixel(32, 32).expect("centre");
+        assert!(
+            centre_before[1] > centre_before[0] && centre_before[1] > centre_before[2],
+            "triangle should be green before mutation: {centre_before:?}"
+        );
+        {
+            let geometry = scene
+                .world
+                .geometry_mut::<BufferGeometry>(geometry_handle)
+                .expect("geometry");
+            if let Some(Attribute::V3(attr)) = geometry.get_attribute_mut("position") {
+                for vertex in &mut attr.array {
+                    vertex[0] += 10.0;
+                }
+                attr.needs_update();
+            }
+        }
+        renderer.render(&scene, &camera).expect("render 2");
+        let after = renderer.capture_frame().expect("frame 2");
+        let centre_after = after.pixel(32, 32).expect("centre");
+        assert_ne!(
+            centre_after, centre_before,
+            "versioned needs_update must re-upload the moved triangle"
+        );
+        assert_eq!(renderer.geometry_cache.len(), 1);
+    }
+
+    #[test]
+    fn geometry_cache_prunes_removed_and_reused_handles() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_test_scene();
+        let mesh = first_mesh(&scene);
+        let object: ObjectHandle = mesh.into();
+        let old_geometry = scene.world.mesh(mesh).expect("mesh").geometry;
+        let camera = scene.camera(camera_handle).clone();
+        renderer.render(&scene, &camera).expect("render");
+        assert_eq!(renderer.geometry_cache.len(), 1);
+        assert!(renderer.geometry_cache.contains_key(&old_geometry));
+
+        // Remove the object (cascading its mesh) and the geometry resource.
+        scene.world.remove_object(object);
+        let _ = scene.world.remove_geometry(old_geometry);
+        scene.update_matrix_world(true);
+        renderer.render(&scene, &camera).expect("empty render");
+        assert!(
+            renderer.geometry_cache.is_empty(),
+            "removed geometry buffers must be pruned"
+        );
+
+        // Reinsert at the same arena slot: the new handle has a new generation
+        // and must not hit the old GPU buffer.
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute(
+            "position",
+            Attribute::v3(vec![
+                [-0.5, -0.5, 0.0],
+                [0.5, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+            ]),
+        );
+        geometry.set_attribute(
+            "normal",
+            Attribute::v3(vec![[0.0, 0.0, 1.0]; 3]),
+        );
+        let new_geometry = scene.world.insert_geometry(geometry);
+        assert_eq!(new_geometry.index(), old_geometry.index());
+        assert_ne!(new_geometry, old_geometry, "generation must bump");
+        let blue = scene.world.insert_material(MeshBasicMaterial::new(
+            MeshBasicMaterialParameters {
+                color: Color::new_hex(0x00_00_ff),
+                ..Default::default()
+            },
+        ));
+        let new_mesh = scene.create_mesh(new_geometry, blue);
+        scene.add(new_mesh);
+        scene.update_matrix_world(true);
+        renderer.render(&scene, &camera).expect("reinsert render");
+        assert!(renderer.geometry_cache.contains_key(&new_geometry));
+        assert!(!renderer.geometry_cache.contains_key(&old_geometry));
+        assert_eq!(renderer.geometry_cache.len(), 1);
+        let frame = renderer.capture_frame().expect("frame");
+        let centre = frame.pixel(32, 32).expect("centre");
+        assert!(
+            centre[2] > centre[0] && centre[2] > centre[1],
+            "new blue geometry must render instead of stale green data: {centre:?}"
+        );
+    }
+
+    #[test]
+    fn culled_meshes_do_not_upload_geometry() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_test_scene();
+        let on_screen = first_mesh(&scene);
+        let on_geometry = scene.world.mesh(on_screen).expect("mesh").geometry;
+        let material = scene.world.mesh(on_screen).expect("mesh").material;
+
+        let mut off_geometry = BufferGeometry::new();
+        off_geometry.set_attribute(
+            "position",
+            Attribute::v3(vec![
+                [-0.5, -0.5, 0.0],
+                [0.5, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+            ]),
+        );
+        off_geometry.set_attribute(
+            "normal",
+            Attribute::v3(vec![[0.0, 0.0, 1.0]; 3]),
+        );
+        let off_geometry_handle = scene.world.insert_geometry(off_geometry);
+        let off_mesh = scene.create_mesh(off_geometry_handle, material);
+        scene.add(off_mesh);
+        scene.set_position(off_mesh, 100.0, 0.0, 0.0);
+        let off_object: ObjectHandle = off_mesh.into();
+        let index = off_object.index();
+        scene.world.bounding_spheres[index] = three_math::Sphere {
+            center: three_math::Vector3::ZERO,
+            radius: 0.5,
+        };
+        scene.update_matrix_world(true);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        assert_eq!(renderer.render_list.opaque.len(), 1);
+        assert!(renderer.geometry_cache.contains_key(&on_geometry));
+        assert!(
+            !renderer.geometry_cache.contains_key(&off_geometry_handle),
+            "off-screen geometry must not touch GPU upload buffers"
+        );
+    }
+
+    #[test]
+    fn negative_scale_mirrored_mesh_is_not_backface_culled() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_test_scene();
+        let mesh = first_mesh(&scene);
+        scene.set_scale(mesh, -1.0, 1.0, 1.0);
+        scene.update_matrix_world(true);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("frame");
+        let centre = frame.pixel(32, 32).expect("centre");
+        assert!(
+            centre[1] > centre[0] && centre[1] > centre[2] && centre[1] > 20,
+            "mirrored triangle should remain visible (flipped front face): {centre:?}"
+        );
+    }
+
+    #[test]
+    fn cached_single_instance_stream_invalidates_on_needs_update() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_instanced_test_scene();
+        let mesh = first_mesh(&scene);
+        let geometry_handle = scene.world.mesh(mesh).expect("mesh").geometry;
+        let camera = scene.camera(camera_handle).clone();
+        renderer.render(&scene, &camera).expect("render 1");
+        renderer.render(&scene, &camera).expect("render 2 (cache hit)");
+        assert!(renderer.cached_instance_key.is_some());
+        let before = renderer.capture_frame().expect("frame 1");
+        {
+            let geometry = scene
+                .world
+                .geometry_mut::<BufferGeometry>(geometry_handle)
+                .expect("geometry");
+            if let Some(Attribute::F32(attr)) = geometry.get_attribute_mut("instanceMatrix") {
+                for (i, value) in attr.array.iter_mut().enumerate() {
+                    if i % 16 == 12 {
+                        *value += 10.0;
+                    }
+                }
+                attr.needs_update();
+            }
+        }
+        renderer.render(&scene, &camera).expect("render 3");
+        let after = renderer.capture_frame().expect("frame 2");
+        assert!(
+            !before.is_blank(2),
+            "instanced scene should produce pixels before mutation"
+        );
+        assert_ne!(
+            before.rgba, after.rgba,
+            "instance needs_update must invalidate the cached stream"
+        );
+    }
+
+    #[test]
+    fn multiple_storage_batches_keep_distinct_draw_data() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_quad_scene(false, Color::new_hex(0xff_00_00));
+        let base_mesh = first_mesh(&scene);
+        let geometry = scene.world.mesh(base_mesh).expect("mesh").geometry;
+        let red_material = scene.world.mesh(base_mesh).expect("mesh").material;
+        scene.set_position(base_mesh, -1.0, 0.0, 0.0);
+        let red_second = scene.create_mesh(geometry, red_material);
+        scene.add(red_second);
+        scene.set_position(red_second, -1.0, 0.0, 0.01);
+
+        let green_material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::new_hex(0x00_ff_00),
+                ..Default::default()
+            },
+        ));
+        for z in [0.0_f32, 0.01] {
+            let mesh = scene.create_mesh(geometry, green_material);
+            scene.add(mesh);
+            scene.set_position(mesh, 1.0, 0.0, z);
+        }
+        scene.update_matrix_world(true);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("frame");
+        // Left-only region (world x ~ -1.3) must be red; right-only green.
+        let left = frame.pixel(8, 32).expect("left");
+        let right = frame.pixel(56, 32).expect("right");
+        assert!(
+            left[0] > 100 && left[1] < 60,
+            "left batch should remain red: {left:?}"
+        );
+        assert!(
+            right[1] > 100 && right[0] < 60,
+            "right batch should remain green: {right:?}"
+        );
     }
 
     // --- geometry helpers ---

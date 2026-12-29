@@ -39,7 +39,7 @@ use std::ops::{
 };
 
 use hashbrown::{HashMap, HashSet};
-use three_math::{Color, Matrix4, Sphere, Vector3};
+use three_math::{Color, Matrix4, Quaternion, Sphere, Vector3};
 
 use crate::camera::Camera;
 use crate::handle::{
@@ -561,9 +561,18 @@ impl World {
     /// Inserts an object into the object arena, growing the SoA hot arrays and
     /// seeding them from the object's current transform and visibility.
     #[must_use]
-    pub fn insert_object(&mut self, object: Object3D) -> ObjectHandle {
+    pub fn insert_object(&mut self, mut object: Object3D) -> ObjectHandle {
         let matrix_world = object.matrix_world;
         let visible = object.visible;
+        // A fresh default node matches the Object3D.js defaults (clean flag).
+        // If the caller pre-configured a non-default transform before insertion,
+        // mark it so the first Scene transform pass recomputes its matrices.
+        if object.position != Vector3::ZERO
+            || object.quaternion != Quaternion::identity()
+            || object.scale != Vector3::ONE
+        {
+            object.matrix_world_needs_update = true;
+        }
         let handle = ObjectHandle::from_handle(self.objects.insert_handle(object));
         self.ensure_soa();
         let index = handle.index();
@@ -628,7 +637,42 @@ impl World {
     #[inline]
     #[must_use]
     pub fn object_mut(&mut self, handle: ObjectHandle) -> Option<&mut Object3D> {
+        if !self.objects.contains_handle(handle.get()) {
+            return None;
+        }
+        self.mark_transform_dirty(handle);
         self.objects.get_mut_handle(handle.get())
+    }
+
+    /// Marks `handle` and its ancestor chain as transform-dirty so the next
+    /// [`Scene::update_matrix_world`](crate::Scene::update_matrix_world) visits
+    /// only the affected subtree. O(1) for clean scenes; the ancestor walk
+    /// stops at the first already-dirty ancestor.
+    pub(crate) fn mark_transform_dirty(&mut self, handle: ObjectHandle) {
+        let Some(index) = self.dirty.get_mut(handle.index()) else {
+            return;
+        };
+        index.insert(DirtyFlags::WORLD);
+        if let Some(object) = self.objects.get_mut_handle(handle.get()) {
+            object.matrix_world_needs_update = true;
+        }
+        let mut current = self
+            .objects
+            .get_handle(handle.get())
+            .and_then(|object| object.parent);
+        while let Some(ancestor) = current {
+            let Some(slot) = self.dirty.get_mut(ancestor.index()) else {
+                break;
+            };
+            if slot.contains(DirtyFlags::WORLD) {
+                break;
+            }
+            slot.insert(DirtyFlags::WORLD);
+            current = self
+                .objects
+                .get_handle(ancestor.get())
+                .and_then(|object| object.parent);
+        }
     }
 
     /// Returns the mesh payload addressed by `handle`, if it is live.

@@ -702,9 +702,21 @@ impl Interpolant for CubicInterpolant {
 
         let half_dt = (t1 - t0) * 0.5;
         let stride = self.base.value_size;
+        let prev_dt = t0 - t_prev.unwrap_or(f32::NAN);
+        let next_dt = t_next.unwrap_or(f32::NAN) - t1;
 
-        self.weight_prev = half_dt / (t0 - t_prev.unwrap_or(f32::NAN));
-        self.weight_next = half_dt / (t_next.unwrap_or(f32::NAN) - t1);
+        // Repeated keyframe times give a zero neighbour interval; use a flat
+        // tangent instead of letting `half_dt / 0` turn the spline into NaN.
+        self.weight_prev = if prev_dt == 0.0 {
+            0.0
+        } else {
+            half_dt / prev_dt
+        };
+        self.weight_next = if next_dt == 0.0 {
+            0.0
+        } else {
+            half_dt / next_dt
+        };
         self.offset_prev = i_prev * stride as isize;
         self.offset_next = i_next * stride as isize;
     }
@@ -1245,6 +1257,41 @@ mod tests {
         // copy_sample_value out of range -> NaN.
         let mut interpolant = LinearInterpolant::new(vec![0.0, 1.0], vec![1.0, 2.0], 1);
         assert!(interpolant.copy_sample_value(5)[0].is_nan());
+    }
+
+    #[test]
+    fn interpolant_duplicate_times_are_finite() {
+        // Linear: a repeated timestamp is a step; evaluation stays finite.
+        let mut linear = LinearInterpolant::new(
+            vec![0.0, 0.0, 1.0],
+            vec![0.0, 10.0, 20.0],
+            1,
+        );
+        for t in [-1.0, 0.0, 0.25, 0.5, 1.0, 2.0] {
+            let v = linear.evaluate(t)[0];
+            assert!(v.is_finite(), "linear at {t}: {v}");
+        }
+        assert_slice_near(linear.evaluate(0.5), &[15.0], 1e-6);
+
+        // Cubic: duplicate timestamps must not divide by zero in Catmull-Rom.
+        let mut cubic = CubicInterpolant::new(
+            vec![0.0, 0.0, 1.0, 2.0],
+            vec![0.0, 10.0, 20.0, 30.0],
+            1,
+        );
+        for t in [-1.0, 0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0] {
+            let v = cubic.evaluate(t)[0];
+            assert!(v.is_finite(), "cubic at {t}: {v}");
+        }
+
+        let mut cubic_end = CubicInterpolant::new(
+            vec![0.0, 1.0, 1.0],
+            vec![0.0, 10.0, 20.0],
+            1,
+        );
+        for t in [0.0, 0.5, 1.0, 2.0] {
+            assert!(cubic_end.evaluate(t)[0].is_finite());
+        }
     }
 
     #[test]

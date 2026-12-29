@@ -102,7 +102,7 @@ use three_core::{
     Camera, GeometryHandle, Layers, LightHandle, MaterialHandle, Mesh, MeshHandle, Object3D,
     ObjectHandle, ObjectKind, Scene, Uuid, World,
 };
-use three_geometries::{BufferGeometry, Group, InstancedBufferGeometry};
+use three_geometries::{Group, InstancedBufferGeometry};
 use three_materials::{
     Blending, LineBasicMaterial, LineDashedMaterial, Material, MeshBasicMaterial,
     MeshDepthMaterial, MeshDistanceMaterial, MeshLambertMaterial, MeshMatcapMaterial,
@@ -152,6 +152,12 @@ pub struct RenderItem {
     /// Whether the transparent material needs a back/front double pass
     /// (upstream `needsDoublePass`).
     pub needs_double_pass: bool,
+    /// Whether the world matrix has a negative determinant (mirrored
+    /// transform), which reverses triangle winding and requires a flipped
+    /// front-face pipeline state.
+    pub mirrored: bool,
+    /// The mesh payload's explicit draw range (`(0, u32::MAX)` = geometry range).
+    pub mesh_draw_range: (u32, u32),
 }
 
 impl RenderItem {
@@ -185,6 +191,8 @@ impl RenderItem {
             group: None,
             instance_count: 1,
             needs_double_pass: false,
+            mirrored: false,
+            mesh_draw_range: (0, u32::MAX),
         }
     }
 
@@ -231,6 +239,7 @@ impl RenderItem {
             group_order: self.group_order,
             render_order: self.render_order,
             needs_double_pass: self.needs_double_pass,
+            mirrored: self.mirrored,
         }
     }
 }
@@ -256,6 +265,8 @@ pub struct InstancedBatchKey {
     pub render_order: i32,
     /// Double-pass items must not be mixed with single-pass items.
     pub needs_double_pass: bool,
+    /// Mirrored transforms need the opposite front-face winding state.
+    pub mirrored: bool,
 }
 
 /// A contiguous run of pipeline-compatible render items.
@@ -378,7 +389,16 @@ impl RenderList {
         let frustum = Frustum::new().set_from_projection_matrix(&proj_screen);
 
         let root = scene.root();
-        self.project_object(world, root, &frustum, &proj_screen, 0, camera_layers);
+        let mut material_cache: Option<(MaterialHandle, MaterialView, u64, u64)> = None;
+        self.project_object(
+            world,
+            root,
+            &frustum,
+            &proj_screen,
+            0,
+            camera_layers,
+            &mut material_cache,
+        );
     }
 
     /// Sorts the three lists with the default comparators.
@@ -386,14 +406,35 @@ impl RenderList {
     /// Opaque items are sorted front-to-back; transparent and transmissive
     /// items back-to-front. Lists of length `<= 1` are left untouched.
     pub fn sort(&mut self) {
+        // The comparator has a unique `id` tie-break, so the resulting total
+        // order is deterministic without a stable sort; `sort_unstable_by`
+        // avoids the merge-sort scratch allocation every frame.
         if self.opaque.len() > 1 {
-            self.opaque.sort_by(painter_sort_stable);
+            let first = self.opaque[0];
+            let same_state = self.opaque.iter().all(|item| {
+                item.group_order == first.group_order
+                    && item.render_order == first.render_order
+                    && item.program_id == first.program_id
+                    && item.material_id == first.material_id
+                    && item.geometry == first.geometry
+            });
+            if same_state {
+                // Fast path: one draw state, so only depth/id order matters.
+                self.opaque.sort_unstable_by(|a, b| {
+                    match a.z.total_cmp(&b.z) {
+                        Ordering::Equal => a.id.cmp(&b.id),
+                        order => order,
+                    }
+                });
+            } else {
+                self.opaque.sort_unstable_by(render_state_sort_stable);
+            }
         }
         if self.transmissive.len() > 1 {
-            self.transmissive.sort_by(reverse_painter_sort_stable);
+            self.transmissive.sort_unstable_by(reverse_painter_sort_stable);
         }
         if self.transparent.len() > 1 {
-            self.transparent.sort_by(reverse_painter_sort_stable);
+            self.transparent.sort_unstable_by(reverse_painter_sort_stable);
         }
     }
 
@@ -406,7 +447,7 @@ impl RenderList {
         custom_opaque: Option<fn(&RenderItem, &RenderItem) -> Ordering>,
         custom_transparent: Option<fn(&RenderItem, &RenderItem) -> Ordering>,
     ) {
-        let opaque_sort = custom_opaque.unwrap_or(painter_sort_stable);
+        let opaque_sort = custom_opaque.unwrap_or(render_state_sort_stable);
         let transparent_sort = custom_transparent.unwrap_or(reverse_painter_sort_stable);
         if self.opaque.len() > 1 {
             self.opaque.sort_by(opaque_sort);
@@ -493,6 +534,7 @@ impl RenderList {
         proj_screen: &Matrix4,
         group_order: u32,
         camera_layers: Layers,
+        material_cache: &mut Option<(MaterialHandle, MaterialView, u64, u64)>,
     ) {
         let Some(object) = world.object(object_handle) else {
             return;
@@ -522,6 +564,7 @@ impl RenderList {
                         frustum,
                         proj_screen,
                         group_order,
+                        material_cache,
                     );
                 }
                 ObjectKind::Group
@@ -540,6 +583,7 @@ impl RenderList {
                 proj_screen,
                 group_order,
                 camera_layers,
+                material_cache,
             );
         }
     }
@@ -555,9 +599,18 @@ impl RenderList {
         frustum: &Frustum,
         proj_screen: &Matrix4,
         group_order: u32,
+        material_cache: &mut Option<(MaterialHandle, MaterialView, u64, u64)>,
     ) {
+        // Contiguous SoA hot arrays: read the world transform and local bounds
+        // directly by dense index instead of chasing the AoS node again.
+        let index = object_handle.index();
+        let world_matrix = world
+            .world_matrices
+            .get(index)
+            .unwrap_or(&object.matrix_world);
         let sphere = world
-            .bounding_sphere(object_handle)
+            .bounding_spheres
+            .get(index)
             .copied()
             .unwrap_or_default();
         let has_bounds = sphere.radius > 0.0 || sphere.center != Vector3::ZERO;
@@ -566,8 +619,8 @@ impl RenderList {
             // Contract §10.4: `Frustum::set_from_projection_matrix` +
             // `Frustum::intersects_sphere`. The local-space sphere is
             // transformed to world space exactly like `Object3D::intersectsFrustum`.
-            let world_center = sphere.center.apply_matrix4(&object.matrix_world);
-            let world_radius = sphere.radius * object.matrix_world.get_max_scale_on_axis();
+            let world_center = sphere.center.apply_matrix4(world_matrix);
+            let world_radius = sphere.radius * world_matrix.get_max_scale_on_axis();
             let world_sphere = Sphere {
                 center: world_center,
                 radius: world_radius,
@@ -585,8 +638,19 @@ impl RenderList {
         if geometry_handle.is_null() || material_handle.is_null() {
             return;
         }
-        let Some(material) = material_view(world, material_handle) else {
-            return;
+        let (material, program_id, material_id) = match material_cache {
+            Some((handle, view, program_id, material_id)) if *handle == material_handle => {
+                (*view, *program_id, *material_id)
+            }
+            _ => {
+                let Some(view) = material_view(world, material_handle) else {
+                    return;
+                };
+                let program_id = view.program_id();
+                let material_id = view.material_id();
+                *material_cache = Some((material_handle, view, program_id, material_id));
+                (view, program_id, material_id)
+            }
         };
         if !material.visible {
             return;
@@ -595,14 +659,14 @@ impl RenderList {
         let center = if has_bounds {
             sphere.center
         } else {
-            let elements = &object.matrix_world.elements;
+            let elements = &world_matrix.elements;
             Vector3::new(elements[12], elements[13], elements[14])
         };
-        let z = project_z(&center, &object.matrix_world, proj_screen);
+        let z = project_z(&center, world_matrix, proj_screen);
         let instance_count = effective_instance_count(world, mesh, geometry_handle);
         let needs_double_pass = material.needs_double_pass();
-        let program_id = material.program_id();
-        let material_id = material.material_id();
+        let mirrored = world_matrix.determinant_affine() < 0.0;
+        let mesh_draw_range = mesh.draw_range;
         let id = object_handle.index() as u64;
         let render_order = object.render_order;
 
@@ -613,7 +677,6 @@ impl RenderList {
         // a single-material mesh draws the WHOLE geometry in one item. Always
         // emit one whole-geometry item here — this is what makes instanced and
         // grouped meshes render as 1 draw call instead of N.
-        let _groups = geometry_groups(world, geometry_handle);
         self.push_classified(
             &material,
             RenderItem {
@@ -630,6 +693,8 @@ impl RenderList {
                 group: None,
                 instance_count,
                 needs_double_pass,
+                mirrored,
+                mesh_draw_range,
             },
         );
     }
@@ -656,6 +721,41 @@ pub fn painter_sort_stable(a: &RenderItem, b: &RenderItem) -> Ordering {
         .then_with(|| a.render_order.cmp(&b.render_order))
         .then_with(|| a.z.total_cmp(&b.z))
         .then_with(|| a.id.cmp(&b.id))
+}
+
+/// State-sorted opaque comparator: `groupOrder` → `renderOrder` →
+/// `program_id` (pipeline) → `material_id` → geometry handle → `z`
+/// ascending → `id`.
+///
+/// Grouping compatible draw state makes multi-draw batches and state caching
+/// effective while preserving front-to-back ordering for equal state.
+#[must_use]
+#[inline(always)]
+pub fn render_state_sort_stable(a: &RenderItem, b: &RenderItem) -> Ordering {
+    if a.group_order != b.group_order {
+        return a.group_order.cmp(&b.group_order);
+    }
+    if a.render_order != b.render_order {
+        return a.render_order.cmp(&b.render_order);
+    }
+    if a.program_id != b.program_id {
+        return a.program_id.cmp(&b.program_id);
+    }
+    if a.material_id != b.material_id {
+        return a.material_id.cmp(&b.material_id);
+    }
+    let ga = a.geometry.get();
+    let gb = b.geometry.get();
+    if ga.index != gb.index {
+        return ga.index.cmp(&gb.index);
+    }
+    if ga.generation != gb.generation {
+        return ga.generation.cmp(&gb.generation);
+    }
+    match a.z.total_cmp(&b.z) {
+        Ordering::Equal => a.id.cmp(&b.id),
+        order => order,
+    }
 }
 
 /// Default transparent comparator: `groupOrder` → `renderOrder` → `z`
@@ -714,17 +814,6 @@ fn project_z(center: &Vector3, matrix_world: &Matrix4, proj_screen: &Matrix4) ->
     vector = vector.apply_matrix4(matrix_world);
     vector = vector.apply_matrix4(proj_screen);
     vector.z
-}
-
-/// Returns the draw groups of `handle`, or an empty slice.
-fn geometry_groups(world: &World, handle: GeometryHandle) -> &[Group] {
-    if let Some(geometry) = world.geometry::<InstancedBufferGeometry>(handle) {
-        &geometry.geometry.groups
-    } else if let Some(geometry) = world.geometry::<BufferGeometry>(handle) {
-        &geometry.groups
-    } else {
-        &[]
-    }
 }
 
 /// Returns the effective instance count for `mesh` / `handle`.
@@ -903,6 +992,7 @@ fn material_view(world: &World, handle: MaterialHandle) -> Option<MaterialView> 
         };
     }
 
+    try_material!(MeshStandardMaterial);
     try_material!(MeshBasicMaterial);
     try_material!(MeshDepthMaterial);
     try_material!(MeshDistanceMaterial);
@@ -910,7 +1000,6 @@ fn material_view(world: &World, handle: MaterialHandle) -> Option<MaterialView> 
     try_material!(MeshMatcapMaterial);
     try_material!(MeshNormalMaterial);
     try_material!(MeshPhongMaterial);
-    try_material!(MeshStandardMaterial);
     try_material!(MeshToonMaterial);
     try_material!(PointsMaterial);
     try_material!(LineBasicMaterial);
@@ -945,7 +1034,7 @@ fn fnv1a_f32(hash: &mut u64, value: f32) {
 mod tests {
     use super::*;
     use three_core::{Camera, CameraKind, PerspectiveCamera};
-    use three_geometries::Attribute;
+    use three_geometries::{Attribute, BufferGeometry};
     use three_materials::{
         MeshBasicMaterial, MeshBasicMaterialParameters, MeshPhysicalMaterial,
         MeshPhysicalMaterialParameters, MeshStandardMaterial, MeshStandardMaterialParameters,
@@ -1365,8 +1454,14 @@ mod tests {
         let device = require_device();
         let camera = test_camera();
         let mut scene = Scene::new();
+        // Shared geometry/material so the state-sorted opaque comparator falls
+        // through to front-to-back depth ordering.
+        let shared_geometry = scene.world.insert_geometry(test_geometry());
+        let shared_material = scene.world.insert_material(basic_material());
         for z in [-1.0, -2.0, -3.0] {
-            add_mesh(&mut scene, test_geometry(), basic_material(), [0.0, 0.0, z]);
+            let mesh = scene.create_mesh(shared_geometry, shared_material);
+            scene.add(mesh);
+            scene.set_position(mesh, 0.0, 0.0, z);
         }
         for z in [-1.0, -2.0, -3.0] {
             let mut material = basic_material();

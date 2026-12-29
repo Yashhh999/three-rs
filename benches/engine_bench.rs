@@ -64,9 +64,10 @@ impl FrameStats {
             let idx = ((n - 1) as f64 * p).round() as usize;
             sorted[idx.min(n - 1)]
         };
-        // 1% low = the 1st percentile (average of the slowest 1% of frames).
+        // 1% low = average of the slowest 1% of frames (sorted ascending, so
+        // the tail is at the end of the slice).
         let low_count = (n as f64 * 0.01).ceil().max(1.0) as usize;
-        let low_1pct = sorted[..low_count].iter().sum::<f64>() / low_count as f64;
+        let low_1pct = sorted[n - low_count..].iter().sum::<f64>() / low_count as f64;
         Self {
             samples: n,
             total_ms: total,

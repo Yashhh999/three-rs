@@ -511,15 +511,34 @@ impl Matrix4 {
         zy /= zlen;
         zz /= zlen;
 
+        // Normalize `up` so collinear-but-unscaled vectors (e.g. `(0, 0, 2)`)
+        // take the parallel-up fallback below instead of yielding a zero cross
+        // product. A zero-length `up` falls back to world +Y (a finite basis is
+        // still required for rendering).
+        let mut ux = up.x;
+        let mut uy = up.y;
+        let mut uz = up.z;
+        let ulen_sq = ux * ux + uy * uy + uz * uz;
+        if ulen_sq == 0.0 {
+            ux = 0.0;
+            uy = 1.0;
+            uz = 0.0;
+        } else {
+            let ulen = ulen_sq.sqrt();
+            ux /= ulen;
+            uy /= ulen;
+            uz /= ulen;
+        }
+
         // _x.crossVectors( up, _z )
-        let mut xx = up.y * zz - up.z * zy;
-        let mut xy = up.z * zx - up.x * zz;
-        let mut xz = up.x * zy - up.y * zx;
+        let mut xx = uy * zz - uz * zy;
+        let mut xy = uz * zx - ux * zz;
+        let mut xz = ux * zy - uy * zx;
 
         if xx * xx + xy * xy + xz * xz == 0.0 {
             // up and z are parallel
 
-            if up.z.abs() == 1.0 {
+            if uz.abs() == 1.0 {
                 zx += 0.0001;
             } else {
                 zz += 0.0001;
@@ -530,9 +549,9 @@ impl Matrix4 {
             zy /= zlen;
             zz /= zlen;
 
-            xx = up.y * zz - up.z * zy;
-            xy = up.z * zx - up.x * zz;
-            xz = up.x * zy - up.y * zx;
+            xx = uy * zz - uz * zy;
+            xy = uz * zx - ux * zz;
+            xz = ux * zy - uy * zx;
         }
 
         // _x.normalize()
@@ -1787,6 +1806,7 @@ mod tests {
     #![allow(clippy::float_cmp)]
 
     use super::*;
+    use crate::vector2::Vector2;
 
     /// Float comparison with a 1e-6 tolerance.
     fn close(a: f32, b: f32) -> bool {
@@ -2245,6 +2265,88 @@ mod tests {
         );
         assert_eq!(m.extract_position(), Vector3::new(9.0, 9.0, 9.0));
         assert_eq!(&m.elements[0..3], &[1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn matrix4_make_look_at_degenerate_up() {
+        // Non-unit parallel up behaves like its normalized direction.
+        let unit = Matrix4::make_look_at(
+            &Vector3::new(0.0, 0.0, 5.0),
+            &Vector3::ZERO,
+            &Vector3::new(0.0, 0.0, 1.0),
+        );
+        let scaled = Matrix4::make_look_at(
+            &Vector3::new(0.0, 0.0, 5.0),
+            &Vector3::ZERO,
+            &Vector3::new(0.0, 0.0, 2.0),
+        );
+        assert_close(&scaled, &unit);
+
+        // Arbitrary parallel up and zero up both produce a finite orthonormal
+        // right-handed basis.
+        let up_parallel = Vector3::new(1.0, 1.0, 1.0);
+        let eye = up_parallel;
+        for up in [up_parallel, Vector3::ZERO, Vector3::new(0.0, 1.0, 0.0), Vector3::new(0.0, 0.0, -1.0)] {
+            let m = Matrix4::make_look_at(&eye, &Vector3::ZERO, &up);
+            for e in m.elements {
+                assert!(e.is_finite(), "non-finite matrix element {e}");
+            }
+            let x = Vector3::new(m.elements[0], m.elements[1], m.elements[2]);
+            let y = Vector3::new(m.elements[4], m.elements[5], m.elements[6]);
+            let z = Vector3::new(m.elements[8], m.elements[9], m.elements[10]);
+            assert!((x.length() - 1.0).abs() < 1e-5);
+            assert!((y.length() - 1.0).abs() < 1e-5);
+            assert!((z.length() - 1.0).abs() < 1e-5);
+            assert!(x.dot(&y).abs() < 1e-5);
+            assert!(y.dot(&z).abs() < 1e-5);
+            assert!(z.dot(&x).abs() < 1e-5);
+            assert!(x.cross(&y).sub(&z).length() < 1e-4);
+            // Negative z axis points from eye towards target.
+            assert!(z.dot(&eye.normalize()) > 0.999);
+        }
+
+        // Degenerate zero-length normalize() keeps vectors at zero (or
+        // identity for quaternions), matching JS `|| 1` / `if (l === 0)`.
+        assert_eq!(Vector3::ZERO.normalize(), Vector3::ZERO);
+        assert_eq!(Vector2::ZERO.normalize(), Vector2::ZERO);
+        let mut q = Quaternion::new(0.0, 0.0, 0.0, 0.0);
+        q.normalize();
+        assert_eq!(q, Quaternion::IDENTITY);
+    }
+
+    #[test]
+    fn matrix4_non_finite_and_non_invertible_behaviour() {
+        // NaN / Inf propagate through determinant and invert; singular matrices
+        // still fall back to identity.
+        let mut m = Matrix4::IDENTITY;
+        m.elements[0] = f32::NAN;
+        assert!(m.determinant().is_nan());
+        m.invert();
+        assert!(m.elements.iter().all(|e| e.is_nan()));
+
+        let mut p = Vector3::new(9.0, 9.0, 9.0);
+        let mut q = Quaternion::new(9.0, 9.0, 9.0, 9.0);
+        let mut s = Vector3::new(9.0, 9.0, 9.0);
+        Matrix4::from_array(&[f32::NAN; 16]).decompose(&mut p, &mut q, &mut s);
+        assert!(p.is_nan());
+        assert!(s.is_nan());
+        assert!(q.x.is_nan() && q.w.is_nan());
+    }
+
+    #[test]
+    fn matrix4_mirrored_normal_matrix_handles_negative_determinant() {
+        let m4 = Matrix4::make_scale(-2.0, 3.0, 4.0);
+        assert!(m4.determinant_affine() < 0.0);
+        let mut n = Matrix3::new();
+        n.get_normal_matrix(&m4);
+        // inverse transpose of diag(-2, 3, 4) = diag(-0.5, 1/3, 0.25)
+        let expected = [-0.5, 0.0, 0.0, 0.0, 1.0 / 3.0, 0.0, 0.0, 0.0, 0.25];
+        for (got, want) in n.elements.iter().zip(expected) {
+            assert!(close(*got, want), "normal matrix mismatch: {got} vs {want}");
+        }
+        // A mirrored transform's normal points the same way as the transform.
+        let v = n.transform_direction(&Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(v, Vector3::new(-1.0, 0.0, 0.0));
     }
 
     #[test]

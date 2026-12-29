@@ -1484,7 +1484,7 @@ impl PmremTexture {
     /// Returns the number of mip levels (`max_lod + 1`).
     #[must_use]
     pub fn mipmap_count(&self) -> usize {
-        self.max_lod as usize + 1
+        (self.max_lod as usize).saturating_add(1)
     }
 
     /// Returns `true` when no faces are present.
@@ -1522,7 +1522,13 @@ impl PmremTexture {
     /// ```
     #[must_use]
     pub fn roughness_to_lod(&self, roughness: f32) -> f32 {
-        let r = roughness.clamp(0.0, 1.0);
+        // NaN roughness maps to the sharpest mip instead of propagating NaN
+        // through the PBR sampling math.
+        let r = if roughness.is_nan() {
+            0.0
+        } else {
+            roughness.clamp(0.0, 1.0)
+        };
         self.max_lod as f32 * r * (2.0 - r)
     }
 
@@ -1750,6 +1756,11 @@ fn face_uv(direction: &Vector3) -> (usize, f32, f32) {
     let x = direction.x;
     let y = direction.y;
     let z = direction.z;
+    if x == 0.0 && y == 0.0 && z == 0.0 {
+        // Degenerate direction: sample the centre of the +X face instead of
+        // dividing 0 / 0.
+        return (0, 0.5, 0.5);
+    }
     let ax = x.abs();
     let ay = y.abs();
     let az = z.abs();
@@ -1817,7 +1828,13 @@ fn sample_equirect(data: &[f32], width: u32, height: u32, direction: &Vector3) -
 fn bilinear_rgb(data: &[f32], width: u32, height: u32, u: f32, v: f32) -> [f32; 3] {
     let w = width as usize;
     let h = height as usize;
-    if w == 0 || h == 0 || data.is_empty() {
+    let Some(needed) = w
+        .checked_mul(h)
+        .and_then(|texels| texels.checked_mul(3))
+    else {
+        return [0.0; 3];
+    };
+    if w == 0 || h == 0 || data.len() < needed {
         return [0.0; 3];
     }
 
@@ -1937,6 +1954,11 @@ pub fn ggx_convolution(
     samples: u32,
 ) -> [f32; 3] {
     let n = (*direction).normalize();
+    let roughness = if roughness.is_nan() {
+        0.0
+    } else {
+        roughness.clamp(0.0, 1.0)
+    };
     if roughness < 0.001 {
         // For very low roughness, just sample the environment directly.
         return sample(&n, 0.0);
@@ -2002,6 +2024,11 @@ pub fn ggx_integration(
     source_size: u32,
 ) -> [f32; 3] {
     let n = (*direction).normalize();
+    let roughness = if roughness.is_nan() {
+        0.0
+    } else {
+        roughness.clamp(0.0, 1.0)
+    };
     if roughness < 0.001 {
         return sample(&n, source_lod);
     }
@@ -2075,9 +2102,12 @@ pub fn spherical_gaussian_blur(
     samples: u32,
 ) -> [f32; 3] {
     let output_direction = (*direction).normalize();
-    if sigma <= 0.0 || samples == 0 {
+    if sigma <= 0.0 || sigma.is_nan() || samples == 0 {
         return sample(&output_direction);
     }
+    // A blur radius beyond the antipode is equivalent to clamping at PI;
+    // clamping also keeps +Inf finite.
+    let sigma = sigma.min(PI);
 
     let (tangent, bitangent) = tangent_frame(output_direction);
 
@@ -3752,5 +3782,61 @@ mod tests {
         assert_send_sync::<HdrMipmap>();
         assert_send_sync::<PmremGenerator>();
         assert_send_sync::<TextureError>();
+    }
+
+    #[test]
+    fn pmrem_degenerate_roughness_and_inputs_are_finite() {
+        let pmrem = PmremTexture {
+            max_lod: 10,
+            ..PmremTexture::default()
+        };
+        assert_eq!(pmrem.roughness_to_lod(0.0), 0.0);
+        assert_eq!(pmrem.roughness_to_lod(-1.0), 0.0);
+        assert_eq!(pmrem.roughness_to_lod(2.0), 10.0);
+        assert_eq!(pmrem.roughness_to_lod(f32::NAN), 0.0);
+        assert!(pmrem.roughness_to_lod(f32::INFINITY).is_finite());
+        assert_eq!(pmrem.lod_to_roughness(0), 0.0);
+        assert!((pmrem.lod_to_roughness(10) - 1.0).abs() < 1e-6);
+
+        let sample = |_: &Vector3, _: f32| [1.0f32, 2.0, 3.0];
+        for roughness in [0.0, 0.5, 1.0, f32::NAN, -1.0, 2.0, f32::INFINITY] {
+            let out = ggx_convolution(sample, &Vector3::UNIT_Z, roughness, 0.0, 8);
+            assert!(out.iter().all(|v| v.is_finite()), "roughness {roughness}: {out:?}");
+            let out = ggx_integration(sample, &Vector3::UNIT_Z, roughness, 0.0, 2);
+            assert!(out.iter().all(|v| v.is_finite()), "roughness {roughness}: {out:?}");
+        }
+        for sigma in [0.0, f32::NAN, f32::INFINITY, 0.5] {
+            let out = spherical_gaussian_blur(|_| [1.0, 2.0, 3.0], &Vector3::UNIT_Z, sigma, 8);
+            assert!(out.iter().all(|v| v.is_finite()), "sigma {sigma}: {out:?}");
+        }
+        assert_eq!(spherical_gaussian_blur(|_| [1.0; 3], &Vector3::UNIT_Z, f32::INFINITY, 8), [1.0; 3]);
+
+        // Zero direction and undersized PMREM data must not produce NaN or panic.
+        let face = PmremFace {
+            mipmaps: vec![PmremMipmap {
+                width: 4,
+                height: 4,
+                data: vec![1.0; 4 * 4 * 3],
+            }],
+        };
+        let pmrem = PmremTexture {
+            faces: vec![face; 6],
+            ..PmremTexture::default()
+        };
+        assert_eq!(pmrem.sample_direction(&Vector3::ZERO, 0.0), [1.0; 3]);
+        let malformed = PmremTexture {
+            max_lod: u32::MAX,
+            faces: vec![PmremFace {
+                mipmaps: vec![PmremMipmap {
+                    width: 4,
+                    height: 4,
+                    data: vec![1.0; 2],
+                }],
+            }],
+            ..PmremTexture::default()
+        };
+        assert_eq!(malformed.mipmap_count(), u32::MAX as usize + 1);
+        assert_eq!(malformed.sample(0, 0, 0.5, 0.5), Some([0.0; 3]));
+        assert_eq!(malformed.sample_direction(&Vector3::UNIT_X, 0.0), [0.0; 3]);
     }
 }

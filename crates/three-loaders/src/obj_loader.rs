@@ -1168,13 +1168,13 @@ impl ParserState {
             return Err(ObjError::Parse(format!("invalid vertex index '{value}'")));
         }
         let index = index as i64;
-        let resolved = if index >= 0 {
-            index - 1
+        let resolved: i128 = if index >= 0 {
+            i128::from(index) - 1
         } else {
-            index + (len as i64) / 3
+            i128::from(index) + (len as i128) / 3
         };
         let component = resolved * 3;
-        if component < 0 || component as usize + 2 >= len {
+        if component < 0 || component + 2 >= len as i128 {
             return Err(ObjError::Parse(format!(
                 "vertex index {index} out of range (length {len})"
             )));
@@ -1189,13 +1189,13 @@ impl ParserState {
             return Err(ObjError::Parse(format!("invalid normal index '{value}'")));
         }
         let index = index as i64;
-        let resolved = if index >= 0 {
-            index - 1
+        let resolved: i128 = if index >= 0 {
+            i128::from(index) - 1
         } else {
-            index + (len as i64) / 3
+            i128::from(index) + (len as i128) / 3
         };
         let component = resolved * 3;
-        if component < 0 || component as usize + 2 >= len {
+        if component < 0 || component + 2 >= len as i128 {
             return Err(ObjError::Parse(format!(
                 "normal index {index} out of range (length {len})"
             )));
@@ -1210,13 +1210,13 @@ impl ParserState {
             return Err(ObjError::Parse(format!("invalid UV index '{value}'")));
         }
         let index = index as i64;
-        let resolved = if index >= 0 {
-            index - 1
+        let resolved: i128 = if index >= 0 {
+            i128::from(index) - 1
         } else {
-            index + (len as i64) / 2
+            i128::from(index) + (len as i128) / 2
         };
         let component = resolved * 2;
-        if component < 0 || component as usize + 1 >= len {
+        if component < 0 || component + 1 >= len as i128 {
             return Err(ObjError::Parse(format!(
                 "UV index {index} out of range (length {len})"
             )));
@@ -2234,5 +2234,25 @@ mod tests {
         let text = concat!("v 0 0 0\n", "v 1 0 0\n", "v 0 1 0\n", "f 1 2 3\n",);
         let document = loader.parse(text.as_bytes()).unwrap();
         assert!(document.objects[0].geometry.groups.is_empty());
+    }
+
+    #[test]
+    fn obj_huge_indices_return_errors_instead_of_overflowing() {
+        let loader = ObjLoader::new();
+        for index in [
+            "10000000000000000000",
+            "9223372036854775807",
+            "-99999999999999999999",
+        ] {
+            let text = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nf {index} 2 3\n");
+            assert!(
+                loader.parse(text.as_bytes()).is_err(),
+                "index {index} should be out of range"
+            );
+        }
+        let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//10000000000000000000 2//1 3//1\n";
+        assert!(loader.parse(text.as_bytes()).is_err());
+        let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/10000000000000000000 2/1 3/1\n";
+        assert!(loader.parse(text.as_bytes()).is_err());
     }
 }
