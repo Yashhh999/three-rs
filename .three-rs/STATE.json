@@ -1,6 +1,6 @@
 {
   "project": "three-rs",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "High-performance 1:1 Rust + wgpu rewrite of Three.js",
   "upstream": {
     "name": "three.js",
@@ -115,7 +115,13 @@
     "wasm_panics_fixed": [
       "std::time::SystemTime::now() in uuid seed_state -> web_time",
       "std::process::id() in uuid seed_state -> 0 on wasm32"
-    ]
+    ],
+    "hotfix_v041": {
+      "black_canvas": "swapchain usage RENDER_ATTACHMENT -> RENDER_ATTACHMENT | COPY_DST (present blit was a dropped validation error)",
+      "multi_draw_collapse": "storage-path per-object staging inside render pass (last-wins) -> legacy pipeline for singletons, storage reserved for instanced meshes",
+      "vsync": "AutoNoVsync default (uncapped) + HUD VSync toggle (set_vsync)",
+      "verified": "headless-Chrome canvas-only (HUD hidden): all 4 scenes render; native test 3776/0, clippy 0"
+    }
   },
   "waves": {
     "current": 4,
