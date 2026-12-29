@@ -14,6 +14,7 @@ members = [
     "crates/three-cuda",
     "crates/three-wasm",
     "crates/three-js",
+    "crates/three-rs",
 ]
 
 [workspace.package]

@@ -27,6 +27,7 @@
     reason = "wasm-bindgen Closure::wrap unsizing coercion is intentional"
 )]
 
+mod model;
 mod scenes;
 
 use std::cell::RefCell;
@@ -34,12 +35,20 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Element, HtmlCanvasElement, PointerEvent, WheelEvent};
+use web_sys::{
+    Document, DragEvent, Element, File, HtmlCanvasElement, HtmlInputElement, PointerEvent, WheelEvent,
+};
 
 use three_math::Color;
 use three_wgpu::{RendererConfig, WebGpuRenderer};
 
+use model::{format_stats, load_model};
 use scenes::{BuiltScene, SCENE_COUNT, SCENE_NAMES, apply_morph, update_camera};
+
+/// Scene-vector index of the loaded glTF model view (right after the four
+/// procedural scenes). The render loop and scene switcher treat it like any
+/// other scene: `scenes[MODEL_INDEX]` is `None` until a model is loaded.
+const MODEL_INDEX: usize = SCENE_COUNT;
 
 /// Application state, living on the single browser thread.
 struct App {
@@ -56,6 +65,10 @@ struct App {
     tris_el: Element,
     adapter_el: Element,
     scene_el: Element,
+    /// HUD line for the loaded model's mesh / triangle / material counts.
+    model_el: Element,
+    /// Display name of the loaded model (also the scene-switcher label).
+    model_name: String,
     /// Drawing-buffer size.
     width: u32,
     height: u32,
@@ -180,9 +193,10 @@ async fn run() -> Result<(), JsValue> {
         }
     };
 
-    // 4. Build the first scene and assemble the app state.
+    // 4. Build the first scene and assemble the app state. The scene vector
+    //    has one extra slot (`MODEL_INDEX`) for a dropped / picked glTF model.
     let first = scenes::build(0, draw_width, draw_height);
-    let mut scene_vec: Vec<Option<BuiltScene>> = (0..SCENE_COUNT).map(|_| None).collect();
+    let mut scene_vec: Vec<Option<BuiltScene>> = (0..=SCENE_COUNT).map(|_| None).collect();
     scene_vec[0] = Some(first);
 
     let fps_el = get_element(&document, "hud-fps");
@@ -191,6 +205,7 @@ async fn run() -> Result<(), JsValue> {
     let tris_el = get_element(&document, "hud-tris");
     let adapter_el = get_element(&document, "hud-adapter");
     let scene_el = get_element(&document, "hud-scene");
+    let model_el = get_element(&document, "hud-model");
 
     let mut app = App {
         renderer,
@@ -202,6 +217,8 @@ async fn run() -> Result<(), JsValue> {
         tris_el,
         adapter_el,
         scene_el,
+        model_el,
+        model_name: String::new(),
         width: draw_width,
         height: draw_height,
         last_time: now_ms(),
@@ -221,16 +238,19 @@ async fn run() -> Result<(), JsValue> {
     app.renderer.set_vsync(false);
     set_text(&app.adapter_el, &adapter_name);
     set_text(&app.scene_el, SCENE_NAMES[0]);
+    set_text(&app.model_el, "—");
     update_hud_static(&app);
 
     APP.with(|slot| *slot.borrow_mut() = Some(app));
 
-    // 5. Wire the UI (scene switcher, pointer/wheel orbit, resize, vsync).
+    // 5. Wire the UI (scene switcher, pointer/wheel orbit, resize, vsync,
+    //    glTF drop-zone).
     wire_scene_switcher(&document);
     wire_pointer(&canvas, &window);
     wire_resize(&canvas, &window);
     wire_vsync();
     wire_loop();
+    wire_gltf(&document);
 
     set_loading(false);
     hide_fallback();
@@ -344,7 +364,7 @@ fn render_frame() {
 // ---------------------------------------------------------------------------
 
 /// Returns the element with `id`, or a detached placeholder.
-fn get_element(document: &web_sys::Document, id: &str) -> Element {
+fn get_element(document: &Document, id: &str) -> Element {
     document
         .get_element_by_id(id)
         .unwrap_or_else(|| document.create_element("span").expect("create element"))
@@ -403,7 +423,7 @@ fn update_hud_static(app: &App) {
 }
 
 /// Wires the scene-switcher buttons (`.scene-btn[data-scene]`).
-fn wire_scene_switcher(document: &web_sys::Document) {
+fn wire_scene_switcher(document: &Document) {
     let buttons = match document.query_selector_all(".scene-btn") {
         Ok(nodes) => nodes,
         Err(_) => return,
@@ -429,8 +449,11 @@ fn wire_scene_switcher(document: &web_sys::Document) {
 }
 
 /// Switches the active scene, building it lazily on first use.
+///
+/// Index [`MODEL_INDEX`] is the loaded glTF view: it is only selectable once a
+/// model has been loaded (the scene-switcher button is disabled until then).
 fn switch_scene(index: usize) {
-    if index >= SCENE_COUNT {
+    if index > SCENE_COUNT {
         return;
     }
     APP.with(|slot| {
@@ -438,6 +461,10 @@ fn switch_scene(index: usize) {
         let Some(app) = borrow.as_mut() else {
             return;
         };
+        // The model slot is populated by `load_model_named`, never lazily.
+        if index == MODEL_INDEX && app.scenes[index].is_none() {
+            return;
+        }
         if app.scenes[index].is_none() {
             set_loading(true);
             let built = scenes::build(index, app.width, app.height);
@@ -446,28 +473,37 @@ fn switch_scene(index: usize) {
         }
         app.current = index;
         app.renderer.clear_scene_caches();
-        set_text(&app.scene_el, SCENE_NAMES[index]);
-        // Highlight the active button.
-        if let Ok(window) = get_window() {
-            if let Some(document) = window.document() {
-                if let Ok(nodes) = document.query_selector_all(".scene-btn") {
-                    for i in 0..nodes.length() {
-                        let Some(button) = nodes.item(i) else {
-                            continue;
-                        };
-                        let Ok(button) = button.dyn_into::<Element>() else {
-                            continue;
-                        };
-                        let active = (i as usize) == index;
-                        let _ = button.set_attribute(
-                            "class",
-                            if active { "scene-btn active" } else { "scene-btn" },
-                        );
-                    }
+        let label = if index == MODEL_INDEX {
+            app.model_name.clone()
+        } else {
+            SCENE_NAMES[index].to_string()
+        };
+        set_text(&app.scene_el, &label);
+        highlight_scene_button(index);
+    });
+}
+
+/// Highlights the active scene-switcher button (`.scene-btn[data-scene]`).
+fn highlight_scene_button(index: usize) {
+    if let Ok(window) = get_window() {
+        if let Some(document) = window.document() {
+            if let Ok(nodes) = document.query_selector_all(".scene-btn") {
+                for i in 0..nodes.length() {
+                    let Some(button) = nodes.item(i) else {
+                        continue;
+                    };
+                    let Ok(button) = button.dyn_into::<Element>() else {
+                        continue;
+                    };
+                    let active = (i as usize) == index;
+                    let _ = button.set_attribute(
+                        "class",
+                        if active { "scene-btn active" } else { "scene-btn" },
+                    );
                 }
             }
         }
-    });
+    }
 }
 
 /// Wires pointer drag (orbit) and wheel (zoom) on the canvas / window.
@@ -619,4 +655,235 @@ fn wire_loop() {
     }) as Box<dyn FnMut(web_sys::Event)>);
     let _ = button.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref());
     closure.forget();
+}
+
+// ---------------------------------------------------------------------------
+// glTF drag-and-drop viewer
+// ---------------------------------------------------------------------------
+
+/// Loads a glTF / GLB model from raw bytes and switches the demo to the model
+/// view. Exposed to JavaScript as `load_glb_file(bytes)`.
+///
+/// `bytes` is the full file contents (JSON glTF or binary GLB). Malformed
+/// assets surface a friendly message in the drop-zone status line instead of
+/// panicking.
+#[wasm_bindgen]
+pub fn load_glb_file(bytes: &[u8]) {
+    load_model_named(bytes, "glTF model".to_string());
+}
+
+/// Parses `bytes` and swaps the active view to the loaded model.
+///
+/// On success the model slot ([`MODEL_INDEX`]) is populated, the scene
+/// switcher jumps to it, the HUD shows the mesh / triangle / material counts,
+/// and the model button is enabled + labelled with `name`. On failure a
+/// friendly status message is shown (no panic).
+fn load_model_named(bytes: &[u8], name: String) {
+    let (width, height) = APP.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map_or((1, 1), |app| (app.width, app.height))
+    });
+    match load_model(bytes, width, height) {
+        Ok((built, stats)) => {
+            let label = format_stats(&stats);
+            APP.with(|slot| {
+                let mut borrow = slot.borrow_mut();
+                let Some(app) = borrow.as_mut() else {
+                    return;
+                };
+                app.scenes[MODEL_INDEX] = Some(built);
+                app.current = MODEL_INDEX;
+                app.model_name = name.clone();
+                app.renderer.clear_scene_caches();
+                set_text(&app.scene_el, &name);
+                set_text(&app.model_el, &label);
+                highlight_scene_button(MODEL_INDEX);
+            });
+            enable_model_button(&name);
+            show_drop_status(&format!("✓ Loaded {name} — {label}"), false);
+        }
+        Err(error) => {
+            show_drop_status(&format!("⚠ Failed to load model: {error}"), true);
+        }
+    }
+}
+
+/// Reads a dropped / picked [`File`] into bytes with a [`FileReader`] and
+/// hands it to [`load_model_named`].
+fn read_file_and_load(file: File) {
+    let name = file.name();
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".glb") && !lower.ends_with(".gltf") {
+        show_drop_status("⚠ Please drop a .glb or .gltf file.", true);
+        return;
+    }
+    let reader = match web_sys::FileReader::new() {
+        Ok(reader) => reader,
+        Err(_) => {
+            show_drop_status("⚠ Failed to read the file.", true);
+            return;
+        }
+    };
+    let reader_for_load = reader.clone();
+    let onload = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        let result = match reader_for_load.result() {
+            Ok(value) => value,
+            Err(_) => {
+                show_drop_status("⚠ Failed to read the file.", true);
+                return;
+            }
+        };
+        let array = js_sys::Uint8Array::new(&result);
+        let mut bytes = vec![0u8; array.length() as usize];
+        array.copy_to(&mut bytes);
+        load_model_named(&bytes, name.clone());
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let onerror = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        show_drop_status("⚠ Failed to read the file.", true);
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+    reader.set_onerror(Some(onerror.as_ref().unchecked_ref()));
+    // `File` extends `Blob`; `read_as_array_buffer` takes a `&Blob`.
+    let blob: &web_sys::Blob = file.unchecked_ref();
+    if reader.read_as_array_buffer(blob).is_err() {
+        show_drop_status("⚠ Failed to read the file.", true);
+    }
+    onload.forget();
+    onerror.forget();
+}
+
+/// Wires the glTF drop-zone: a file-picker button + drag-and-drop. Dropped /
+/// picked files are read with a [`FileReader`] and handed to
+/// [`load_model_named`].
+fn wire_gltf(document: &Document) {
+    let Some(dropzone) = document.get_element_by_id("dropzone") else {
+        return;
+    };
+    let Some(input) = document
+        .get_element_by_id("glb-input")
+        .and_then(|element| element.dyn_into::<HtmlInputElement>().ok())
+    else {
+        return;
+    };
+
+    // Clicking the drop-zone (or its button) opens the file picker. The
+    // `<input>` is a *sibling* of the drop-zone so the synthetic click it
+    // dispatches does not bubble back and recurse.
+    let input_click = input.clone();
+    let click = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        input_click.click();
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = dropzone.add_event_listener_with_callback("click", click.as_ref().unchecked_ref());
+    click.forget();
+
+    // File-picker selection.
+    let input_change = input.clone();
+    let change = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        if let Some(files) = input_change.files() {
+            if let Some(file) = files.get(0) {
+                read_file_and_load(file);
+            }
+        }
+        // Allow re-picking the same file.
+        input_change.set_value("");
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = input.add_event_listener_with_callback("change", change.as_ref().unchecked_ref());
+    change.forget();
+
+    // Drag-over: highlight the drop-zone.
+    let dropzone_over = dropzone.clone();
+    let dragover = Closure::wrap(Box::new(move |event: DragEvent| {
+        event.prevent_default();
+        let _ = dropzone_over.set_attribute("class", "hud dropzone dragover");
+        if let Some(data_transfer) = event.data_transfer() {
+            data_transfer.set_drop_effect("copy");
+        }
+    }) as Box<dyn FnMut(DragEvent)>);
+    let _ = dropzone.add_event_listener_with_callback("dragover", dragover.as_ref().unchecked_ref());
+    dragover.forget();
+
+    // Drag-leave: restore the resting style (only when the pointer truly left
+    // the drop-zone — moving onto a child also fires dragleave on the parent).
+    let dropzone_leave = dropzone.clone();
+    let dragleave = Closure::wrap(Box::new(move |event: DragEvent| {
+        let still_inside = event
+            .related_target()
+            .and_then(|target| target.dyn_into::<web_sys::Node>().ok())
+            .is_some_and(|node| dropzone_leave.contains(Some(&node)));
+        if !still_inside {
+            let _ = dropzone_leave.set_attribute("class", "hud dropzone");
+        }
+    }) as Box<dyn FnMut(DragEvent)>);
+    let _ = dropzone.add_event_listener_with_callback("dragleave", dragleave.as_ref().unchecked_ref());
+    dragleave.forget();
+
+    // Drop: read the first file.
+    let dropzone_drop = dropzone.clone();
+    let drop = Closure::wrap(Box::new(move |event: DragEvent| {
+        event.prevent_default();
+        let _ = dropzone_drop.set_attribute("class", "hud dropzone");
+        if let Some(data_transfer) = event.data_transfer() {
+            if let Some(files) = data_transfer.files() {
+                if let Some(file) = files.get(0) {
+                    read_file_and_load(file);
+                }
+            }
+        }
+    }) as Box<dyn FnMut(DragEvent)>);
+    let _ = dropzone.add_event_listener_with_callback("drop", drop.as_ref().unchecked_ref());
+    drop.forget();
+
+    // Prevent the browser from navigating away when a file is dropped
+    // outside the drop-zone.
+    if let Ok(window) = get_window() {
+        let prevent_over = Closure::wrap(Box::new(move |event: DragEvent| {
+            event.prevent_default();
+        }) as Box<dyn FnMut(DragEvent)>);
+        let _ = window.add_event_listener_with_callback("dragover", prevent_over.as_ref().unchecked_ref());
+        prevent_over.forget();
+        let prevent_drop = Closure::wrap(Box::new(move |event: DragEvent| {
+            event.prevent_default();
+        }) as Box<dyn FnMut(DragEvent)>);
+        let _ = window.add_event_listener_with_callback("drop", prevent_drop.as_ref().unchecked_ref());
+        prevent_drop.forget();
+    }
+}
+
+/// Enables + labels the "Loaded Model" scene-switcher button.
+fn enable_model_button(name: &str) {
+    if let Ok(window) = get_window() {
+        if let Some(document) = window.document() {
+            if let Some(button) = document.get_element_by_id("model-btn") {
+                let _ = button.remove_attribute("disabled");
+                let chars: Vec<char> = name.chars().collect();
+                let label = if chars.len() > 24 {
+                    format!("{}…", chars[..24].iter().collect::<String>())
+                } else {
+                    name.to_string()
+                };
+                set_text(&button, &label);
+            }
+        }
+    }
+}
+
+/// Shows the drop-zone status line (green for success, red for errors).
+fn show_drop_status(message: &str, is_error: bool) {
+    if let Ok(window) = get_window() {
+        if let Some(document) = window.document() {
+            if let Some(element) = document.get_element_by_id("drop-status") {
+                set_text(&element, message);
+                let _ = element.set_attribute(
+                    "class",
+                    if is_error {
+                        "hud drop-status error"
+                    } else {
+                        "hud drop-status ok"
+                    },
+                );
+                let _ = element.remove_attribute("style");
+            }
+        }
+    }
 }

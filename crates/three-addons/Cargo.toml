@@ -33,6 +33,12 @@ serde_json = { workspace = true }
 log = { workspace = true }
 smallvec = { workspace = true }
 winit = { workspace = true }
+# Optional: the `egui_hud` example (an interactive egui debug panel over a
+# three-rs scene). egui-wgpu 0.32 renders with wgpu 25 while three-wgpu uses
+# wgpu 31, so the example bridges the two stacks (see examples/egui_hud.rs).
+egui = { version = "0.32", optional = true }
+egui-wgpu = { version = "0.32", optional = true }
+pollster = { workspace = true, optional = true }
 
 [dev-dependencies]
 env_logger = { workspace = true }
@@ -42,12 +48,22 @@ env_logger = { workspace = true }
 # every kernel falls back to the rayon CPU path. Used by the benchmark suite.
 cuda = ["three-cuda/cuda"]
 
+# Enables the `egui_hud` example: an interactive egui debug panel over a
+# three-rs scene (native only). Run:
+# `cargo run -p three-addons --example egui_hud --features egui`
+egui = ["dep:egui", "dep:egui-wgpu", "dep:pollster"]
+
 # Full-stack performance benchmark harness (see benches/engine_bench.rs).
 # Run: cargo run -p three-addons --release --bench engine_bench -- <mode>
 [[bench]]
 name = "engine_bench"
 path = "../../benches/engine_bench.rs"
 harness = false
+
+[[example]]
+name = "egui_hud"
+path = "examples/egui_hud.rs"
+required-features = ["egui"]
 
 [lints]
 workspace = true

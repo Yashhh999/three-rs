@@ -109,6 +109,24 @@ free the Rust arena slots and GPU resources; the JS GC does not see them.
 
 The `web` build exports a default `init` — `import init, { … } from "three-rs"; await init();`.
 
+### Bundle size
+
+`wasm-opt -Oz` (binaryen 134) shrinks the wasm, and the default features
+(`gltf`, `controls`) ship only the glTF loader — `fbx`/`obj`/`stl`/`ply`/`hdr`/
+`exr` are opt-in Cargo features.
+
+| | raw | gzipped |
+| --- | --- | --- |
+| before `wasm-opt` | 3,062 KB | 927 KB |
+| **after `wasm-opt -Oz`** | **2,145 KB** | **829 KB** |
+
+Rebuild + optimize:
+
+```bash
+wasm-pack build crates/three-js --target bundler --release --no-opt --out-dir ../../packages/three-rs/pkg
+wasm-opt -Oz packages/three-rs/pkg/three_js_bg.wasm -o packages/three-rs/pkg/three_js_bg.wasm
+```
+
 ## From Rust
 
 The bridge is the crate [`crates/three-js`](../../crates/three-js). Build it with:
