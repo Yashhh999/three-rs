@@ -50,6 +50,13 @@ use scenes::{BuiltScene, SCENE_COUNT, SCENE_NAMES, apply_animation, apply_morph,
 /// other scene: `scenes[MODEL_INDEX]` is `None` until a model is loaded.
 const MODEL_INDEX: usize = SCENE_COUNT;
 
+/// Default global light intensities. These mirror `LightUniform::default()`
+/// in `three-wgpu` (the renderer starts with the same values, so existing
+/// scenes look identical); the Settings panel restores them on Reset.
+const DEFAULT_AMBIENT: f32 = 0.45;
+const DEFAULT_KEY_INTENSITY: f32 = 0.75;
+const DEFAULT_FILL_INTENSITY: f32 = 0.3;
+
 /// Application state, living on the single browser thread.
 struct App {
     /// The shared GPU renderer.
@@ -85,6 +92,16 @@ struct App {
     last_y: f64,
     /// Auto-orbit when the user is not dragging.
     auto_orbit: bool,
+    // --- settings (lighting + camera) ---
+    /// Global ambient light intensity (mirrored to the renderer).
+    ambient: f32,
+    /// Key-light intensity.
+    key_intensity: f32,
+    /// Fill-light intensity.
+    fill_intensity: f32,
+    /// Initial (auto-framed) orbit distance per scene index, captured when
+    /// the scene is first built. The Fit button restores it.
+    default_distances: Vec<f32>,
     /// Whether the render loop is uncapped (MessageChannel) vs smooth (rAF-paced).
     uncapped: bool,
 }
@@ -194,6 +211,11 @@ async fn run() -> Result<(), JsValue> {
     // 4. Build the first scene and assemble the app state. The scene vector
     //    has one extra slot (`MODEL_INDEX`) for a dropped / picked glTF model.
     let first = scenes::build(0, draw_width, draw_height);
+    // Capture each scene's initial (auto-framed) orbit distance so the Fit
+    // button can restore it later. Scene 0 is built here; the rest are built
+    // lazily in `switch_scene` / `load_model_named`.
+    let mut default_distances = vec![0.0_f32; SCENE_COUNT + 1];
+    default_distances[0] = first.rig.distance;
     let mut scene_vec: Vec<Option<BuiltScene>> = (0..=SCENE_COUNT).map(|_| None).collect();
     scene_vec[0] = Some(first);
 
@@ -228,6 +250,10 @@ async fn run() -> Result<(), JsValue> {
         last_x: 0.0,
         last_y: 0.0,
         auto_orbit: true,
+        ambient: DEFAULT_AMBIENT,
+        key_intensity: DEFAULT_KEY_INTENSITY,
+        fill_intensity: DEFAULT_FILL_INTENSITY,
+        default_distances,
         uncapped: false,
     };
     app.renderer.set_clear_color(Color::new_hex(0x0b_0b_14), 1.0);
@@ -241,11 +267,13 @@ async fn run() -> Result<(), JsValue> {
     APP.with(|slot| *slot.borrow_mut() = Some(app));
 
     // 5. Wire the UI (scene switcher, pointer/wheel orbit, resize,
-    //    glTF drop-zone).
+    //    camera controls, settings panel, glTF drop-zone).
     wire_scene_switcher(&document);
     wire_pointer(&canvas, &window);
     wire_resize(&canvas, &window);
     wire_loop();
+    wire_zoom_controls();
+    wire_settings();
     wire_gltf(&document);
 
     set_loading(false);
@@ -472,6 +500,7 @@ fn switch_scene(index: usize) {
         if app.scenes[index].is_none() {
             set_loading(true);
             let built = scenes::build(index, app.width, app.height);
+            app.default_distances[index] = built.rig.distance;
             app.scenes[index] = Some(built);
             set_loading(false);
         }
@@ -630,6 +659,193 @@ fn wire_loop() {
     closure.forget();
 }
 
+/// Wires the on-screen camera controls (`#zoom-in`, `#zoom-out`, `#fit`).
+///
+/// Zoom + / Zoom − dolly the current rig by the same factors as the wheel
+/// (0.8 in / 1.25 out); Fit restores the scene's initial auto-framed
+/// distance, captured when the scene or model was built.
+fn wire_zoom_controls() {
+    let Ok(window) = get_window() else { return; };
+    let Some(document) = window.document() else { return; };
+    wire_app_click(&document, "zoom-in", |app| {
+        if let Some(current) = app.scenes[app.current].as_mut() {
+            current.rig.zoom(0.8);
+        }
+    });
+    wire_app_click(&document, "zoom-out", |app| {
+        if let Some(current) = app.scenes[app.current].as_mut() {
+            current.rig.zoom(1.25);
+        }
+    });
+    wire_app_click(&document, "fit", |app| {
+        let distance = app.default_distances[app.current];
+        if let Some(current) = app.scenes[app.current].as_mut() {
+            current.rig.reset_distance(distance);
+        }
+    });
+}
+
+/// Wires a click handler that mutates the app state (camera + settings
+/// controls). A missing element is ignored so the demo still runs on pages
+/// that omit an optional control.
+fn wire_app_click(document: &Document, id: &str, action: impl Fn(&mut App) + 'static) {
+    let Some(button) = document.get_element_by_id(id) else {
+        return;
+    };
+    let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        APP.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            if let Some(app) = borrow.as_mut() {
+                action(app);
+            }
+        });
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = button.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref());
+    closure.forget();
+}
+
+/// Wires the collapsible Settings panel: the lighting sliders (live), the
+/// auto-orbit checkbox and the Reset button.
+fn wire_settings() {
+    let Ok(window) = get_window() else { return; };
+    let Some(document) = window.document() else { return; };
+
+    // Panel show/hide toggle (collapsed by default).
+    let Some(toggle) = document.get_element_by_id("settings-toggle") else {
+        return;
+    };
+    let toggle_closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        if let Ok(window) = get_window() {
+            if let Some(document) = window.document() {
+                if let Some(panel) = document.get_element_by_id("settings-panel") {
+                    let open = panel
+                        .get_attribute("class")
+                        .is_none_or(|class| !class.split_whitespace().any(|token| token == "open"));
+                    let _ = panel.set_attribute(
+                        "class",
+                        if open { "settings open" } else { "settings" },
+                    );
+                    if let Some(button) = document.get_element_by_id("settings-toggle") {
+                        let _ = button.set_attribute(
+                            "aria-expanded",
+                            if open { "true" } else { "false" },
+                        );
+                    }
+                }
+            }
+        }
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = toggle.add_event_listener_with_callback("click", toggle_closure.as_ref().unchecked_ref());
+    toggle_closure.forget();
+
+    // Lighting sliders: read the value on `input`, mirror it into the app
+    // state and push it to the renderer so the next frame uses it.
+    wire_light_slider(&document, "light-ambient", "light-ambient-val", |app, value| {
+        app.ambient = value;
+        app.renderer.set_ambient(value);
+    });
+    wire_light_slider(&document, "light-key", "light-key-val", |app, value| {
+        app.key_intensity = value;
+        app.renderer.set_key_intensity(value);
+    });
+    wire_light_slider(&document, "light-fill", "light-fill-val", |app, value| {
+        app.fill_intensity = value;
+        app.renderer.set_fill_intensity(value);
+    });
+
+    // Reset: restore the default lighting + auto-orbit and sync the controls.
+    let reset = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        APP.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(app) = borrow.as_mut() else { return; };
+            app.ambient = DEFAULT_AMBIENT;
+            app.key_intensity = DEFAULT_KEY_INTENSITY;
+            app.fill_intensity = DEFAULT_FILL_INTENSITY;
+            app.auto_orbit = true;
+            app.renderer.set_ambient(DEFAULT_AMBIENT);
+            app.renderer.set_key_intensity(DEFAULT_KEY_INTENSITY);
+            app.renderer.set_fill_intensity(DEFAULT_FILL_INTENSITY);
+        });
+        if let Ok(window) = get_window() {
+            if let Some(document) = window.document() {
+                set_slider(&document, "light-ambient", "light-ambient-val", DEFAULT_AMBIENT);
+                set_slider(&document, "light-key", "light-key-val", DEFAULT_KEY_INTENSITY);
+                set_slider(&document, "light-fill", "light-fill-val", DEFAULT_FILL_INTENSITY);
+                if let Some(checkbox) = document.get_element_by_id("auto-orbit") {
+                    if let Ok(checkbox) = checkbox.dyn_into::<HtmlInputElement>() {
+                        checkbox.set_checked(true);
+                    }
+                }
+            }
+        }
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let Some(reset_button) = document.get_element_by_id("settings-reset") else {
+        return;
+    };
+    let _ = reset_button.add_event_listener_with_callback("click", reset.as_ref().unchecked_ref());
+    reset.forget();
+
+    // Auto-orbit checkbox (default on, matching `App::auto_orbit`).
+    if let Some(checkbox) = document.get_element_by_id("auto-orbit") {
+        if let Ok(checkbox) = checkbox.dyn_into::<HtmlInputElement>() {
+            let checkbox_listener = checkbox.clone();
+            let orbit_closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                APP.with(|slot| {
+                    if let Some(app) = slot.borrow_mut().as_mut() {
+                        app.auto_orbit = checkbox.checked();
+                    }
+                });
+            }) as Box<dyn FnMut(web_sys::Event)>);
+            let _ = checkbox_listener
+                .add_event_listener_with_callback("change", orbit_closure.as_ref().unchecked_ref());
+            orbit_closure.forget();
+        }
+    }
+}
+
+/// Wires one lighting slider: on `input`, parses the value, updates the app
+/// state + renderer (live) and refreshes the numeric readout.
+fn wire_light_slider(
+    document: &Document,
+    input_id: &str,
+    readout_id: &str,
+    apply: impl Fn(&mut App, f32) + 'static,
+) {
+    let Some(input) = document.get_element_by_id(input_id) else {
+        return;
+    };
+    let Ok(input) = input.dyn_into::<HtmlInputElement>() else {
+        return;
+    };
+    let readout = document.get_element_by_id(readout_id);
+    let input_listener = input.clone();
+    let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        let value: f32 = input.value().parse().unwrap_or(0.0);
+        APP.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(app) = borrow.as_mut() else { return; };
+            apply(app, value);
+            if let Some(readout) = &readout {
+                set_text(readout, &format!("{value:.2}"));
+            }
+        });
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = input_listener.add_event_listener_with_callback("input", closure.as_ref().unchecked_ref());
+    closure.forget();
+}
+
+/// Sets a lighting slider and its numeric readout (used by Reset).
+fn set_slider(document: &Document, input_id: &str, readout_id: &str, value: f32) {
+    if let Some(input) = document.get_element_by_id(input_id) {
+        if let Ok(input) = input.dyn_into::<HtmlInputElement>() {
+            input.set_value(&value.to_string());
+        }
+    }
+    if let Some(readout) = document.get_element_by_id(readout_id) {
+        set_text(&readout, &format!("{value:.2}"));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // glTF drag-and-drop viewer
 // ---------------------------------------------------------------------------
@@ -665,6 +881,7 @@ fn load_model_named(bytes: &[u8], name: String) {
                 let Some(app) = borrow.as_mut() else {
                     return;
                 };
+                app.default_distances[MODEL_INDEX] = built.rig.distance;
                 app.scenes[MODEL_INDEX] = Some(built);
                 app.current = MODEL_INDEX;
                 app.model_name = name.clone();

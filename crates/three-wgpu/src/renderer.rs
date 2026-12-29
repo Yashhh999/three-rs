@@ -111,10 +111,13 @@ use crate::texture::{
 ///
 /// A compact Lambertian shader: the vertex stage transforms positions by
 /// `model` / `view_proj` and passes the world-space normal; the fragment
-/// stage applies a fixed directional light plus ambient term, modulated by
-/// the material colour. This is the minimal shader needed to produce
-/// non-blank pixels for the headless visual-parity harness; the full
-/// node-based shader compiler lives in `three-tsl`.
+/// stage applies a directional key/fill rig plus an ambient term, modulated
+/// by the material colour. The three intensities come from the global
+/// [`LightUniform`] (binding 3) so the browser demo can adjust them live;
+/// the defaults reproduce the historical hard-coded lighting exactly. This
+/// is the minimal shader needed to produce non-blank pixels for the headless
+/// visual-parity harness; the full node-based shader compiler lives in
+/// `three-tsl`.
 const MAIN_SHADER_WGSL: &str = r"
 struct CameraUniform {
     view_proj : mat4x4<f32>,
@@ -141,9 +144,17 @@ struct MaterialUniform {
     _pad : vec4<f32>,
 }
 
+struct LightUniform {
+    ambient : f32,
+    key_intensity : f32,
+    fill_intensity : f32,
+    _pad : f32,
+}
+
 @group(0) @binding(0) var<uniform> camera : CameraUniform;
 @group(0) @binding(1) var<uniform> object : ObjectUniform;
 @group(0) @binding(2) var<uniform> material : MaterialUniform;
+@group(0) @binding(3) var<uniform> light : LightUniform;
 
 // Base-color texture (material.map) + sampler. The main shader binds this
 // layout at group 1; the storage shader binds the same layout at group 2
@@ -180,11 +191,10 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
     let key = max(dot(n, normalize(vec3<f32>(0.5, 1.0, 0.75))), 0.0);
     let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
-    let ambient = 0.45;
-    let light = ambient + key * 0.75 + fill * 0.3;
+    let illumination = light.ambient + key * light.key_intensity + fill * light.fill_intensity;
     let tex = textureSample(base_color, base_color_sampler, input.uv);
     let base = material.color.rgb * object.color.rgb * tex.rgb;
-    let lit = base * light + material.emissive.rgb;
+    let lit = base * illumination + material.emissive.rgb;
     let alpha = material.color.a * object.color.a * tex.a;
     return vec4<f32>(lit, alpha);
 }
@@ -229,6 +239,13 @@ struct MaterialUniform {
     _pad : vec4<f32>,
 }
 
+struct LightUniform {
+    ambient : f32,
+    key_intensity : f32,
+    fill_intensity : f32,
+    _pad : f32,
+}
+
 struct DrawObject {
     object : ObjectUniform,
     material : MaterialUniform,
@@ -242,6 +259,7 @@ struct InstanceData {
 @group(0) @binding(0) var<uniform> camera : CameraUniform;
 @group(0) @binding(1) var<uniform> object : ObjectUniform;
 @group(0) @binding(2) var<uniform> material : MaterialUniform;
+@group(0) @binding(3) var<uniform> light : LightUniform;
 
 @group(1) @binding(0) var<storage, read> draw_ids : array<u32>;
 @group(1) @binding(1) var<storage, read> draw_objects : array<DrawObject>;
@@ -295,10 +313,9 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
     let key = max(dot(n, normalize(vec3<f32>(0.5, 1.0, 0.75))), 0.0);
     let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
-    let ambient = 0.45;
-    let light = ambient + key * 0.75 + fill * 0.3;
+    let illumination = light.ambient + key * light.key_intensity + fill * light.fill_intensity;
     let tex = textureSample(base_color, base_color_sampler, input.uv);
-    let lit = input.base_color.rgb * tex.rgb * light + input.emissive.rgb;
+    let lit = input.base_color.rgb * tex.rgb * illumination + input.emissive.rgb;
     return vec4<f32>(lit, input.base_color.a * tex.a);
 }
 ";
@@ -485,6 +502,43 @@ impl InstanceData {
             color: Vector4::new(1.0, 1.0, 1.0, 1.0),
         }
     }
+}
+
+/// Global light intensities shared by every material.
+///
+/// CPU mirror of the WGSL `LightUniform` struct bound at
+/// `@group(0) @binding(3)` in both [`MAIN_SHADER_WGSL`] and
+/// [`STORAGE_SHADER_WGSL`]. Unlike the camera / object / material uniforms it
+/// is a plain (non-dynamic-offset) binding: one 16-byte buffer is shared by
+/// every draw in the frame. The default values reproduce the historical
+/// hard-coded lighting exactly, so existing scenes look identical.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LightUniform {
+    /// Ambient term (default `0.45`).
+    pub ambient: f32,
+    /// Key-light intensity (default `0.75`).
+    pub key_intensity: f32,
+    /// Fill-light intensity (default `0.3`).
+    pub fill_intensity: f32,
+    /// Padding to the 16-byte WGSL struct size.
+    pub pad: f32,
+}
+
+impl Default for LightUniform {
+    fn default() -> Self {
+        Self {
+            ambient: 0.45,
+            key_intensity: 0.75,
+            fill_intensity: 0.3,
+            pad: 0.0,
+        }
+    }
+}
+
+impl LightUniform {
+    /// The WGSL struct size in bytes (16).
+    pub const SIZE: usize = 16;
 }
 
 /// Render-related statistics for the current frame.
@@ -692,6 +746,12 @@ pub struct WebGpuRenderer {
     camera_buffer: Option<Buffer>,
     dynamic_uniform_buffer: Option<Buffer>,
     dynamic_uniform_slots: usize,
+    /// Global light uniform (group 0, binding 3). Uploaded when
+    /// [`WebGpuRenderer::set_ambient`] / `set_key_intensity` /
+    /// `set_fill_intensity` mark it dirty.
+    light_buffer: Option<Buffer>,
+    light_uniform: LightUniform,
+    light_dirty: bool,
     draw_id_buffer: Option<Buffer>,
     draw_object_buffer: Option<Buffer>,
     instance_data_buffer: Option<Buffer>,
@@ -1040,6 +1100,9 @@ impl WebGpuRenderer {
             camera_buffer: None,
             dynamic_uniform_buffer: None,
             dynamic_uniform_slots: 0,
+            light_buffer: None,
+            light_uniform: LightUniform::default(),
+            light_dirty: true,
             draw_id_buffer: None,
             draw_object_buffer: None,
             instance_data_buffer: None,
@@ -1250,6 +1313,9 @@ impl WebGpuRenderer {
 
         self.ensure_pipeline();
         self.ensure_bind_group()?;
+        // Upload the global light uniform if a setter changed it since the
+        // last frame (16 bytes, one write_buffer).
+        self.upload_light_uniform();
 
         // 1. Build the render list.
         self.render_list.build(scene, camera, &self.device);
@@ -1716,6 +1782,8 @@ impl WebGpuRenderer {
         self.camera_buffer = None;
         self.dynamic_uniform_buffer = None;
         self.dynamic_uniform_slots = 0;
+        self.light_buffer = None;
+        self.light_dirty = false;
         self.draw_id_buffer = None;
         self.draw_object_buffer = None;
         self.instance_data_buffer = None;
@@ -1766,6 +1834,38 @@ impl WebGpuRenderer {
             "{} | backend={:?} | device_type={:?} | driver={} | pci={} | vendor=0x{:04x} device=0x{:04x}",
             info.name, info.backend, info.device_type, info.driver, info.device_pci_bus_id, info.vendor, info.device
         )
+    }
+
+    /// Sets the global ambient light intensity (default `0.45`).
+    ///
+    /// The value is uploaded to the shared [`LightUniform`] buffer on the
+    /// next [`WebGpuRenderer::render`] call, so every material responds
+    /// immediately. Not clamped; negative values darken the scene.
+    pub fn set_ambient(&mut self, value: f32) {
+        self.light_uniform.ambient = value;
+        self.light_dirty = true;
+    }
+
+    /// Sets the global key-light intensity (default `0.75`).
+    ///
+    /// See [`WebGpuRenderer::set_ambient`].
+    pub fn set_key_intensity(&mut self, value: f32) {
+        self.light_uniform.key_intensity = value;
+        self.light_dirty = true;
+    }
+
+    /// Sets the global fill-light intensity (default `0.3`).
+    ///
+    /// See [`WebGpuRenderer::set_ambient`].
+    pub fn set_fill_intensity(&mut self, value: f32) {
+        self.light_uniform.fill_intensity = value;
+        self.light_dirty = true;
+    }
+
+    /// Returns the current global light intensities.
+    #[must_use]
+    pub const fn light_uniform(&self) -> LightUniform {
+        self.light_uniform
     }
 
     /// Sets the tone mapping operator (upstream `renderer.toneMapping`).
@@ -2186,6 +2286,20 @@ impl WebGpuRenderer {
                     },
                     count: None,
                 },
+                // Global light intensities: a plain (non-dynamic) uniform
+                // buffer shared by every draw. Added after the frozen
+                // camera/object/material entries so their dynamic offsets are
+                // untouched.
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let storage_bind_group_layout = if self.storage_pipeline {
@@ -2463,9 +2577,18 @@ impl WebGpuRenderer {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let light_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("three-rs light uniform"),
+            size: LightUniform::SIZE as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         self.camera_buffer = Some(camera_buffer);
         self.dynamic_uniform_buffer = Some(dynamic_uniform_buffer);
         self.dynamic_uniform_slots = 1;
+        self.light_buffer = Some(light_buffer);
+        // Force the first `render` to upload the current intensities.
+        self.light_dirty = true;
         self.bind_group = None;
         self.storage_bind_group = None;
         if self.storage_pipeline {
@@ -2490,6 +2613,10 @@ impl WebGpuRenderer {
             .dynamic_uniform_buffer
             .clone()
             .ok_or_else(|| RendererError::InvalidState("uniform buffer not initialised".to_string()))?;
+        let light_buffer = self
+            .light_buffer
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("light buffer not initialised".to_string()))?;
         let device = &self.device;
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("three-rs main bg"),
@@ -2520,6 +2647,10 @@ impl WebGpuRenderer {
                                 .unwrap_or(std::num::NonZeroU64::MIN),
                         ),
                     }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: light_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -2681,6 +2812,21 @@ impl WebGpuRenderer {
             self.rebuild_bind_groups()?;
         }
         Ok(())
+    }
+
+    /// Uploads the global light uniform when a setter marked it dirty.
+    ///
+    /// Called once per frame from [`WebGpuRenderer::render`] (after the
+    /// buffer exists), so a slider change is visible on the very next frame.
+    fn upload_light_uniform(&mut self) {
+        if !self.light_dirty {
+            return;
+        }
+        if let Some(buffer) = self.light_buffer.clone() {
+            self.queue
+                .write_buffer(&buffer, 0, bytemuck::bytes_of(&self.light_uniform));
+        }
+        self.light_dirty = false;
     }
 
     fn update_camera_uniform(&mut self, camera: &Camera) {
@@ -3837,6 +3983,59 @@ mod tests {
         assert_eq!(bytemuck::bytes_of(&material).len(), MaterialUniform::SIZE);
     }
 
+    // --- global light uniform -------------------------------------------------
+
+    #[test]
+    fn light_uniform_defaults_match_hard_coded_lighting() {
+        // The defaults must reproduce the historical shader constants exactly
+        // (ambient 0.45 / key 0.75 / fill 0.3) so existing scenes — and the
+        // hdr_tests CPU parity reference — are unchanged.
+        let light = LightUniform::default();
+        assert_eq!(light.ambient, 0.45);
+        assert_eq!(light.key_intensity, 0.75);
+        assert_eq!(light.fill_intensity, 0.3);
+        assert_eq!(light.pad, 0.0);
+        assert_eq!(LightUniform::SIZE, 16);
+        assert_eq!(size_of::<LightUniform>(), LightUniform::SIZE);
+        assert_eq!(align_of::<LightUniform>(), 16);
+        assert_eq!(bytemuck::bytes_of(&light).len(), LightUniform::SIZE);
+    }
+
+    #[test]
+    fn light_setters_mark_dirty_and_upload() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        // Freshly constructed renderers upload on the first frame.
+        assert!(renderer.light_dirty);
+        renderer.upload_light_uniform();
+        assert!(!renderer.light_dirty, "upload clears the dirty flag");
+        // No buffer yet (nothing rendered), so the upload is a no-op.
+        assert!(renderer.light_buffer.is_none());
+
+        renderer.set_ambient(0.1);
+        renderer.set_key_intensity(1.5);
+        renderer.set_fill_intensity(0.2);
+        assert_eq!(renderer.light_uniform().ambient, 0.1);
+        assert_eq!(renderer.light_uniform().key_intensity, 1.5);
+        assert_eq!(renderer.light_uniform().fill_intensity, 0.2);
+        assert!(renderer.light_dirty, "setters mark the uniform dirty");
+    }
+
+    #[test]
+    fn light_setters_are_uploaded_on_render() {
+        let mut renderer = WebGpuRenderer::new_headless(64, 64).expect("headless renderer");
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        // First render creates the light buffer and uploads the defaults.
+        renderer.render(&scene, camera).expect("render");
+        assert!(renderer.light_buffer.is_some());
+        assert!(!renderer.light_dirty);
+        // A setter change is uploaded by the next render.
+        renderer.set_ambient(0.0);
+        assert!(renderer.light_dirty);
+        renderer.render(&scene, camera).expect("render");
+        assert!(!renderer.light_dirty);
+    }
+
     #[test]
     fn test_vertex_layout_position_normal_uv() {
         let layout = VertexLayout::new().with_buffer(
@@ -4739,6 +4938,17 @@ mod tests {
                 naga::valid::Capabilities::all(),
             );
             validator.validate(&module).expect("WGSL validation failed");
+            // The global light uniform must be declared in both shaders and
+            // drive the illumination (not the historical hard-coded values).
+            assert!(
+                source.contains("@group(0) @binding(3) var<uniform> light : LightUniform;"),
+                "missing LightUniform binding 3"
+            );
+            assert!(
+                source.contains("light.ambient + key * light.key_intensity + fill * light.fill_intensity"),
+                "lighting must read the LightUniform intensities"
+            );
+            assert!(!source.contains("let ambient = 0.45;"), "hard-coded ambient left behind");
         }
         assert!(!STORAGE_SHADER_WGSL.contains("@builtin(draw_index)"));
         assert!(STORAGE_SHADER_WGSL.contains("@builtin(instance_index)"));
@@ -5904,5 +6114,50 @@ mod hdr_tests {
         renderer.dispose();
         assert!(renderer.is_disposed());
         assert!(renderer.hdr_target().is_none());
+    }
+
+    /// Acceptance test: the global `LightUniform` (group 0, binding 3) drives
+    /// the rendered image. Zeroing all three intensities must black out the
+    /// scene, and restoring the defaults must reproduce the original pixels
+    /// byte-for-byte — proving both that the binding is live and that the
+    /// default lighting is unchanged.
+    #[test]
+    fn hdr_light_uniform_is_live() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = hdr_scene([1.0, 1.0, 1.0]);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render default");
+        let default_pixels = renderer.read_pixels().expect("read default");
+        let default_centre = centre_pixel(&default_pixels, 64, 64);
+        assert!(
+            default_centre[0] > 0,
+            "default lighting must illuminate the triangle: {default_centre:?}"
+        );
+
+        // Zero every intensity: the fragment shader must output black.
+        renderer.set_ambient(0.0);
+        renderer.set_key_intensity(0.0);
+        renderer.set_fill_intensity(0.0);
+        renderer.render(&scene, camera).expect("render black");
+        let black_pixels = renderer.read_pixels().expect("read black");
+        let black_centre = centre_pixel(&black_pixels, 64, 64);
+        assert_eq!(
+            black_centre[0], 0,
+            "zero light intensities must black out the triangle: {black_centre:?}"
+        );
+
+        // Restoring the defaults must reproduce the original image exactly.
+        renderer.set_ambient(0.45);
+        renderer.set_key_intensity(0.75);
+        renderer.set_fill_intensity(0.3);
+        renderer.render(&scene, camera).expect("render restored");
+        let restored = renderer.read_pixels().expect("read restored");
+        assert_eq!(
+            centre_pixel(&restored, 64, 64),
+            default_centre,
+            "restoring the default intensities must restore the image"
+        );
     }
 }

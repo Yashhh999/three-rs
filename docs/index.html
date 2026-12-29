@@ -102,6 +102,30 @@
     .vsync-btn:hover { color: var(--text); border-color: var(--accent); }
     .vsync-btn.off { color: var(--muted); }
 
+    /* --- bottom-bar action cluster (zoom / fit / settings) --- */
+    .bar-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+
+    /* --- collapsible settings panel (minimalist, monospace) --- */
+    .settings {
+      position: fixed; bottom: 52px; right: 16px; z-index: 15;
+      display: none; width: 236px; padding: 12px 14px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .settings.open { display: grid; gap: 10px; }
+    .settings-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text); }
+    .settings-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; }
+    .settings-row label { color: var(--muted); }
+    .settings-val { color: var(--text); font-variant-numeric: tabular-nums; }
+    .settings-row input[type="range"] {
+      grid-column: 1 / -1; width: 100%; height: 14px; margin: 0;
+      accent-color: var(--accent); cursor: pointer;
+    }
+    .settings-check { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .settings-check input { accent-color: var(--accent); cursor: pointer; }
+    .settings .vsync-btn { justify-self: start; }
+
     /* --- glTF drop status --- */
     .drop-status {
       position: fixed; bottom: 54px; left: 50%; transform: translateX(-50%); z-index: 10;
@@ -150,6 +174,9 @@
       .toplink { display: none; }
       .telemetry { top: 56px; right: 10px; min-width: 132px; padding: 8px 10px; }
       .bottombar .hint-text { display: none; }
+      .bar-actions { gap: 4px; }
+      .bar-actions .vsync-btn { padding: 3px 6px; font-size: 10px; }
+      .settings { right: 10px; bottom: 48px; width: 210px; }
     }
   </style>
 </head>
@@ -193,10 +220,41 @@
     <div class="t-row"><span class="t-label">model</span><span id="hud-model" class="t-val small">—</span></div>
   </div>
 
+  <!-- Settings (collapsible; collapsed by default) -->
+  <div id="settings-panel" class="settings" aria-label="Settings">
+    <div class="settings-title">Lighting</div>
+    <div class="settings-row">
+      <label for="light-ambient">Ambient</label>
+      <span id="light-ambient-val" class="settings-val">0.45</span>
+      <input id="light-ambient" type="range" min="0" max="1" step="0.01" value="0.45" />
+    </div>
+    <div class="settings-row">
+      <label for="light-key">Key light</label>
+      <span id="light-key-val" class="settings-val">0.75</span>
+      <input id="light-key" type="range" min="0" max="2" step="0.01" value="0.75" />
+    </div>
+    <div class="settings-row">
+      <label for="light-fill">Fill light</label>
+      <span id="light-fill-val" class="settings-val">0.30</span>
+      <input id="light-fill" type="range" min="0" max="1" step="0.01" value="0.3" />
+    </div>
+    <div class="settings-check">
+      <label for="auto-orbit">Auto-orbit</label>
+      <input id="auto-orbit" type="checkbox" checked />
+    </div>
+    <button id="settings-reset" class="vsync-btn" title="Restore default lighting and auto-orbit">Reset</button>
+  </div>
+
   <!-- Bottom bar -->
   <footer class="bottombar">
     <span class="hint-text"><b>drag</b> to orbit · <b>scroll</b> to zoom</span>
-    <button id="loop-toggle" class="vsync-btn off" title="Toggle render loop: Uncapped (max FPS, benchmark) vs Smooth (rAF-paced, low CPU)">Loop: Smooth</button>
+    <div class="bar-actions">
+      <button id="zoom-in" class="vsync-btn" title="Zoom in (closer)">Zoom +</button>
+      <button id="zoom-out" class="vsync-btn" title="Zoom out (farther)">Zoom −</button>
+      <button id="fit" class="vsync-btn" title="Re-frame the current scene / model">Fit</button>
+      <button id="loop-toggle" class="vsync-btn off" title="Toggle render loop: Uncapped (max FPS, benchmark) vs Smooth (rAF-paced, low CPU)">Loop: Smooth</button>
+      <button id="settings-toggle" class="vsync-btn" aria-expanded="false" aria-controls="settings-panel" title="Lighting and auto-orbit settings">Settings</button>
+    </div>
   </footer>
 
   <!-- Loading -->

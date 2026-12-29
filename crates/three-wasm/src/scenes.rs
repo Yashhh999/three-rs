@@ -158,6 +158,12 @@ fn parse_track_target(track: &KeyframeTrack) -> (Option<String>, TrackProperty) 
     (name, property)
 }
 
+/// Closest orbit distance (zoom clamp lower bound). Small enough for close
+/// inspection of a loaded glTF model.
+pub const MIN_DISTANCE: f32 = 0.3;
+/// Farthest orbit distance (zoom clamp upper bound).
+pub const MAX_DISTANCE: f32 = 200.0;
+
 /// An orbit camera rig around a fixed world-space target.
 #[derive(Clone, Copy, Debug)]
 pub struct Rig {
@@ -200,8 +206,18 @@ impl Rig {
     }
 
     /// Dollies the camera by `factor` (< 1 zooms in).
+    ///
+    /// The distance is clamped to [`MIN_DISTANCE`]..[`MAX_DISTANCE`] so the
+    /// camera can move in close for model inspection without ever crossing
+    /// the orbit target or losing the scene entirely.
     pub fn zoom(&mut self, factor: f32) {
-        self.distance = (self.distance * factor).clamp(2.0, 120.0);
+        self.distance = (self.distance * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
+    }
+
+    /// Restores the initial (auto-framed) orbit distance, clamped to the
+    /// zoom range. Used by the browser demo's Fit button.
+    pub fn reset_distance(&mut self, distance: f32) {
+        self.distance = distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
     }
 }
 
