@@ -40,7 +40,7 @@ three-rs
 The 15 reference examples live in
 [`crates/three-addons/examples/`](crates/three-addons/examples/).
 
-## Status — v0.4.0 RELEASED 🌐
+## Status — v0.4.1 RELEASED 🌐
 
 | Wave | Scope | Status |
 | --- | --- | --- |
@@ -53,7 +53,12 @@ The 15 reference examples live in
 | 6 | v0.3.0 performance — zero-allocation render loop, device-resident CUDA, SAH BVH | ✅ **released** |
 | 7 | **v0.4.0 browser** — full `wasm32-unknown-unknown` WebGPU port + live GitHub Pages demo | ✅ **released** |
 
-**v0.4.0: 12 crates · ~262k lines · 3,700+ tests · 0 failures · 0 warnings · live browser demo.**
+**v0.4.1: 12 crates · ~262k lines · 3,700+ tests · 0 failures · 0 warnings · live browser demo.**
+
+> **v0.4.1 hotfix** — fixed the live demo's black canvas (swapchain `COPY_DST`),
+> multi-draw transforms (legacy pipeline for singletons), and added a vsync
+> toggle. All 4 scenes verified rendering on the live site. See
+> [`releases/tag/v0.4.1`](https://github.com/Yashhh999/three-rs/releases/tag/v0.4.1).
 
 ### 🌐 v0.4.0 — runs in the browser
 
@@ -95,7 +100,7 @@ three-rs render throughput vs Three.js per-frame (readback). Full telemetry:
 
 * Repository: <https://github.com/Yashhh999/three-rs>
 * **Live demo: <https://Yashhh999.github.io/three-rs/>** 🌐
-* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.4.0>
+* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.4.1>
 * Previous: <https://github.com/Yashhh999/three-rs/releases/tag/v0.3.0>
 * Live state: [`.three-rs/STATE.json`](.three-rs/STATE.json) ·
   Architectural log: [`.three-rs/JOURNAL.md`](.three-rs/JOURNAL.md)
