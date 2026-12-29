@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_WINDOW_HEIGHT","DEFAULT_WINDOW_TITLE","DEFAULT_WINDOW_WIDTH"],"enum":["WindowedRendererError"],"struct":["WindowedRenderer","WindowedRendererConfig"]};

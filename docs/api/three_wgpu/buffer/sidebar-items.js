@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["GPU_CHUNK_BYTES","UNIFORM_BUFFER_ALIGNMENT"],"enum":["BufferError"],"fn":["get_float_length","get_stride_length","get_vector_length","pad_to_alignment"],"struct":["GpuBuffer","GpuBufferDescriptor","StorageBuffer"],"trait":["Buffer"]};

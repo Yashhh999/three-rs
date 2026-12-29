@@ -1,0 +1,39 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="`EventDispatcher` / `Event` — a 1:1 Rust port of Three.js r188’s `src/core/EventDispatcher.js`."><title>three_core::event - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_core" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module event</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_core/index.html">three_<wbr>core</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module event</a></h2><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>core</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_core</a></div><h1>Module <span>event</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_core/event.rs.html#1-515">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p><code>EventDispatcher</code> / <code>Event</code> — a 1:1 Rust port of Three.js r188’s
+<a href="https://github.com/mrdoob/three.js/blob/dev/src/core/EventDispatcher.js"><code>src/core/EventDispatcher.js</code></a>.</p>
+<p>Three.js objects dispatch plain event objects (<code>{ type: 'added' }</code>,
+<code>{ type: 'childadded', child }</code>, <code>{ type: 'dispose' }</code>, …) to listeners
+registered with <code>addEventListener</code>. The Rust port keeps the same shape:</p>
+<ul>
+<li><a href="struct.Event.html" title="struct three_core::event::Event"><code>Event</code></a> is an owned event object with an <code>event_type</code>, an optional
+<code>target</code> (<a href="../handle/struct.ObjectHandle.html" title="struct three_core::handle::ObjectHandle"><code>ObjectHandle</code></a>) and an optional <code>child</code> (<a href="../handle/struct.ObjectHandle.html" title="struct three_core::handle::ObjectHandle"><code>ObjectHandle</code></a>).</li>
+<li><a href="struct.EventDispatcher.html" title="struct three_core::event::EventDispatcher"><code>EventDispatcher</code></a> stores listeners in a <code>HashMap&lt;String, Vec&lt;Listener&gt;&gt;</code>
+keyed by event type. Listeners are <code>Box&lt;dyn Fn(&amp;Event) + Send + Sync&gt;</code>;
+the <code>Send + Sync</code> bounds keep <a href="../object3d/struct.Object3D.html" title="struct three_core::object3d::Object3D"><code>crate::Object3D</code></a> (and therefore
+<a href="../world/struct.World.html" title="struct three_core::world::World"><code>crate::World</code></a>) <code>Send + Sync</code> so the scene graph can be shared across
+<code>rayon</code> workers.</li>
+<li><a href="struct.ListenerId.html" title="struct three_core::event::ListenerId"><code>ListenerId</code></a> is the opaque handle returned by
+<a href="struct.EventDispatcher.html#method.add_event_listener" title="method three_core::event::EventDispatcher::add_event_listener"><code>EventDispatcher::add_event_listener</code></a> and consumed by
+<a href="struct.EventDispatcher.html#method.remove_event_listener" title="method three_core::event::EventDispatcher::remove_event_listener"><code>EventDispatcher::remove_event_listener</code></a> /
+<a href="struct.EventDispatcher.html#method.has_event_listener" title="method three_core::event::EventDispatcher::has_event_listener"><code>EventDispatcher::has_event_listener</code></a>. JavaScript compares listener
+functions by identity; boxed Rust closures are not comparable, so the
+dispatcher hands out stable IDs instead.</li>
+</ul>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>three_core::{Event, EventDispatcher};
+<span class="kw">use </span>std::sync::Arc;
+<span class="kw">use </span>std::sync::atomic::{AtomicUsize, Ordering};
+
+<span class="kw">let </span><span class="kw-2">mut </span>dispatcher = EventDispatcher::new();
+<span class="kw">let </span>count = Arc::new(AtomicUsize::new(<span class="number">0</span>));
+<span class="kw">let </span>c = Arc::clone(<span class="kw-2">&amp;</span>count);
+<span class="kw">let </span>id = dispatcher.add_event_listener(<span class="string">"added"</span>, <span class="kw">move </span>|_event| {
+    c.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
+});
+
+<span class="kw">let </span><span class="kw-2">mut </span>event = Event::new(<span class="string">"added"</span>);
+dispatcher.dispatch_event(<span class="kw-2">&amp;mut </span>event);
+<span class="macro">assert_eq!</span>(count.load(Ordering::SeqCst), <span class="number">1</span>);
+
+<span class="macro">assert!</span>(dispatcher.has_event_listener(<span class="string">"added"</span>, id));
+<span class="macro">assert!</span>(dispatcher.remove_event_listener(<span class="string">"added"</span>, id));
+<span class="macro">assert!</span>(!dispatcher.has_event_listener(<span class="string">"added"</span>, id));</code></pre></div></div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.Event.html" title="struct three_core::event::Event">Event</a></dt><dd>An event object dispatched to listeners.</dd><dt><a class="struct" href="struct.EventDispatcher.html" title="struct three_core::event::EventDispatcher">Event<wbr>Dispatcher</a></dt><dd>A listener registry with Three.js <code>EventDispatcher</code> semantics.</dd><dt><a class="struct" href="struct.ListenerId.html" title="struct three_core::event::ListenerId">Listener<wbr>Id</a></dt><dd>Opaque identifier for a registered event listener.</dd></dl></section></div></main></body></html>

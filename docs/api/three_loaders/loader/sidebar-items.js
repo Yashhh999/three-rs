@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["LoaderError"],"fn":["base64_decode","percent_decode","read_file","read_url_bytes","resolve_path"],"struct":["LoaderUtils"],"trait":["Loader"],"type":["Result"]};

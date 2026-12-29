@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["VERSION"],"mod":["accessors","context","fog_nodes","lighting_nodes","math_nodes","node","pbr_nodes","prelude","skinning_nodes","tonemapping_nodes","types","validate","wgsl"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_KERNEL_RADIUS","DEFAULT_KERNEL_SIZE","DEFAULT_MAX_DISTANCE","DEFAULT_MIN_DISTANCE","MAX_KERNEL_SIZE","NOISE_SIZE"],"enum":["SSAOOutput"],"struct":["DepthUniform","NormalUniform","SSAOPass","SsaoBlurUniform","SsaoUniform"]};

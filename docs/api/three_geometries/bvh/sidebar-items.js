@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["BoundsTreeHit","Bvh","BvhNode","BvhTriangle"],"trait":["BoundsTree"]};

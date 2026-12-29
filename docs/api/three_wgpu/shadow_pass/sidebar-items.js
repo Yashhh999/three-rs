@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_POINT_FOV","DEFAULT_SPLIT_MODE","DEFAULT_SPOT_ANGLE","DEFAULT_SPOT_FOV","MAX_DRAWS_PER_FRAME","SHADOW_CASCADE_COUNT","SHADOW_CUBE_FACE_COUNT","SHADOW_DEPTH_FORMAT","SHADOW_SHADER"],"fn":["plan_directional","plan_point","plan_spot"],"struct":["DirectionalPlan","DrawUniform","LightShadowState","PointPlan","ShadowPass","SpotPlan"]};

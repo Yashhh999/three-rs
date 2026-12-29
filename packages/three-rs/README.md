@@ -1,20 +1,13 @@
-<div align="center">
-
 # three-rs
 
-### A 1:1 Rust + `wgpu` port of Three.js — as a WebGPU engine for JS/TS
-
-**100,000 instanced cubes in one draw call. One bulk `setMatricesFromFloat32Array`.**
+A 1:1 Rust + `wgpu` port of Three.js, exposed to JavaScript and TypeScript as a
+WebGPU engine through a [`wasm-bindgen`](https://github.com/rustwasm/wasm-bindgen)
+bridge.
 
 [Repository](https://github.com/Yashhh999/three-rs) · [Live demo](https://yashhh999.github.io/three-rs/) · [Three.js comparison](https://yashhh999.github.io/three-rs/threejs.html)
 
-</div>
-
-`three-rs` re-implements the Three.js engine in pure Rust (`wgpu`) and exposes it
-to JavaScript / TypeScript through a [`wasm-bindgen`](https://github.com/rustwasm/wasm-bindgen)
-bridge. The API mirrors Three.js, so it drops into a web project the same way
-Three.js does — but the render loop, scene graph, and GPU submission are native
-Rust.
+The API mirrors Three.js, so it fits into a web project the same way Three.js
+does, but the render loop, scene graph, and GPU submission are native Rust.
 
 ---
 
@@ -46,7 +39,7 @@ camera.set_position(0, 6, 12);
 camera.look_at(0, 0, 0);
 scene.add_camera(camera);
 
-// 100k cubes, ONE bulk upload, ONE draw call.
+// 100k cubes, one bulk upload, one draw call.
 const instanced = new InstancedMesh(
   new BoxGeometry(0.12, 0.12, 0.12),
   new MeshStandardMaterial(0xccd6e8, 0.45, 0.35),
@@ -79,24 +72,24 @@ new OrbitControls(scene, camera).attach(canvas);       // drag + scroll
 | `BoxGeometry`, `SphereGeometry` | procedural, asset-free |
 | `MeshStandardMaterial` | `set_color` |
 | `Mesh` | `set_position`, `set_scale`, `set_rotation`, `set_instance_count` |
-| `InstancedMesh` | **`set_matrices_from_float32_array`** (bulk), `count`, `set_position` |
+| `InstancedMesh` | `set_matrices_from_float32_array` (bulk), `count`, `set_position` |
 | `DirectionalLight` | `set_position`, `set_cast_shadow` |
 | `OrbitControls` | `attach(canvas)`, `set_target`, `update` |
 | `GLTFLoader` | `parse(arrayBuffer)` → `Scene` (byte-slice, wasm-safe) |
-| `Raycaster` | **`intersect_batch(origins, dirs)`** (SAH-BVH, one WASM call), `intersect_ray` |
+| `Raycaster` | `intersect_batch(origins, dirs)` (SAH-BVH, one WASM call), `intersect_ray` |
 
-### Zero-bottleneck batch methods
+### Batch methods
 
-* **`InstancedMesh.set_matrices_from_float32_array(data)`** — uploads all
-  instance matrices from a single `Float32Array` in **one** JS→WASM copy (not
-  100k individual calls).
-* **`Raycaster.intersect_batch(origins, dirs)`** — casts thousands of rays
-  against the scene's **SAH BVH** in **one** WASM call, returning a
-  `Float32Array` of nearest-hit distances.
+* `InstancedMesh.set_matrices_from_float32_array(data)` — uploads all instance
+  matrices from a single `Float32Array` in one JS→WASM copy (not 100k individual
+  calls).
+* `Raycaster.intersect_batch(origins, dirs)` — casts thousands of rays against
+  the scene's SAH BVH in one WASM call, returning a `Float32Array` of
+  nearest-hit distances.
 
 ### Memory
 
-Every wrapper exposes **`dispose()`** (and `[Symbol.dispose]()` for
+Every wrapper exposes `dispose()` (and `[Symbol.dispose]()` for
 `using`/explicit-resource-management). Call it — or let `Scene.dispose()` — to
 free the Rust arena slots and GPU resources; the JS GC does not see them.
 
@@ -118,7 +111,7 @@ The `web` build exports a default `init` — `import init, { … } from "three-r
 | | raw | gzipped |
 | --- | --- | --- |
 | before `wasm-opt` | 3,062 KB | 927 KB |
-| **after `wasm-opt -Oz`** | **2,145 KB** | **829 KB** |
+| after `wasm-opt -Oz` | 2,145 KB | 829 KB |
 
 Rebuild + optimize:
 
@@ -137,12 +130,11 @@ wasm-pack build crates/three-js --target bundler --release --out-dir ../../packa
 
 ## Performance
 
-The engine behind this bridge is the same one that [beats Three.js r188](https://github.com/Yashhh999/three-rs#-performance-vs-threejs-r188--direct-comparison):
-**1,484 FPS** at 100k instanced cubes (5.4× Three.js WebGL2), **2,313×** BVH
-raycasting, **22×** device-resident CUDA. See the root [`BENCHMARKS.md`](../../BENCHMARKS.md).
+The engine behind this bridge was measured against [Three.js r188](https://github.com/Yashhh999/three-rs#-performance-vs-threejs-r188--direct-comparison):
+1,484 FPS at 100k instanced cubes (5.4× Three.js WebGL2), 2,313× BVH raycasting,
+and 22× device-resident CUDA. See the root [`BENCHMARKS.md`](../../BENCHMARKS.md)
+for the full results.
 
 ---
-
-**1:1 API. Native Rust. Dropped into your web project.**
 
 *Authored by [Yash Gupta](https://github.com/Yashhh999). MIT OR Apache-2.0.*

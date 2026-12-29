@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["CameraKind","CoordinateSystem"],"struct":["Camera","StereoCamera","ViewOffset"]};

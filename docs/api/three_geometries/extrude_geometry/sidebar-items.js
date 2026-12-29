@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["ExtrudeGeometry","ExtrudeGeometryOptions","ExtrudeGeometryParameters","WorldUVGenerator"],"trait":["UVGenerator"]};

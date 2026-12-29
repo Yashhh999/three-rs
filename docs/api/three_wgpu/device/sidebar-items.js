@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["RendererError"],"fn":["create_instance","default_limits","request_adapter","request_adapter_async","request_device","request_device_async","supported_features"],"struct":["Device"],"type":["Adapter","Queue","Surface"]};

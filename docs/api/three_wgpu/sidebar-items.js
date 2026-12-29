@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["VERSION"],"mod":["bind_group_cache","bind_groups","buffer","device","headless","msaa","pipeline_cache","postprocessing","prelude","render_list","render_target","renderer","shader","shadow_pass","texture","uniform","window","windowed"],"trait":["WasmSend"]};

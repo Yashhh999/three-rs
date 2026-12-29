@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["RaycastSide","RaycasterError"],"fn":["raycast_mesh_triangles","register_raycast_type"],"struct":["BoundsTreeHit","Face","GeometryGroup","Intersection","LineRaycastParams","LodRaycastParams","MeshRaycastParams","PointsRaycastParams","Raycaster","RaycasterParams","SpriteRaycastParams"],"trait":["BoundsTree","GeometryRaycast"]};

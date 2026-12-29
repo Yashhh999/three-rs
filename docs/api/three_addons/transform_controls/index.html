@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="`TransformControls` — 1:1 Rust port of Three.js r188’s `examples/jsm/controls/TransformControls.js`."><title>three_addons::transform_controls - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_addons" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module transform_controls</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_addons/index.html">three_<wbr>addons</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module transform_<wbr>controls</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#what-it-does" title="What it does">What it does</a></li><li><a href="#input-agnostic-design" title="Input-agnostic design">Input-agnostic design</a></li><li><a href="#world-access" title="World access">World access</a></li><li><a href="#mathematical-parity" title="Mathematical parity">Mathematical parity</a></li><li><a href="#events" title="Events">Events</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>addons</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_addons</a></div><h1>Module <span>transform_<wbr>controls</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_addons/transform_controls.rs.html#1-4143">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p><a href="struct.TransformControls.html" title="struct three_addons::transform_controls::TransformControls"><code>TransformControls</code></a> — 1:1 Rust port of Three.js r188’s
+<a href="https://github.com/mrdoob/three.js/blob/r188/examples/jsm/controls/TransformControls.js"><code>examples/jsm/controls/TransformControls.js</code></a>.</p>
+<h2 id="what-it-does"><a class="doc-anchor" href="#what-it-does">§</a>What it does</h2>
+<p><code>TransformControls</code> is the translate / rotate / scale gizmo used by DCC
+tools like Blender. Unlike the camera controls (<a href="../orbit_controls/struct.OrbitControls.html" title="struct three_addons::orbit_controls::OrbitControls"><code>crate::OrbitControls</code></a>),
+it transforms an <em>attached</em> scene object, not the camera. The visual
+representation is a hierarchy of meshes (the “gizmo”) plus an invisible
+picking plane, all parented under a root node that the caller adds to the
+scene graph.</p>
+<h2 id="input-agnostic-design"><a class="doc-anchor" href="#input-agnostic-design">§</a>Input-agnostic design</h2>
+<p>Upstream is an <code>EventDispatcher</code> that attaches DOM pointer listeners to a
+canvas element. <code>three-rs</code> has no DOM. Instead:</p>
+<ol>
+<li>The caller translates window / pointer events into <a href="../orbit_controls/struct.InputEvent.html" title="struct three_addons::orbit_controls::InputEvent"><code>InputEvent</code></a>
+values (see <a href="../orbit_controls/enum.InputKind.html" title="enum three_addons::orbit_controls::InputKind"><code>crate::InputKind</code></a>).</li>
+<li>The caller feeds them to <a href="struct.TransformControls.html#method.handle_event" title="method three_addons::transform_controls::TransformControls::handle_event"><code>TransformControls::handle_event</code></a>, or calls
+the individual <a href="struct.TransformControls.html#method.pointer_hover" title="method three_addons::transform_controls::TransformControls::pointer_hover"><code>TransformControls::pointer_hover</code></a>,
+<a href="struct.TransformControls.html#method.pointer_down" title="method three_addons::transform_controls::TransformControls::pointer_down"><code>TransformControls::pointer_down</code></a>, <a href="struct.TransformControls.html#method.pointer_move" title="method three_addons::transform_controls::TransformControls::pointer_move"><code>TransformControls::pointer_move</code></a>
+and <a href="struct.TransformControls.html#method.pointer_up" title="method three_addons::transform_controls::TransformControls::pointer_up"><code>TransformControls::pointer_up</code></a> methods with a <a href="struct.Pointer.html" title="struct three_addons::transform_controls::Pointer"><code>Pointer</code></a>.</li>
+<li>Once per frame the caller runs <a href="struct.TransformControls.html#method.update_matrix_world" title="method three_addons::transform_controls::TransformControls::update_matrix_world"><code>TransformControls::update_matrix_world</code></a>
+<em>before</em> <code>Scene::update_matrix_world</code> so the gizmo’s local transforms
+are fresh when the scene graph recomputes world matrices.</li>
+</ol>
+
+<div class="example-wrap ignore"><a href="#" class="tooltip" title="This example is not tested">ⓘ</a><pre class="rust rust-example-rendered"><code><span class="kw">let </span><span class="kw-2">mut </span>controls = TransformControls::new_with_world(camera, <span class="prelude-val">Some</span>(element), <span class="kw-2">&amp;mut </span>world);
+<span class="kw">let </span>helper = controls.get_helper();
+scene.add(helper);
+controls.attach(<span class="kw-2">&amp;mut </span>world, object);
+
+<span class="kw">loop </span>{
+    controls.handle_event(<span class="kw-2">&amp;mut </span>world, <span class="kw-2">&amp;</span>event);
+    controls.update_matrix_world(<span class="kw-2">&amp;mut </span>world, <span class="bool-val">true</span>);
+    scene.update_matrix_world(<span class="bool-val">true</span>);
+    renderer.render(<span class="kw-2">&amp;</span>scene, camera);
+}</code></pre></div><h2 id="world-access"><a class="doc-anchor" href="#world-access">§</a>World access</h2>
+<p>The frozen contract (<code>CONTRACTS.md</code> §0.1) forbids interior mutability in
+the scene graph, so every mutating method threads <code>&amp;mut World</code> through.
+The gizmo hierarchy (root, gizmo groups, picker groups, helper groups and
+the picking plane) is built into the <code>World</code> by
+<a href="struct.TransformControls.html#method.new_with_world" title="associated function three_addons::transform_controls::TransformControls::new_with_world"><code>TransformControls::new_with_world</code></a> / <a href="struct.TransformControls.html#method.build_gizmo" title="method three_addons::transform_controls::TransformControls::build_gizmo"><code>TransformControls::build_gizmo</code></a>.
+<a href="struct.TransformControls.html#method.new" title="associated function three_addons::transform_controls::TransformControls::new"><code>TransformControls::new</code></a> keeps the two-argument shape and leaves the
+handles null; every method that needs the gizmo is then a no-op until
+<a href="struct.TransformControls.html#method.build_gizmo" title="method three_addons::transform_controls::TransformControls::build_gizmo"><code>TransformControls::build_gizmo</code></a> is called.</p>
+<h2 id="mathematical-parity"><a class="doc-anchor" href="#mathematical-parity">§</a>Mathematical parity</h2>
+<p>Every constant, branch and operation order is copied from the JavaScript
+source, including its quirks:</p>
+<ul>
+<li>the <code>viewport</code> mapping uses <code>regionHeight = viewport.w</code> (not <code>.z</code>) and
+<code>originY = rect.height - viewport.y - viewport.w</code>;</li>
+<li><code>_dirVector</code> in the plane update is module-level state that persists
+across frames when the axis is <code>null</code> (replicated by
+<a href="struct.TransformControlsPlane.html#structfield.dir_vector" title="field three_addons::transform_controls::TransformControlsPlane::dir_vector"><code>TransformControlsPlane::dir_vector</code></a>);</li>
+<li>the scale-snap <code>|| this.scaleSnap</code> falsy fallback (zero and NaN snap to
+the snap value);</li>
+<li><code>Math.max(min, Math.min(max, v))</code> clamping (NaN-propagating, never
+panicking);</li>
+<li>the gizmo handle scale <code>factor * size / 4</code> with
+<code>factor = min(1.9 * tan(fov * PI / 360) / zoom, 7)</code> for perspective
+cameras and <code>(top - bottom) / zoom</code> for orthographic cameras;</li>
+<li>the <code>AXIS_HIDE_THRESHOLD = 0.99</code> / <code>PLANE_HIDE_THRESHOLD = 0.2</code> gizmo
+face-culling thresholds and the <code>0.9</code> helper-axis threshold.</li>
+</ul>
+<h2 id="events"><a class="doc-anchor" href="#events">§</a>Events</h2>
+<p>The controls dispatch <code>"change"</code>, <code>"mouseDown"</code>, <code>"mouseUp"</code>,
+<code>"objectChange"</code> and <code>"&lt;property&gt;-changed"</code> events through an
+<a href="../../three_core/event/struct.EventDispatcher.html" title="struct three_core::event::EventDispatcher"><code>EventDispatcher</code></a>. The JavaScript event payloads (<code>mode</code>, <code>value</code>) are
+not carried by <a href="../../three_core/event/struct.Event.html" title="struct three_core::event::Event"><code>Event</code></a>; read the corresponding property off the controls
+when handling the event.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.Pointer.html" title="struct three_addons::transform_controls::Pointer">Pointer</a></dt><dd>A DOM-free translation of the pointer object upstream passes to
+<code>pointerHover</code> / <code>pointerDown</code> / <code>pointerMove</code> / <code>pointerUp</code>.</dd><dt><a class="struct" href="struct.TransformControls.html" title="struct three_addons::transform_controls::TransformControls">Transform<wbr>Controls</a></dt><dd>Transform controls: the translate / rotate / scale gizmo.</dd><dt><a class="struct" href="struct.TransformControlsGizmo.html" title="struct three_addons::transform_controls::TransformControlsGizmo">Transform<wbr>Controls<wbr>Gizmo</a></dt><dd>The gizmo hierarchy (upstream <code>TransformControlsGizmo</code>).</dd><dt><a class="struct" href="struct.TransformControlsPlane.html" title="struct three_addons::transform_controls::TransformControlsPlane">Transform<wbr>Controls<wbr>Plane</a></dt><dd>The invisible picking plane (upstream <code>TransformControlsPlane</code>).</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.TransformMode.html" title="enum three_addons::transform_controls::TransformMode">Transform<wbr>Mode</a></dt><dd>The transformation mode (upstream <code>mode</code> property).</dd><dt><a class="enum" href="enum.TransformSpace.html" title="enum three_addons::transform_controls::TransformSpace">Transform<wbr>Space</a></dt><dd>The coordinate space transformations are performed in (upstream <code>space</code>
+property).</dd></dl></section></div></main></body></html>

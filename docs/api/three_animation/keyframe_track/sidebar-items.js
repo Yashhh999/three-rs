@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["BindingType","InterpolateMode","KeyframeTrack","KeyframeTrackError","PropertyBindingError","Versioning"],"struct":["BooleanKeyframeTrack","ColorKeyframeTrack","KeyframeInterpolant","NumberKeyframeTrack","ParsedTrackName","PropertyBinding","QuaternionKeyframeTrack","StringKeyframeTrack","VectorKeyframeTrack"]};

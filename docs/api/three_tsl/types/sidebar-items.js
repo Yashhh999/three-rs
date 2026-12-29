@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["NodeType","SwizzleMask","UniformType"],"struct":["FunctionId","SwizzleParseError","UniformDecl","VarId"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["brdf_blinn_phong","brdf_eon","brdf_ggx","brdf_lambert","brdf_sheen","d_blinn_phong","d_charlie","d_ggx","d_ggx_anisotropic","eon_directional_albedo","f_schlick","f_schlick_scalar","fon_directional_albedo","g_blinn_phong_implicit","schlick_to_f0","v_ggx_smith_correlated","v_ggx_smith_correlated_anisotropic","v_neubelt"],"struct":["GgxParams"]};

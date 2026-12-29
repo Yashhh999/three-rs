@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>three-rs API documentation</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230b0c0e'/%3E%3Cpath d='M50 20 80 50 50 80 20 50Z' fill='none' stroke='%239aa0ab' stroke-width='6'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #0b0c0e; --panel: #121316; --border: #26282e;
+      --text: #e7e9ee; --muted: #9aa0ab; --accent: #6aa9e0;
+      --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+    main { max-width: 840px; margin: 0 auto; padding: 48px 24px 80px; }
+    h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.01em; }
+    .lede { color: var(--muted); margin-top: 8px; font-size: 14px; max-width: 660px; }
+    h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin: 36px 0 10px; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    td.crate { white-space: nowrap; font-family: var(--mono); width: 190px; }
+    td.desc { color: var(--muted); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { font-family: var(--mono); font-size: 12px; }
+    .links { margin-top: 40px; font-size: 13px; }
+    .links a { margin-right: 18px; }
+    .note { margin-top: 28px; font-size: 12px; color: var(--muted); max-width: 660px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>three-rs</h1>
+    <p class="lede">A Rust and <code>wgpu</code> implementation of Three.js (r188).
+      This is the API reference for the workspace crates, generated with
+      <code>cargo doc</code>.</p>
+
+    <h2>Crates</h2>
+    <table>
+      <tr><td class="crate"><a href="../three_math/index.html">three_math</a></td><td class="desc">Vectors, matrices, quaternions, Euler angles, boxes, spheres, frusta, rays, colors.</td></tr>
+      <tr><td class="crate"><a href="../three_core/index.html">three_core</a></td><td class="desc">Generational-arena scene graph, <code>Object3D</code>, <code>Scene</code>, cameras, <code>Raycaster</code>.</td></tr>
+      <tr><td class="crate"><a href="../three_geometries/index.html">three_geometries</a></td><td class="desc"><code>BufferGeometry</code>, <code>BufferAttribute</code>, built-in primitives.</td></tr>
+      <tr><td class="crate"><a href="../three_materials/index.html">three_materials</a></td><td class="desc">Material and texture classes.</td></tr>
+      <tr><td class="crate"><a href="../three_lights/index.html">three_lights</a></td><td class="desc">Light sources and shadow mapping.</td></tr>
+      <tr><td class="crate"><a href="../three_animation/index.html">three_animation</a></td><td class="desc">Animation clips, mixer, <code>Skeleton</code>, <code>SkinnedMesh</code>.</td></tr>
+      <tr><td class="crate"><a href="../three_tsl/index.html">three_tsl</a></td><td class="desc">TSL node-graph to WGSL compiler.</td></tr>
+      <tr><td class="crate"><a href="../three_wgpu/index.html">three_wgpu</a></td><td class="desc">WebGPU renderer: pipelines, bind groups, shadows, <code>winit</code> windowing.</td></tr>
+      <tr><td class="crate"><a href="../three_loaders/index.html">three_loaders</a></td><td class="desc">GLTF/OBJ/FBX/STL/PLY/HDR/EXR loaders.</td></tr>
+      <tr><td class="crate"><a href="../three_addons/index.html">three_addons</a></td><td class="desc">Controls, post-processing, helpers, headless harness.</td></tr>
+      <tr><td class="crate"><a href="../three_wasm/index.html">three_wasm</a></td><td class="desc">Browser WebGPU demo (<code>wasm32</code>).</td></tr>
+      <tr><td class="crate"><a href="../three_js/index.html">three_js</a></td><td class="desc"><code>wasm-bindgen</code> bridge for the npm TypeScript package.</td></tr>
+    </table>
+
+    <p class="links">
+      <a href="../../index.html">Live demo</a>
+      <a href="https://github.com/Yashhh999/three-rs/blob/main/COOKBOOK.md" target="_blank" rel="noopener">Cookbook</a>
+      <a href="https://github.com/Yashhh999/three-rs/blob/main/BENCHMARKS.md" target="_blank" rel="noopener">Benchmarks</a>
+      <a href="https://github.com/Yashhh999/three-rs" target="_blank" rel="noopener">Source</a>
+    </p>
+
+    <p class="note">The <code>three-rs</code> umbrella crate and the optional
+      <code>three-cuda</code> backend are not part of this build. The umbrella
+      re-exports the crates listed above; <code>three-cuda</code> is excluded to
+      keep the documentation self-contained. Rendered with
+      <code>cargo doc --no-deps --workspace</code>.</p>
+  </main>
+</body>
+</html>

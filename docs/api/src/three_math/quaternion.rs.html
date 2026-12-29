@@ -1,0 +1,1222 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates\three-math\src\quaternion.rs`."><title>quaternion.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_math" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">three_math/</div>quaternion.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-4"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Quaternion — a 1:1 Rust port of Three.js r188 `Quaternion`.
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! Upstream reference:
+<a href=#4 id=4 data-nosnippet>4</a>//! [`Quaternion.js`](https://github.com/mrdoob/three.js/blob/dev/src/math/Quaternion.js).
+<a href=#5 id=5 data-nosnippet>5</a>//!
+<a href=#6 id=6 data-nosnippet>6</a>//! Quaternions are used to represent rotations. Three.js expects quaternions
+<a href=#7 id=7 data-nosnippet>7</a>//! to be normalized; the methods below mirror the JS source operation for
+<a href=#8 id=8 data-nosnippet>8</a>//! operation, including its quirks (e.g. the `1e-8` epsilon in
+<a href=#9 id=9 data-nosnippet>9</a>//! [`Quaternion::set_from_unit_vectors`], the `0.9995` slerp threshold, and
+<a href=#10 id=10 data-nosnippet>10</a>//! the `1e-6` epsilon in [`Quaternion::equals`]).
+<a href=#11 id=11 data-nosnippet>11</a>//!
+<a href=#12 id=12 data-nosnippet>12</a>//! # bytemuck derives
+<a href=#13 id=13 data-nosnippet>13</a>//!
+<a href=#14 id=14 data-nosnippet>14</a>//! The frozen workspace manifest enables `bytemuck` without its `derive`
+<a href=#15 id=15 data-nosnippet>15</a>//! feature, so the `Pod`/`Zeroable` derive macros are unavailable. This module
+<a href=#16 id=16 data-nosnippet>16</a>//! writes the two impls out by hand (exactly what `#[derive(Pod, Zeroable)]`
+<a href=#17 id=17 data-nosnippet>17</a>//! would generate) and opts out of the workspace-level `unsafe_code` deny for
+<a href=#18 id=18 data-nosnippet>18</a>//! that purpose only.
+<a href=#19 id=19 data-nosnippet>19</a>
+<a href=#20 id=20 data-nosnippet>20</a></span><span class="comment">// The `Pod`/`Zeroable` impls below are the manual equivalent of
+<a href=#21 id=21 data-nosnippet>21</a>// `#[derive(Pod, Zeroable)]`; see the SAFETY comment on each impl.
+<a href=#22 id=22 data-nosnippet>22</a></span><span class="attr">#![allow(unsafe_code)]
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a></span><span class="kw">use </span><span class="kw">crate</span>::euler::Euler;
+<a href=#25 id=25 data-nosnippet>25</a><span class="kw">use </span><span class="kw">crate</span>::euler::EulerOrder;
+<a href=#26 id=26 data-nosnippet>26</a><span class="kw">use </span><span class="kw">crate</span>::matrix4::Matrix4;
+<a href=#27 id=27 data-nosnippet>27</a><span class="kw">use </span><span class="kw">crate</span>::vector3::Vector3;
+<a href=#28 id=28 data-nosnippet>28</a><span class="kw">use </span>bytemuck::{Pod, Zeroable};
+<a href=#29 id=29 data-nosnippet>29</a>
+<a href=#30 id=30 data-nosnippet>30</a><span class="doccomment">/// A quaternion `(x, y, z, w)` representing a rotation.
+<a href=#31 id=31 data-nosnippet>31</a>///
+<a href=#32 id=32 data-nosnippet>32</a>/// The default value is the identity quaternion `(0, 0, 0, 1)`.
+<a href=#33 id=33 data-nosnippet>33</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq)]
+<a href=#34 id=34 data-nosnippet>34</a>#[repr(C)]
+<a href=#35 id=35 data-nosnippet>35</a></span><span class="kw">pub struct </span>Quaternion {
+<a href=#36 id=36 data-nosnippet>36</a>    <span class="doccomment">/// The x component.
+<a href=#37 id=37 data-nosnippet>37</a>    </span><span class="kw">pub </span>x: f32,
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="doccomment">/// The y component.
+<a href=#39 id=39 data-nosnippet>39</a>    </span><span class="kw">pub </span>y: f32,
+<a href=#40 id=40 data-nosnippet>40</a>    <span class="doccomment">/// The z component.
+<a href=#41 id=41 data-nosnippet>41</a>    </span><span class="kw">pub </span>z: f32,
+<a href=#42 id=42 data-nosnippet>42</a>    <span class="doccomment">/// The w (scalar) component.
+<a href=#43 id=43 data-nosnippet>43</a>    </span><span class="kw">pub </span>w: f32,
+<a href=#44 id=44 data-nosnippet>44</a>}
+<a href=#45 id=45 data-nosnippet>45</a>
+<a href=#46 id=46 data-nosnippet>46</a><span class="comment">// SAFETY: `Quaternion` is `#[repr(C)]`, `Copy`, `'static`, has no padding and
+<a href=#47 id=47 data-nosnippet>47</a>// contains four `f32` fields. `f32` is `Zeroable` (an all-zero bit pattern is
+<a href=#48 id=48 data-nosnippet>48</a>// the valid value `0.0`), so an all-zero byte pattern is a valid `Quaternion`.
+<a href=#49 id=49 data-nosnippet>49</a>// This is precisely the contract of `bytemuck::Zeroable`.
+<a href=#50 id=50 data-nosnippet>50</a></span><span class="kw">unsafe impl </span>Zeroable <span class="kw">for </span>Quaternion {}
+<a href=#51 id=51 data-nosnippet>51</a>
+<a href=#52 id=52 data-nosnippet>52</a><span class="comment">// SAFETY: `Quaternion` is `#[repr(C)]`, `Copy`, `'static`, has no padding, and
+<a href=#53 id=53 data-nosnippet>53</a>// every field (`f32`) is `Pod`. This is precisely the contract of
+<a href=#54 id=54 data-nosnippet>54</a>// `bytemuck::Pod`.
+<a href=#55 id=55 data-nosnippet>55</a></span><span class="kw">unsafe impl </span>Pod <span class="kw">for </span>Quaternion {}
+<a href=#56 id=56 data-nosnippet>56</a>
+<a href=#57 id=57 data-nosnippet>57</a><span class="kw">impl </span>Quaternion {
+<a href=#58 id=58 data-nosnippet>58</a>    <span class="doccomment">/// The identity quaternion `(0, 0, 0, 1)`.
+<a href=#59 id=59 data-nosnippet>59</a>    </span><span class="kw">pub const </span>IDENTITY: <span class="self">Self </span>= <span class="self">Self </span>{
+<a href=#60 id=60 data-nosnippet>60</a>        x: <span class="number">0.0</span>,
+<a href=#61 id=61 data-nosnippet>61</a>        y: <span class="number">0.0</span>,
+<a href=#62 id=62 data-nosnippet>62</a>        z: <span class="number">0.0</span>,
+<a href=#63 id=63 data-nosnippet>63</a>        w: <span class="number">1.0</span>,
+<a href=#64 id=64 data-nosnippet>64</a>    };
+<a href=#65 id=65 data-nosnippet>65</a>
+<a href=#66 id=66 data-nosnippet>66</a>    <span class="doccomment">/// Creates a new quaternion from its four components.
+<a href=#67 id=67 data-nosnippet>67</a>    ///
+<a href=#68 id=68 data-nosnippet>68</a>    /// Three.js parity: `new Quaternion(x, y, z, w)` (JS defaults are
+<a href=#69 id=69 data-nosnippet>69</a>    /// `x = y = z = 0`, `w = 1`; use [`Quaternion::identity`] for that case).
+<a href=#70 id=70 data-nosnippet>70</a>    </span><span class="kw">pub const fn </span>new(x: f32, y: f32, z: f32, w: f32) -&gt; <span class="self">Self </span>{
+<a href=#71 id=71 data-nosnippet>71</a>        <span class="self">Self </span>{ x, y, z, w }
+<a href=#72 id=72 data-nosnippet>72</a>    }
+<a href=#73 id=73 data-nosnippet>73</a>
+<a href=#74 id=74 data-nosnippet>74</a>    <span class="doccomment">/// Creates the identity quaternion `(0, 0, 0, 1)`.
+<a href=#75 id=75 data-nosnippet>75</a>    ///
+<a href=#76 id=76 data-nosnippet>76</a>    /// This is the associated-function form of the Three.js `identity()`
+<a href=#77 id=77 data-nosnippet>77</a>    /// method (which mutates in JS); use [`Quaternion::set_identity`] for the
+<a href=#78 id=78 data-nosnippet>78</a>    /// mutating form.
+<a href=#79 id=79 data-nosnippet>79</a>    </span><span class="kw">pub const fn </span>identity() -&gt; <span class="self">Self </span>{
+<a href=#80 id=80 data-nosnippet>80</a>        <span class="self">Self</span>::IDENTITY
+<a href=#81 id=81 data-nosnippet>81</a>    }
+<a href=#82 id=82 data-nosnippet>82</a>
+<a href=#83 id=83 data-nosnippet>83</a>    <span class="doccomment">/// Sets this quaternion to the identity `(0, 0, 0, 1)`.
+<a href=#84 id=84 data-nosnippet>84</a>    ///
+<a href=#85 id=85 data-nosnippet>85</a>    /// Three.js parity: `q.identity()`.
+<a href=#86 id=86 data-nosnippet>86</a>    </span><span class="kw">pub fn </span>set_identity(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="kw-2">*</span><span class="self">self </span>= <span class="self">Self</span>::IDENTITY;
+<a href=#88 id=88 data-nosnippet>88</a>    }
+<a href=#89 id=89 data-nosnippet>89</a>
+<a href=#90 id=90 data-nosnippet>90</a>    <span class="doccomment">/// Sets the quaternion components.
+<a href=#91 id=91 data-nosnippet>91</a>    ///
+<a href=#92 id=92 data-nosnippet>92</a>    /// Three.js parity: `q.set(x, y, z, w)`.
+<a href=#93 id=93 data-nosnippet>93</a>    </span><span class="kw">pub fn </span>set(<span class="kw-2">&amp;mut </span><span class="self">self</span>, x: f32, y: f32, z: f32, w: f32) {
+<a href=#94 id=94 data-nosnippet>94</a>        <span class="self">self</span>.x = x;
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="self">self</span>.y = y;
+<a href=#96 id=96 data-nosnippet>96</a>        <span class="self">self</span>.z = z;
+<a href=#97 id=97 data-nosnippet>97</a>        <span class="self">self</span>.w = w;
+<a href=#98 id=98 data-nosnippet>98</a>    }
+<a href=#99 id=99 data-nosnippet>99</a>
+<a href=#100 id=100 data-nosnippet>100</a>    <span class="doccomment">/// Copies the values of the given quaternion into this one.
+<a href=#101 id=101 data-nosnippet>101</a>    ///
+<a href=#102 id=102 data-nosnippet>102</a>    /// Three.js parity: `q.copy(quaternion)`.
+<a href=#103 id=103 data-nosnippet>103</a>    </span><span class="kw">pub fn </span>copy(<span class="kw-2">&amp;mut </span><span class="self">self</span>, quaternion: <span class="kw-2">&amp;</span>Quaternion) {
+<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw-2">*</span><span class="self">self </span>= <span class="kw-2">*</span>quaternion;
+<a href=#105 id=105 data-nosnippet>105</a>    }
+<a href=#106 id=106 data-nosnippet>106</a>
+<a href=#107 id=107 data-nosnippet>107</a>    <span class="doccomment">/// Creates a quaternion from Euler angles.
+<a href=#108 id=108 data-nosnippet>108</a>    ///
+<a href=#109 id=109 data-nosnippet>109</a>    /// Convenience constructor: `Quaternion::identity().set_from_euler(euler)`.
+<a href=#110 id=110 data-nosnippet>110</a>    /// Three.js parity: `new Quaternion().setFromEuler(euler)`.
+<a href=#111 id=111 data-nosnippet>111</a>    </span><span class="kw">pub fn </span>from_euler(euler: <span class="kw-2">&amp;</span>Euler) -&gt; <span class="self">Self </span>{
+<a href=#112 id=112 data-nosnippet>112</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = <span class="self">Self</span>::IDENTITY;
+<a href=#113 id=113 data-nosnippet>113</a>        q.set_from_euler(euler);
+<a href=#114 id=114 data-nosnippet>114</a>        q
+<a href=#115 id=115 data-nosnippet>115</a>    }
+<a href=#116 id=116 data-nosnippet>116</a>
+<a href=#117 id=117 data-nosnippet>117</a>    <span class="doccomment">/// Sets this quaternion from the rotation specified by the given Euler
+<a href=#118 id=118 data-nosnippet>118</a>    /// angles.
+<a href=#119 id=119 data-nosnippet>119</a>    ///
+<a href=#120 id=120 data-nosnippet>120</a>    /// Three.js parity: `q.setFromEuler(euler)` (all six Euler orders, exact
+<a href=#121 id=121 data-nosnippet>121</a>    /// JS formulas).
+<a href=#122 id=122 data-nosnippet>122</a>    </span><span class="kw">pub fn </span>set_from_euler(<span class="kw-2">&amp;mut </span><span class="self">self</span>, euler: <span class="kw-2">&amp;</span>Euler) {
+<a href=#123 id=123 data-nosnippet>123</a>        <span class="kw">let </span>x = euler.x;
+<a href=#124 id=124 data-nosnippet>124</a>        <span class="kw">let </span>y = euler.y;
+<a href=#125 id=125 data-nosnippet>125</a>        <span class="kw">let </span>z = euler.z;
+<a href=#126 id=126 data-nosnippet>126</a>
+<a href=#127 id=127 data-nosnippet>127</a>        <span class="kw">let </span>c1 = (x / <span class="number">2.0</span>).cos();
+<a href=#128 id=128 data-nosnippet>128</a>        <span class="kw">let </span>c2 = (y / <span class="number">2.0</span>).cos();
+<a href=#129 id=129 data-nosnippet>129</a>        <span class="kw">let </span>c3 = (z / <span class="number">2.0</span>).cos();
+<a href=#130 id=130 data-nosnippet>130</a>
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw">let </span>s1 = (x / <span class="number">2.0</span>).sin();
+<a href=#132 id=132 data-nosnippet>132</a>        <span class="kw">let </span>s2 = (y / <span class="number">2.0</span>).sin();
+<a href=#133 id=133 data-nosnippet>133</a>        <span class="kw">let </span>s3 = (z / <span class="number">2.0</span>).sin();
+<a href=#134 id=134 data-nosnippet>134</a>
+<a href=#135 id=135 data-nosnippet>135</a>        <span class="kw">match </span>euler.order {
+<a href=#136 id=136 data-nosnippet>136</a>            EulerOrder::XYZ =&gt; {
+<a href=#137 id=137 data-nosnippet>137</a>                <span class="self">self</span>.x = s1 * c2 * c3 + c1 * s2 * s3;
+<a href=#138 id=138 data-nosnippet>138</a>                <span class="self">self</span>.y = c1 * s2 * c3 - s1 * c2 * s3;
+<a href=#139 id=139 data-nosnippet>139</a>                <span class="self">self</span>.z = c1 * c2 * s3 + s1 * s2 * c3;
+<a href=#140 id=140 data-nosnippet>140</a>                <span class="self">self</span>.w = c1 * c2 * c3 - s1 * s2 * s3;
+<a href=#141 id=141 data-nosnippet>141</a>            }
+<a href=#142 id=142 data-nosnippet>142</a>            EulerOrder::YXZ =&gt; {
+<a href=#143 id=143 data-nosnippet>143</a>                <span class="self">self</span>.x = s1 * c2 * c3 + c1 * s2 * s3;
+<a href=#144 id=144 data-nosnippet>144</a>                <span class="self">self</span>.y = c1 * s2 * c3 - s1 * c2 * s3;
+<a href=#145 id=145 data-nosnippet>145</a>                <span class="self">self</span>.z = c1 * c2 * s3 - s1 * s2 * c3;
+<a href=#146 id=146 data-nosnippet>146</a>                <span class="self">self</span>.w = c1 * c2 * c3 + s1 * s2 * s3;
+<a href=#147 id=147 data-nosnippet>147</a>            }
+<a href=#148 id=148 data-nosnippet>148</a>            EulerOrder::ZXY =&gt; {
+<a href=#149 id=149 data-nosnippet>149</a>                <span class="self">self</span>.x = s1 * c2 * c3 - c1 * s2 * s3;
+<a href=#150 id=150 data-nosnippet>150</a>                <span class="self">self</span>.y = c1 * s2 * c3 + s1 * c2 * s3;
+<a href=#151 id=151 data-nosnippet>151</a>                <span class="self">self</span>.z = c1 * c2 * s3 + s1 * s2 * c3;
+<a href=#152 id=152 data-nosnippet>152</a>                <span class="self">self</span>.w = c1 * c2 * c3 - s1 * s2 * s3;
+<a href=#153 id=153 data-nosnippet>153</a>            }
+<a href=#154 id=154 data-nosnippet>154</a>            EulerOrder::ZYX =&gt; {
+<a href=#155 id=155 data-nosnippet>155</a>                <span class="self">self</span>.x = s1 * c2 * c3 - c1 * s2 * s3;
+<a href=#156 id=156 data-nosnippet>156</a>                <span class="self">self</span>.y = c1 * s2 * c3 + s1 * c2 * s3;
+<a href=#157 id=157 data-nosnippet>157</a>                <span class="self">self</span>.z = c1 * c2 * s3 - s1 * s2 * c3;
+<a href=#158 id=158 data-nosnippet>158</a>                <span class="self">self</span>.w = c1 * c2 * c3 + s1 * s2 * s3;
+<a href=#159 id=159 data-nosnippet>159</a>            }
+<a href=#160 id=160 data-nosnippet>160</a>            EulerOrder::YZX =&gt; {
+<a href=#161 id=161 data-nosnippet>161</a>                <span class="self">self</span>.x = s1 * c2 * c3 + c1 * s2 * s3;
+<a href=#162 id=162 data-nosnippet>162</a>                <span class="self">self</span>.y = c1 * s2 * c3 + s1 * c2 * s3;
+<a href=#163 id=163 data-nosnippet>163</a>                <span class="self">self</span>.z = c1 * c2 * s3 - s1 * s2 * c3;
+<a href=#164 id=164 data-nosnippet>164</a>                <span class="self">self</span>.w = c1 * c2 * c3 - s1 * s2 * s3;
+<a href=#165 id=165 data-nosnippet>165</a>            }
+<a href=#166 id=166 data-nosnippet>166</a>            EulerOrder::XZY =&gt; {
+<a href=#167 id=167 data-nosnippet>167</a>                <span class="self">self</span>.x = s1 * c2 * c3 - c1 * s2 * s3;
+<a href=#168 id=168 data-nosnippet>168</a>                <span class="self">self</span>.y = c1 * s2 * c3 - s1 * c2 * s3;
+<a href=#169 id=169 data-nosnippet>169</a>                <span class="self">self</span>.z = c1 * c2 * s3 + s1 * s2 * c3;
+<a href=#170 id=170 data-nosnippet>170</a>                <span class="self">self</span>.w = c1 * c2 * c3 + s1 * s2 * s3;
+<a href=#171 id=171 data-nosnippet>171</a>            }
+<a href=#172 id=172 data-nosnippet>172</a>        }
+<a href=#173 id=173 data-nosnippet>173</a>    }
+<a href=#174 id=174 data-nosnippet>174</a>
+<a href=#175 id=175 data-nosnippet>175</a>    <span class="doccomment">/// Sets this quaternion from the given axis and angle.
+<a href=#176 id=176 data-nosnippet>176</a>    ///
+<a href=#177 id=177 data-nosnippet>177</a>    /// Three.js parity: `q.setFromAxisAngle(axis, angle)`; `axis` is assumed
+<a href=#178 id=178 data-nosnippet>178</a>    /// to be normalized.
+<a href=#179 id=179 data-nosnippet>179</a>    </span><span class="kw">pub fn </span>set_from_axis_angle(<span class="kw-2">&amp;mut </span><span class="self">self</span>, axis: <span class="kw-2">&amp;</span>Vector3, angle: f32) {
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>half_angle = angle / <span class="number">2.0</span>;
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span>s = half_angle.sin();
+<a href=#182 id=182 data-nosnippet>182</a>
+<a href=#183 id=183 data-nosnippet>183</a>        <span class="self">self</span>.x = axis.x * s;
+<a href=#184 id=184 data-nosnippet>184</a>        <span class="self">self</span>.y = axis.y * s;
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="self">self</span>.z = axis.z * s;
+<a href=#186 id=186 data-nosnippet>186</a>        <span class="self">self</span>.w = half_angle.cos();
+<a href=#187 id=187 data-nosnippet>187</a>    }
+<a href=#188 id=188 data-nosnippet>188</a>
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="doccomment">/// Creates a quaternion from the given axis and angle.
+<a href=#190 id=190 data-nosnippet>190</a>    ///
+<a href=#191 id=191 data-nosnippet>191</a>    /// Convenience constructor: `Quaternion::identity().set_from_axis_angle(axis, angle)`.
+<a href=#192 id=192 data-nosnippet>192</a>    </span><span class="kw">pub fn </span>from_axis_angle(axis: <span class="kw-2">&amp;</span>Vector3, angle: f32) -&gt; <span class="self">Self </span>{
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = <span class="self">Self</span>::IDENTITY;
+<a href=#194 id=194 data-nosnippet>194</a>        q.set_from_axis_angle(axis, angle);
+<a href=#195 id=195 data-nosnippet>195</a>        q
+<a href=#196 id=196 data-nosnippet>196</a>    }
+<a href=#197 id=197 data-nosnippet>197</a>
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="doccomment">/// Sets this quaternion from the given rotation matrix.
+<a href=#199 id=199 data-nosnippet>199</a>    ///
+<a href=#200 id=200 data-nosnippet>200</a>    /// The upper 3x3 of `m` is assumed to be a pure rotation matrix (i.e.
+<a href=#201 id=201 data-nosnippet>201</a>    /// unscaled). Three.js parity: `q.setFromRotationMatrix(m)`.
+<a href=#202 id=202 data-nosnippet>202</a>    </span><span class="kw">pub fn </span>set_from_rotation_matrix(<span class="kw-2">&amp;mut </span><span class="self">self</span>, m: <span class="kw-2">&amp;</span>Matrix4) {
+<a href=#203 id=203 data-nosnippet>203</a>        <span class="kw">let </span>te = <span class="kw-2">&amp;</span>m.elements;
+<a href=#204 id=204 data-nosnippet>204</a>
+<a href=#205 id=205 data-nosnippet>205</a>        <span class="kw">let </span>m11 = te[<span class="number">0</span>];
+<a href=#206 id=206 data-nosnippet>206</a>        <span class="kw">let </span>m12 = te[<span class="number">4</span>];
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">let </span>m13 = te[<span class="number">8</span>];
+<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">let </span>m21 = te[<span class="number">1</span>];
+<a href=#209 id=209 data-nosnippet>209</a>        <span class="kw">let </span>m22 = te[<span class="number">5</span>];
+<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span>m23 = te[<span class="number">9</span>];
+<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">let </span>m31 = te[<span class="number">2</span>];
+<a href=#212 id=212 data-nosnippet>212</a>        <span class="kw">let </span>m32 = te[<span class="number">6</span>];
+<a href=#213 id=213 data-nosnippet>213</a>        <span class="kw">let </span>m33 = te[<span class="number">10</span>];
+<a href=#214 id=214 data-nosnippet>214</a>
+<a href=#215 id=215 data-nosnippet>215</a>        <span class="kw">let </span>trace = m11 + m22 + m33;
+<a href=#216 id=216 data-nosnippet>216</a>
+<a href=#217 id=217 data-nosnippet>217</a>        <span class="kw">if </span>trace &gt; <span class="number">0.0 </span>{
+<a href=#218 id=218 data-nosnippet>218</a>            <span class="kw">let </span>s = <span class="number">0.5 </span>/ (trace + <span class="number">1.0</span>).sqrt();
+<a href=#219 id=219 data-nosnippet>219</a>
+<a href=#220 id=220 data-nosnippet>220</a>            <span class="self">self</span>.w = <span class="number">0.25 </span>/ s;
+<a href=#221 id=221 data-nosnippet>221</a>            <span class="self">self</span>.x = (m32 - m23) * s;
+<a href=#222 id=222 data-nosnippet>222</a>            <span class="self">self</span>.y = (m13 - m31) * s;
+<a href=#223 id=223 data-nosnippet>223</a>            <span class="self">self</span>.z = (m21 - m12) * s;
+<a href=#224 id=224 data-nosnippet>224</a>        } <span class="kw">else if </span>m11 &gt; m22 &amp;&amp; m11 &gt; m33 {
+<a href=#225 id=225 data-nosnippet>225</a>            <span class="kw">let </span>s = <span class="number">2.0 </span>* (<span class="number">1.0 </span>+ m11 - m22 - m33).sqrt();
+<a href=#226 id=226 data-nosnippet>226</a>
+<a href=#227 id=227 data-nosnippet>227</a>            <span class="self">self</span>.w = (m32 - m23) / s;
+<a href=#228 id=228 data-nosnippet>228</a>            <span class="self">self</span>.x = <span class="number">0.25 </span>* s;
+<a href=#229 id=229 data-nosnippet>229</a>            <span class="self">self</span>.y = (m12 + m21) / s;
+<a href=#230 id=230 data-nosnippet>230</a>            <span class="self">self</span>.z = (m13 + m31) / s;
+<a href=#231 id=231 data-nosnippet>231</a>        } <span class="kw">else if </span>m22 &gt; m33 {
+<a href=#232 id=232 data-nosnippet>232</a>            <span class="kw">let </span>s = <span class="number">2.0 </span>* (<span class="number">1.0 </span>+ m22 - m11 - m33).sqrt();
+<a href=#233 id=233 data-nosnippet>233</a>
+<a href=#234 id=234 data-nosnippet>234</a>            <span class="self">self</span>.w = (m13 - m31) / s;
+<a href=#235 id=235 data-nosnippet>235</a>            <span class="self">self</span>.x = (m12 + m21) / s;
+<a href=#236 id=236 data-nosnippet>236</a>            <span class="self">self</span>.y = <span class="number">0.25 </span>* s;
+<a href=#237 id=237 data-nosnippet>237</a>            <span class="self">self</span>.z = (m23 + m32) / s;
+<a href=#238 id=238 data-nosnippet>238</a>        } <span class="kw">else </span>{
+<a href=#239 id=239 data-nosnippet>239</a>            <span class="kw">let </span>s = <span class="number">2.0 </span>* (<span class="number">1.0 </span>+ m33 - m11 - m22).sqrt();
+<a href=#240 id=240 data-nosnippet>240</a>
+<a href=#241 id=241 data-nosnippet>241</a>            <span class="self">self</span>.w = (m21 - m12) / s;
+<a href=#242 id=242 data-nosnippet>242</a>            <span class="self">self</span>.x = (m13 + m31) / s;
+<a href=#243 id=243 data-nosnippet>243</a>            <span class="self">self</span>.y = (m23 + m32) / s;
+<a href=#244 id=244 data-nosnippet>244</a>            <span class="self">self</span>.z = <span class="number">0.25 </span>* s;
+<a href=#245 id=245 data-nosnippet>245</a>        }
+<a href=#246 id=246 data-nosnippet>246</a>    }
+<a href=#247 id=247 data-nosnippet>247</a>
+<a href=#248 id=248 data-nosnippet>248</a>    <span class="doccomment">/// Sets this quaternion to the rotation required to rotate the direction
+<a href=#249 id=249 data-nosnippet>249</a>    /// vector `v_from` to the direction vector `v_to`.
+<a href=#250 id=250 data-nosnippet>250</a>    ///
+<a href=#251 id=251 data-nosnippet>251</a>    /// Both vectors are assumed to be normalized. Three.js parity:
+<a href=#252 id=252 data-nosnippet>252</a>    /// `q.setFromUnitVectors(vFrom, vTo)` (including the `1e-8` opposite-vector
+<a href=#253 id=253 data-nosnippet>253</a>    /// epsilon and the axis fallback).
+<a href=#254 id=254 data-nosnippet>254</a>    </span><span class="kw">pub fn </span>set_from_unit_vectors(<span class="kw-2">&amp;mut </span><span class="self">self</span>, v_from: <span class="kw-2">&amp;</span>Vector3, v_to: <span class="kw-2">&amp;</span>Vector3) {
+<a href=#255 id=255 data-nosnippet>255</a>        <span class="comment">// assumes direction vectors vFrom and vTo are normalized
+<a href=#256 id=256 data-nosnippet>256</a>
+<a href=#257 id=257 data-nosnippet>257</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>r = v_from.x * v_to.x + v_from.y * v_to.y + v_from.z * v_to.z + <span class="number">1.0</span>;
+<a href=#258 id=258 data-nosnippet>258</a>
+<a href=#259 id=259 data-nosnippet>259</a>        <span class="kw">if </span>r &lt; <span class="number">1e-8 </span>{
+<a href=#260 id=260 data-nosnippet>260</a>            <span class="comment">// vFrom and vTo point in opposite directions
+<a href=#261 id=261 data-nosnippet>261</a>
+<a href=#262 id=262 data-nosnippet>262</a>            </span>r = <span class="number">0.0</span>;
+<a href=#263 id=263 data-nosnippet>263</a>
+<a href=#264 id=264 data-nosnippet>264</a>            <span class="kw">if </span>v_from.x.abs() &gt; v_from.z.abs() {
+<a href=#265 id=265 data-nosnippet>265</a>                <span class="self">self</span>.x = -v_from.y;
+<a href=#266 id=266 data-nosnippet>266</a>                <span class="self">self</span>.y = v_from.x;
+<a href=#267 id=267 data-nosnippet>267</a>                <span class="self">self</span>.z = <span class="number">0.0</span>;
+<a href=#268 id=268 data-nosnippet>268</a>                <span class="self">self</span>.w = r;
+<a href=#269 id=269 data-nosnippet>269</a>            } <span class="kw">else </span>{
+<a href=#270 id=270 data-nosnippet>270</a>                <span class="self">self</span>.x = <span class="number">0.0</span>;
+<a href=#271 id=271 data-nosnippet>271</a>                <span class="self">self</span>.y = -v_from.z;
+<a href=#272 id=272 data-nosnippet>272</a>                <span class="self">self</span>.z = v_from.y;
+<a href=#273 id=273 data-nosnippet>273</a>                <span class="self">self</span>.w = r;
+<a href=#274 id=274 data-nosnippet>274</a>            }
+<a href=#275 id=275 data-nosnippet>275</a>        } <span class="kw">else </span>{
+<a href=#276 id=276 data-nosnippet>276</a>            <span class="comment">// crossVectors( vFrom, vTo )
+<a href=#277 id=277 data-nosnippet>277</a>
+<a href=#278 id=278 data-nosnippet>278</a>            </span><span class="self">self</span>.x = v_from.y * v_to.z - v_from.z * v_to.y;
+<a href=#279 id=279 data-nosnippet>279</a>            <span class="self">self</span>.y = v_from.z * v_to.x - v_from.x * v_to.z;
+<a href=#280 id=280 data-nosnippet>280</a>            <span class="self">self</span>.z = v_from.x * v_to.y - v_from.y * v_to.x;
+<a href=#281 id=281 data-nosnippet>281</a>            <span class="self">self</span>.w = r;
+<a href=#282 id=282 data-nosnippet>282</a>        }
+<a href=#283 id=283 data-nosnippet>283</a>
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="self">self</span>.normalize();
+<a href=#285 id=285 data-nosnippet>285</a>    }
+<a href=#286 id=286 data-nosnippet>286</a>
+<a href=#287 id=287 data-nosnippet>287</a>    <span class="doccomment">/// Returns the angle between this quaternion and the given one in radians.
+<a href=#288 id=288 data-nosnippet>288</a>    ///
+<a href=#289 id=289 data-nosnippet>289</a>    /// Three.js parity: `q.angleTo(q)` — `2 * acos(abs(clamp(dot, -1, 1)))`.
+<a href=#290 id=290 data-nosnippet>290</a>    </span><span class="kw">pub fn </span>angle_to(<span class="kw-2">&amp;</span><span class="self">self</span>, q: <span class="kw-2">&amp;</span>Quaternion) -&gt; f32 {
+<a href=#291 id=291 data-nosnippet>291</a>        <span class="number">2.0 </span>* <span class="self">self</span>.dot(q).clamp(-<span class="number">1.0</span>, <span class="number">1.0</span>).abs().acos()
+<a href=#292 id=292 data-nosnippet>292</a>    }
+<a href=#293 id=293 data-nosnippet>293</a>
+<a href=#294 id=294 data-nosnippet>294</a>    <span class="doccomment">/// Rotates this quaternion by a given angular step towards the given
+<a href=#295 id=295 data-nosnippet>295</a>    /// quaternion, without overshooting it.
+<a href=#296 id=296 data-nosnippet>296</a>    ///
+<a href=#297 id=297 data-nosnippet>297</a>    /// Three.js parity: `q.rotateTowards(q, step)`.
+<a href=#298 id=298 data-nosnippet>298</a>    </span><span class="kw">pub fn </span>rotate_towards(<span class="kw-2">&amp;mut </span><span class="self">self</span>, q: <span class="kw-2">&amp;</span>Quaternion, step: f32) {
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">let </span>angle = <span class="self">self</span>.angle_to(q);
+<a href=#300 id=300 data-nosnippet>300</a>
+<a href=#301 id=301 data-nosnippet>301</a>        <span class="kw">if </span>angle == <span class="number">0.0 </span>{
+<a href=#302 id=302 data-nosnippet>302</a>            <span class="kw">return</span>;
+<a href=#303 id=303 data-nosnippet>303</a>        }
+<a href=#304 id=304 data-nosnippet>304</a>
+<a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">let </span>t = <span class="number">1.0f32</span>.min(step / angle);
+<a href=#306 id=306 data-nosnippet>306</a>
+<a href=#307 id=307 data-nosnippet>307</a>        <span class="self">self</span>.slerp(q, t);
+<a href=#308 id=308 data-nosnippet>308</a>    }
+<a href=#309 id=309 data-nosnippet>309</a>
+<a href=#310 id=310 data-nosnippet>310</a>    <span class="doccomment">/// Inverts this quaternion via [`Quaternion::conjugate`].
+<a href=#311 id=311 data-nosnippet>311</a>    ///
+<a href=#312 id=312 data-nosnippet>312</a>    /// The quaternion is assumed to have unit length. Three.js parity:
+<a href=#313 id=313 data-nosnippet>313</a>    /// `q.invert()`.
+<a href=#314 id=314 data-nosnippet>314</a>    </span><span class="kw">pub fn </span>invert(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#315 id=315 data-nosnippet>315</a>        <span class="self">self</span>.conjugate();
+<a href=#316 id=316 data-nosnippet>316</a>    }
+<a href=#317 id=317 data-nosnippet>317</a>
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="doccomment">/// Returns the rotational conjugate of this quaternion.
+<a href=#319 id=319 data-nosnippet>319</a>    ///
+<a href=#320 id=320 data-nosnippet>320</a>    /// Three.js parity: `q.conjugate()`.
+<a href=#321 id=321 data-nosnippet>321</a>    </span><span class="kw">pub fn </span>conjugate(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#322 id=322 data-nosnippet>322</a>        <span class="self">self</span>.x <span class="kw-2">*</span>= -<span class="number">1.0</span>;
+<a href=#323 id=323 data-nosnippet>323</a>        <span class="self">self</span>.y <span class="kw-2">*</span>= -<span class="number">1.0</span>;
+<a href=#324 id=324 data-nosnippet>324</a>        <span class="self">self</span>.z <span class="kw-2">*</span>= -<span class="number">1.0</span>;
+<a href=#325 id=325 data-nosnippet>325</a>    }
+<a href=#326 id=326 data-nosnippet>326</a>
+<a href=#327 id=327 data-nosnippet>327</a>    <span class="doccomment">/// Calculates the dot product of this quaternion and the given one.
+<a href=#328 id=328 data-nosnippet>328</a>    ///
+<a href=#329 id=329 data-nosnippet>329</a>    /// Three.js parity: `q.dot(v)`.
+<a href=#330 id=330 data-nosnippet>330</a>    </span><span class="kw">pub fn </span>dot(<span class="kw-2">&amp;</span><span class="self">self</span>, v: <span class="kw-2">&amp;</span>Quaternion) -&gt; f32 {
+<a href=#331 id=331 data-nosnippet>331</a>        <span class="self">self</span>.x * v.x + <span class="self">self</span>.y * v.y + <span class="self">self</span>.z * v.z + <span class="self">self</span>.w * v.w
+<a href=#332 id=332 data-nosnippet>332</a>    }
+<a href=#333 id=333 data-nosnippet>333</a>
+<a href=#334 id=334 data-nosnippet>334</a>    <span class="doccomment">/// Computes the squared Euclidean length of this quaternion, considered
+<a href=#335 id=335 data-nosnippet>335</a>    /// as a 4 dimensional vector.
+<a href=#336 id=336 data-nosnippet>336</a>    ///
+<a href=#337 id=337 data-nosnippet>337</a>    /// Three.js parity: `q.lengthSq()`.
+<a href=#338 id=338 data-nosnippet>338</a>    </span><span class="kw">pub fn </span>length_sq(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f32 {
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="self">self</span>.x * <span class="self">self</span>.x + <span class="self">self</span>.y * <span class="self">self</span>.y + <span class="self">self</span>.z * <span class="self">self</span>.z + <span class="self">self</span>.w * <span class="self">self</span>.w
+<a href=#340 id=340 data-nosnippet>340</a>    }
+<a href=#341 id=341 data-nosnippet>341</a>
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="doccomment">/// Computes the Euclidean length of this quaternion, considered as a
+<a href=#343 id=343 data-nosnippet>343</a>    /// 4 dimensional vector.
+<a href=#344 id=344 data-nosnippet>344</a>    ///
+<a href=#345 id=345 data-nosnippet>345</a>    /// Three.js parity: `q.length()`.
+<a href=#346 id=346 data-nosnippet>346</a>    </span><span class="kw">pub fn </span>length(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f32 {
+<a href=#347 id=347 data-nosnippet>347</a>        <span class="self">self</span>.length_sq().sqrt()
+<a href=#348 id=348 data-nosnippet>348</a>    }
+<a href=#349 id=349 data-nosnippet>349</a>
+<a href=#350 id=350 data-nosnippet>350</a>    <span class="doccomment">/// Normalizes this quaternion so that it performs the same rotation but
+<a href=#351 id=351 data-nosnippet>351</a>    /// has unit length.
+<a href=#352 id=352 data-nosnippet>352</a>    ///
+<a href=#353 id=353 data-nosnippet>353</a>    /// A zero-length quaternion becomes the identity, matching the JS guard
+<a href=#354 id=354 data-nosnippet>354</a>    /// `if (l === 0)`. Three.js parity: `q.normalize()`.
+<a href=#355 id=355 data-nosnippet>355</a>    </span><span class="kw">pub fn </span>normalize(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">let </span>l = <span class="self">self</span>.length();
+<a href=#357 id=357 data-nosnippet>357</a>
+<a href=#358 id=358 data-nosnippet>358</a>        <span class="kw">if </span>l == <span class="number">0.0 </span>{
+<a href=#359 id=359 data-nosnippet>359</a>            <span class="kw-2">*</span><span class="self">self </span>= <span class="self">Self</span>::IDENTITY;
+<a href=#360 id=360 data-nosnippet>360</a>        } <span class="kw">else </span>{
+<a href=#361 id=361 data-nosnippet>361</a>            <span class="kw">let </span>inv = <span class="number">1.0 </span>/ l;
+<a href=#362 id=362 data-nosnippet>362</a>
+<a href=#363 id=363 data-nosnippet>363</a>            <span class="self">self</span>.x <span class="kw-2">*</span>= inv;
+<a href=#364 id=364 data-nosnippet>364</a>            <span class="self">self</span>.y <span class="kw-2">*</span>= inv;
+<a href=#365 id=365 data-nosnippet>365</a>            <span class="self">self</span>.z <span class="kw-2">*</span>= inv;
+<a href=#366 id=366 data-nosnippet>366</a>            <span class="self">self</span>.w <span class="kw-2">*</span>= inv;
+<a href=#367 id=367 data-nosnippet>367</a>        }
+<a href=#368 id=368 data-nosnippet>368</a>    }
+<a href=#369 id=369 data-nosnippet>369</a>
+<a href=#370 id=370 data-nosnippet>370</a>    <span class="doccomment">/// Multiplies this quaternion by the given one (`self = self * q`).
+<a href=#371 id=371 data-nosnippet>371</a>    ///
+<a href=#372 id=372 data-nosnippet>372</a>    /// Three.js parity: `q.multiply(q)`.
+<a href=#373 id=373 data-nosnippet>373</a>    </span><span class="kw">pub fn </span>multiply(<span class="kw-2">&amp;mut </span><span class="self">self</span>, q: <span class="kw-2">&amp;</span>Quaternion) {
+<a href=#374 id=374 data-nosnippet>374</a>        <span class="kw">let </span>this = <span class="kw-2">*</span><span class="self">self</span>;
+<a href=#375 id=375 data-nosnippet>375</a>        <span class="self">self</span>.multiply_quaternions(<span class="kw-2">&amp;</span>this, q);
+<a href=#376 id=376 data-nosnippet>376</a>    }
+<a href=#377 id=377 data-nosnippet>377</a>
+<a href=#378 id=378 data-nosnippet>378</a>    <span class="doccomment">/// Pre-multiplies this quaternion by the given one (`self = q * self`).
+<a href=#379 id=379 data-nosnippet>379</a>    ///
+<a href=#380 id=380 data-nosnippet>380</a>    /// Three.js parity: `q.premultiply(q)`.
+<a href=#381 id=381 data-nosnippet>381</a>    </span><span class="kw">pub fn </span>premultiply(<span class="kw-2">&amp;mut </span><span class="self">self</span>, q: <span class="kw-2">&amp;</span>Quaternion) {
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">let </span>this = <span class="kw-2">*</span><span class="self">self</span>;
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="self">self</span>.multiply_quaternions(q, <span class="kw-2">&amp;</span>this);
+<a href=#384 id=384 data-nosnippet>384</a>    }
+<a href=#385 id=385 data-nosnippet>385</a>
+<a href=#386 id=386 data-nosnippet>386</a>    <span class="doccomment">/// Multiplies the given quaternions and stores the result in this one
+<a href=#387 id=387 data-nosnippet>387</a>    /// (`self = a * b`).
+<a href=#388 id=388 data-nosnippet>388</a>    ///
+<a href=#389 id=389 data-nosnippet>389</a>    /// Three.js parity: `q.multiplyQuaternions(a, b)`.
+<a href=#390 id=390 data-nosnippet>390</a>    </span><span class="kw">pub fn </span>multiply_quaternions(<span class="kw-2">&amp;mut </span><span class="self">self</span>, a: <span class="kw-2">&amp;</span>Quaternion, b: <span class="kw-2">&amp;</span>Quaternion) {
+<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">let </span>qax = a.x;
+<a href=#392 id=392 data-nosnippet>392</a>        <span class="kw">let </span>qay = a.y;
+<a href=#393 id=393 data-nosnippet>393</a>        <span class="kw">let </span>qaz = a.z;
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="kw">let </span>qaw = a.w;
+<a href=#395 id=395 data-nosnippet>395</a>
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="kw">let </span>qbx = b.x;
+<a href=#397 id=397 data-nosnippet>397</a>        <span class="kw">let </span>qby = b.y;
+<a href=#398 id=398 data-nosnippet>398</a>        <span class="kw">let </span>qbz = b.z;
+<a href=#399 id=399 data-nosnippet>399</a>        <span class="kw">let </span>qbw = b.w;
+<a href=#400 id=400 data-nosnippet>400</a>
+<a href=#401 id=401 data-nosnippet>401</a>        <span class="self">self</span>.x = qax * qbw + qaw * qbx + qay * qbz - qaz * qby;
+<a href=#402 id=402 data-nosnippet>402</a>        <span class="self">self</span>.y = qay * qbw + qaw * qby + qaz * qbx - qax * qbz;
+<a href=#403 id=403 data-nosnippet>403</a>        <span class="self">self</span>.z = qaz * qbw + qaw * qbz + qax * qby - qay * qbx;
+<a href=#404 id=404 data-nosnippet>404</a>        <span class="self">self</span>.w = qaw * qbw - qax * qbx - qay * qby - qaz * qbz;
+<a href=#405 id=405 data-nosnippet>405</a>    }
+<a href=#406 id=406 data-nosnippet>406</a>
+<a href=#407 id=407 data-nosnippet>407</a>    <span class="doccomment">/// Performs a spherical linear interpolation between this quaternion and
+<a href=#408 id=408 data-nosnippet>408</a>    /// the target quaternion.
+<a href=#409 id=409 data-nosnippet>409</a>    ///
+<a href=#410 id=410 data-nosnippet>410</a>    /// Three.js parity: `q.slerp(qb, t)` (including the `0.9995` lerp
+<a href=#411 id=411 data-nosnippet>411</a>    /// fallback for small angles and the shortest-arc dot negation).
+<a href=#412 id=412 data-nosnippet>412</a>    </span><span class="kw">pub fn </span>slerp(<span class="kw-2">&amp;mut </span><span class="self">self</span>, qb: <span class="kw-2">&amp;</span>Quaternion, t: f32) {
+<a href=#413 id=413 data-nosnippet>413</a>        <span class="kw">let </span><span class="kw-2">mut </span>x = qb.x;
+<a href=#414 id=414 data-nosnippet>414</a>        <span class="kw">let </span><span class="kw-2">mut </span>y = qb.y;
+<a href=#415 id=415 data-nosnippet>415</a>        <span class="kw">let </span><span class="kw-2">mut </span>z = qb.z;
+<a href=#416 id=416 data-nosnippet>416</a>        <span class="kw">let </span><span class="kw-2">mut </span>w = qb.w;
+<a href=#417 id=417 data-nosnippet>417</a>
+<a href=#418 id=418 data-nosnippet>418</a>        <span class="kw">let </span><span class="kw-2">mut </span>dot = <span class="self">self</span>.dot(qb);
+<a href=#419 id=419 data-nosnippet>419</a>
+<a href=#420 id=420 data-nosnippet>420</a>        <span class="kw">if </span>dot &lt; <span class="number">0.0 </span>{
+<a href=#421 id=421 data-nosnippet>421</a>            x = -x;
+<a href=#422 id=422 data-nosnippet>422</a>            y = -y;
+<a href=#423 id=423 data-nosnippet>423</a>            z = -z;
+<a href=#424 id=424 data-nosnippet>424</a>            w = -w;
+<a href=#425 id=425 data-nosnippet>425</a>
+<a href=#426 id=426 data-nosnippet>426</a>            dot = -dot;
+<a href=#427 id=427 data-nosnippet>427</a>        }
+<a href=#428 id=428 data-nosnippet>428</a>
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">let </span><span class="kw-2">mut </span>s = <span class="number">1.0 </span>- t;
+<a href=#430 id=430 data-nosnippet>430</a>
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">if </span>dot &lt; <span class="number">0.9995 </span>{
+<a href=#432 id=432 data-nosnippet>432</a>            <span class="comment">// slerp
+<a href=#433 id=433 data-nosnippet>433</a>
+<a href=#434 id=434 data-nosnippet>434</a>            </span><span class="kw">let </span>theta = dot.acos();
+<a href=#435 id=435 data-nosnippet>435</a>            <span class="kw">let </span>sin = theta.sin();
+<a href=#436 id=436 data-nosnippet>436</a>
+<a href=#437 id=437 data-nosnippet>437</a>            s = (s * theta).sin() / sin;
+<a href=#438 id=438 data-nosnippet>438</a>            <span class="kw">let </span>t = (t * theta).sin() / sin;
+<a href=#439 id=439 data-nosnippet>439</a>
+<a href=#440 id=440 data-nosnippet>440</a>            <span class="self">self</span>.x = <span class="self">self</span>.x * s + x * t;
+<a href=#441 id=441 data-nosnippet>441</a>            <span class="self">self</span>.y = <span class="self">self</span>.y * s + y * t;
+<a href=#442 id=442 data-nosnippet>442</a>            <span class="self">self</span>.z = <span class="self">self</span>.z * s + z * t;
+<a href=#443 id=443 data-nosnippet>443</a>            <span class="self">self</span>.w = <span class="self">self</span>.w * s + w * t;
+<a href=#444 id=444 data-nosnippet>444</a>        } <span class="kw">else </span>{
+<a href=#445 id=445 data-nosnippet>445</a>            <span class="comment">// for small angles, lerp then normalize
+<a href=#446 id=446 data-nosnippet>446</a>
+<a href=#447 id=447 data-nosnippet>447</a>            </span><span class="self">self</span>.x = <span class="self">self</span>.x * s + x * t;
+<a href=#448 id=448 data-nosnippet>448</a>            <span class="self">self</span>.y = <span class="self">self</span>.y * s + y * t;
+<a href=#449 id=449 data-nosnippet>449</a>            <span class="self">self</span>.z = <span class="self">self</span>.z * s + z * t;
+<a href=#450 id=450 data-nosnippet>450</a>            <span class="self">self</span>.w = <span class="self">self</span>.w * s + w * t;
+<a href=#451 id=451 data-nosnippet>451</a>
+<a href=#452 id=452 data-nosnippet>452</a>            <span class="self">self</span>.normalize();
+<a href=#453 id=453 data-nosnippet>453</a>        }
+<a href=#454 id=454 data-nosnippet>454</a>    }
+<a href=#455 id=455 data-nosnippet>455</a>
+<a href=#456 id=456 data-nosnippet>456</a>    <span class="doccomment">/// Performs a spherical linear interpolation between the given
+<a href=#457 id=457 data-nosnippet>457</a>    /// quaternions and stores the result in this one.
+<a href=#458 id=458 data-nosnippet>458</a>    ///
+<a href=#459 id=459 data-nosnippet>459</a>    /// Three.js parity: `q.slerpQuaternions(qa, qb, t)`.
+<a href=#460 id=460 data-nosnippet>460</a>    </span><span class="kw">pub fn </span>slerp_quaternions(<span class="kw-2">&amp;mut </span><span class="self">self</span>, qa: <span class="kw-2">&amp;</span>Quaternion, qb: <span class="kw-2">&amp;</span>Quaternion, t: f32) {
+<a href=#461 id=461 data-nosnippet>461</a>        <span class="self">self</span>.copy(qa);
+<a href=#462 id=462 data-nosnippet>462</a>        <span class="self">self</span>.slerp(qb, t);
+<a href=#463 id=463 data-nosnippet>463</a>    }
+<a href=#464 id=464 data-nosnippet>464</a>
+<a href=#465 id=465 data-nosnippet>465</a>    <span class="doccomment">/// Interpolates between two quaternions via SLERP, operating on flat
+<a href=#466 id=466 data-nosnippet>466</a>    /// arrays (static version of [`Quaternion::slerp`]).
+<a href=#467 id=467 data-nosnippet>467</a>    ///
+<a href=#468 id=468 data-nosnippet>468</a>    /// Three.js parity: `Quaternion.slerpFlat(dst, dstOffset, src0, srcOffset0, src1, srcOffset1, t)`.
+<a href=#469 id=469 data-nosnippet>469</a>    </span><span class="comment">// The exact `!=` comparisons mirror JS `!==` on the four components.
+<a href=#470 id=470 data-nosnippet>470</a>    </span><span class="attr">#[allow(clippy::float_cmp)]
+<a href=#471 id=471 data-nosnippet>471</a>    </span><span class="kw">pub fn </span>slerp_flat(
+<a href=#472 id=472 data-nosnippet>472</a>        dst: <span class="kw-2">&amp;mut </span>[f32],
+<a href=#473 id=473 data-nosnippet>473</a>        dst_offset: usize,
+<a href=#474 id=474 data-nosnippet>474</a>        src0: <span class="kw-2">&amp;</span>[f32],
+<a href=#475 id=475 data-nosnippet>475</a>        src_offset0: usize,
+<a href=#476 id=476 data-nosnippet>476</a>        src1: <span class="kw-2">&amp;</span>[f32],
+<a href=#477 id=477 data-nosnippet>477</a>        src_offset1: usize,
+<a href=#478 id=478 data-nosnippet>478</a>        t: f32,
+<a href=#479 id=479 data-nosnippet>479</a>    ) {
+<a href=#480 id=480 data-nosnippet>480</a>        <span class="kw">let </span><span class="kw-2">mut </span>x0 = src0[src_offset0];
+<a href=#481 id=481 data-nosnippet>481</a>        <span class="kw">let </span><span class="kw-2">mut </span>y0 = src0[src_offset0 + <span class="number">1</span>];
+<a href=#482 id=482 data-nosnippet>482</a>        <span class="kw">let </span><span class="kw-2">mut </span>z0 = src0[src_offset0 + <span class="number">2</span>];
+<a href=#483 id=483 data-nosnippet>483</a>        <span class="kw">let </span><span class="kw-2">mut </span>w0 = src0[src_offset0 + <span class="number">3</span>];
+<a href=#484 id=484 data-nosnippet>484</a>
+<a href=#485 id=485 data-nosnippet>485</a>        <span class="kw">let </span><span class="kw-2">mut </span>x1 = src1[src_offset1];
+<a href=#486 id=486 data-nosnippet>486</a>        <span class="kw">let </span><span class="kw-2">mut </span>y1 = src1[src_offset1 + <span class="number">1</span>];
+<a href=#487 id=487 data-nosnippet>487</a>        <span class="kw">let </span><span class="kw-2">mut </span>z1 = src1[src_offset1 + <span class="number">2</span>];
+<a href=#488 id=488 data-nosnippet>488</a>        <span class="kw">let </span><span class="kw-2">mut </span>w1 = src1[src_offset1 + <span class="number">3</span>];
+<a href=#489 id=489 data-nosnippet>489</a>
+<a href=#490 id=490 data-nosnippet>490</a>        <span class="kw">if </span>w0 != w1 || x0 != x1 || y0 != y1 || z0 != z1 {
+<a href=#491 id=491 data-nosnippet>491</a>            <span class="kw">let </span><span class="kw-2">mut </span>dot = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1;
+<a href=#492 id=492 data-nosnippet>492</a>
+<a href=#493 id=493 data-nosnippet>493</a>            <span class="kw">if </span>dot &lt; <span class="number">0.0 </span>{
+<a href=#494 id=494 data-nosnippet>494</a>                x1 = -x1;
+<a href=#495 id=495 data-nosnippet>495</a>                y1 = -y1;
+<a href=#496 id=496 data-nosnippet>496</a>                z1 = -z1;
+<a href=#497 id=497 data-nosnippet>497</a>                w1 = -w1;
+<a href=#498 id=498 data-nosnippet>498</a>
+<a href=#499 id=499 data-nosnippet>499</a>                dot = -dot;
+<a href=#500 id=500 data-nosnippet>500</a>            }
+<a href=#501 id=501 data-nosnippet>501</a>
+<a href=#502 id=502 data-nosnippet>502</a>            <span class="kw">let </span><span class="kw-2">mut </span>s = <span class="number">1.0 </span>- t;
+<a href=#503 id=503 data-nosnippet>503</a>
+<a href=#504 id=504 data-nosnippet>504</a>            <span class="kw">if </span>dot &lt; <span class="number">0.9995 </span>{
+<a href=#505 id=505 data-nosnippet>505</a>                <span class="comment">// slerp
+<a href=#506 id=506 data-nosnippet>506</a>
+<a href=#507 id=507 data-nosnippet>507</a>                </span><span class="kw">let </span>theta = dot.acos();
+<a href=#508 id=508 data-nosnippet>508</a>                <span class="kw">let </span>sin = theta.sin();
+<a href=#509 id=509 data-nosnippet>509</a>
+<a href=#510 id=510 data-nosnippet>510</a>                s = (s * theta).sin() / sin;
+<a href=#511 id=511 data-nosnippet>511</a>                <span class="kw">let </span>t = (t * theta).sin() / sin;
+<a href=#512 id=512 data-nosnippet>512</a>
+<a href=#513 id=513 data-nosnippet>513</a>                x0 = x0 * s + x1 * t;
+<a href=#514 id=514 data-nosnippet>514</a>                y0 = y0 * s + y1 * t;
+<a href=#515 id=515 data-nosnippet>515</a>                z0 = z0 * s + z1 * t;
+<a href=#516 id=516 data-nosnippet>516</a>                w0 = w0 * s + w1 * t;
+<a href=#517 id=517 data-nosnippet>517</a>            } <span class="kw">else </span>{
+<a href=#518 id=518 data-nosnippet>518</a>                <span class="comment">// for small angles, lerp then normalize
+<a href=#519 id=519 data-nosnippet>519</a>
+<a href=#520 id=520 data-nosnippet>520</a>                </span>x0 = x0 * s + x1 * t;
+<a href=#521 id=521 data-nosnippet>521</a>                y0 = y0 * s + y1 * t;
+<a href=#522 id=522 data-nosnippet>522</a>                z0 = z0 * s + z1 * t;
+<a href=#523 id=523 data-nosnippet>523</a>                w0 = w0 * s + w1 * t;
+<a href=#524 id=524 data-nosnippet>524</a>
+<a href=#525 id=525 data-nosnippet>525</a>                <span class="kw">let </span>f = <span class="number">1.0 </span>/ (x0 * x0 + y0 * y0 + z0 * z0 + w0 * w0).sqrt();
+<a href=#526 id=526 data-nosnippet>526</a>
+<a href=#527 id=527 data-nosnippet>527</a>                x0 <span class="kw-2">*</span>= f;
+<a href=#528 id=528 data-nosnippet>528</a>                y0 <span class="kw-2">*</span>= f;
+<a href=#529 id=529 data-nosnippet>529</a>                z0 <span class="kw-2">*</span>= f;
+<a href=#530 id=530 data-nosnippet>530</a>                w0 <span class="kw-2">*</span>= f;
+<a href=#531 id=531 data-nosnippet>531</a>            }
+<a href=#532 id=532 data-nosnippet>532</a>        }
+<a href=#533 id=533 data-nosnippet>533</a>
+<a href=#534 id=534 data-nosnippet>534</a>        dst[dst_offset] = x0;
+<a href=#535 id=535 data-nosnippet>535</a>        dst[dst_offset + <span class="number">1</span>] = y0;
+<a href=#536 id=536 data-nosnippet>536</a>        dst[dst_offset + <span class="number">2</span>] = z0;
+<a href=#537 id=537 data-nosnippet>537</a>        dst[dst_offset + <span class="number">3</span>] = w0;
+<a href=#538 id=538 data-nosnippet>538</a>    }
+<a href=#539 id=539 data-nosnippet>539</a>
+<a href=#540 id=540 data-nosnippet>540</a>    <span class="doccomment">/// Multiplies two quaternions stored in flat arrays (static version of
+<a href=#541 id=541 data-nosnippet>541</a>    /// [`Quaternion::multiply_quaternions`]).
+<a href=#542 id=542 data-nosnippet>542</a>    ///
+<a href=#543 id=543 data-nosnippet>543</a>    /// Three.js parity:
+<a href=#544 id=544 data-nosnippet>544</a>    /// `Quaternion.multiplyQuaternionsFlat(dst, dstOffset, src0, srcOffset0, src1, srcOffset1)`.
+<a href=#545 id=545 data-nosnippet>545</a>    </span><span class="kw">pub fn </span>multiply_quaternions_flat(
+<a href=#546 id=546 data-nosnippet>546</a>        dst: <span class="kw-2">&amp;mut </span>[f32],
+<a href=#547 id=547 data-nosnippet>547</a>        dst_offset: usize,
+<a href=#548 id=548 data-nosnippet>548</a>        src0: <span class="kw-2">&amp;</span>[f32],
+<a href=#549 id=549 data-nosnippet>549</a>        src_offset0: usize,
+<a href=#550 id=550 data-nosnippet>550</a>        src1: <span class="kw-2">&amp;</span>[f32],
+<a href=#551 id=551 data-nosnippet>551</a>        src_offset1: usize,
+<a href=#552 id=552 data-nosnippet>552</a>    ) {
+<a href=#553 id=553 data-nosnippet>553</a>        <span class="kw">let </span>x0 = src0[src_offset0];
+<a href=#554 id=554 data-nosnippet>554</a>        <span class="kw">let </span>y0 = src0[src_offset0 + <span class="number">1</span>];
+<a href=#555 id=555 data-nosnippet>555</a>        <span class="kw">let </span>z0 = src0[src_offset0 + <span class="number">2</span>];
+<a href=#556 id=556 data-nosnippet>556</a>        <span class="kw">let </span>w0 = src0[src_offset0 + <span class="number">3</span>];
+<a href=#557 id=557 data-nosnippet>557</a>
+<a href=#558 id=558 data-nosnippet>558</a>        <span class="kw">let </span>x1 = src1[src_offset1];
+<a href=#559 id=559 data-nosnippet>559</a>        <span class="kw">let </span>y1 = src1[src_offset1 + <span class="number">1</span>];
+<a href=#560 id=560 data-nosnippet>560</a>        <span class="kw">let </span>z1 = src1[src_offset1 + <span class="number">2</span>];
+<a href=#561 id=561 data-nosnippet>561</a>        <span class="kw">let </span>w1 = src1[src_offset1 + <span class="number">3</span>];
+<a href=#562 id=562 data-nosnippet>562</a>
+<a href=#563 id=563 data-nosnippet>563</a>        dst[dst_offset] = x0 * w1 + w0 * x1 + y0 * z1 - z0 * y1;
+<a href=#564 id=564 data-nosnippet>564</a>        dst[dst_offset + <span class="number">1</span>] = y0 * w1 + w0 * y1 + z0 * x1 - x0 * z1;
+<a href=#565 id=565 data-nosnippet>565</a>        dst[dst_offset + <span class="number">2</span>] = z0 * w1 + w0 * z1 + x0 * y1 - y0 * x1;
+<a href=#566 id=566 data-nosnippet>566</a>        dst[dst_offset + <span class="number">3</span>] = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
+<a href=#567 id=567 data-nosnippet>567</a>    }
+<a href=#568 id=568 data-nosnippet>568</a>
+<a href=#569 id=569 data-nosnippet>569</a>    <span class="doccomment">/// Returns `true` if this quaternion is equal to the given one.
+<a href=#570 id=570 data-nosnippet>570</a>    ///
+<a href=#571 id=571 data-nosnippet>571</a>    /// **Task-specified epsilon:** unlike the upstream JS (`===` on all four
+<a href=#572 id=572 data-nosnippet>572</a>    /// components), this uses a `1e-6` absolute epsilon on all four
+<a href=#573 id=573 data-nosnippet>573</a>    /// components, as required by the frozen task contract.
+<a href=#574 id=574 data-nosnippet>574</a>    </span><span class="kw">pub fn </span>equals(<span class="kw-2">&amp;</span><span class="self">self</span>, quaternion: <span class="kw-2">&amp;</span>Quaternion) -&gt; bool {
+<a href=#575 id=575 data-nosnippet>575</a>        (<span class="self">self</span>.x - quaternion.x).abs() &lt;= <span class="number">1e-6
+<a href=#576 id=576 data-nosnippet>576</a>            </span>&amp;&amp; (<span class="self">self</span>.y - quaternion.y).abs() &lt;= <span class="number">1e-6
+<a href=#577 id=577 data-nosnippet>577</a>            </span>&amp;&amp; (<span class="self">self</span>.z - quaternion.z).abs() &lt;= <span class="number">1e-6
+<a href=#578 id=578 data-nosnippet>578</a>            </span>&amp;&amp; (<span class="self">self</span>.w - quaternion.w).abs() &lt;= <span class="number">1e-6
+<a href=#579 id=579 data-nosnippet>579</a>    </span>}
+<a href=#580 id=580 data-nosnippet>580</a>
+<a href=#581 id=581 data-nosnippet>581</a>    <span class="doccomment">/// Sets this quaternion's components from the given array.
+<a href=#582 id=582 data-nosnippet>582</a>    ///
+<a href=#583 id=583 data-nosnippet>583</a>    /// The array holds `[x, y, z, w]`. Three.js parity:
+<a href=#584 id=584 data-nosnippet>584</a>    /// `q.fromArray(array, offset = 0)`.
+<a href=#585 id=585 data-nosnippet>585</a>    </span><span class="kw">pub fn </span>from_array(array: <span class="kw-2">&amp;</span>[f32]) -&gt; <span class="self">Self </span>{
+<a href=#586 id=586 data-nosnippet>586</a>        <span class="self">Self</span>::from_array_with_offset(array, <span class="number">0</span>)
+<a href=#587 id=587 data-nosnippet>587</a>    }
+<a href=#588 id=588 data-nosnippet>588</a>
+<a href=#589 id=589 data-nosnippet>589</a>    <span class="doccomment">/// Alias of [`Quaternion::from_array`].
+<a href=#590 id=590 data-nosnippet>590</a>    </span><span class="kw">pub fn </span>from_slice(array: <span class="kw-2">&amp;</span>[f32]) -&gt; <span class="self">Self </span>{
+<a href=#591 id=591 data-nosnippet>591</a>        <span class="self">Self</span>::from_array(array)
+<a href=#592 id=592 data-nosnippet>592</a>    }
+<a href=#593 id=593 data-nosnippet>593</a>
+<a href=#594 id=594 data-nosnippet>594</a>    <span class="doccomment">/// Sets this quaternion's components from the given array starting at
+<a href=#595 id=595 data-nosnippet>595</a>    /// `offset` (Three.js `fromArray(array, offset)`).
+<a href=#596 id=596 data-nosnippet>596</a>    ///
+<a href=#597 id=597 data-nosnippet>597</a>    /// Panics if the slice is shorter than `offset + 4`.
+<a href=#598 id=598 data-nosnippet>598</a>    </span><span class="kw">pub fn </span>from_array_with_offset(array: <span class="kw-2">&amp;</span>[f32], offset: usize) -&gt; <span class="self">Self </span>{
+<a href=#599 id=599 data-nosnippet>599</a>        <span class="macro">assert!</span>(
+<a href=#600 id=600 data-nosnippet>600</a>            array.len() &gt;= offset + <span class="number">4</span>,
+<a href=#601 id=601 data-nosnippet>601</a>            <span class="string">"Quaternion::from_array_with_offset: slice too short (need {0}, got {1})"</span>,
+<a href=#602 id=602 data-nosnippet>602</a>            offset + <span class="number">4</span>,
+<a href=#603 id=603 data-nosnippet>603</a>            array.len()
+<a href=#604 id=604 data-nosnippet>604</a>        );
+<a href=#605 id=605 data-nosnippet>605</a>        <span class="self">Self </span>{
+<a href=#606 id=606 data-nosnippet>606</a>            x: array[offset],
+<a href=#607 id=607 data-nosnippet>607</a>            y: array[offset + <span class="number">1</span>],
+<a href=#608 id=608 data-nosnippet>608</a>            z: array[offset + <span class="number">2</span>],
+<a href=#609 id=609 data-nosnippet>609</a>            w: array[offset + <span class="number">3</span>],
+<a href=#610 id=610 data-nosnippet>610</a>        }
+<a href=#611 id=611 data-nosnippet>611</a>    }
+<a href=#612 id=612 data-nosnippet>612</a>
+<a href=#613 id=613 data-nosnippet>613</a>    <span class="doccomment">/// Writes the components of this quaternion as `[x, y, z, w]`.
+<a href=#614 id=614 data-nosnippet>614</a>    </span><span class="kw">pub fn </span>to_array(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; [f32; <span class="number">4</span>] {
+<a href=#615 id=615 data-nosnippet>615</a>        [<span class="self">self</span>.x, <span class="self">self</span>.y, <span class="self">self</span>.z, <span class="self">self</span>.w]
+<a href=#616 id=616 data-nosnippet>616</a>    }
+<a href=#617 id=617 data-nosnippet>617</a>
+<a href=#618 id=618 data-nosnippet>618</a>    <span class="doccomment">/// Copies the components of this quaternion into `out` starting at
+<a href=#619 id=619 data-nosnippet>619</a>    /// `offset` (Three.js `toArray(array, offset)`).
+<a href=#620 id=620 data-nosnippet>620</a>    ///
+<a href=#621 id=621 data-nosnippet>621</a>    /// Panics if `out` is shorter than `offset + 4`.
+<a href=#622 id=622 data-nosnippet>622</a>    </span><span class="kw">pub fn </span>copy_into(<span class="kw-2">&amp;</span><span class="self">self</span>, out: <span class="kw-2">&amp;mut </span>[f32], offset: usize) {
+<a href=#623 id=623 data-nosnippet>623</a>        <span class="macro">assert!</span>(
+<a href=#624 id=624 data-nosnippet>624</a>            out.len() &gt;= offset + <span class="number">4</span>,
+<a href=#625 id=625 data-nosnippet>625</a>            <span class="string">"Quaternion::copy_into: slice too short (need {0}, got {1})"</span>,
+<a href=#626 id=626 data-nosnippet>626</a>            offset + <span class="number">4</span>,
+<a href=#627 id=627 data-nosnippet>627</a>            out.len()
+<a href=#628 id=628 data-nosnippet>628</a>        );
+<a href=#629 id=629 data-nosnippet>629</a>        out[offset] = <span class="self">self</span>.x;
+<a href=#630 id=630 data-nosnippet>630</a>        out[offset + <span class="number">1</span>] = <span class="self">self</span>.y;
+<a href=#631 id=631 data-nosnippet>631</a>        out[offset + <span class="number">2</span>] = <span class="self">self</span>.z;
+<a href=#632 id=632 data-nosnippet>632</a>        out[offset + <span class="number">3</span>] = <span class="self">self</span>.w;
+<a href=#633 id=633 data-nosnippet>633</a>    }
+<a href=#634 id=634 data-nosnippet>634</a>}
+<a href=#635 id=635 data-nosnippet>635</a>
+<a href=#636 id=636 data-nosnippet>636</a><span class="kw">impl </span>Default <span class="kw">for </span>Quaternion {
+<a href=#637 id=637 data-nosnippet>637</a>    <span class="doccomment">/// The identity quaternion, matching `new Quaternion()`.
+<a href=#638 id=638 data-nosnippet>638</a>    </span><span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#639 id=639 data-nosnippet>639</a>        <span class="self">Self</span>::IDENTITY
+<a href=#640 id=640 data-nosnippet>640</a>    }
+<a href=#641 id=641 data-nosnippet>641</a>}
+<a href=#642 id=642 data-nosnippet>642</a>
+<a href=#643 id=643 data-nosnippet>643</a><span class="kw">impl </span>From&lt;Quaternion&gt; <span class="kw">for </span>glam::Quat {
+<a href=#644 id=644 data-nosnippet>644</a>    <span class="doccomment">/// Converts a `Quaternion` into a `glam::Quat`.
+<a href=#645 id=645 data-nosnippet>645</a>    </span><span class="kw">fn </span>from(q: Quaternion) -&gt; <span class="self">Self </span>{
+<a href=#646 id=646 data-nosnippet>646</a>        glam::Quat::from_xyzw(q.x, q.y, q.z, q.w)
+<a href=#647 id=647 data-nosnippet>647</a>    }
+<a href=#648 id=648 data-nosnippet>648</a>}
+<a href=#649 id=649 data-nosnippet>649</a>
+<a href=#650 id=650 data-nosnippet>650</a><span class="kw">impl </span>From&lt;glam::Quat&gt; <span class="kw">for </span>Quaternion {
+<a href=#651 id=651 data-nosnippet>651</a>    <span class="doccomment">/// Converts a `glam::Quat` into a `Quaternion`.
+<a href=#652 id=652 data-nosnippet>652</a>    </span><span class="kw">fn </span>from(q: glam::Quat) -&gt; <span class="self">Self </span>{
+<a href=#653 id=653 data-nosnippet>653</a>        <span class="kw">let </span>a: [f32; <span class="number">4</span>] = q.into();
+<a href=#654 id=654 data-nosnippet>654</a>        <span class="self">Self </span>{
+<a href=#655 id=655 data-nosnippet>655</a>            x: a[<span class="number">0</span>],
+<a href=#656 id=656 data-nosnippet>656</a>            y: a[<span class="number">1</span>],
+<a href=#657 id=657 data-nosnippet>657</a>            z: a[<span class="number">2</span>],
+<a href=#658 id=658 data-nosnippet>658</a>            w: a[<span class="number">3</span>],
+<a href=#659 id=659 data-nosnippet>659</a>        }
+<a href=#660 id=660 data-nosnippet>660</a>    }
+<a href=#661 id=661 data-nosnippet>661</a>}
+<a href=#662 id=662 data-nosnippet>662</a>
+<a href=#663 id=663 data-nosnippet>663</a><span class="attr">#[cfg(test)]
+<a href=#664 id=664 data-nosnippet>664</a></span><span class="kw">mod </span>tests {
+<a href=#665 id=665 data-nosnippet>665</a>    <span class="comment">// Exact comparisons of known-exact values are intentional; approximate
+<a href=#666 id=666 data-nosnippet>666</a>    // checks go through `close` / `close_quat` with a 1e-6 tolerance.
+<a href=#667 id=667 data-nosnippet>667</a>    </span><span class="attr">#![allow(clippy::float_cmp)]
+<a href=#668 id=668 data-nosnippet>668</a>
+<a href=#669 id=669 data-nosnippet>669</a>    </span><span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#670 id=670 data-nosnippet>670</a>
+<a href=#671 id=671 data-nosnippet>671</a>    <span class="doccomment">/// Float comparison with a 1e-6 tolerance.
+<a href=#672 id=672 data-nosnippet>672</a>    </span><span class="kw">fn </span>close(a: f32, b: f32) -&gt; bool {
+<a href=#673 id=673 data-nosnippet>673</a>        (a - b).abs() &lt;= <span class="number">1e-6
+<a href=#674 id=674 data-nosnippet>674</a>    </span>}
+<a href=#675 id=675 data-nosnippet>675</a>
+<a href=#676 id=676 data-nosnippet>676</a>    <span class="doccomment">/// Normalizes a 3-vector (test helper; avoids depending on Vector3 methods).
+<a href=#677 id=677 data-nosnippet>677</a>    </span><span class="kw">fn </span>normalize_v3(v: Vector3) -&gt; Vector3 {
+<a href=#678 id=678 data-nosnippet>678</a>        <span class="kw">let </span>l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+<a href=#679 id=679 data-nosnippet>679</a>        Vector3::new(v.x / l, v.y / l, v.z / l)
+<a href=#680 id=680 data-nosnippet>680</a>    }
+<a href=#681 id=681 data-nosnippet>681</a>
+<a href=#682 id=682 data-nosnippet>682</a>    <span class="doccomment">/// Normalizes a quaternion (test helper).
+<a href=#683 id=683 data-nosnippet>683</a>    </span><span class="kw">fn </span>normalize_q(q: Quaternion) -&gt; Quaternion {
+<a href=#684 id=684 data-nosnippet>684</a>        <span class="kw">let </span>l = q.length();
+<a href=#685 id=685 data-nosnippet>685</a>        Quaternion::new(q.x / l, q.y / l, q.z / l, q.w / l)
+<a href=#686 id=686 data-nosnippet>686</a>    }
+<a href=#687 id=687 data-nosnippet>687</a>
+<a href=#688 id=688 data-nosnippet>688</a>    <span class="doccomment">/// Component-wise quaternion comparison with a 1e-6 tolerance.
+<a href=#689 id=689 data-nosnippet>689</a>    </span><span class="kw">fn </span>close_quat(a: <span class="kw-2">&amp;</span>Quaternion, b: <span class="kw-2">&amp;</span>Quaternion) -&gt; bool {
+<a href=#690 id=690 data-nosnippet>690</a>        close(a.x, b.x) &amp;&amp; close(a.y, b.y) &amp;&amp; close(a.z, b.z) &amp;&amp; close(a.w, b.w)
+<a href=#691 id=691 data-nosnippet>691</a>    }
+<a href=#692 id=692 data-nosnippet>692</a>
+<a href=#693 id=693 data-nosnippet>693</a>    <span class="doccomment">/// Asserts two quaternions are equal up to 1e-6.
+<a href=#694 id=694 data-nosnippet>694</a>    </span><span class="kw">fn </span>assert_close(a: <span class="kw-2">&amp;</span>Quaternion, b: <span class="kw-2">&amp;</span>Quaternion) {
+<a href=#695 id=695 data-nosnippet>695</a>        <span class="macro">assert!</span>(close_quat(a, b), <span class="string">"quaternions differ: {a:?} vs {b:?}"</span>);
+<a href=#696 id=696 data-nosnippet>696</a>    }
+<a href=#697 id=697 data-nosnippet>697</a>
+<a href=#698 id=698 data-nosnippet>698</a>    <span class="doccomment">/// Rotates `v` by `q` using the explicit formula `v' = q * v * q^-1`,
+<a href=#699 id=699 data-nosnippet>699</a>    /// implemented with plain arithmetic so the tests do not depend on
+<a href=#700 id=700 data-nosnippet>700</a>    /// Vector3/Matrix4 helpers.
+<a href=#701 id=701 data-nosnippet>701</a>    </span><span class="kw">fn </span>rotate_vector(q: <span class="kw-2">&amp;</span>Quaternion, v: <span class="kw-2">&amp;</span>Vector3) -&gt; Vector3 {
+<a href=#702 id=702 data-nosnippet>702</a>        <span class="comment">// t = 2 * cross(q.xyz, v)
+<a href=#703 id=703 data-nosnippet>703</a>        </span><span class="kw">let </span>tx = <span class="number">2.0 </span>* (q.y * v.z - q.z * v.y);
+<a href=#704 id=704 data-nosnippet>704</a>        <span class="kw">let </span>ty = <span class="number">2.0 </span>* (q.z * v.x - q.x * v.z);
+<a href=#705 id=705 data-nosnippet>705</a>        <span class="kw">let </span>tz = <span class="number">2.0 </span>* (q.x * v.y - q.y * v.x);
+<a href=#706 id=706 data-nosnippet>706</a>        <span class="comment">// v' = v + w * t + cross(q.xyz, t)
+<a href=#707 id=707 data-nosnippet>707</a>        </span>Vector3::new(
+<a href=#708 id=708 data-nosnippet>708</a>            v.x + q.w * tx + (q.y * tz - q.z * ty),
+<a href=#709 id=709 data-nosnippet>709</a>            v.y + q.w * ty + (q.z * tx - q.x * tz),
+<a href=#710 id=710 data-nosnippet>710</a>            v.z + q.w * tz + (q.x * ty - q.y * tx),
+<a href=#711 id=711 data-nosnippet>711</a>        )
+<a href=#712 id=712 data-nosnippet>712</a>    }
+<a href=#713 id=713 data-nosnippet>713</a>
+<a href=#714 id=714 data-nosnippet>714</a>    <span class="kw">fn </span>sqrt_half() -&gt; f32 {
+<a href=#715 id=715 data-nosnippet>715</a>        <span class="number">0.5f32</span>.sqrt()
+<a href=#716 id=716 data-nosnippet>716</a>    }
+<a href=#717 id=717 data-nosnippet>717</a>
+<a href=#718 id=718 data-nosnippet>718</a>    <span class="attr">#[test]
+<a href=#719 id=719 data-nosnippet>719</a>    </span><span class="kw">fn </span>quaternion_identity_and_default() {
+<a href=#720 id=720 data-nosnippet>720</a>        <span class="kw">let </span>q = Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#721 id=721 data-nosnippet>721</a>        <span class="macro">assert_eq!</span>(q, Quaternion::IDENTITY);
+<a href=#722 id=722 data-nosnippet>722</a>        <span class="macro">assert_eq!</span>(q, Quaternion::identity());
+<a href=#723 id=723 data-nosnippet>723</a>        <span class="macro">assert_eq!</span>(q, Quaternion::default());
+<a href=#724 id=724 data-nosnippet>724</a>        <span class="macro">assert_eq!</span>(q.to_array(), [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>]);
+<a href=#725 id=725 data-nosnippet>725</a>    }
+<a href=#726 id=726 data-nosnippet>726</a>
+<a href=#727 id=727 data-nosnippet>727</a>    <span class="attr">#[test]
+<a href=#728 id=728 data-nosnippet>728</a>    </span><span class="kw">fn </span>quaternion_set_and_copy() {
+<a href=#729 id=729 data-nosnippet>729</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#730 id=730 data-nosnippet>730</a>        q.set(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">4.0</span>);
+<a href=#731 id=731 data-nosnippet>731</a>        <span class="macro">assert_eq!</span>(q.to_array(), [<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">4.0</span>]);
+<a href=#732 id=732 data-nosnippet>732</a>
+<a href=#733 id=733 data-nosnippet>733</a>        <span class="kw">let </span><span class="kw-2">mut </span>r = Quaternion::default();
+<a href=#734 id=734 data-nosnippet>734</a>        r.copy(<span class="kw-2">&amp;</span>q);
+<a href=#735 id=735 data-nosnippet>735</a>        <span class="macro">assert_eq!</span>(r, q);
+<a href=#736 id=736 data-nosnippet>736</a>
+<a href=#737 id=737 data-nosnippet>737</a>        <span class="kw">let </span><span class="kw-2">mut </span>s = Quaternion::default();
+<a href=#738 id=738 data-nosnippet>738</a>        s.set_identity();
+<a href=#739 id=739 data-nosnippet>739</a>        <span class="macro">assert_eq!</span>(s, Quaternion::IDENTITY);
+<a href=#740 id=740 data-nosnippet>740</a>    }
+<a href=#741 id=741 data-nosnippet>741</a>
+<a href=#742 id=742 data-nosnippet>742</a>    <span class="attr">#[test]
+<a href=#743 id=743 data-nosnippet>743</a>    </span><span class="kw">fn </span>quaternion_set_from_axis_angle() {
+<a href=#744 id=744 data-nosnippet>744</a>        <span class="comment">// 90 degrees about Y
+<a href=#745 id=745 data-nosnippet>745</a>        </span><span class="kw">let </span>q =
+<a href=#746 id=746 data-nosnippet>746</a>            Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>), std::f32::consts::FRAC_PI_2);
+<a href=#747 id=747 data-nosnippet>747</a>        <span class="kw">let </span>s = sqrt_half();
+<a href=#748 id=748 data-nosnippet>748</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, s, <span class="number">0.0</span>, s));
+<a href=#749 id=749 data-nosnippet>749</a>
+<a href=#750 id=750 data-nosnippet>750</a>        <span class="comment">// zero angle -&gt; identity
+<a href=#751 id=751 data-nosnippet>751</a>        </span><span class="kw">let </span>q0 = Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>), <span class="number">0.0</span>);
+<a href=#752 id=752 data-nosnippet>752</a>        assert_close(<span class="kw-2">&amp;</span>q0, <span class="kw-2">&amp;</span>Quaternion::IDENTITY);
+<a href=#753 id=753 data-nosnippet>753</a>
+<a href=#754 id=754 data-nosnippet>754</a>        <span class="comment">// 180 degrees about X -&gt; (1, 0, 0, ~0)
+<a href=#755 id=755 data-nosnippet>755</a>        </span><span class="kw">let </span>qx = Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>), std::f32::consts::PI);
+<a href=#756 id=756 data-nosnippet>756</a>        assert_close(<span class="kw-2">&amp;</span>qx, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#757 id=757 data-nosnippet>757</a>
+<a href=#758 id=758 data-nosnippet>758</a>        <span class="comment">// 120 degrees about the normalized (1,1,1) diagonal -&gt; (0.5, 0.5, 0.5, 0.5)
+<a href=#759 id=759 data-nosnippet>759</a>        </span><span class="kw">let </span>axis = normalize_v3(Vector3::new(<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>));
+<a href=#760 id=760 data-nosnippet>760</a>        <span class="kw">let </span>qd = Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>axis, <span class="number">2.0 </span>* std::f32::consts::PI / <span class="number">3.0</span>);
+<a href=#761 id=761 data-nosnippet>761</a>        assert_close(<span class="kw-2">&amp;</span>qd, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>));
+<a href=#762 id=762 data-nosnippet>762</a>
+<a href=#763 id=763 data-nosnippet>763</a>        <span class="comment">// rotating X by 90deg about Z maps X -&gt; Y
+<a href=#764 id=764 data-nosnippet>764</a>        </span><span class="kw">let </span>qz =
+<a href=#765 id=765 data-nosnippet>765</a>            Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>), std::f32::consts::FRAC_PI_2);
+<a href=#766 id=766 data-nosnippet>766</a>        <span class="kw">let </span>v = rotate_vector(<span class="kw-2">&amp;</span>qz, <span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#767 id=767 data-nosnippet>767</a>        <span class="macro">assert!</span>(close(v.x, <span class="number">0.0</span>) &amp;&amp; close(v.y, <span class="number">1.0</span>) &amp;&amp; close(v.z, <span class="number">0.0</span>));
+<a href=#768 id=768 data-nosnippet>768</a>    }
+<a href=#769 id=769 data-nosnippet>769</a>
+<a href=#770 id=770 data-nosnippet>770</a>    <span class="attr">#[test]
+<a href=#771 id=771 data-nosnippet>771</a>    </span><span class="kw">fn </span>quaternion_set_from_rotation_matrix() {
+<a href=#772 id=772 data-nosnippet>772</a>        <span class="comment">// identity
+<a href=#773 id=773 data-nosnippet>773</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#774 id=774 data-nosnippet>774</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>Matrix4::identity());
+<a href=#775 id=775 data-nosnippet>775</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::IDENTITY);
+<a href=#776 id=776 data-nosnippet>776</a>
+<a href=#777 id=777 data-nosnippet>777</a>        <span class="comment">// 90deg about X (trace &gt; 0 branch)
+<a href=#778 id=778 data-nosnippet>778</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#779 id=779 data-nosnippet>779</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>Matrix4::make_rotation_x(std::f32::consts::FRAC_PI_2));
+<a href=#780 id=780 data-nosnippet>780</a>        <span class="kw">let </span>s = sqrt_half();
+<a href=#781 id=781 data-nosnippet>781</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(s, <span class="number">0.0</span>, <span class="number">0.0</span>, s));
+<a href=#782 id=782 data-nosnippet>782</a>
+<a href=#783 id=783 data-nosnippet>783</a>        <span class="comment">// 90deg about Y
+<a href=#784 id=784 data-nosnippet>784</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#785 id=785 data-nosnippet>785</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>Matrix4::make_rotation_y(std::f32::consts::FRAC_PI_2));
+<a href=#786 id=786 data-nosnippet>786</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, s, <span class="number">0.0</span>, s));
+<a href=#787 id=787 data-nosnippet>787</a>
+<a href=#788 id=788 data-nosnippet>788</a>        <span class="comment">// 90deg about Z
+<a href=#789 id=789 data-nosnippet>789</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#790 id=790 data-nosnippet>790</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>Matrix4::make_rotation_z(std::f32::consts::FRAC_PI_2));
+<a href=#791 id=791 data-nosnippet>791</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, s, s));
+<a href=#792 id=792 data-nosnippet>792</a>
+<a href=#793 id=793 data-nosnippet>793</a>        <span class="comment">// 180deg about X: diag(1,-1,-1), trace = -1 -&gt; m11 branch
+<a href=#794 id=794 data-nosnippet>794</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>m = Matrix4::identity();
+<a href=#795 id=795 data-nosnippet>795</a>        m.set(
+<a href=#796 id=796 data-nosnippet>796</a>            <span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>,
+<a href=#797 id=797 data-nosnippet>797</a>        );
+<a href=#798 id=798 data-nosnippet>798</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#799 id=799 data-nosnippet>799</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>m);
+<a href=#800 id=800 data-nosnippet>800</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#801 id=801 data-nosnippet>801</a>
+<a href=#802 id=802 data-nosnippet>802</a>        <span class="comment">// 180deg about Y: diag(-1,1,-1) -&gt; m22 branch
+<a href=#803 id=803 data-nosnippet>803</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>m = Matrix4::identity();
+<a href=#804 id=804 data-nosnippet>804</a>        m.set(
+<a href=#805 id=805 data-nosnippet>805</a>            -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>,
+<a href=#806 id=806 data-nosnippet>806</a>        );
+<a href=#807 id=807 data-nosnippet>807</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#808 id=808 data-nosnippet>808</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>m);
+<a href=#809 id=809 data-nosnippet>809</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#810 id=810 data-nosnippet>810</a>
+<a href=#811 id=811 data-nosnippet>811</a>        <span class="comment">// 180deg about Z: diag(-1,-1,1) -&gt; else branch
+<a href=#812 id=812 data-nosnippet>812</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>m = Matrix4::identity();
+<a href=#813 id=813 data-nosnippet>813</a>        m.set(
+<a href=#814 id=814 data-nosnippet>814</a>            -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>,
+<a href=#815 id=815 data-nosnippet>815</a>        );
+<a href=#816 id=816 data-nosnippet>816</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#817 id=817 data-nosnippet>817</a>        q.set_from_rotation_matrix(<span class="kw-2">&amp;</span>m);
+<a href=#818 id=818 data-nosnippet>818</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>));
+<a href=#819 id=819 data-nosnippet>819</a>    }
+<a href=#820 id=820 data-nosnippet>820</a>
+<a href=#821 id=821 data-nosnippet>821</a>    <span class="attr">#[test]
+<a href=#822 id=822 data-nosnippet>822</a>    </span><span class="kw">fn </span>quaternion_slerp() {
+<a href=#823 id=823 data-nosnippet>823</a>        <span class="kw">let </span>qa = Quaternion::IDENTITY;
+<a href=#824 id=824 data-nosnippet>824</a>        <span class="kw">let </span>qb =
+<a href=#825 id=825 data-nosnippet>825</a>            Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>), std::f32::consts::FRAC_PI_2);
+<a href=#826 id=826 data-nosnippet>826</a>
+<a href=#827 id=827 data-nosnippet>827</a>        <span class="comment">// t = 0 and t = 1 are the endpoints
+<a href=#828 id=828 data-nosnippet>828</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#829 id=829 data-nosnippet>829</a>        q.slerp(<span class="kw-2">&amp;</span>qb, <span class="number">0.0</span>);
+<a href=#830 id=830 data-nosnippet>830</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>qa);
+<a href=#831 id=831 data-nosnippet>831</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#832 id=832 data-nosnippet>832</a>        q.slerp(<span class="kw-2">&amp;</span>qb, <span class="number">1.0</span>);
+<a href=#833 id=833 data-nosnippet>833</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>qb);
+<a href=#834 id=834 data-nosnippet>834</a>
+<a href=#835 id=835 data-nosnippet>835</a>        <span class="comment">// t = 0.5 is the halfway rotation (45deg about Z, i.e. half-angle 22.5deg)
+<a href=#836 id=836 data-nosnippet>836</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#837 id=837 data-nosnippet>837</a>        q.slerp(<span class="kw-2">&amp;</span>qb, <span class="number">0.5</span>);
+<a href=#838 id=838 data-nosnippet>838</a>        <span class="kw">let </span>(s, c) = (
+<a href=#839 id=839 data-nosnippet>839</a>            std::f32::consts::FRAC_PI_8.sin(),
+<a href=#840 id=840 data-nosnippet>840</a>            std::f32::consts::FRAC_PI_8.cos(),
+<a href=#841 id=841 data-nosnippet>841</a>        );
+<a href=#842 id=842 data-nosnippet>842</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, s, c));
+<a href=#843 id=843 data-nosnippet>843</a>        <span class="comment">// and it stays unit length
+<a href=#844 id=844 data-nosnippet>844</a>        </span><span class="macro">assert!</span>(close(q.length(), <span class="number">1.0</span>));
+<a href=#845 id=845 data-nosnippet>845</a>
+<a href=#846 id=846 data-nosnippet>846</a>        <span class="comment">// antipodal target (dot &lt; 0) takes the shortest arc
+<a href=#847 id=847 data-nosnippet>847</a>        </span><span class="kw">let </span>qb_neg = Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, -sqrt_half(), -sqrt_half());
+<a href=#848 id=848 data-nosnippet>848</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#849 id=849 data-nosnippet>849</a>        q.slerp(<span class="kw-2">&amp;</span>qb_neg, <span class="number">0.5</span>);
+<a href=#850 id=850 data-nosnippet>850</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, s, c));
+<a href=#851 id=851 data-nosnippet>851</a>
+<a href=#852 id=852 data-nosnippet>852</a>        <span class="comment">// near-identical quaternions use the lerp+normalize fallback
+<a href=#853 id=853 data-nosnippet>853</a>        // (dot = cos(0.025) ~ 0.99969 &gt;= 0.9995). `angle_to` is ill-conditioned
+<a href=#854 id=854 data-nosnippet>854</a>        // near zero in f32, so check a robust range around the halfway angle.
+<a href=#855 id=855 data-nosnippet>855</a>        </span><span class="kw">let </span>qb_small = Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>), <span class="number">0.05</span>);
+<a href=#856 id=856 data-nosnippet>856</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#857 id=857 data-nosnippet>857</a>        q.slerp(<span class="kw-2">&amp;</span>qb_small, <span class="number">0.5</span>);
+<a href=#858 id=858 data-nosnippet>858</a>        <span class="kw">let </span>angle = q.angle_to(<span class="kw-2">&amp;</span>Quaternion::IDENTITY);
+<a href=#859 id=859 data-nosnippet>859</a>        <span class="macro">assert!</span>(angle &gt; <span class="number">0.024 </span>&amp;&amp; angle &lt; <span class="number">0.026</span>, <span class="string">"angle {angle}"</span>);
+<a href=#860 id=860 data-nosnippet>860</a>        <span class="macro">assert!</span>(close(q.length(), <span class="number">1.0</span>));
+<a href=#861 id=861 data-nosnippet>861</a>
+<a href=#862 id=862 data-nosnippet>862</a>        <span class="comment">// slerp_quaternions(qa, qb, t) == copy(qa).slerp(qb, t)
+<a href=#863 id=863 data-nosnippet>863</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q1 = Quaternion::default();
+<a href=#864 id=864 data-nosnippet>864</a>        q1.slerp_quaternions(<span class="kw-2">&amp;</span>qa, <span class="kw-2">&amp;</span>qb, <span class="number">0.25</span>);
+<a href=#865 id=865 data-nosnippet>865</a>        <span class="kw">let </span><span class="kw-2">mut </span>q2 = qa;
+<a href=#866 id=866 data-nosnippet>866</a>        q2.slerp(<span class="kw-2">&amp;</span>qb, <span class="number">0.25</span>);
+<a href=#867 id=867 data-nosnippet>867</a>        assert_close(<span class="kw-2">&amp;</span>q1, <span class="kw-2">&amp;</span>q2);
+<a href=#868 id=868 data-nosnippet>868</a>    }
+<a href=#869 id=869 data-nosnippet>869</a>
+<a href=#870 id=870 data-nosnippet>870</a>    <span class="attr">#[test]
+<a href=#871 id=871 data-nosnippet>871</a>    </span><span class="kw">fn </span>quaternion_multiply_order() {
+<a href=#872 id=872 data-nosnippet>872</a>        <span class="kw">let </span>s = sqrt_half();
+<a href=#873 id=873 data-nosnippet>873</a>        <span class="comment">// 90deg about X, then 90deg about Y
+<a href=#874 id=874 data-nosnippet>874</a>        </span><span class="kw">let </span>qx = Quaternion::new(s, <span class="number">0.0</span>, <span class="number">0.0</span>, s);
+<a href=#875 id=875 data-nosnippet>875</a>        <span class="kw">let </span>qy = Quaternion::new(<span class="number">0.0</span>, s, <span class="number">0.0</span>, s);
+<a href=#876 id=876 data-nosnippet>876</a>
+<a href=#877 id=877 data-nosnippet>877</a>        <span class="comment">// Hamilton product qx * qy = (0.5, 0.5, 0.5, 0.5)
+<a href=#878 id=878 data-nosnippet>878</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qx;
+<a href=#879 id=879 data-nosnippet>879</a>        q.multiply(<span class="kw-2">&amp;</span>qy);
+<a href=#880 id=880 data-nosnippet>880</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>));
+<a href=#881 id=881 data-nosnippet>881</a>
+<a href=#882 id=882 data-nosnippet>882</a>        <span class="comment">// premultiply: qy * qx = (0.5, 0.5, -0.5, 0.5) -- NOT commutative
+<a href=#883 id=883 data-nosnippet>883</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qx;
+<a href=#884 id=884 data-nosnippet>884</a>        q.premultiply(<span class="kw-2">&amp;</span>qy);
+<a href=#885 id=885 data-nosnippet>885</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, -<span class="number">0.5</span>, <span class="number">0.5</span>));
+<a href=#886 id=886 data-nosnippet>886</a>
+<a href=#887 id=887 data-nosnippet>887</a>        <span class="comment">// multiply_quaternions(a, b) computes a * b
+<a href=#888 id=888 data-nosnippet>888</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#889 id=889 data-nosnippet>889</a>        q.multiply_quaternions(<span class="kw-2">&amp;</span>qx, <span class="kw-2">&amp;</span>qy);
+<a href=#890 id=890 data-nosnippet>890</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>));
+<a href=#891 id=891 data-nosnippet>891</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#892 id=892 data-nosnippet>892</a>        q.multiply_quaternions(<span class="kw-2">&amp;</span>qy, <span class="kw-2">&amp;</span>qx);
+<a href=#893 id=893 data-nosnippet>893</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, -<span class="number">0.5</span>, <span class="number">0.5</span>));
+<a href=#894 id=894 data-nosnippet>894</a>
+<a href=#895 id=895 data-nosnippet>895</a>        <span class="comment">// Rotation composition: (qx * qy) applied to v equals qy first, then qx.
+<a href=#896 id=896 data-nosnippet>896</a>        </span><span class="kw">let </span>v = Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>);
+<a href=#897 id=897 data-nosnippet>897</a>        <span class="kw">let </span>qxy = {
+<a href=#898 id=898 data-nosnippet>898</a>            <span class="kw">let </span><span class="kw-2">mut </span>q = qx;
+<a href=#899 id=899 data-nosnippet>899</a>            q.multiply(<span class="kw-2">&amp;</span>qy);
+<a href=#900 id=900 data-nosnippet>900</a>            q
+<a href=#901 id=901 data-nosnippet>901</a>        };
+<a href=#902 id=902 data-nosnippet>902</a>        <span class="kw">let </span>direct = rotate_vector(<span class="kw-2">&amp;</span>qxy, <span class="kw-2">&amp;</span>v);
+<a href=#903 id=903 data-nosnippet>903</a>        <span class="kw">let </span>step1 = rotate_vector(<span class="kw-2">&amp;</span>qy, <span class="kw-2">&amp;</span>v);
+<a href=#904 id=904 data-nosnippet>904</a>        <span class="kw">let </span>step2 = rotate_vector(<span class="kw-2">&amp;</span>qx, <span class="kw-2">&amp;</span>step1);
+<a href=#905 id=905 data-nosnippet>905</a>        <span class="macro">assert!</span>(
+<a href=#906 id=906 data-nosnippet>906</a>            close(direct.x, step2.x) &amp;&amp; close(direct.y, step2.y) &amp;&amp; close(direct.z, step2.z),
+<a href=#907 id=907 data-nosnippet>907</a>            <span class="string">"composition mismatch: {direct:?} vs {step2:?}"
+<a href=#908 id=908 data-nosnippet>908</a>        </span>);
+<a href=#909 id=909 data-nosnippet>909</a>    }
+<a href=#910 id=910 data-nosnippet>910</a>
+<a href=#911 id=911 data-nosnippet>911</a>    <span class="attr">#[test]
+<a href=#912 id=912 data-nosnippet>912</a>    </span><span class="kw">fn </span>quaternion_equals_epsilon_1e6() {
+<a href=#913 id=913 data-nosnippet>913</a>        <span class="kw">let </span>a = Quaternion::new(<span class="number">0.1</span>, <span class="number">0.2</span>, <span class="number">0.3</span>, <span class="number">0.4</span>);
+<a href=#914 id=914 data-nosnippet>914</a>        <span class="kw">let </span>b = Quaternion::new(<span class="number">0.1</span>, <span class="number">0.2</span>, <span class="number">0.3</span>, <span class="number">0.4</span>);
+<a href=#915 id=915 data-nosnippet>915</a>        <span class="macro">assert!</span>(a.equals(<span class="kw-2">&amp;</span>b));
+<a href=#916 id=916 data-nosnippet>916</a>
+<a href=#917 id=917 data-nosnippet>917</a>        <span class="comment">// each component within 1e-6 -&gt; equal
+<a href=#918 id=918 data-nosnippet>918</a>        </span><span class="kw">let </span>c = Quaternion::new(<span class="number">0.1 </span>+ <span class="number">1e-7</span>, <span class="number">0.2 </span>- <span class="number">1e-7</span>, <span class="number">0.3 </span>+ <span class="number">1e-7</span>, <span class="number">0.4 </span>- <span class="number">1e-7</span>);
+<a href=#919 id=919 data-nosnippet>919</a>        <span class="macro">assert!</span>(a.equals(<span class="kw-2">&amp;</span>c));
+<a href=#920 id=920 data-nosnippet>920</a>
+<a href=#921 id=921 data-nosnippet>921</a>        <span class="comment">// any component beyond 1e-6 -&gt; not equal
+<a href=#922 id=922 data-nosnippet>922</a>        </span><span class="kw">let </span>d = Quaternion::new(<span class="number">0.1 </span>+ <span class="number">1e-5</span>, <span class="number">0.2</span>, <span class="number">0.3</span>, <span class="number">0.4</span>);
+<a href=#923 id=923 data-nosnippet>923</a>        <span class="macro">assert!</span>(!a.equals(<span class="kw-2">&amp;</span>d));
+<a href=#924 id=924 data-nosnippet>924</a>        <span class="kw">let </span>e = Quaternion::new(<span class="number">0.1</span>, <span class="number">0.2 </span>+ <span class="number">1e-5</span>, <span class="number">0.3</span>, <span class="number">0.4</span>);
+<a href=#925 id=925 data-nosnippet>925</a>        <span class="macro">assert!</span>(!a.equals(<span class="kw-2">&amp;</span>e));
+<a href=#926 id=926 data-nosnippet>926</a>        <span class="kw">let </span>f = Quaternion::new(<span class="number">0.1</span>, <span class="number">0.2</span>, <span class="number">0.3 </span>+ <span class="number">1e-5</span>, <span class="number">0.4</span>);
+<a href=#927 id=927 data-nosnippet>927</a>        <span class="macro">assert!</span>(!a.equals(<span class="kw-2">&amp;</span>f));
+<a href=#928 id=928 data-nosnippet>928</a>        <span class="kw">let </span>g = Quaternion::new(<span class="number">0.1</span>, <span class="number">0.2</span>, <span class="number">0.3</span>, <span class="number">0.4 </span>+ <span class="number">1e-5</span>);
+<a href=#929 id=929 data-nosnippet>929</a>        <span class="macro">assert!</span>(!a.equals(<span class="kw-2">&amp;</span>g));
+<a href=#930 id=930 data-nosnippet>930</a>
+<a href=#931 id=931 data-nosnippet>931</a>        <span class="comment">// NaN never equals anything (abs(NaN) &lt;= eps is false)
+<a href=#932 id=932 data-nosnippet>932</a>        </span><span class="kw">let </span>nan = Quaternion::new(f32::NAN, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>);
+<a href=#933 id=933 data-nosnippet>933</a>        <span class="macro">assert!</span>(!a.equals(<span class="kw-2">&amp;</span>nan));
+<a href=#934 id=934 data-nosnippet>934</a>
+<a href=#935 id=935 data-nosnippet>935</a>        <span class="comment">// PartialEq remains exact (derive), equals is the epsilon version
+<a href=#936 id=936 data-nosnippet>936</a>        </span><span class="macro">assert_ne!</span>(a, c);
+<a href=#937 id=937 data-nosnippet>937</a>    }
+<a href=#938 id=938 data-nosnippet>938</a>
+<a href=#939 id=939 data-nosnippet>939</a>    <span class="attr">#[test]
+<a href=#940 id=940 data-nosnippet>940</a>    </span><span class="kw">fn </span>quaternion_set_from_unit_vectors() {
+<a href=#941 id=941 data-nosnippet>941</a>        <span class="comment">// X -&gt; Y is a 90deg rotation about Z
+<a href=#942 id=942 data-nosnippet>942</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#943 id=943 data-nosnippet>943</a>        q.set_from_unit_vectors(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>), <span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>));
+<a href=#944 id=944 data-nosnippet>944</a>        <span class="kw">let </span>s = sqrt_half();
+<a href=#945 id=945 data-nosnippet>945</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, s, s));
+<a href=#946 id=946 data-nosnippet>946</a>
+<a href=#947 id=947 data-nosnippet>947</a>        <span class="comment">// same vector -&gt; identity
+<a href=#948 id=948 data-nosnippet>948</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#949 id=949 data-nosnippet>949</a>        q.set_from_unit_vectors(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>), <span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#950 id=950 data-nosnippet>950</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::IDENTITY);
+<a href=#951 id=951 data-nosnippet>951</a>
+<a href=#952 id=952 data-nosnippet>952</a>        <span class="comment">// opposite vectors: |x| &gt; |z| branch -&gt; 180deg about Y
+<a href=#953 id=953 data-nosnippet>953</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#954 id=954 data-nosnippet>954</a>        q.set_from_unit_vectors(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>), <span class="kw-2">&amp;</span>Vector3::new(-<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#955 id=955 data-nosnippet>955</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#956 id=956 data-nosnippet>956</a>
+<a href=#957 id=957 data-nosnippet>957</a>        <span class="comment">// opposite vectors: else branch -&gt; 180deg about -Y
+<a href=#958 id=958 data-nosnippet>958</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#959 id=959 data-nosnippet>959</a>        q.set_from_unit_vectors(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>), <span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, -<span class="number">1.0</span>));
+<a href=#960 id=960 data-nosnippet>960</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, -<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#961 id=961 data-nosnippet>961</a>
+<a href=#962 id=962 data-nosnippet>962</a>        <span class="comment">// X -&gt; Z
+<a href=#963 id=963 data-nosnippet>963</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#964 id=964 data-nosnippet>964</a>        q.set_from_unit_vectors(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>), <span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>));
+<a href=#965 id=965 data-nosnippet>965</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, -s, <span class="number">0.0</span>, s));
+<a href=#966 id=966 data-nosnippet>966</a>
+<a href=#967 id=967 data-nosnippet>967</a>        <span class="comment">// The resulting quaternion actually maps v_from to v_to.
+<a href=#968 id=968 data-nosnippet>968</a>        </span><span class="kw">let </span>vf = Vector3::new(<span class="number">0.6</span>, <span class="number">0.8</span>, <span class="number">0.0</span>);
+<a href=#969 id=969 data-nosnippet>969</a>        <span class="kw">let </span>vt = Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#970 id=970 data-nosnippet>970</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::default();
+<a href=#971 id=971 data-nosnippet>971</a>        q.set_from_unit_vectors(<span class="kw-2">&amp;</span>vf, <span class="kw-2">&amp;</span>vt);
+<a href=#972 id=972 data-nosnippet>972</a>        <span class="kw">let </span>got = rotate_vector(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>vf);
+<a href=#973 id=973 data-nosnippet>973</a>        <span class="macro">assert!</span>(close(got.x, vt.x) &amp;&amp; close(got.y, vt.y) &amp;&amp; close(got.z, vt.z));
+<a href=#974 id=974 data-nosnippet>974</a>    }
+<a href=#975 id=975 data-nosnippet>975</a>
+<a href=#976 id=976 data-nosnippet>976</a>    <span class="attr">#[test]
+<a href=#977 id=977 data-nosnippet>977</a>    </span><span class="kw">fn </span>quaternion_normalize_length_dot() {
+<a href=#978 id=978 data-nosnippet>978</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::new(<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>);
+<a href=#979 id=979 data-nosnippet>979</a>        <span class="macro">assert!</span>(close(q.length(), <span class="number">2.0</span>));
+<a href=#980 id=980 data-nosnippet>980</a>        <span class="macro">assert!</span>(close(q.length_sq(), <span class="number">4.0</span>));
+<a href=#981 id=981 data-nosnippet>981</a>        q.normalize();
+<a href=#982 id=982 data-nosnippet>982</a>        <span class="macro">assert!</span>(close(q.length(), <span class="number">1.0</span>));
+<a href=#983 id=983 data-nosnippet>983</a>        <span class="macro">assert!</span>(close(q.x, <span class="number">0.5</span>));
+<a href=#984 id=984 data-nosnippet>984</a>
+<a href=#985 id=985 data-nosnippet>985</a>        <span class="comment">// zero quaternion normalizes to identity (JS guard)
+<a href=#986 id=986 data-nosnippet>986</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>z = Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>);
+<a href=#987 id=987 data-nosnippet>987</a>        z.normalize();
+<a href=#988 id=988 data-nosnippet>988</a>        <span class="macro">assert_eq!</span>(z, Quaternion::IDENTITY);
+<a href=#989 id=989 data-nosnippet>989</a>
+<a href=#990 id=990 data-nosnippet>990</a>        <span class="kw">let </span>a = Quaternion::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">4.0</span>);
+<a href=#991 id=991 data-nosnippet>991</a>        <span class="kw">let </span>b = Quaternion::new(<span class="number">5.0</span>, <span class="number">6.0</span>, <span class="number">7.0</span>, <span class="number">8.0</span>);
+<a href=#992 id=992 data-nosnippet>992</a>        <span class="macro">assert!</span>(close(
+<a href=#993 id=993 data-nosnippet>993</a>            a.dot(<span class="kw-2">&amp;</span>b),
+<a href=#994 id=994 data-nosnippet>994</a>            <span class="number">1.0 </span>* <span class="number">5.0 </span>+ <span class="number">2.0 </span>* <span class="number">6.0 </span>+ <span class="number">3.0 </span>* <span class="number">7.0 </span>+ <span class="number">4.0 </span>* <span class="number">8.0
+<a href=#995 id=995 data-nosnippet>995</a>        </span>));
+<a href=#996 id=996 data-nosnippet>996</a>    }
+<a href=#997 id=997 data-nosnippet>997</a>
+<a href=#998 id=998 data-nosnippet>998</a>    <span class="attr">#[test]
+<a href=#999 id=999 data-nosnippet>999</a>    </span><span class="kw">fn </span>quaternion_conjugate_invert() {
+<a href=#1000 id=1000 data-nosnippet>1000</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">4.0</span>);
+<a href=#1001 id=1001 data-nosnippet>1001</a>        q.conjugate();
+<a href=#1002 id=1002 data-nosnippet>1002</a>        <span class="macro">assert_eq!</span>(q.to_array(), [-<span class="number">1.0</span>, -<span class="number">2.0</span>, -<span class="number">3.0</span>, <span class="number">4.0</span>]);
+<a href=#1003 id=1003 data-nosnippet>1003</a>
+<a href=#1004 id=1004 data-nosnippet>1004</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">4.0</span>);
+<a href=#1005 id=1005 data-nosnippet>1005</a>        q.invert();
+<a href=#1006 id=1006 data-nosnippet>1006</a>        <span class="macro">assert_eq!</span>(q.to_array(), [-<span class="number">1.0</span>, -<span class="number">2.0</span>, -<span class="number">3.0</span>, <span class="number">4.0</span>]);
+<a href=#1007 id=1007 data-nosnippet>1007</a>
+<a href=#1008 id=1008 data-nosnippet>1008</a>        <span class="comment">// unit quaternion: q * q^-1 == identity
+<a href=#1009 id=1009 data-nosnippet>1009</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>), <span class="number">0.7</span>);
+<a href=#1010 id=1010 data-nosnippet>1010</a>        <span class="kw">let </span>qc = {
+<a href=#1011 id=1011 data-nosnippet>1011</a>            <span class="kw">let </span><span class="kw-2">mut </span>c = q;
+<a href=#1012 id=1012 data-nosnippet>1012</a>            c.conjugate();
+<a href=#1013 id=1013 data-nosnippet>1013</a>            c
+<a href=#1014 id=1014 data-nosnippet>1014</a>        };
+<a href=#1015 id=1015 data-nosnippet>1015</a>        q.multiply(<span class="kw-2">&amp;</span>qc);
+<a href=#1016 id=1016 data-nosnippet>1016</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>Quaternion::IDENTITY);
+<a href=#1017 id=1017 data-nosnippet>1017</a>    }
+<a href=#1018 id=1018 data-nosnippet>1018</a>
+<a href=#1019 id=1019 data-nosnippet>1019</a>    <span class="attr">#[test]
+<a href=#1020 id=1020 data-nosnippet>1020</a>    </span><span class="kw">fn </span>quaternion_angle_to_and_rotate_towards() {
+<a href=#1021 id=1021 data-nosnippet>1021</a>        <span class="kw">let </span>qa = Quaternion::IDENTITY;
+<a href=#1022 id=1022 data-nosnippet>1022</a>        <span class="kw">let </span>qb =
+<a href=#1023 id=1023 data-nosnippet>1023</a>            Quaternion::from_axis_angle(<span class="kw-2">&amp;</span>Vector3::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>), std::f32::consts::FRAC_PI_2);
+<a href=#1024 id=1024 data-nosnippet>1024</a>        <span class="macro">assert!</span>(close(qa.angle_to(<span class="kw-2">&amp;</span>qb), std::f32::consts::FRAC_PI_2));
+<a href=#1025 id=1025 data-nosnippet>1025</a>        <span class="macro">assert!</span>(close(qa.angle_to(<span class="kw-2">&amp;</span>qa), <span class="number">0.0</span>));
+<a href=#1026 id=1026 data-nosnippet>1026</a>        <span class="comment">// antipodal quaternions represent the same rotation: angle 0
+<a href=#1027 id=1027 data-nosnippet>1027</a>        </span><span class="kw">let </span>qb_neg = Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, -sqrt_half(), -sqrt_half());
+<a href=#1028 id=1028 data-nosnippet>1028</a>        <span class="macro">assert!</span>(close(qa.angle_to(<span class="kw-2">&amp;</span>qb_neg), std::f32::consts::FRAC_PI_2));
+<a href=#1029 id=1029 data-nosnippet>1029</a>
+<a href=#1030 id=1030 data-nosnippet>1030</a>        <span class="comment">// rotate_towards with a step smaller than the angle
+<a href=#1031 id=1031 data-nosnippet>1031</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#1032 id=1032 data-nosnippet>1032</a>        q.rotate_towards(<span class="kw-2">&amp;</span>qb, std::f32::consts::FRAC_PI_4);
+<a href=#1033 id=1033 data-nosnippet>1033</a>        <span class="macro">assert!</span>(close(q.angle_to(<span class="kw-2">&amp;</span>qa), std::f32::consts::FRAC_PI_4));
+<a href=#1034 id=1034 data-nosnippet>1034</a>
+<a href=#1035 id=1035 data-nosnippet>1035</a>        <span class="comment">// rotate_towards with a huge step lands on the target
+<a href=#1036 id=1036 data-nosnippet>1036</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#1037 id=1037 data-nosnippet>1037</a>        q.rotate_towards(<span class="kw-2">&amp;</span>qb, <span class="number">100.0</span>);
+<a href=#1038 id=1038 data-nosnippet>1038</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>qb);
+<a href=#1039 id=1039 data-nosnippet>1039</a>
+<a href=#1040 id=1040 data-nosnippet>1040</a>        <span class="comment">// rotate_towards with angle 0 is a no-op
+<a href=#1041 id=1041 data-nosnippet>1041</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>q = qa;
+<a href=#1042 id=1042 data-nosnippet>1042</a>        q.rotate_towards(<span class="kw-2">&amp;</span>qa, <span class="number">1.0</span>);
+<a href=#1043 id=1043 data-nosnippet>1043</a>        <span class="macro">assert_eq!</span>(q, qa);
+<a href=#1044 id=1044 data-nosnippet>1044</a>    }
+<a href=#1045 id=1045 data-nosnippet>1045</a>
+<a href=#1046 id=1046 data-nosnippet>1046</a>    <span class="attr">#[test]
+<a href=#1047 id=1047 data-nosnippet>1047</a>    </span><span class="kw">fn </span>quaternion_slerp_flat() {
+<a href=#1048 id=1048 data-nosnippet>1048</a>        <span class="kw">let </span>qa = [<span class="number">0.0f32</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>];
+<a href=#1049 id=1049 data-nosnippet>1049</a>        <span class="kw">let </span>qb = [<span class="number">0.0f32</span>, <span class="number">0.0</span>, sqrt_half(), sqrt_half()];
+<a href=#1050 id=1050 data-nosnippet>1050</a>        <span class="kw">let </span>(s, c) = (
+<a href=#1051 id=1051 data-nosnippet>1051</a>            std::f32::consts::FRAC_PI_8.sin(),
+<a href=#1052 id=1052 data-nosnippet>1052</a>            std::f32::consts::FRAC_PI_8.cos(),
+<a href=#1053 id=1053 data-nosnippet>1053</a>        );
+<a href=#1054 id=1054 data-nosnippet>1054</a>        <span class="kw">let </span><span class="kw-2">mut </span>dst = [<span class="number">0.0f32</span>; <span class="number">4</span>];
+<a href=#1055 id=1055 data-nosnippet>1055</a>        Quaternion::slerp_flat(<span class="kw-2">&amp;mut </span>dst, <span class="number">0</span>, <span class="kw-2">&amp;</span>qa, <span class="number">0</span>, <span class="kw-2">&amp;</span>qb, <span class="number">0</span>, <span class="number">0.5</span>);
+<a href=#1056 id=1056 data-nosnippet>1056</a>        assert_close(
+<a href=#1057 id=1057 data-nosnippet>1057</a>            <span class="kw-2">&amp;</span>Quaternion::from_array(<span class="kw-2">&amp;</span>dst),
+<a href=#1058 id=1058 data-nosnippet>1058</a>            <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, s, c),
+<a href=#1059 id=1059 data-nosnippet>1059</a>        );
+<a href=#1060 id=1060 data-nosnippet>1060</a>
+<a href=#1061 id=1061 data-nosnippet>1061</a>        <span class="comment">// with offsets
+<a href=#1062 id=1062 data-nosnippet>1062</a>        </span><span class="kw">let </span>src0 = [<span class="number">9.0f32</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>];
+<a href=#1063 id=1063 data-nosnippet>1063</a>        <span class="kw">let </span>src1 = [<span class="number">9.0f32</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, sqrt_half(), sqrt_half()];
+<a href=#1064 id=1064 data-nosnippet>1064</a>        <span class="kw">let </span><span class="kw-2">mut </span>dst2 = [<span class="number">0.0f32</span>; <span class="number">6</span>];
+<a href=#1065 id=1065 data-nosnippet>1065</a>        Quaternion::slerp_flat(<span class="kw-2">&amp;mut </span>dst2, <span class="number">2</span>, <span class="kw-2">&amp;</span>src0, <span class="number">1</span>, <span class="kw-2">&amp;</span>src1, <span class="number">1</span>, <span class="number">0.5</span>);
+<a href=#1066 id=1066 data-nosnippet>1066</a>        assert_close(
+<a href=#1067 id=1067 data-nosnippet>1067</a>            <span class="kw-2">&amp;</span>Quaternion::from_array(<span class="kw-2">&amp;</span>dst2[<span class="number">2</span>..]),
+<a href=#1068 id=1068 data-nosnippet>1068</a>            <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, s, c),
+<a href=#1069 id=1069 data-nosnippet>1069</a>        );
+<a href=#1070 id=1070 data-nosnippet>1070</a>
+<a href=#1071 id=1071 data-nosnippet>1071</a>        <span class="comment">// identical inputs are copied through unchanged
+<a href=#1072 id=1072 data-nosnippet>1072</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>dst3 = [<span class="number">0.0f32</span>; <span class="number">4</span>];
+<a href=#1073 id=1073 data-nosnippet>1073</a>        Quaternion::slerp_flat(<span class="kw-2">&amp;mut </span>dst3, <span class="number">0</span>, <span class="kw-2">&amp;</span>qa, <span class="number">0</span>, <span class="kw-2">&amp;</span>qa, <span class="number">0</span>, <span class="number">0.5</span>);
+<a href=#1074 id=1074 data-nosnippet>1074</a>        <span class="macro">assert_eq!</span>(dst3, qa);
+<a href=#1075 id=1075 data-nosnippet>1075</a>    }
+<a href=#1076 id=1076 data-nosnippet>1076</a>
+<a href=#1077 id=1077 data-nosnippet>1077</a>    <span class="attr">#[test]
+<a href=#1078 id=1078 data-nosnippet>1078</a>    </span><span class="kw">fn </span>quaternion_multiply_quaternions_flat() {
+<a href=#1079 id=1079 data-nosnippet>1079</a>        <span class="kw">let </span>s = sqrt_half();
+<a href=#1080 id=1080 data-nosnippet>1080</a>        <span class="kw">let </span>qx = [s, <span class="number">0.0f32</span>, <span class="number">0.0</span>, s];
+<a href=#1081 id=1081 data-nosnippet>1081</a>        <span class="kw">let </span>qy = [<span class="number">0.0f32</span>, s, <span class="number">0.0</span>, s];
+<a href=#1082 id=1082 data-nosnippet>1082</a>        <span class="kw">let </span><span class="kw-2">mut </span>dst = [<span class="number">0.0f32</span>; <span class="number">4</span>];
+<a href=#1083 id=1083 data-nosnippet>1083</a>        Quaternion::multiply_quaternions_flat(<span class="kw-2">&amp;mut </span>dst, <span class="number">0</span>, <span class="kw-2">&amp;</span>qx, <span class="number">0</span>, <span class="kw-2">&amp;</span>qy, <span class="number">0</span>);
+<a href=#1084 id=1084 data-nosnippet>1084</a>        assert_close(
+<a href=#1085 id=1085 data-nosnippet>1085</a>            <span class="kw-2">&amp;</span>Quaternion::from_array(<span class="kw-2">&amp;</span>dst),
+<a href=#1086 id=1086 data-nosnippet>1086</a>            <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>),
+<a href=#1087 id=1087 data-nosnippet>1087</a>        );
+<a href=#1088 id=1088 data-nosnippet>1088</a>
+<a href=#1089 id=1089 data-nosnippet>1089</a>        <span class="comment">// with offsets
+<a href=#1090 id=1090 data-nosnippet>1090</a>        </span><span class="kw">let </span>a = [<span class="number">9.0f32</span>, s, <span class="number">0.0</span>, <span class="number">0.0</span>, s];
+<a href=#1091 id=1091 data-nosnippet>1091</a>        <span class="kw">let </span>b = [<span class="number">9.0f32</span>, <span class="number">0.0f32</span>, s, <span class="number">0.0</span>, s];
+<a href=#1092 id=1092 data-nosnippet>1092</a>        <span class="kw">let </span><span class="kw-2">mut </span>dst2 = [<span class="number">0.0f32</span>; <span class="number">6</span>];
+<a href=#1093 id=1093 data-nosnippet>1093</a>        Quaternion::multiply_quaternions_flat(<span class="kw-2">&amp;mut </span>dst2, <span class="number">2</span>, <span class="kw-2">&amp;</span>a, <span class="number">1</span>, <span class="kw-2">&amp;</span>b, <span class="number">1</span>);
+<a href=#1094 id=1094 data-nosnippet>1094</a>        assert_close(
+<a href=#1095 id=1095 data-nosnippet>1095</a>            <span class="kw-2">&amp;</span>Quaternion::from_array(<span class="kw-2">&amp;</span>dst2[<span class="number">2</span>..]),
+<a href=#1096 id=1096 data-nosnippet>1096</a>            <span class="kw-2">&amp;</span>Quaternion::new(<span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.5</span>),
+<a href=#1097 id=1097 data-nosnippet>1097</a>        );
+<a href=#1098 id=1098 data-nosnippet>1098</a>    }
+<a href=#1099 id=1099 data-nosnippet>1099</a>
+<a href=#1100 id=1100 data-nosnippet>1100</a>    <span class="attr">#[test]
+<a href=#1101 id=1101 data-nosnippet>1101</a>    </span><span class="kw">fn </span>quaternion_from_euler_all_orders() {
+<a href=#1102 id=1102 data-nosnippet>1102</a>        <span class="comment">// Cross-check set_from_euler against make_rotation_from_euler +
+<a href=#1103 id=1103 data-nosnippet>1103</a>        // set_from_rotation_matrix for all six orders.
+<a href=#1104 id=1104 data-nosnippet>1104</a>        </span><span class="kw">let </span>orders = [
+<a href=#1105 id=1105 data-nosnippet>1105</a>            EulerOrder::XYZ,
+<a href=#1106 id=1106 data-nosnippet>1106</a>            EulerOrder::YXZ,
+<a href=#1107 id=1107 data-nosnippet>1107</a>            EulerOrder::ZXY,
+<a href=#1108 id=1108 data-nosnippet>1108</a>            EulerOrder::ZYX,
+<a href=#1109 id=1109 data-nosnippet>1109</a>            EulerOrder::YZX,
+<a href=#1110 id=1110 data-nosnippet>1110</a>            EulerOrder::XZY,
+<a href=#1111 id=1111 data-nosnippet>1111</a>        ];
+<a href=#1112 id=1112 data-nosnippet>1112</a>        <span class="kw">let </span>angles = (<span class="number">0.3f32</span>, -<span class="number">0.7f32</span>, <span class="number">1.1f32</span>);
+<a href=#1113 id=1113 data-nosnippet>1113</a>
+<a href=#1114 id=1114 data-nosnippet>1114</a>        <span class="kw">for </span>order <span class="kw">in </span>orders {
+<a href=#1115 id=1115 data-nosnippet>1115</a>            <span class="kw">let </span>euler = Euler::new(angles.<span class="number">0</span>, angles.<span class="number">1</span>, angles.<span class="number">2</span>, order);
+<a href=#1116 id=1116 data-nosnippet>1116</a>            <span class="kw">let </span>q1 = Quaternion::from_euler(<span class="kw-2">&amp;</span>euler);
+<a href=#1117 id=1117 data-nosnippet>1117</a>
+<a href=#1118 id=1118 data-nosnippet>1118</a>            <span class="kw">let </span>m = Matrix4::make_rotation_from_euler(<span class="kw-2">&amp;</span>euler);
+<a href=#1119 id=1119 data-nosnippet>1119</a>            <span class="kw">let </span><span class="kw-2">mut </span>q2 = Quaternion::default();
+<a href=#1120 id=1120 data-nosnippet>1120</a>            q2.set_from_rotation_matrix(<span class="kw-2">&amp;</span>m);
+<a href=#1121 id=1121 data-nosnippet>1121</a>
+<a href=#1122 id=1122 data-nosnippet>1122</a>            <span class="comment">// q1 and q2 may differ by sign (same rotation); accept either.
+<a href=#1123 id=1123 data-nosnippet>1123</a>            </span><span class="kw">let </span>same = close_quat(<span class="kw-2">&amp;</span>q1, <span class="kw-2">&amp;</span>q2)
+<a href=#1124 id=1124 data-nosnippet>1124</a>                || close_quat(<span class="kw-2">&amp;</span>q1, <span class="kw-2">&amp;</span>Quaternion::new(-q2.x, -q2.y, -q2.z, -q2.w));
+<a href=#1125 id=1125 data-nosnippet>1125</a>            <span class="macro">assert!</span>(same, <span class="string">"order {order:?}: {q1:?} vs {q2:?}"</span>);
+<a href=#1126 id=1126 data-nosnippet>1126</a>        }
+<a href=#1127 id=1127 data-nosnippet>1127</a>    }
+<a href=#1128 id=1128 data-nosnippet>1128</a>
+<a href=#1129 id=1129 data-nosnippet>1129</a>    <span class="attr">#[test]
+<a href=#1130 id=1130 data-nosnippet>1130</a>    </span><span class="kw">fn </span>quaternion_set_from_euler_xyz_exact() {
+<a href=#1131 id=1131 data-nosnippet>1131</a>        <span class="comment">// Known closed form for XYZ with x = y = z = 90deg.
+<a href=#1132 id=1132 data-nosnippet>1132</a>        </span><span class="kw">let </span>euler = Euler::new(
+<a href=#1133 id=1133 data-nosnippet>1133</a>            std::f32::consts::FRAC_PI_2,
+<a href=#1134 id=1134 data-nosnippet>1134</a>            std::f32::consts::FRAC_PI_2,
+<a href=#1135 id=1135 data-nosnippet>1135</a>            std::f32::consts::FRAC_PI_2,
+<a href=#1136 id=1136 data-nosnippet>1136</a>            EulerOrder::XYZ,
+<a href=#1137 id=1137 data-nosnippet>1137</a>        );
+<a href=#1138 id=1138 data-nosnippet>1138</a>        <span class="kw">let </span>q = Quaternion::from_euler(<span class="kw-2">&amp;</span>euler);
+<a href=#1139 id=1139 data-nosnippet>1139</a>        <span class="comment">// c1=c2=c3=s1=s2=s3=sqrt(1/2)
+<a href=#1140 id=1140 data-nosnippet>1140</a>        </span><span class="kw">let </span>h = <span class="number">0.5f32</span>.sqrt();
+<a href=#1141 id=1141 data-nosnippet>1141</a>        <span class="kw">let </span>expected = Quaternion::new(
+<a href=#1142 id=1142 data-nosnippet>1142</a>            h * h * h + h * h * h,
+<a href=#1143 id=1143 data-nosnippet>1143</a>            h * h * h - h * h * h,
+<a href=#1144 id=1144 data-nosnippet>1144</a>            h * h * h + h * h * h,
+<a href=#1145 id=1145 data-nosnippet>1145</a>            h * h * h - h * h * h,
+<a href=#1146 id=1146 data-nosnippet>1146</a>        );
+<a href=#1147 id=1147 data-nosnippet>1147</a>        assert_close(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>expected);
+<a href=#1148 id=1148 data-nosnippet>1148</a>    }
+<a href=#1149 id=1149 data-nosnippet>1149</a>
+<a href=#1150 id=1150 data-nosnippet>1150</a>    <span class="attr">#[test]
+<a href=#1151 id=1151 data-nosnippet>1151</a>    </span><span class="kw">fn </span>quaternion_from_to_array() {
+<a href=#1152 id=1152 data-nosnippet>1152</a>        <span class="kw">let </span>q = Quaternion::new(<span class="number">1.5</span>, -<span class="number">2.0</span>, <span class="number">3.25</span>, <span class="number">4.0</span>);
+<a href=#1153 id=1153 data-nosnippet>1153</a>        <span class="kw">let </span>a = q.to_array();
+<a href=#1154 id=1154 data-nosnippet>1154</a>        <span class="macro">assert_eq!</span>(a, [<span class="number">1.5</span>, -<span class="number">2.0</span>, <span class="number">3.25</span>, <span class="number">4.0</span>]);
+<a href=#1155 id=1155 data-nosnippet>1155</a>        <span class="macro">assert_eq!</span>(Quaternion::from_array(<span class="kw-2">&amp;</span>a), q);
+<a href=#1156 id=1156 data-nosnippet>1156</a>        <span class="macro">assert_eq!</span>(Quaternion::from_slice(<span class="kw-2">&amp;</span>a), q);
+<a href=#1157 id=1157 data-nosnippet>1157</a>
+<a href=#1158 id=1158 data-nosnippet>1158</a>        <span class="kw">let </span>data = [<span class="number">99.0f32</span>, <span class="number">1.5</span>, -<span class="number">2.0</span>, <span class="number">3.25</span>, <span class="number">4.0</span>, <span class="number">99.0</span>];
+<a href=#1159 id=1159 data-nosnippet>1159</a>        <span class="macro">assert_eq!</span>(Quaternion::from_array_with_offset(<span class="kw-2">&amp;</span>data, <span class="number">1</span>), q);
+<a href=#1160 id=1160 data-nosnippet>1160</a>
+<a href=#1161 id=1161 data-nosnippet>1161</a>        <span class="kw">let </span><span class="kw-2">mut </span>out = [<span class="number">7.0f32</span>; <span class="number">8</span>];
+<a href=#1162 id=1162 data-nosnippet>1162</a>        q.copy_into(<span class="kw-2">&amp;mut </span>out, <span class="number">2</span>);
+<a href=#1163 id=1163 data-nosnippet>1163</a>        <span class="macro">assert_eq!</span>(out, [<span class="number">7.0</span>, <span class="number">7.0</span>, <span class="number">1.5</span>, -<span class="number">2.0</span>, <span class="number">3.25</span>, <span class="number">4.0</span>, <span class="number">7.0</span>, <span class="number">7.0</span>]);
+<a href=#1164 id=1164 data-nosnippet>1164</a>    }
+<a href=#1165 id=1165 data-nosnippet>1165</a>
+<a href=#1166 id=1166 data-nosnippet>1166</a>    <span class="attr">#[test]
+<a href=#1167 id=1167 data-nosnippet>1167</a>    </span><span class="kw">fn </span>quaternion_glam_roundtrip() {
+<a href=#1168 id=1168 data-nosnippet>1168</a>        <span class="kw">let </span>q = normalize_q(Quaternion::new(<span class="number">0.1</span>, <span class="number">0.2</span>, <span class="number">0.3</span>, <span class="number">0.4</span>));
+<a href=#1169 id=1169 data-nosnippet>1169</a>        <span class="kw">let </span>g: glam::Quat = q.into();
+<a href=#1170 id=1170 data-nosnippet>1170</a>        <span class="kw">let </span>back: Quaternion = g.into();
+<a href=#1171 id=1171 data-nosnippet>1171</a>        assert_close(<span class="kw-2">&amp;</span>back, <span class="kw-2">&amp;</span>q);
+<a href=#1172 id=1172 data-nosnippet>1172</a>        <span class="comment">// glam identity converts to our identity
+<a href=#1173 id=1173 data-nosnippet>1173</a>        </span><span class="kw">let </span>gi: Quaternion = glam::Quat::IDENTITY.into();
+<a href=#1174 id=1174 data-nosnippet>1174</a>        <span class="macro">assert_eq!</span>(gi, Quaternion::IDENTITY);
+<a href=#1175 id=1175 data-nosnippet>1175</a>    }
+<a href=#1176 id=1176 data-nosnippet>1176</a>
+<a href=#1177 id=1177 data-nosnippet>1177</a>    <span class="attr">#[test]
+<a href=#1178 id=1178 data-nosnippet>1178</a>    </span><span class="kw">fn </span>quaternion_glam_multiply_parity() {
+<a href=#1179 id=1179 data-nosnippet>1179</a>        <span class="comment">// Cross-check multiply_quaternions against glam's quaternion product.
+<a href=#1180 id=1180 data-nosnippet>1180</a>        </span><span class="kw">let </span>a = normalize_q(Quaternion::new(<span class="number">0.3</span>, -<span class="number">0.5</span>, <span class="number">0.7</span>, <span class="number">0.2</span>));
+<a href=#1181 id=1181 data-nosnippet>1181</a>        <span class="kw">let </span>b = normalize_q(Quaternion::new(-<span class="number">0.1</span>, <span class="number">0.4</span>, <span class="number">0.2</span>, <span class="number">0.6</span>));
+<a href=#1182 id=1182 data-nosnippet>1182</a>
+<a href=#1183 id=1183 data-nosnippet>1183</a>        <span class="kw">let </span><span class="kw-2">mut </span>ab = Quaternion::default();
+<a href=#1184 id=1184 data-nosnippet>1184</a>        ab.multiply_quaternions(<span class="kw-2">&amp;</span>a, <span class="kw-2">&amp;</span>b);
+<a href=#1185 id=1185 data-nosnippet>1185</a>        <span class="kw">let </span>ga: glam::Quat = a.into();
+<a href=#1186 id=1186 data-nosnippet>1186</a>        <span class="kw">let </span>gb: glam::Quat = b.into();
+<a href=#1187 id=1187 data-nosnippet>1187</a>        <span class="kw">let </span>gab: glam::Quat = ga * gb;
+<a href=#1188 id=1188 data-nosnippet>1188</a>        <span class="kw">let </span>expected = Quaternion::from(gab);
+<a href=#1189 id=1189 data-nosnippet>1189</a>        assert_close(<span class="kw-2">&amp;</span>ab, <span class="kw-2">&amp;</span>expected);
+<a href=#1190 id=1190 data-nosnippet>1190</a>
+<a href=#1191 id=1191 data-nosnippet>1191</a>        <span class="comment">// slerp parity with glam (midpoint)
+<a href=#1192 id=1192 data-nosnippet>1192</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>mid = Quaternion::default();
+<a href=#1193 id=1193 data-nosnippet>1193</a>        mid.slerp_quaternions(<span class="kw-2">&amp;</span>a, <span class="kw-2">&amp;</span>b, <span class="number">0.5</span>);
+<a href=#1194 id=1194 data-nosnippet>1194</a>        <span class="kw">let </span>gmid = ga.slerp(gb, <span class="number">0.5</span>);
+<a href=#1195 id=1195 data-nosnippet>1195</a>        <span class="kw">let </span>expected = Quaternion::from(gmid);
+<a href=#1196 id=1196 data-nosnippet>1196</a>        <span class="comment">// glam slerp may take the opposite sign; accept either.
+<a href=#1197 id=1197 data-nosnippet>1197</a>        </span><span class="kw">let </span>same = close_quat(<span class="kw-2">&amp;</span>mid, <span class="kw-2">&amp;</span>expected)
+<a href=#1198 id=1198 data-nosnippet>1198</a>            || close_quat(
+<a href=#1199 id=1199 data-nosnippet>1199</a>                <span class="kw-2">&amp;</span>mid,
+<a href=#1200 id=1200 data-nosnippet>1200</a>                <span class="kw-2">&amp;</span>Quaternion::new(-expected.x, -expected.y, -expected.z, -expected.w),
+<a href=#1201 id=1201 data-nosnippet>1201</a>            );
+<a href=#1202 id=1202 data-nosnippet>1202</a>        <span class="macro">assert!</span>(same, <span class="string">"slerp mismatch: {mid:?} vs {expected:?}"</span>);
+<a href=#1203 id=1203 data-nosnippet>1203</a>    }
+<a href=#1204 id=1204 data-nosnippet>1204</a>
+<a href=#1205 id=1205 data-nosnippet>1205</a>    <span class="attr">#[test]
+<a href=#1206 id=1206 data-nosnippet>1206</a>    </span><span class="kw">fn </span>quaternion_pod_layout() {
+<a href=#1207 id=1207 data-nosnippet>1207</a>        <span class="kw">use </span>std::mem::size_of;
+<a href=#1208 id=1208 data-nosnippet>1208</a>        <span class="macro">assert_eq!</span>(size_of::&lt;Quaternion&gt;(), <span class="number">16</span>);
+<a href=#1209 id=1209 data-nosnippet>1209</a>        <span class="macro">assert_eq!</span>(size_of::&lt;Quaternion&gt;(), size_of::&lt;[f32; <span class="number">4</span>]&gt;());
+<a href=#1210 id=1210 data-nosnippet>1210</a>        <span class="kw">let </span>z = Quaternion::zeroed();
+<a href=#1211 id=1211 data-nosnippet>1211</a>        <span class="macro">assert_eq!</span>(z.to_array(), [<span class="number">0.0</span>; <span class="number">4</span>]);
+<a href=#1212 id=1212 data-nosnippet>1212</a>        <span class="kw">let </span>bytes = bytemuck::bytes_of(<span class="kw-2">&amp;</span>Quaternion::IDENTITY);
+<a href=#1213 id=1213 data-nosnippet>1213</a>        <span class="macro">assert_eq!</span>(bytes.len(), <span class="number">16</span>);
+<a href=#1214 id=1214 data-nosnippet>1214</a>    }
+<a href=#1215 id=1215 data-nosnippet>1215</a>
+<a href=#1216 id=1216 data-nosnippet>1216</a>    <span class="attr">#[test]
+<a href=#1217 id=1217 data-nosnippet>1217</a>    </span><span class="kw">fn </span>quaternion_zeroed_and_default_are_distinct() {
+<a href=#1218 id=1218 data-nosnippet>1218</a>        <span class="macro">assert_eq!</span>(Quaternion::default(), Quaternion::IDENTITY);
+<a href=#1219 id=1219 data-nosnippet>1219</a>        <span class="macro">assert_eq!</span>(Quaternion::zeroed(), Quaternion::new(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>));
+<a href=#1220 id=1220 data-nosnippet>1220</a>    }
+<a href=#1221 id=1221 data-nosnippet>1221</a>}
+</code></pre></div></section></main></body></html>

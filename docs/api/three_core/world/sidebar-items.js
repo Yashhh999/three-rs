@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["LightKind"],"struct":["DirtyFlags","Light","Mesh","ShadowConfig","World"],"trait":["Resource"]};

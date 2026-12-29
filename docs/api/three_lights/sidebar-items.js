@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["VERSION"],"mod":["ambient_light","directional_light","directional_shadow","hemisphere_light","light","light_probe","point_light","point_shadow","prelude","rect_area_light","shadow","shadow_map","spot_light","spot_shadow"]};

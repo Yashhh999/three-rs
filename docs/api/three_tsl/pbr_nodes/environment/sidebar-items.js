@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["apply_indirect_coverage","bent_normal_view","get_sh_irradiance_at","irradiance_direction","radiance_direction","radiance_direction_from_reflection","reflection_direction","retro_radiance_direction","transform_direction"]};

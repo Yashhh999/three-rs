@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["VERSION"],"mod":["box2","box3","color","color_management","cylindrical","euler","frustum","frustum_array","interpolant","line3","math_utils","matrix2","matrix3","matrix4","plane","prelude","quaternion","ray","sphere","spherical","spherical_harmonics3","triangle","vector2","vector3","vector4"]};

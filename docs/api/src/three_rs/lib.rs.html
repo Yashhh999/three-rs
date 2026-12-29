@@ -1,0 +1,51 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates\three-rs\src\lib.rs`."><title>lib.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">three_rs/</div>lib.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-2"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! # three-rs
+<a href=#2 id=2 data-nosnippet>2</a>//!
+<a href=#3 id=3 data-nosnippet>3</a>//! A high-performance, 1:1 Rust + `wgpu` rewrite of
+<a href=#4 id=4 data-nosnippet>4</a>//! [Three.js](https://github.com/mrdoob/three.js) r188 — math, scene graph,
+<a href=#5 id=5 data-nosnippet>5</a>//! geometries, materials, lights, animation, the TSL shading-language compiler,
+<a href=#6 id=6 data-nosnippet>6</a>//! the WebGPU renderer, loaders, and addons.
+<a href=#7 id=7 data-nosnippet>7</a>//!
+<a href=#8 id=8 data-nosnippet>8</a>//! This umbrella crate re-exports the complete public API of the individual
+<a href=#9 id=9 data-nosnippet>9</a>//! `three-*` workspace crates, so downstream code can depend on a single
+<a href=#10 id=10 data-nosnippet>10</a>//! `three-rs` crate:
+<a href=#11 id=11 data-nosnippet>11</a>//!
+<a href=#12 id=12 data-nosnippet>12</a>//! * [`three_math`] — vectors, matrices, quaternions, Euler angles, boxes,
+<a href=#13 id=13 data-nosnippet>13</a>//!   spheres, frusta, rays, planes, triangles, spherical harmonics, colors
+<a href=#14 id=14 data-nosnippet>14</a>//! * [`three_core`] — generational-arena scene graph and core runtime
+<a href=#15 id=15 data-nosnippet>15</a>//!   (`World`, `Object3D`, `Scene`, cameras, `Raycaster`, `Clock`, ...)
+<a href=#16 id=16 data-nosnippet>16</a>//! * [`three_geometries`] — `BufferGeometry` / `BufferAttribute` plus every
+<a href=#17 id=17 data-nosnippet>17</a>//!   built-in geometry
+<a href=#18 id=18 data-nosnippet>18</a>//! * [`three_materials`] — every material and texture class
+<a href=#19 id=19 data-nosnippet>19</a>//! * [`three_lights`] — light sources and shadow mapping
+<a href=#20 id=20 data-nosnippet>20</a>//! * [`three_animation`] — animation system, `Skeleton`, `Bone`, keyframe tracks
+<a href=#21 id=21 data-nosnippet>21</a>//! * [`three_tsl`] — Three.js Shading Language (TSL) node-graph compiler
+<a href=#22 id=22 data-nosnippet>22</a>//! * [`three_wgpu`] — the `wgpu` WebGPU renderer backend
+<a href=#23 id=23 data-nosnippet>23</a>//! * [`three_loaders`] — asset loaders ported from `examples/jsm/loaders/*`
+<a href=#24 id=24 data-nosnippet>24</a>//! * [`three_addons`] — official addons ported from `examples/jsm/*`
+<a href=#25 id=25 data-nosnippet>25</a>//!
+<a href=#26 id=26 data-nosnippet>26</a>//! ```
+<a href=#27 id=27 data-nosnippet>27</a>//! use three_rs::Vector3;
+<a href=#28 id=28 data-nosnippet>28</a>//!
+<a href=#29 id=29 data-nosnippet>29</a>//! let v = Vector3::new(1.0, 2.0, 3.0);
+<a href=#30 id=30 data-nosnippet>30</a>//! assert_eq!(v.x, 1.0);
+<a href=#31 id=31 data-nosnippet>31</a>//! ```
+<a href=#32 id=32 data-nosnippet>32</a>
+<a href=#33 id=33 data-nosnippet>33</a></span><span class="comment">// Glob re-exports of the 10 `three-*` crates inevitably collide on names that
+<a href=#34 id=34 data-nosnippet>34</a>// several crates export (e.g. `VERSION`, `prelude`, `clamp`, `Shader`); the
+<a href=#35 id=35 data-nosnippet>35</a>// ambiguous names are simply not reachable through the umbrella. Silence the
+<a href=#36 id=36 data-nosnippet>36</a>// lint group so the umbrella builds warning-free, matching the convention used
+<a href=#37 id=37 data-nosnippet>37</a>// by the individual crates' own glob re-exports.
+<a href=#38 id=38 data-nosnippet>38</a></span><span class="attr">#![allow(unused_imports)]
+<a href=#39 id=39 data-nosnippet>39</a>#![allow(ambiguous_glob_reexports)]
+<a href=#40 id=40 data-nosnippet>40</a>
+<a href=#41 id=41 data-nosnippet>41</a></span><span class="kw">pub use </span>three_math::<span class="kw-2">*</span>;
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">pub use </span>three_core::<span class="kw-2">*</span>;
+<a href=#43 id=43 data-nosnippet>43</a><span class="kw">pub use </span>three_geometries::<span class="kw-2">*</span>;
+<a href=#44 id=44 data-nosnippet>44</a><span class="kw">pub use </span>three_materials::<span class="kw-2">*</span>;
+<a href=#45 id=45 data-nosnippet>45</a><span class="kw">pub use </span>three_lights::<span class="kw-2">*</span>;
+<a href=#46 id=46 data-nosnippet>46</a><span class="kw">pub use </span>three_animation::<span class="kw-2">*</span>;
+<a href=#47 id=47 data-nosnippet>47</a><span class="kw">pub use </span>three_tsl::<span class="kw-2">*</span>;
+<a href=#48 id=48 data-nosnippet>48</a><span class="kw">pub use </span>three_wgpu::<span class="kw-2">*</span>;
+<a href=#49 id=49 data-nosnippet>49</a><span class="kw">pub use </span>three_loaders::<span class="kw-2">*</span>;
+<a href=#50 id=50 data-nosnippet>50</a><span class="kw">pub use </span>three_addons::<span class="kw-2">*</span>;
+</code></pre></div></section></main></body></html>

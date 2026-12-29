@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The split-sum IBL function library (WGSL)."><title>IBL_WGSL in three_tsl::pbr_nodes - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_tsl" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc constant"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">IBL_WGSL</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_tsl/index.html">three_<wbr>tsl</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><div id="rustdoc-modnav"><h2><a href="index.html">In three_<wbr>tsl::<wbr>pbr_<wbr>nodes</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_tsl</a>::<wbr><a href="index.html">pbr_nodes</a></div><h1>Constant <span class="constant">IBL_<wbr>WGSL</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_tsl/pbr_nodes.rs.html#4661-4739">Source</a> </span></div><pre class="rust item-decl"><code>pub const IBL_WGSL: &amp;<a class="primitive" href="https://doc.rust-lang.org/1.100.1/std/primitive.str.html">str</a> = r&quot;fn dfg_lut(roughness: f32, dot_nv: f32) -&gt; vec2&lt;f32&gt; {
+    let u = clamp(roughness, 0.0, 1.0);
+    let v = clamp(dot_nv, 0.0, 1.0);
+    let x = u * 16.0 - 0.5;
+    let y = v * 16.0 - 0.5;
+    let x0 = floor(x);
+    let y0 = floor(y);
+    let fx = x - x0;
+    let fy = y - y0;
+    let x0i = u32(clamp(x0, 0.0, 15.0));
+    let y0i = u32(clamp(y0, 0.0, 15.0));
+    let x1i = u32(clamp(x0 + 1.0, 0.0, 15.0));
+    let y1i = u32(clamp(y0 + 1.0, 0.0, 15.0));
+    let t00 = unpack2x16float(DFG_LUT[y0i * 16u + x0i]);
+    let t10 = unpack2x16float(DFG_LUT[y0i * 16u + x1i]);
+    let t01 = unpack2x16float(DFG_LUT[y1i * 16u + x0i]);
+    let t11 = unpack2x16float(DFG_LUT[y1i * 16u + x1i]);
+    return mix(mix(t00, t10, fx), mix(t01, t11, fx), fy);
+}
+
+fn environment_brdf(dot_nv: f32, specular_color: vec3&lt;f32&gt;, specular_f90: f32, roughness: f32) -&gt; vec3&lt;f32&gt; {
+    let fab = dfg_lut(roughness, dot_nv);
+    return specular_color * fab.x + vec3&lt;f32&gt;(specular_f90 * fab.y);
+}
+
+fn environment_brdf_multiscattering(specular_color: vec3&lt;f32&gt;, specular_f90: f32, dfg: vec2&lt;f32&gt;) -&gt; vec3&lt;f32&gt; {
+    let fss_ess = specular_color * dfg.x + vec3&lt;f32&gt;(specular_f90 * dfg.y);
+    let ess = dfg.x + dfg.y;
+    let ems = 1.0 - ess;
+    let favg = specular_color + (vec3&lt;f32&gt;(1.0) - specular_color) * 0.047619;
+    let fms = (fss_ess * favg) / (vec3&lt;f32&gt;(1.0) - ems * favg);
+    return fss_ess + fms * ems;
+}
+
+fn ibl_roughness_to_mip(roughness: f32, max_lod: f32) -&gt; f32 {
+    let r = clamp(roughness, 0.0, 1.0);
+    return max_lod * r * (2.0 - r);
+}
+
+fn ibl_irradiance(env_map: texture_cube&lt;f32&gt;, env_sampler: sampler, normal_world: vec3&lt;f32&gt;, max_lod: f32) -&gt; vec3&lt;f32&gt; {
+    return 3.141592653589793 * textureSampleLevel(env_map, env_sampler, normal_world, max_lod).rgb;
+}
+
+fn ibl_radiance(env_map: texture_cube&lt;f32&gt;, env_sampler: sampler, direction: vec3&lt;f32&gt;, roughness: f32, max_lod: f32) -&gt; vec3&lt;f32&gt; {
+    let lod = ibl_roughness_to_mip(roughness, max_lod);
+    return textureSampleLevel(env_map, env_sampler, direction, lod).rgb;
+}
+
+fn ibl_multi_bounce_occlusion(visibility: f32, albedo: vec3&lt;f32&gt;) -&gt; vec3&lt;f32&gt; {
+    let a = albedo * 2.0404 - vec3&lt;f32&gt;(0.3324);
+    let b = albedo * -4.7951 + vec3&lt;f32&gt;(0.6417);
+    let c = albedo * 2.7552 + vec3&lt;f32&gt;(0.6903);
+    return max(((visibility * a + b) * visibility + c) * visibility, vec3&lt;f32&gt;(visibility));
+}
+
+fn ibl_compute_specular_occlusion(n: vec3&lt;f32&gt;, v: vec3&lt;f32&gt;, ambient_occlusion: f32, roughness: f32) -&gt; f32 {
+    let dot_nv = clamp(dot(n, v), 0.0, 1.0);
+    let ao_nv = dot_nv + ambient_occlusion;
+    let ao_exp = exp2(-(1.0 - roughness * -16.0));
+    return clamp(ambient_occlusion - (1.0 - pow(ao_nv, ao_exp)), 0.0, 1.0);
+}
+
+fn ibl_split_sum(env_map: texture_cube&lt;f32&gt;, env_sampler: sampler, normal_world: vec3&lt;f32&gt;, view_direction: vec3&lt;f32&gt;, roughness: f32, specular_color: vec3&lt;f32&gt;, specular_f90: f32, diffuse_color: vec3&lt;f32&gt;, metalness: f32, ambient_occlusion: f32, max_lod: f32) -&gt; vec3&lt;f32&gt; {
+    let n = normalize(normal_world);
+    let v = normalize(view_direction);
+    let dot_nv = clamp(dot(n, v), 0.0, 1.0);
+    let reflect_vec = reflect(-v, n);
+    let radiance = ibl_radiance(env_map, env_sampler, reflect_vec, roughness, max_lod);
+    let dfg = dfg_lut(roughness, dot_nv);
+    let total_scattering = environment_brdf_multiscattering(specular_color, specular_f90, dfg);
+    let specular_occlusion = ibl_compute_specular_occlusion(n, v, ambient_occlusion, roughness);
+    let indirect_specular = radiance * total_scattering * ibl_multi_bounce_occlusion(specular_occlusion, specular_color);
+    let irradiance = ibl_irradiance(env_map, env_sampler, n, max_lod);
+    let diffuse_brdf = diffuse_color * (1.0 - metalness) * 0.31830987;
+    let diffuse_irradiance = irradiance * ibl_multi_bounce_occlusion(ambient_occlusion, diffuse_color);
+    let indirect_diffuse = diffuse_irradiance * diffuse_brdf * (vec3&lt;f32&gt;(1.0) - total_scattering);
+    return indirect_diffuse + indirect_specular;
+}
+&quot;;</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The split-sum IBL function library (WGSL).</p>
+<p>1:1 transcriptions of r188 <code>EnvironmentBRDF.js</code>, <code>DFGLUT.js</code> and the
+indirect term of <code>PhysicalLightingModel.js</code>:</p>
+<div class="table"><table><thead><tr><th>WGSL</th><th>Upstream</th></tr></thead><tbody>
+<tr><td><code>dfg_lut</code></td><td><code>DFGLUT.js</code> (<code>DFGLUT</code>)</td></tr>
+<tr><td><code>environment_brdf</code></td><td><code>EnvironmentBRDF.js</code> (<code>EnvironmentBRDF</code>)</td></tr>
+<tr><td><code>environment_brdf_multiscattering</code></td><td><code>EnvironmentBRDF.js</code> (<code>EnvironmentBRDF_MultiScattering</code>)</td></tr>
+<tr><td><code>ibl_irradiance</code></td><td><code>EnvironmentNode.js</code> (<code>createIrradianceContext</code>)</td></tr>
+<tr><td><code>ibl_radiance</code></td><td><code>EnvironmentNode.js</code> (<code>createRadianceContext</code>)</td></tr>
+<tr><td><code>ibl_split_sum</code></td><td><code>PhysicalLightingModel.js</code> (<code>indirectDiffuse</code> / <code>indirectSpecular</code>)</td></tr>
+</tbody></table>
+</div>
+<p>Requires the <a href="fn.dfg_lut_const_wgsl.html" title="fn three_tsl::pbr_nodes::dfg_lut_const_wgsl"><code>dfg_lut_const_wgsl</code></a> declaration and <a href="constant.ENV_MAP_BINDINGS_WGSL.html" title="constant three_tsl::pbr_nodes::ENV_MAP_BINDINGS_WGSL"><code>ENV_MAP_BINDINGS_WGSL</code></a>.</p>
+</div></details></section></div></main></body></html>

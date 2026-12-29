@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Background","Fog"],"struct":["FogExp2","FogLinear","Scene"],"trait":["IntoColor"]};

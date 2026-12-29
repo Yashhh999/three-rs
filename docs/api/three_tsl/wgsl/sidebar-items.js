@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["format_float","promote","swizzle_mask_string","type_from_length"],"struct":["CompiledShader","VaryingDecl","WgslEmitter"]};

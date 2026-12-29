@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The PMREM convolution kernel library (WGSL)."><title>PMREM_WGSL in three_tsl::pbr_nodes - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_tsl" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc constant"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">PMREM_WGSL</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_tsl/index.html">three_<wbr>tsl</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><div id="rustdoc-modnav"><h2><a href="index.html">In three_<wbr>tsl::<wbr>pbr_<wbr>nodes</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_tsl</a>::<wbr><a href="index.html">pbr_nodes</a></div><h1>Constant <span class="constant">PMREM_<wbr>WGSL</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_tsl/pbr_nodes.rs.html#4757-4865">Source</a> </span></div><pre class="rust item-decl"><code>pub const PMREM_WGSL: &amp;<a class="primitive" href="https://doc.rust-lang.org/1.100.1/std/primitive.str.html">str</a> = r&quot;fn roughness_to_mip(roughness: f32, max_lod: f32) -&gt; f32 {
+    let r = clamp(roughness, 0.0, 1.0);
+    return max_lod * r * (2.0 - r);
+}
+
+fn lod_to_roughness(lod: f32, max_lod: f32) -&gt; f32 {
+    let inv = select(1.0 / max_lod, 0.0, max_lod &gt; 0.0);
+    return 1.0 - sqrt(1.0 - lod * inv);
+}
+
+fn lod_bias(size: f32, roughness: f32, ggx_samples: u32) -&gt; f32 {
+    if (roughness &gt; 0.0) {
+        let samples = f32(ggx_samples);
+        return log2(size) + 0.5 * log2(6.0 / (samples * pow(roughness, 4.0))) + 0.5;
+    }
+    return 0.0;
+}
+
+fn radical_inverse_vdc(bits: u32) -&gt; f32 {
+    var b = bits;
+    b = (b &lt;&lt; 16u) | (b &gt;&gt; 16u);
+    b = ((b &amp; 0x55555555u) &lt;&lt; 1u) | ((b &amp; 0xaaaaaaaau) &gt;&gt; 1u);
+    b = ((b &amp; 0x33333333u) &lt;&lt; 2u) | ((b &amp; 0xccccccccu) &gt;&gt; 2u);
+    b = ((b &amp; 0x0f0f0f0fu) &lt;&lt; 4u) | ((b &amp; 0xf0f0f0f0u) &gt;&gt; 4u);
+    b = ((b &amp; 0x00ff00ffu) &lt;&lt; 8u) | ((b &amp; 0xff00ff00u) &gt;&gt; 8u);
+    return f32(b) * 2.3283064365386963e-10;
+}
+
+fn hammersley(i: u32, n: u32) -&gt; vec2&lt;f32&gt; {
+    return vec2&lt;f32&gt;(f32(i) / f32(n), radical_inverse_vdc(i));
+}
+
+fn ggx_convolution(env_map: texture_cube&lt;f32&gt;, env_sampler: sampler, direction: vec3&lt;f32&gt;, roughness: f32, lod_bias: f32, ggx_samples: u32) -&gt; vec3&lt;f32&gt; {
+    let n = normalize(direction);
+    var prefiltered_color = vec3&lt;f32&gt;(0.0);
+    if (roughness &lt; 0.001) {
+        return textureSampleLevel(env_map, env_sampler, n, 0.0).rgb;
+    }
+    let alpha = roughness * roughness;
+    let alpha2 = alpha * alpha;
+    let up = select(vec3&lt;f32&gt;(0.0, 0.0, 1.0), vec3&lt;f32&gt;(1.0, 0.0, 0.0), abs(n.z) &lt; 0.999);
+    let tangent = normalize(cross(up, n));
+    let bitangent = cross(n, tangent);
+    var total_weight = 0.0;
+    for (var i = 0u; i &lt; ggx_samples; i++) {
+        let xi = hammersley(i, ggx_samples);
+        let inv_q = 1.0 / (1.0 - xi.x + alpha2 * xi.x);
+        let ndot_l = (1.0 - xi.x - alpha2 * xi.x) * inv_q;
+        if (ndot_l &gt; 0.0) {
+            let phi = xi.y * 2.0 * 3.141592653589793;
+            let sin_theta = alpha * 2.0 * sqrt(xi.x * (1.0 - xi.x)) * inv_q;
+            let l = n * ndot_l + (tangent * cos(phi) + bitangent * sin(phi)) * sin_theta;
+            let d = alpha2 * inv_q;
+            let lod = max(log2(d) + lod_bias, 0.0);
+            prefiltered_color += textureSampleLevel(env_map, env_sampler, l, lod).rgb * ndot_l;
+            total_weight += ndot_l;
+        }
+    }
+    return prefiltered_color / total_weight;
+}
+
+fn spherical_gaussian_blur(env_map: texture_cube&lt;f32&gt;, env_sampler: sampler, direction: vec3&lt;f32&gt;, sigma: f32, samples: u32) -&gt; vec3&lt;f32&gt; {
+    let output_direction = normalize(direction);
+    let up = select(vec3&lt;f32&gt;(0.0, 0.0, 1.0), vec3&lt;f32&gt;(1.0, 0.0, 0.0), abs(output_direction.z) &lt; 0.999);
+    let tangent = normalize(cross(up, output_direction));
+    let bitangent = cross(output_direction, tangent);
+    let theta_max = min(sigma * 3.0, 3.141592653589793);
+    let truncation = 1.0 - exp(theta_max * theta_max * -0.5 / (sigma * sigma));
+    var color = vec3&lt;f32&gt;(0.0);
+    var accum_weight = 0.0;
+    for (var i = 0u; i &lt; samples; i++) {
+        let stratum = (f32(i) + 0.5) / f32(samples);
+        let theta = sigma * sqrt(log(1.0 - stratum * truncation) * -2.0);
+        let phi = f32(i) * 2.399963229728653;
+        let offset = tangent * cos(phi) + bitangent * sin(phi);
+        let sample_direction = output_direction * cos(theta) + offset * sin(theta);
+        let weight = sin(theta) / theta;
+        color += textureSampleLevel(env_map, env_sampler, sample_direction, 0.0).rgb * weight;
+        accum_weight += weight;
+    }
+    return color / accum_weight;
+}
+
+fn ggx_integration(env_map: texture_cube&lt;f32&gt;, env_sampler: sampler, direction: vec3&lt;f32&gt;, roughness: f32, source_lod: f32, source_size: u32) -&gt; vec3&lt;f32&gt; {
+    let n = normalize(direction);
+    let alpha = roughness * roughness;
+    let alpha2 = alpha * alpha;
+    let texel_size = 2.0 / f32(source_size);
+    var prefiltered_color = vec3&lt;f32&gt;(0.0);
+    var total_weight = 0.0;
+    for (var face = 0u; face &lt; 3u; face++) {
+        for (var y = 0u; y &lt; source_size; y++) {
+            for (var x = 0u; x &lt; source_size; x++) {
+                let uv = (vec2&lt;f32&gt;(f32(x), f32(y)) + vec2&lt;f32&gt;(0.5)) * texel_size - vec2&lt;f32&gt;(1.0);
+                var texel_direction = select(select(vec3&lt;f32&gt;(1.0, uv.x, uv.y), vec3&lt;f32&gt;(uv.x, 1.0, uv.y), face == 1u), vec3&lt;f32&gt;(uv.x, uv.y, 1.0), face == 2u);
+                let inv_distance = inverseSqrt(dot(uv, uv) + 1.0);
+                var ndot_l = dot(n, texel_direction);
+                texel_direction *= select(-1.0, 1.0, ndot_l &lt; 0.0);
+                ndot_l = abs(ndot_l) * inv_distance;
+                let d = alpha2 + 1.0 + (alpha2 - 1.0) * ndot_l;
+                let weight = ndot_l * inv_distance * inv_distance * inv_distance / (d * d);
+                prefiltered_color += textureSampleLevel(env_map, env_sampler, texel_direction, source_lod).rgb * weight;
+                total_weight += weight;
+            }
+        }
+    }
+    return prefiltered_color / total_weight;
+}
+&quot;;</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The PMREM convolution kernel library (WGSL).</p>
+<p>1:1 transcriptions of r188 <code>PMREMUtils.js</code> and <code>PMREMGenerator.js</code>:</p>
+<div class="table"><table><thead><tr><th>WGSL</th><th>Upstream</th></tr></thead><tbody>
+<tr><td><code>roughness_to_mip</code></td><td><code>PMREMUtils.roughnessToMip</code></td></tr>
+<tr><td><code>lod_to_roughness</code></td><td><code>PMREMGenerator.lodToRoughness</code></td></tr>
+<tr><td><code>lod_bias</code></td><td><code>PMREMGenerator._applyPMREM</code></td></tr>
+<tr><td><code>radical_inverse_vdc</code></td><td><code>PMREMUtils.radicalInverse_VdC</code></td></tr>
+<tr><td><code>hammersley</code></td><td><code>PMREMUtils.hammersley</code></td></tr>
+<tr><td><code>ggx_convolution</code></td><td><code>PMREMUtils.ggxConvolution</code></td></tr>
+<tr><td><code>spherical_gaussian_blur</code></td><td><code>PMREMUtils.sphericalGaussianBlur</code></td></tr>
+<tr><td><code>ggx_integration</code></td><td><code>PMREMUtils.ggxIntegration</code></td></tr>
+</tbody></table>
+</div>
+<p>Requires <a href="constant.ENV_MAP_BINDINGS_WGSL.html" title="constant three_tsl::pbr_nodes::ENV_MAP_BINDINGS_WGSL"><code>ENV_MAP_BINDINGS_WGSL</code></a>.</p>
+</div></details></section></div></main></body></html>

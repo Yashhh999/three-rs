@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["data_texture_from_image","generate_mipmaps","hdr_mipmaps_from_image","image_from_texture","pixel_format_for_image","pixel_format_name","pixel_type_for_image","pmrem_from_image","pmrem_from_image_with_size","texture_from_image"]};

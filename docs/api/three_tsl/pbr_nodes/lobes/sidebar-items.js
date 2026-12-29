@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["apply_ior_to_roughness","eval_iridescence","eval_sensitivity","fresnel0_to_ior","fresnel0_to_ior_vec3","get_ibl_volume_refraction","get_volume_transmission_ray","ior_to_fresnel0","ior_to_fresnel0_vec3","ltc_clipped_sphere_form_factor","ltc_edge_vector_form_factor","ltc_evaluate","ltc_evaluate_volume","ltc_uv","volume_attenuation"]};

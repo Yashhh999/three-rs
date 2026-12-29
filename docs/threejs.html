@@ -4,70 +4,122 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="Three.js r188 WebGPU reference — the same 100k instanced-cube scene as three-rs, for a direct side-by-side comparison." />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2307070f'/%3E%3Cpath d='M50 18 82 50 50 82 18 50Z' fill='%23f0f0f0'/%3E%3C/svg%3E" />
-  <title>Three.js r188 · WebGPU — reference (compare with three-rs)</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230b0c0e'/%3E%3Cpath d='M50 20 80 50 50 80 20 50Z' fill='none' stroke='%239aa0ab' stroke-width='6'/%3E%3C/svg%3E" />
+  <title>Three.js r188 — WebGPU reference</title>
   <style>
     :root {
-      --bg: #07070f; --panel: rgba(16,18,32,0.62); --panel-border: rgba(150,150,170,0.18);
-      --text: #e8ecf8; --muted: #9aa3c0; --accent: #e8ecf8; --good: #4ade80;
-      --font: "Segoe UI", system-ui, sans-serif; --mono: "Cascadia Code", Consolas, monospace;
+      --bg: #0b0c0e;
+      --panel: #121316;
+      --panel-2: #17181c;
+      --border: #26282e;
+      --text: #e7e9ee;
+      --muted: #9aa0ab;
+      --accent: #6aa9e0;
+      --good: #6fbf8f;
+      --mono: ui-monospace, "Cascadia Code", "SF Mono", "JetBrains Mono", Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; overflow: hidden; }
-    body { background: radial-gradient(1200px 700px at 78% -10%, rgba(200,200,220,0.08), transparent 60%), var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+    body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
     #three-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; cursor: grab; }
     #three-canvas:active { cursor: grabbing; }
-    .hud { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 8px 32px rgba(0,0,0,0.45); }
-    .brand { top: 18px; left: 18px; padding: 14px 18px; max-width: 360px; }
-    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: #fff; }
-    .brand p { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
-    .brand .tag { display: inline-block; margin-top: 8px; padding: 2px 9px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--panel-border); border-radius: 999px; }
-    .brand a { color: #8ab4ff; text-decoration: none; font-weight: 600; }
-    .brand a:hover { text-decoration: underline; }
-    .stats { top: 18px; right: 18px; padding: 12px 14px; min-width: 210px; display: grid; gap: 7px; }
-    .stat { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
-    .stat .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
-    .stat .value { font-family: var(--mono); font-size: 15px; font-weight: 600; }
-    .stat:first-child .value { color: var(--good); font-size: 20px; }
-    .stats hr { border: 0; border-top: 1px solid var(--panel-border); margin: 2px 0; }
-    .hint { bottom: 20px; left: 18px; padding: 8px 13px; font-size: 11.5px; color: var(--muted); }
-    .hint b { color: var(--text); }
-    .footer { bottom: 20px; right: 18px; padding: 8px 13px; font-size: 11px; color: var(--muted); }
-    .footer a { color: #8ab4ff; text-decoration: none; }
-    .overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(7,7,15,0.82); backdrop-filter: blur(6px); }
-    .overlay .card { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 18px; padding: 30px 34px; max-width: 460px; text-align: center; }
-    .overlay h2 { font-size: 20px; margin-bottom: 10px; }
-    .overlay p { color: var(--muted); font-size: 13.5px; line-height: 1.6; }
-    .spinner { width: 42px; height: 42px; margin: 0 auto 16px; border-radius: 50%; border: 3px solid rgba(200,200,220,0.2); border-top-color: #fff; animation: spin 0.8s linear infinite; }
+
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      height: 48px; display: flex; align-items: center; gap: 18px;
+      padding: 0 16px; background: rgba(18, 19, 22, 0.92);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+    .brand .name { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+    .brand .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .toplink {
+      color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 500;
+      padding: 5px 8px; border-radius: 6px; transition: color 0.14s ease, background 0.14s ease; white-space: nowrap;
+    }
+    .toplink:hover { color: var(--text); background: var(--panel-2); }
+
+    .telemetry {
+      position: fixed; top: 62px; right: 16px; z-index: 10;
+      min-width: 176px; padding: 10px 12px; display: grid; gap: 5px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      font-family: var(--mono);
+    }
+    .t-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+    .t-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .t-val { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+    .t-val.small { font-size: 11px; color: var(--muted); text-align: right; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .t-row:first-child .t-val { color: var(--good); font-size: 16px; }
+    .t-sep { border-top: 1px solid var(--border); margin: 2px 0; }
+
+    .bottombar {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
+      height: 40px; display: flex; align-items: center; gap: 14px;
+      padding: 0 16px; background: rgba(18, 19, 22, 0.92);
+      border-top: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      font-size: 11.5px; color: var(--muted);
+    }
+    .bottombar b { color: var(--text); font-weight: 600; }
+
+    .overlay {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(11, 12, 14, 0.9);
+    }
+    .overlay .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 26px 30px; max-width: 440px; text-align: center;
+    }
+    .overlay h2 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+    .overlay p { color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .spinner {
+      width: 34px; height: 34px; margin: 0 auto 14px; border-radius: 50%;
+      border: 2px solid var(--border); border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
     @keyframes spin { to { transform: rotate(360deg); } }
-    @media (max-width: 720px) { .brand p { display: none; } .hint, .footer { display: none; } }
+
+    @media (max-width: 1100px) { .brand .sub { display: none; } }
+    @media (max-width: 640px) {
+      .brand .name { font-size: 13px; }
+      .toplink { display: none; }
+      .telemetry { top: 56px; right: 10px; min-width: 132px; padding: 8px 10px; }
+      .bottombar .hint-text { display: none; }
+    }
   </style>
 </head>
 <body>
   <canvas id="three-canvas"></canvas>
 
-  <header class="hud brand">
-    <h1>Three.js r188</h1>
-    <p>The <b>reference engine</b> — the same 100,000 instanced-cube wave as
-      <a href="./index.html">three-rs</a>, rendered with its own
-      <code>WebGPURenderer</code>. Open both tabs side by side to compare FPS.</p>
-    <span class="tag">WebGPU · JavaScript</span>
-    <p style="margin-top:8px"><a href="./index.html">← Compare with three-rs (Rust)</a></p>
+  <header class="topbar">
+    <div class="brand">
+      <span class="name">Three.js r188</span>
+      <span class="sub">WebGPU · JavaScript</span>
+    </div>
+    <div class="actions">
+      <a class="toplink" href="./index.html">Compare: three-rs</a>
+      <a class="toplink" href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener">GitHub</a>
+    </div>
   </header>
 
-  <div class="hud stats">
-    <div class="stat"><span class="label">FPS</span><span id="hud-fps" class="value">—</span></div>
-    <div class="stat"><span class="label">frame</span><span id="hud-ms" class="value">—</span></div>
-    <div class="stat"><span class="label">draws</span><span id="hud-draws" class="value">—</span></div>
-    <div class="stat"><span class="label">triangles</span><span id="hud-tris" class="value">—</span></div>
-    <hr />
-    <div class="stat"><span class="label">engine</span><span class="value" style="font-size:11.5px;color:#8ab4ff">Three.js r188</span></div>
+  <div class="telemetry" aria-label="Telemetry">
+    <div class="t-row"><span class="t-label">FPS</span><span id="hud-fps" class="t-val">—</span></div>
+    <div class="t-row"><span class="t-label">ms</span><span id="hud-ms" class="t-val">—</span></div>
+    <div class="t-row"><span class="t-label">draws</span><span id="hud-draws" class="t-val">—</span></div>
+    <div class="t-row"><span class="t-label">tris</span><span id="hud-tris" class="t-val">—</span></div>
+    <div class="t-sep"></div>
+    <div class="t-row"><span class="t-label">engine</span><span class="t-val small">Three.js r188</span></div>
   </div>
 
-  <div class="hud hint"><b>drag</b> to orbit · <b>scroll</b> to zoom · uncapped loop</div>
-  <div class="hud footer"><a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener">github.com/mrdoob/three.js</a></div>
+  <footer class="bottombar">
+    <span class="hint-text"><b>drag</b> to orbit · <b>scroll</b> to zoom · uncapped loop</span>
+  </footer>
 
-  <div id="loading" class="overlay"><div style="text-align:center"><div class="spinner"></div><p>Initialising Three.js WebGPU&hellip;</p></div></div>
+  <div id="loading" class="overlay"><div style="text-align:center"><div class="spinner"></div><p>Initialising Three.js WebGPU…</p></div></div>
   <div id="fallback" class="overlay" style="display:none"><div class="card"><h2>WebGPU is unavailable</h2><p>Three.js WebGPURenderer needs WebGPU. Enable it (Chrome/Edge: <code>chrome://flags</code> → <em>Unsafe WebGPU</em>) and reload.</p></div></div>
 
   <script type="module">

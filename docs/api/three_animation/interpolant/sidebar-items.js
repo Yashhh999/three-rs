@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Ending"],"struct":["CubicInterpolant","DiscreteInterpolant","InterpolantBase","InterpolantSettings","LinearInterpolant","QuaternionLinearInterpolant"],"trait":["Interpolant"],"type":["InterpolationMode"]};

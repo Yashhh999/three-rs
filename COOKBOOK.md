@@ -1,17 +1,16 @@
 # three-rs Cookbook
 
-Five copy-pasteable **Three.js → three-rs** recipes. `three-rs` is a 1:1 Rust
+Five copy-pasteable Three.js → three-rs recipes. `three-rs` is a 1:1 Rust
 + `wgpu` port of [Three.js](https://github.com/mrdoob/three.js) r188: the same
 class names, the same scene-graph semantics, but a generational-arena scene
 graph addressed by typed handles instead of `Rc<RefCell<T>>`.
 
 ## How to read this
 
-Each recipe is **side-by-side**: the **Three.js** reference (top, `js`) and the
-idiomatic **three-rs** port (bottom, `rust`). Where a WebAssembly / TS bridge
-exists (`packages/three-rs`, a `wasm-bindgen` build of the engine) the equivalent
-is shown in `ts`. The JavaScript is the *reference* — the Rust is what you
-actually compile.
+Each recipe is side-by-side: the Three.js reference (top, `js`) and the idiomatic
+three-rs port (bottom, `rust`). Where a WebAssembly / TS bridge exists
+(`packages/three-rs`, a `wasm-bindgen` build of the engine) the equivalent is
+shown in `ts`. The JavaScript is the reference; the Rust is what you compile.
 
 ```text
 Three.js (js)          three-rs (rust)              TS bridge (ts)
@@ -48,7 +47,7 @@ three-tsl        = { path = "crates/three-tsl" }
 three-wgpu       = { path = "crates/three-wgpu" }
 ```
 
-> **Handles, not objects.** `scene.create_mesh(...)` returns a `MeshHandle`
+> Handles, not objects. `scene.create_mesh(...)` returns a `MeshHandle`
 > (a `Copy` generational index), not an owned object. Mutate through
 > `scene.mesh_mut(h)`, `scene.object_mut(h.into())`, `scene.camera_mut(h)`, …
 > and call `scene.add(h)` to parent it. `MeshHandle` / `CameraHandle` /
@@ -56,7 +55,7 @@ three-wgpu       = { path = "crates/three-wgpu" }
 
 ---
 
-## 1 · Hello Rotating Cube (Windowed + WebGPU)
+## 1. Hello Rotating Cube (Windowed + WebGPU)
 
 A single PBR cube spinning in a native `winit` window, plus the headless
 (offscreen) and browser/wasm equivalents.
@@ -241,13 +240,13 @@ async function main(): Promise<void> {
 void main();
 ```
 
-> **Rust-on-wasm.** The same browser path in pure Rust uses
+> Rust-on-wasm. The same browser path in pure Rust uses
 > `WebGpuRenderer::from_surface(&instance, surface, config).await` with a
 > `wgpu::SurfaceTarget::Canvas(canvas)` surface — see `crates/three-wasm/src/lib.rs`.
 
 ---
 
-## 2 · Load & Animate a `.glb` Model
+## 2. Load & Animate a `.glb` Model
 
 `GltfLoader::parse(bytes)` parses GLB *or* glTF JSON. Each glTF scene is a full
 `Scene` (with its own `World`), so you render the loaded scene directly rather
@@ -340,12 +339,12 @@ const scene: Scene = new GLTFLoader().parse(bytes); // returns the default scene
 
 ---
 
-## 3 · 100k Instanced PBR Cubes (1 Draw Call)
+## 3. 100k Instanced PBR Cubes (1 Draw Call)
 
 One `InstancedBufferGeometry` carrying a per-instance `instanceMatrix` stream
 (16 column-major floats each) plus an optional `instanceColor`. Setting
-`Mesh::instance_count` makes the renderer's storage-backed path issue a **single
-instanced draw** for all 100,000 cubes.
+`Mesh::instance_count` makes the renderer's storage-backed path issue a single
+instanced draw for all 100,000 cubes.
 
 ### Three.js
 
@@ -419,22 +418,22 @@ fn build() -> Scene {
     // camera + light as in recipe 1 ...
     scene
 }
-// On a vertex-storage device, renderer.render(&scene, camera) issues ONE
+// On a vertex-storage device, renderer.render(&scene, camera) issues one
 // instanced draw_indexed for all COUNT cubes. Inspect with
 // renderer.frame_instances() (== COUNT) and renderer.info.render.draw_calls (== 1).
 ```
 
-> **Why `instanceMatrix`?** The renderer's `collect_instance_data` reads the
+> Why `instanceMatrix`? The renderer's `collect_instance_data` reads the
 > `instanceMatrix` attribute (item size `16`, column-major) and the optional
 > `instanceColor` (`v3`). `Mesh::instance_count > 0` overrides the geometry's
 > `instance_count` (`RenderList::effective_instance_count`). With vertex-storage
-> (the storage-backed path) all COUNT instances render in **one** `draw_indexed`;
+> (the storage-backed path) all COUNT instances render in one `draw_indexed`;
 > without it the legacy path repeats the draw once per instance.
 
 ### TS bridge
 
 `InstancedMesh.set_matrices_from_float32_array` uploads the whole
-column-major matrix stream in **one** JS→WASM copy (see
+column-major matrix stream in one JS→WASM copy (see
 `packages/three-rs/examples/instanced-100k.ts`).
 
 ```ts
@@ -461,13 +460,13 @@ const instanced = new InstancedMesh(
   new MeshStandardMaterial(0xccd6e8, 0.45, 0.35),
   COUNT,
 );
-instanced.set_matrices_from_float32_array(buildMatrices(COUNT)); // ONE bulk upload
+instanced.set_matrices_from_float32_array(buildMatrices(COUNT)); // one bulk upload
 scene.add_instanced(instanced);
 ```
 
 ---
 
-## 4 · SAH BVH Raycaster Mouse Picking
+## 4. SAH BVH Raycaster Mouse Picking
 
 `BufferGeometry::compute_bounds_tree()` builds a surface-area-heuristic BVH and
 stores it on the geometry (registering the raycast type). `Raycaster` then
@@ -545,13 +544,13 @@ fn on_pointer_move(scene: &Scene, camera: CameraHandle, object: ObjectHandle,
 }
 ```
 
-> **BVH lifecycle.** `compute_bounds_tree` is invalidated automatically by any
+> BVH lifecycle. `compute_bounds_tree` is invalidated automatically by any
 > mutation of the `position` attribute or the index buffer. Call it once after
 > the geometry is final; `Bvh::build(&geometry)` returns a clone you can keep.
 
 ### TS bridge
 
-`Raycaster(scene)` runs a **batched** BVH query: flat `xyz` origins + directions
+`Raycaster(scene)` runs a batched BVH query: flat `xyz` origins + directions
 in, one nearest-hit distance per ray out (`-1` = miss), in a single WASM call.
 
 ```ts
@@ -571,12 +570,12 @@ const d: number = raycaster.intersect_ray(origin, dir);
 
 ---
 
-## 5 · Custom TSL Node Shader (naga-validated WGSL)
+## 5. Custom TSL Node Shader (naga-validated WGSL)
 
 `three-tsl` compiles a typed node graph straight to WGSL. Nodes live in a
 `NodeArena` (a `NodeId` is a `Copy` `u32` handle); every accessor / math node
 takes `&mut NodeArena` first. `Shader::compile_to_wgsl()` emits the module and
-`validate_wgsl()` parses + validates it with **naga** — no GPU required.
+`validate_wgsl()` parses + validates it with naga — no GPU required.
 
 ### Three.js (TSL)
 
@@ -633,7 +632,7 @@ fn main() {
 }
 ```
 
-> **Node API cheat-sheet.** Literals: `float`, `vec3`, `vec4`, `int`, `uint`.
+> Node API cheat-sheet. Literals: `float`, `vec3`, `vec4`, `int`, `uint`.
 > Accessors: `position`, `position_local`, `position_world`, `normal_view`,
 > `uv`, `color`, `time`, `model_view_matrix`, `projection_matrix`. Math:
 > `add`, `sub`, `mul`, `div`, `dot`, `normalize`, `mix`, `clamp`, `smoothstep`,
@@ -647,10 +646,10 @@ fn main() {
 
 ## Verify
 
-Every Rust snippet above was **cross-checked against the actual source** (no
-API was invented). The snippets are intentionally *not* `cargo` doctests — they
-are cookbook excerpts — so correctness was established by reading the named
-files and matching every call signature, parameter type and struct field:
+Every Rust snippet above was checked against the actual source; no API was
+invented. The snippets are intentionally not `cargo` doctests — they are
+cookbook excerpts — so correctness was established by reading the named files
+and matching every call signature, parameter type and struct field:
 
 | Recipe | API | Verified against |
 | --- | --- | --- |
@@ -672,8 +671,8 @@ files and matching every call signature, parameter type and struct field:
 | 5 | `NodeArena`, `NodeId`, `position`, `position_local`, `vec3`, `vec4_from_vec3`, `mat4_mul_vec4`, `add`, `mul`, `float`, `model_view_matrix`, `projection_matrix` | `crates/three-tsl/src/{node,accessors,math_nodes}.rs`, `tests/wgsl_validation.rs` |
 | 5 | `Shader::new`, `compile_to_wgsl`, `validate_wgsl`, `ValidatedShader::{entry_point_count,has_no_duplicate_bindings}` | `crates/three-tsl/src/context.rs`, `validate.rs`, `wgsl.rs` |
 
-**To actually run them:** copy a snippet into a `crates/three-addons/examples/`
-binary (or a scratch crate depending on the workspace crates) and
-`cargo run`. The headless variants need no display server; the windowed
-variant needs a GPU adapter (Vulkan / DX12 / Metal, or a software fallback).
-The TSL recipe is pure CPU — `validate_wgsl` runs naga in-process.
+To run them: copy a snippet into a `crates/three-addons/examples/` binary (or a
+scratch crate depending on the workspace crates) and `cargo run`. The headless
+variants need no display server; the windowed variant needs a GPU adapter
+(Vulkan / DX12 / Metal, or a software fallback). The TSL recipe is pure CPU —
+`validate_wgsl` runs naga in-process.

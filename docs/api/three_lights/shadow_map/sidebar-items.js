@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CASCADE_COUNT"],"enum":["CascadeSplitMode","ShadowLightType"],"fn":["cascade_frame_extents","default_map_type"],"struct":["CascadeConfig","ShadowMap","ShadowMapSlot"]};
