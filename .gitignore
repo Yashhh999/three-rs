@@ -17,3 +17,7 @@ Cargo.lock.bak
 *.rej
 .idea/
 .vscode/
+
+# local diagnostic screenshots (canvas-diag.js / smoke test)
+canvas-scene*.png
+smoke-screenshot.png
