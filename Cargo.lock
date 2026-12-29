@@ -2536,6 +2536,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "three-js"
+version = "0.2.0"
+dependencies = [
+ "js-sys",
+ "three-core",
+ "three-geometries",
+ "three-lights",
+ "three-loaders",
+ "three-materials",
+ "three-math",
+ "three-wgpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "three-lights"
 version = "0.2.0"
 dependencies = [
