@@ -1,15 +1,16 @@
 # Release automation for three-rs.
-# Triggered by pushing a tag matching v* (for example v0.6.0).
+# Triggered by pushing a tag matching v* (for example v0.6.0), or manually
+# with `gh workflow run release.yml`.
 #
 # Required repository secrets:
-#   CARGO_REGISTRY_TOKEN - crates.io API token (https://crates.io/-/me)
+#   CARGO_REGISTRY_TOKEN - crates.io API token (https://crates.io/settings/tokens)
 #   NPM_TOKEN            - npm automation token (https://www.npmjs.com/access/tokens)
 #
-# Publish order note: the umbrella crate three-rs depends on the individual
-# workspace crates (three-math, three-core, three-geometries, ...). Those
-# crates must already exist on crates.io, otherwise `cargo publish` fails to
-# resolve them. Publish the leaf crates first, or extend this workflow with an
-# explicit publish order.
+# Publish order: the workspace crates depend on each other, so they are
+# published leaf-first (three-math -> ... -> three-addons -> three-rs).
+# three-wasm and three-js are `publish = []` (wasm-bindgen output) and are
+# skipped. `--no-verify` skips the per-crate build; the CI test job already
+# verifies the workspace builds on the tagged commit.
 
 name: Release
 
@@ -17,6 +18,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,20 +28,22 @@ env:
 
 jobs:
   publish-crates:
-    name: Publish three-rs to crates.io
+    name: Publish to crates.io
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build release
-        run: cargo build --release --workspace --exclude three-cuda
-      - name: Publish three-rs
-        working-directory: crates/three-rs
+      - name: Publish crates (leaf first)
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        # --allow-dirty tolerates a dirty checkout; the tag push is the gate.
-        run: cargo publish --allow-dirty
+        run: |
+          set -e
+          for crate in three-math three-core three-geometries three-materials three-lights three-animation three-tsl three-cuda three-wgpu three-loaders three-addons three-rs; do
+            echo "::group::Publishing $crate"
+            cargo publish -p "$crate" --no-verify
+            echo "::endgroup::"
+          done
 
   publish-npm:
     name: Publish three-rs to npm
