@@ -97,6 +97,7 @@
     },
     "release": {
       "tag": "v0.4.0",
+      "commit": "1fc331318a17eb8c1307c38abe76e15c39f76c1a",
       "url": "https://github.com/Yashhh999/three-rs/releases/tag/v0.4.0",
       "latest": true,
       "author": "Yash Gupta <Yashhh999@users.noreply.github.com>",
