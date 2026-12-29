@@ -23,7 +23,7 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Yashhh999/three-rs"
-keywords = ["3d", "graphics", "wgpu", "threejs", "rendering", "webgpu"]
+keywords = ["3d", "graphics", "wgpu", "threejs", "webgpu"]
 categories = ["rendering", "game-engines"]
 
 [workspace.dependencies]
