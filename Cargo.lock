@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "three-addons"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3127,7 +3127,7 @@ dependencies = [
 
 [[package]]
 name = "three-animation"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "three-core"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3162,7 +3162,7 @@ dependencies = [
 
 [[package]]
 name = "three-cuda"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "three-geometries"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3195,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "three-js"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "js-sys",
  "three-core",
@@ -3213,7 +3213,7 @@ dependencies = [
 
 [[package]]
 name = "three-lights"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3228,7 +3228,7 @@ dependencies = [
 
 [[package]]
 name = "three-loaders"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "draco-core",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "three-materials"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3274,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "three-math"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3287,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "three-rs"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "three-addons",
  "three-animation",
@@ -3303,7 +3303,7 @@ dependencies = [
 
 [[package]]
 name = "three-tsl"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3318,7 +3318,7 @@ dependencies = [
 
 [[package]]
 name = "three-wasm"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "three-wgpu"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bytemuck",
