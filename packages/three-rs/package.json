@@ -1,0 +1,51 @@
+{
+  "name": "three-rs",
+  "version": "0.4.0",
+  "description": "A 1:1 Rust + wgpu port of Three.js — a drop-in WebGPU engine for JavaScript/TypeScript via wasm-bindgen. 100k instanced cubes in one draw call.",
+  "type": "module",
+  "main": "pkg/three_js.js",
+  "module": "pkg/three_js.js",
+  "types": "pkg/three_js.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pkg/three_js.d.ts",
+      "import": "./pkg/three_js.js",
+      "default": "./pkg/three_js.js"
+    },
+    "./pkg/three_js_bg.wasm": "./pkg/three_js_bg.wasm"
+  },
+  "files": [
+    "pkg/",
+    "README.md",
+    "examples/"
+  ],
+  "sideEffects": [
+    "pkg/three_js.js",
+    "pkg/snippets/*"
+  ],
+  "keywords": [
+    "3d",
+    "graphics",
+    "wgpu",
+    "threejs",
+    "three",
+    "rendering",
+    "webgpu",
+    "rust",
+    "wasm",
+    "wasm-bindgen",
+    "typescript"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yashhh999/three-rs"
+  },
+  "homepage": "https://github.com/Yashhh999/three-rs",
+  "bugs": {
+    "url": "https://github.com/Yashhh999/three-rs/issues"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
