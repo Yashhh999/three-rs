@@ -145,7 +145,11 @@ struct VertexOutput {
 fn main(@location(0) position : vec3<f32>, @location(1) uv : vec2<f32>) -> VertexOutput {
     var out : VertexOutput;
     out.clip = vec4<f32>(position.xy, 0.0, 1.0);
-    out.uv = uv;
+    // WebGPU samples textures with V = 0 at the TOP row, while NDC +Y is the
+    // top of the viewport. Flip V so the pass copies the source upright
+    // (matches the renderer's POST_SHADER_WGSL); the raw attribute UV would
+    // sample the source upside-down.
+    out.uv = vec2<f32>( uv.x, 1.0 - uv.y );
     return out;
 }
 "#;

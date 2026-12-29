@@ -94,8 +94,9 @@ use three_animation::{
     AnimationClip, InterpolateMode, KeyframeTrack, Skeleton, SkeletonStore, update_morph_targets,
 };
 use three_core::{
-    Camera, CameraKind, GeometryHandle, Light, LightKind, MaterialHandle, Mesh, MeshHandle,
-    Object3D, ObjectHandle, ObjectKind, Scene, SkeletonHandle, TextureHandle, World, object3d,
+    Camera, CameraHandle, CameraKind, GeometryHandle, Light, LightHandle, LightKind, MaterialHandle,
+    Mesh, MeshHandle, Object3D, ObjectHandle, ObjectKind, Scene, SkeletonHandle, TextureHandle,
+    World, object3d,
 };
 use three_geometries::{Attribute, BufferAttribute, BufferGeometry, IndexArray, Value as GeoValue};
 use three_materials::{
@@ -3445,10 +3446,8 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             }
         };
         camera.update_projection_matrix();
-        let camera_handle = self.world.insert_camera(camera);
-        let object = self
-            .world
-            .insert_object(Object3D::with_kind(ObjectKind::Camera(camera_handle)));
+        let (object, _camera_handle) =
+            insert_camera_object(&mut self.world, Object3D::new(), camera);
         if let Some(name) = camera_def.name {
             if let Some(object) = self.world.object_mut(object) {
                 object.name = create_unique_name(&name, &mut self.node_names_used);
@@ -3485,10 +3484,7 @@ impl<'p, 's> SceneBuilder<'p, 's> {
             cast_shadow: false,
             shadow: None,
         };
-        let light_handle = self.world.insert_light(light);
-        let object = self
-            .world
-            .insert_object(Object3D::with_kind(ObjectKind::Light(light_handle)));
+        let (object, _light_handle) = insert_light_object(&mut self.world, Object3D::new(), light);
         if let Some(object) = self.world.object_mut(object) {
             object.name = create_unique_name(
                 light_def
@@ -3910,22 +3906,86 @@ fn bytes_to_attribute(
     }
 }
 
+/// Inserts an object + mesh payload pair, keeping the
+/// `MeshHandle::index() == ObjectHandle::index()` invariant that
+/// `From<MeshHandle> for ObjectHandle` relies on (mirrors `Scene::create_mesh`).
+///
+/// The mesh arena is padded with placeholder payloads so the real payload
+/// lands at the object's dense index; the side arenas therefore contain
+/// placeholders at indices owned by objects of other kinds. Always dispatch
+/// on [`ObjectKind`] before reading them.
+fn insert_mesh_object(
+    world: &mut World,
+    object: Object3D,
+    mesh: Mesh,
+) -> (ObjectHandle, MeshHandle) {
+    let object_handle = world.insert_object(object);
+    let object_index = object_handle.index() as u32;
+    while (world.meshes.slots_len() as u32) < object_index {
+        let _ = world.meshes.insert(Mesh::default());
+    }
+    let mesh_handle = world.insert_mesh(mesh);
+    if let Some(object) = world.object_mut(object_handle) {
+        object.kind = ObjectKind::Mesh(mesh_handle);
+    }
+    (object_handle, mesh_handle)
+}
+
+/// Inserts an object + camera payload pair, keeping the
+/// `CameraHandle::index() == ObjectHandle::index()` invariant (mirrors
+/// `Scene::create_camera`).
+fn insert_camera_object(
+    world: &mut World,
+    object: Object3D,
+    camera: Camera,
+) -> (ObjectHandle, CameraHandle) {
+    let object_handle = world.insert_object(object);
+    let object_index = object_handle.index() as u32;
+    while (world.cameras.slots_len() as u32) < object_index {
+        let _ = world.cameras.insert(Camera::new());
+    }
+    let camera_handle = world.insert_camera(camera);
+    if let Some(object) = world.object_mut(object_handle) {
+        object.kind = ObjectKind::Camera(camera_handle);
+    }
+    (object_handle, camera_handle)
+}
+
+/// Inserts an object + light payload pair, keeping the
+/// `LightHandle::index() == ObjectHandle::index()` invariant (mirrors
+/// `Scene::create_light`).
+fn insert_light_object(
+    world: &mut World,
+    object: Object3D,
+    light: Light,
+) -> (ObjectHandle, LightHandle) {
+    let object_handle = world.insert_object(object);
+    let object_index = object_handle.index() as u32;
+    while (world.lights.slots_len() as u32) < object_index {
+        let _ = world.lights.insert(Light::new());
+    }
+    let light_handle = world.insert_light(light);
+    if let Some(object) = world.object_mut(object_handle) {
+        object.kind = ObjectKind::Light(light_handle);
+    }
+    (object_handle, light_handle)
+}
+
 /// Creates a mesh object + payload pair.
 fn create_mesh_object(
     world: &mut World,
     geometry: GeometryHandle,
     material: MaterialHandle,
 ) -> (ObjectHandle, MeshHandle) {
-    let object = world.insert_object(Object3D::new());
-    let mesh = world.insert_mesh(Mesh {
-        geometry,
-        material,
-        ..Mesh::default()
-    });
-    if let Some(object) = world.object_mut(object) {
-        object.kind = ObjectKind::Mesh(mesh);
-    }
-    (object, mesh)
+    insert_mesh_object(
+        world,
+        Object3D::new(),
+        Mesh {
+            geometry,
+            material,
+            ..Mesh::default()
+        },
+    )
 }
 
 /// Applies the glTF mesh definition's morph target state (upstream
@@ -4050,37 +4110,21 @@ fn clone_object_subtree(world: &mut World, handle: ObjectHandle) -> ObjectHandle
         clone.children.clear();
         (clone, source.kind, source.children.clone())
     };
-    let new_handle = world.insert_object(clone);
-    match kind {
-        ObjectKind::Mesh(mesh_handle) => {
-            if let Some(mesh) = world.mesh(mesh_handle) {
-                let mesh = mesh.clone();
-                let new_mesh = world.insert_mesh(mesh);
-                if let Some(object) = world.object_mut(new_handle) {
-                    object.kind = ObjectKind::Mesh(new_mesh);
-                }
-            }
-        }
-        ObjectKind::Camera(camera_handle) => {
-            if let Some(camera) = world.camera(camera_handle) {
-                let camera = *camera;
-                let new_camera = world.insert_camera(camera);
-                if let Some(object) = world.object_mut(new_handle) {
-                    object.kind = ObjectKind::Camera(new_camera);
-                }
-            }
-        }
-        ObjectKind::Light(light_handle) => {
-            if let Some(light) = world.light(light_handle) {
-                let light = light.clone();
-                let new_light = world.insert_light(light);
-                if let Some(object) = world.object_mut(new_handle) {
-                    object.kind = ObjectKind::Light(new_light);
-                }
-            }
-        }
-        _ => {}
-    }
+    let new_handle = match kind {
+        ObjectKind::Mesh(mesh_handle) => match world.mesh(mesh_handle).cloned() {
+            Some(mesh) => insert_mesh_object(world, clone, mesh).0,
+            None => world.insert_object(clone),
+        },
+        ObjectKind::Camera(camera_handle) => match world.camera(camera_handle).copied() {
+            Some(camera) => insert_camera_object(world, clone, camera).0,
+            None => world.insert_object(clone),
+        },
+        ObjectKind::Light(light_handle) => match world.light(light_handle).cloned() {
+            Some(light) => insert_light_object(world, clone, light).0,
+            None => world.insert_object(clone),
+        },
+        _ => world.insert_object(clone),
+    };
     for child in children {
         let new_child = clone_object_subtree(world, child);
         object3d::add(&mut world.objects, new_handle, new_child);

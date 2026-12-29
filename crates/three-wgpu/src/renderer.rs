@@ -67,13 +67,13 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use std::mem::align_of;
 
 use three_core::{
-    Camera, GeometryHandle, LightHandle, MaterialHandle, ObjectKind, Scene, World,
+    Camera, GeometryHandle, LightHandle, MaterialHandle, ObjectKind, Scene, TextureHandle, World,
 };
 use three_geometries::{Attribute, BufferGeometry, InstancedBufferGeometry};
 use three_materials::{
-    LineBasicMaterial, LineDashedMaterial, MeshBasicMaterial, MeshLambertMaterial,
+    DataTexture, LineBasicMaterial, LineDashedMaterial, MeshBasicMaterial, MeshLambertMaterial,
     MeshMatcapMaterial, MeshPhongMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
-    MeshToonMaterial, PointsMaterial, ShadowMaterial, SpriteMaterial,
+    MeshToonMaterial, PointsMaterial, ShadowMaterial, SpriteMaterial, Texture, TextureData,
 };
 use three_math::{Color, ColorManagement, ColorSpace, Matrix4, Vector2, Vector4};
 use wgpu::{
@@ -102,6 +102,10 @@ use crate::render_target::{
     RenderTarget, RenderTargetHandle, RenderTargetOptions, hdr_format_for,
 };
 use crate::shadow_pass::ShadowPass;
+use crate::texture::{
+    bytes_per_texel, sampler_descriptor, texture_format, GpuTexture, GpuTextureDescriptor,
+    TextureSize,
+};
 
 /// The WGSL shader used by the main render pass.
 ///
@@ -141,15 +145,23 @@ struct MaterialUniform {
 @group(0) @binding(1) var<uniform> object : ObjectUniform;
 @group(0) @binding(2) var<uniform> material : MaterialUniform;
 
+// Base-color texture (material.map) + sampler. The main shader binds this
+// layout at group 1; the storage shader binds the same layout at group 2
+// (its group 1 holds the storage buffers).
+@group(1) @binding(0) var base_color : texture_2d<f32>;
+@group(1) @binding(1) var base_color_sampler : sampler;
+
 struct VertexInput {
     @location(0) position : vec3<f32>,
     @location(1) normal : vec3<f32>,
+    @location(2) uv : vec2<f32>,
 }
 
 struct VertexOutput {
     @builtin(position) clip_pos : vec4<f32>,
     @location(0) world_normal : vec3<f32>,
     @location(1) world_pos : vec3<f32>,
+    @location(2) uv : vec2<f32>,
 }
 
 @vertex
@@ -159,6 +171,7 @@ fn vs_main(input : VertexInput) -> VertexOutput {
     output.clip_pos = camera.view_proj * world_pos;
     output.world_normal = normalize((object.normal * vec4<f32>(input.normal, 0.0)).xyz);
     output.world_pos = world_pos.xyz;
+    output.uv = input.uv;
     return output;
 }
 
@@ -168,9 +181,10 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
     let diffuse = max(dot(n, light_dir), 0.0);
     let ambient = 0.25;
-    let base = material.color.rgb * object.color.rgb;
+    let tex = textureSample(base_color, base_color_sampler, input.uv);
+    let base = material.color.rgb * object.color.rgb * tex.rgb;
     let lit = base * (ambient + diffuse) + material.emissive.rgb;
-    let alpha = material.color.a * object.color.a;
+    let alpha = material.color.a * object.color.a * tex.a;
     return vec4<f32>(lit, alpha);
 }
 ";
@@ -232,9 +246,16 @@ struct InstanceData {
 @group(1) @binding(1) var<storage, read> draw_objects : array<DrawObject>;
 @group(1) @binding(2) var<storage, read> instances : array<InstanceData>;
 
+// Base-color texture (material.map) + sampler. The storage shader binds this
+// layout at group 2 (group 1 holds the storage buffers above); the main
+// shader binds the same layout at group 1.
+@group(2) @binding(0) var base_color : texture_2d<f32>;
+@group(2) @binding(1) var base_color_sampler : sampler;
+
 struct VertexInput {
     @location(0) position : vec3<f32>,
     @location(1) normal : vec3<f32>,
+    @location(2) uv : vec2<f32>,
 }
 
 struct VertexOutput {
@@ -243,6 +264,7 @@ struct VertexOutput {
     @location(1) world_pos : vec3<f32>,
     @location(2) base_color : vec4<f32>,
     @location(3) emissive : vec4<f32>,
+    @location(4) uv : vec2<f32>,
 }
 
 @vertex
@@ -263,6 +285,7 @@ fn vs_main(
     output.world_pos = world_pos.xyz;
     output.base_color = draw_object.material.color * draw_object.object.color * instance.color;
     output.emissive = draw_object.material.emissive;
+    output.uv = input.uv;
     return output;
 }
 
@@ -272,8 +295,9 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
     let diffuse = max(dot(n, light_dir), 0.0);
     let ambient = 0.25;
-    let lit = input.base_color.rgb * (ambient + diffuse) + input.emissive.rgb;
-    return vec4<f32>(lit, input.base_color.a);
+    let tex = textureSample(base_color, base_color_sampler, input.uv);
+    let lit = input.base_color.rgb * tex.rgb * (ambient + diffuse) + input.emissive.rgb;
+    return vec4<f32>(lit, input.base_color.a * tex.a);
 }
 ";
 
@@ -581,6 +605,16 @@ impl DrawStats {
     }
 }
 
+/// A cached base-color texture binding: the GPU texture view + sampler wrapped
+/// in a bind group, tagged with the source texture version so a runtime
+/// `set_needs_update` re-upload replaces it.
+struct TextureBinding {
+    /// The CPU texture version this binding was created for.
+    version: u32,
+    /// The bind group holding the base-color texture view + sampler.
+    bind_group: BindGroup,
+}
+
 /// The WebGPU renderer.
 pub struct WebGpuRenderer {
     /// The device bundle.
@@ -645,6 +679,14 @@ pub struct WebGpuRenderer {
     bind_group_layout: Option<BindGroupLayout>,
     pipeline_layout: Option<PipelineLayout>,
     storage_bind_group_layout: Option<BindGroupLayout>,
+    /// Bind group layout for the base-color texture + sampler pair. Shared by
+    /// the main pipeline (group 1) and the storage pipeline (group 2).
+    texture_bind_group_layout: Option<BindGroupLayout>,
+    /// Cached per-texture base-color bind groups (texture view + sampler).
+    texture_bind_groups: HashMap<TextureHandle, TextureBinding>,
+    /// Shared 1×1 white fallback bind group, bound when a material has no
+    /// `map` so untextured draws are byte-identical to the untextured path.
+    white_bind_group: Option<BindGroup>,
     camera_buffer: Option<Buffer>,
     dynamic_uniform_buffer: Option<Buffer>,
     dynamic_uniform_slots: usize,
@@ -990,6 +1032,9 @@ impl WebGpuRenderer {
             bind_group_layout: None,
             pipeline_layout: None,
             storage_bind_group_layout: None,
+            texture_bind_group_layout: None,
+            texture_bind_groups: HashMap::new(),
+            white_bind_group: None,
             camera_buffer: None,
             dynamic_uniform_buffer: None,
             dynamic_uniform_slots: 0,
@@ -1663,6 +1708,9 @@ impl WebGpuRenderer {
         self.bind_group_layout = None;
         self.pipeline_layout = None;
         self.storage_bind_group_layout = None;
+        self.texture_bind_group_layout = None;
+        self.texture_bind_groups.clear();
+        self.white_bind_group = None;
         self.camera_buffer = None;
         self.dynamic_uniform_buffer = None;
         self.dynamic_uniform_slots = 0;
@@ -2143,11 +2191,40 @@ impl WebGpuRenderer {
         } else {
             None
         };
+        // Base-color texture + sampler layout. The main / legacy pipelines bind
+        // it at group 1; the storage pipeline binds the same layout at group 2
+        // (its group 1 holds the storage buffers). One layout object is shared
+        // so the cached bind groups validate against every pipeline.
+        let texture_bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("three-rs base color texture bgl"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
         let bind_group_layouts: &[Option<&BindGroupLayout>] =
             if let Some(storage_layout) = &storage_bind_group_layout {
-                &[Some(&bind_group_layout), Some(storage_layout)]
+                &[
+                    Some(&bind_group_layout),
+                    Some(storage_layout),
+                    Some(&texture_bind_group_layout),
+                ]
             } else {
-                &[Some(&bind_group_layout)]
+                &[Some(&bind_group_layout), Some(&texture_bind_group_layout)]
             };
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("three-rs main layout"),
@@ -2175,7 +2252,7 @@ impl WebGpuRenderer {
         let legacy_shader = device.create_shader_module_from_wgsl("three-rs legacy main", MAIN_SHADER_WGSL);
         let legacy_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("three-rs legacy layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&texture_bind_group_layout)],
             immediate_size: 0,
         });
         let legacy_pipeline = Self::build_main_pipeline(
@@ -2190,6 +2267,7 @@ impl WebGpuRenderer {
         self.bind_group_layout = Some(bind_group_layout);
         self.pipeline_layout = Some(pipeline_layout);
         self.storage_bind_group_layout = storage_bind_group_layout;
+        self.texture_bind_group_layout = Some(texture_bind_group_layout);
         self.pipeline = Some(pipeline);
         self.legacy_pipeline = Some(legacy_pipeline);
         self.legacy_pipeline_layout = Some(legacy_pipeline_layout);
@@ -2197,8 +2275,8 @@ impl WebGpuRenderer {
 
     /// Builds a main-pass render pipeline for the given colour / depth formats.
     ///
-    /// The vertex layout (position + normal, 24-byte stride), primitive state,
-    /// depth-stencil state and multisample state are shared with
+    /// The vertex layout (position + normal + uv, 32-byte stride), primitive
+    /// state, depth-stencil state and multisample state are shared with
     /// [`WebGpuRenderer::ensure_pipeline`]; only the colour-target format, the
     /// depth-stencil format and the sample count differ. The HDR pass uses
     /// this with the floating-point target format.
@@ -2211,9 +2289,10 @@ impl WebGpuRenderer {
         depth_format: TextureFormat,
         samples: u32,
     ) -> RenderPipeline {
-        // Position (location 0) + normal (location 1), 24-byte stride.
+        // Position (location 0) + normal (location 1) + uv (location 2),
+        // 32-byte stride.
         let vertex_layout = VertexLayout::new().with_buffer(
-            VertexBufferLayout::new(24, VertexStepMode::Vertex)
+            VertexBufferLayout::new(32, VertexStepMode::Vertex)
                 .with_attribute(VertexAttribute {
                     format: VertexFormat::Float32x3,
                     offset: 0,
@@ -2223,6 +2302,11 @@ impl WebGpuRenderer {
                     format: VertexFormat::Float32x3,
                     offset: 12,
                     shader_location: 1,
+                })
+                .with_attribute(VertexAttribute {
+                    format: VertexFormat::Float32x2,
+                    offset: 24,
+                    shader_location: 2,
                 }),
         );
         let buffers = vertex_layout.to_wgpu_options();
@@ -2710,8 +2794,15 @@ impl WebGpuRenderer {
         }
         .or_else(|| self.pipeline.clone())
         .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
+        // The base-color texture bind group lives at group 2 for the storage
+        // shader (its group 1 holds the storage buffers) and at group 1 for
+        // the main shader. `ensure_pipeline` always builds the legacy
+        // pipeline, so the storage pipeline is only selected via `use_storage`.
+        let texture_group = if use_storage { 2 } else { 1 };
         render_pass.set_pipeline(&pipeline);
         self.set_uniform_bind_group(render_pass, uniform_slot)?;
+        let texture_bind_group = self.base_color_bind_group(&scene.world, mesh.material)?;
+        render_pass.set_bind_group(texture_group, &texture_bind_group, &[]);
         render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
         if let Some(index_buffer) = gpu.index_buffer.clone() {
             render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
@@ -2975,6 +3066,11 @@ impl WebGpuRenderer {
         render_pass.set_pipeline(&pipeline);
         self.set_uniform_bind_group(render_pass, uniform_slot)?;
         render_pass.set_bind_group(1, &storage_bind_group, &[]);
+        // Every item in the batch shares one material (`InstancedBatchKey`
+        // includes the material handle), so one base-color texture bind group
+        // serves the whole multi-draw. The storage shader binds it at group 2.
+        let texture_bind_group = self.base_color_bind_group(&scene.world, items[0].material)?;
+        render_pass.set_bind_group(2, &texture_bind_group, &[]);
         render_pass.set_vertex_buffer(0, first_gpu.vertex_buffer.slice(..));
         if let Some(index_buffer) = first_gpu.index_buffer.clone() {
             render_pass.set_index_buffer(index_buffer.slice(..), first_gpu.index_format);
@@ -3078,6 +3174,125 @@ impl WebGpuRenderer {
         Ok(())
     }
 
+    /// Returns the base-color bind group for `material`'s `map` texture.
+    ///
+    /// Materials without a `map` (and stale texture handles) bind the shared
+    /// 1×1 white fallback, so untextured draws multiply by `(1, 1, 1, 1)` and
+    /// are byte-identical to the untextured path. Bind groups are cached per
+    /// [`TextureHandle`] and re-created when the texture version changes.
+    fn base_color_bind_group(
+        &mut self,
+        world: &World,
+        material: MaterialHandle,
+    ) -> Result<BindGroup, RendererError> {
+        let Some(handle) = material_map_handle(world, material) else {
+            return self.white_bind_group();
+        };
+        let Some(version) = world_texture_version(world, handle) else {
+            return self.white_bind_group();
+        };
+        if let Some(binding) = self.texture_bind_groups.get(&handle)
+            && binding.version == version
+        {
+            return Ok(binding.bind_group.clone());
+        }
+        let Some(bind_group) = self.create_base_color_bind_group(world, handle)? else {
+            return self.white_bind_group();
+        };
+        self.texture_bind_groups.insert(
+            handle,
+            TextureBinding {
+                version,
+                bind_group: bind_group.clone(),
+            },
+        );
+        Ok(bind_group)
+    }
+
+    /// Creates the GPU texture + sampler + bind group for a base-color
+    /// [`TextureHandle`], or `None` when the handle is not a 2D texture.
+    fn create_base_color_bind_group(
+        &self,
+        world: &World,
+        handle: TextureHandle,
+    ) -> Result<Option<BindGroup>, RendererError> {
+        let layout = self.texture_bind_group_layout.clone().ok_or_else(|| {
+            RendererError::InvalidState("texture bind group layout not initialised".to_string())
+        })?;
+        let (view, sampler) = if let Some(texture) = world.texture::<Texture>(handle) {
+            let gpu = upload_base_color_texture(&self.device, &self.queue, texture)?;
+            (gpu.view, base_color_sampler(&self.device, texture))
+        } else if let Some(data_texture) = world.texture::<DataTexture>(handle) {
+            let gpu = upload_base_color_data_texture(&self.device, &self.queue, data_texture)?;
+            (gpu.view, base_color_sampler(&self.device, &data_texture.texture))
+        } else {
+            return Ok(None);
+        };
+        let bind_group = self.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("three-rs base color bg"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        Ok(Some(bind_group))
+    }
+
+    /// Returns the shared 1×1 white fallback bind group, creating it on first
+    /// use (upstream `WebGPUTextureUtils._getDefaultTextureGPU`).
+    fn white_bind_group(&mut self) -> Result<BindGroup, RendererError> {
+        if let Some(bind_group) = &self.white_bind_group {
+            return Ok(bind_group.clone());
+        }
+        let layout = self.texture_bind_group_layout.clone().ok_or_else(|| {
+            RendererError::InvalidState("texture bind group layout not initialised".to_string())
+        })?;
+        let descriptor = GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::one())
+            .with_label("three-rs white fallback");
+        let gpu = GpuTexture::new(&self.device, &descriptor);
+        gpu.write_rgba8(&self.queue, &[255u8; 4], 1, 1, false, 0, 0)
+            .map_err(|error| {
+                RendererError::InvalidState(format!("white fallback upload failed: {error}"))
+            })?;
+        let sampler = self.device.create_sampler(&SamplerDescriptor {
+            label: Some("three-rs white fallback sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 0.0,
+            compare: None,
+            anisotropy_clamp: 1,
+            border_color: None,
+        });
+        let bind_group = self.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("three-rs white fallback bg"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&gpu.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        self.white_bind_group = Some(bind_group.clone());
+        Ok(bind_group)
+    }
+
     fn ensure_geometry(
         &mut self,
         handle: GeometryHandle,
@@ -3091,9 +3306,10 @@ impl WebGpuRenderer {
             .get_attribute("position")
             .ok_or_else(|| RendererError::InvalidState("geometry has no position attribute".to_string()))?;
         let normals = geometry.get_attribute("normal");
+        let uvs = geometry.get_attribute("uv");
         let count = positions.count();
 
-        let mut vertices = Vec::with_capacity(count as usize * 6);
+        let mut vertices = Vec::with_capacity(count as usize * 8);
         for index in 0..count {
             vertices.push(positions.get_x(index));
             vertices.push(positions.get_y(index));
@@ -3104,6 +3320,16 @@ impl WebGpuRenderer {
                 vertices.push(normals.get_z(index));
             } else {
                 vertices.extend_from_slice(&[0.0, 1.0, 0.0]);
+            }
+            // UVs (TEXCOORD_0 -> "uv"); glTF's flip_y=false convention matches
+            // wgpu's texture coordinates, so no V flip is applied.
+            if let Some(uvs) = uvs
+                && uvs.item_size() >= 2
+            {
+                vertices.push(uvs.get_x(index));
+                vertices.push(uvs.get_y(index));
+            } else {
+                vertices.extend_from_slice(&[0.0, 0.0]);
             }
         }
 
@@ -3188,6 +3414,133 @@ pub fn material_color(world: &World, handle: MaterialHandle) -> Color {
         ShadowMaterial,
     );
     Color::new_hex(0xff_ffff)
+}
+
+/// Returns the base-color texture handle (`material.map`) for `handle`, or
+/// `None` when the material has no map (or is an unmapped material type).
+///
+/// Mirrors [`material_color`]'s type-dispatch pattern.
+fn material_map_handle(world: &World, handle: MaterialHandle) -> Option<TextureHandle> {
+    macro_rules! try_map {
+        ($($ty:ty),* $(,)?) => {
+            $(
+                if let Some(material) = world.material::<$ty>(handle) {
+                    return material.parameters.map;
+                }
+            )*
+        };
+    }
+    try_map!(
+        MeshBasicMaterial,
+        MeshStandardMaterial,
+        MeshPhysicalMaterial,
+        MeshLambertMaterial,
+        MeshPhongMaterial,
+        MeshToonMaterial,
+        PointsMaterial,
+        SpriteMaterial,
+        LineBasicMaterial,
+    );
+    None
+}
+
+/// Returns the CPU version of the World texture `handle`, or `None` when the
+/// handle is stale or does not address a 2D base-color texture.
+fn world_texture_version(world: &World, handle: TextureHandle) -> Option<u32> {
+    if let Some(texture) = world.texture::<Texture>(handle) {
+        Some(texture.version)
+    } else {
+        world
+            .texture::<DataTexture>(handle)
+            .map(|texture| texture.texture.version)
+    }
+}
+
+/// Builds the base-color sampler for `texture`.
+///
+/// The base-color bind group layout declares a *filtering* sampler, so the
+/// sampler is always linear-filterable: nearest-filtered textures are
+/// upgraded to linear (a WebGPU binding cannot express both sampler types at
+/// one slot). Wrap modes come from the texture. Mipmaps are clamped to level
+/// 0 because the minimal textured path uploads a single mip level.
+fn base_color_sampler(device: &Device, texture: &Texture) -> Sampler {
+    let mut descriptor = sampler_descriptor(texture);
+    descriptor.mag_filter = wgpu::FilterMode::Linear;
+    descriptor.min_filter = wgpu::FilterMode::Linear;
+    descriptor.mipmap_filter = wgpu::MipmapFilterMode::Nearest;
+    descriptor.lod_max_clamp = 0.0;
+    device.create_sampler(&descriptor)
+}
+
+/// Uploads an image-backed base-color [`Texture`] to a single-mip GPU texture.
+///
+/// The renderer's minimal textured path does not run the mipmap generator, so
+/// the texture is uploaded with exactly one mip level: the sampler's mipmap
+/// filter then clamps to level 0 and the base image is always sampled.
+fn upload_base_color_texture(
+    device: &Device,
+    queue: &wgpu::Queue,
+    texture: &Texture,
+) -> Result<GpuTexture, RendererError> {
+    let format = texture_format(texture.format, texture.type_, texture.color_space).map_err(
+        |error| RendererError::InvalidState(format!("unsupported base color texture: {error}")),
+    )?;
+    let size = TextureSize::from_texture(texture);
+    let descriptor = GpuTextureDescriptor::new(format, size)
+        .with_label(texture.name.as_str())
+        .with_mipmaps(1);
+    let gpu = GpuTexture::new(device, &descriptor);
+    if let TextureData::Image(image) = texture.image() {
+        gpu.write_dynamic_image(queue, image, texture.flip_y, texture.premultiply_alpha, 0, 0)
+            .map_err(|error| {
+                RendererError::InvalidState(format!("base color texture upload failed: {error}"))
+            })?;
+    }
+    Ok(gpu)
+}
+
+/// Uploads a [`DataTexture`] to a single-mip GPU texture
+/// (see [`upload_base_color_texture`]).
+fn upload_base_color_data_texture(
+    device: &Device,
+    queue: &wgpu::Queue,
+    data_texture: &DataTexture,
+) -> Result<GpuTexture, RendererError> {
+    let texture = &data_texture.texture;
+    let format = texture_format(texture.format, texture.type_, texture.color_space).map_err(
+        |error| RendererError::InvalidState(format!("unsupported base color texture: {error}")),
+    )?;
+    let size = TextureSize::from_data_texture(data_texture);
+    let descriptor = GpuTextureDescriptor::new(format, size)
+        .with_label(texture.name.as_str())
+        .with_mipmaps(1);
+    let gpu = GpuTexture::new(device, &descriptor);
+    let bytes_per_texel = bytes_per_texel(format).ok_or_else(|| {
+        RendererError::InvalidState(format!(
+            "unsupported base color texture format: {format:?}"
+        ))
+    })?;
+    let bytes_per_row = data_texture.width.saturating_mul(bytes_per_texel);
+    gpu.write_texture(
+        queue,
+        &data_texture.data,
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(bytes_per_row),
+            rows_per_image: None,
+        },
+        Extent3d {
+            width: data_texture.width,
+            height: data_texture.height,
+            depth_or_array_layers: 1,
+        },
+        0,
+        0,
+    )
+    .map_err(|error| {
+        RendererError::InvalidState(format!("base color texture upload failed: {error}"))
+    })?;
+    Ok(gpu)
 }
 
 /// Returns the base `BufferGeometry` for either supported geometry resource type.
@@ -3414,8 +3767,10 @@ mod tests {
     use crate::render_list::RenderItem;
     use three_core::{CameraHandle, MeshHandle, ObjectHandle};
     use three_geometries::{Attribute, BufferGeometry, IndexArray};
-    use three_materials::{MeshBasicMaterial, MeshBasicMaterialParameters};
-    use three_math::{Color, Matrix4};
+    use three_materials::{
+        MeshBasicMaterial, MeshBasicMaterialParameters, MeshStandardMaterialParameters,
+    };
+    use three_math::{Color, ColorSpace, Matrix4};
 
     // --- construction / defaults ---
 
@@ -3481,9 +3836,9 @@ mod tests {
     }
 
     #[test]
-    fn test_vertex_layout_position_normal() {
+    fn test_vertex_layout_position_normal_uv() {
         let layout = VertexLayout::new().with_buffer(
-            VertexBufferLayout::new(24, VertexStepMode::Vertex)
+            VertexBufferLayout::new(32, VertexStepMode::Vertex)
                 .with_attribute(VertexAttribute {
                     format: VertexFormat::Float32x3,
                     offset: 0,
@@ -3493,15 +3848,22 @@ mod tests {
                     format: VertexFormat::Float32x3,
                     offset: 12,
                     shader_location: 1,
+                })
+                .with_attribute(VertexAttribute {
+                    format: VertexFormat::Float32x2,
+                    offset: 24,
+                    shader_location: 2,
                 }),
         );
         assert_eq!(layout.buffers.len(), 1);
-        assert_eq!(layout.buffers[0].array_stride, 24);
-        assert_eq!(layout.buffers[0].attributes.len(), 2);
+        assert_eq!(layout.buffers[0].array_stride, 32);
+        assert_eq!(layout.buffers[0].attributes.len(), 3);
         assert_eq!(layout.buffers[0].attributes[0].shader_location, 0);
         assert_eq!(layout.buffers[0].attributes[0].offset, 0);
         assert_eq!(layout.buffers[0].attributes[1].shader_location, 1);
         assert_eq!(layout.buffers[0].attributes[1].offset, 12);
+        assert_eq!(layout.buffers[0].attributes[2].shader_location, 2);
+        assert_eq!(layout.buffers[0].attributes[2].offset, 24);
         assert_eq!(layout.to_wgpu().len(), 1);
     }
 
@@ -3888,6 +4250,143 @@ mod tests {
         );
         let png = frame.to_png().expect("png");
         assert!(png.len() > 8);
+    }
+
+    /// Builds a full-viewport quad scene (perspective camera, quad at z = 0).
+    ///
+    /// When `textured` is set the white `MeshStandardMaterial` samples a 2×2
+    /// `DataTexture` (left column red, right column green); otherwise the quad
+    /// uses `color` with no map (the untextured control draw). The quad is
+    /// sized to exactly fill the fov-60 frustum at z = 0 (camera at z = 3).
+    fn build_quad_scene(textured: bool, color: Color) -> (Scene, CameraHandle) {
+        let mut scene = Scene::new();
+        let mut geometry = BufferGeometry::new();
+        let half = 3.0 * (30.0_f32.to_radians()).tan();
+        geometry.set_attribute(
+            "position",
+            Attribute::v3(vec![
+                [-half, -half, 0.0],
+                [half, -half, 0.0],
+                [-half, half, 0.0],
+                [half, -half, 0.0],
+                [half, half, 0.0],
+                [-half, half, 0.0],
+            ]),
+        );
+        geometry.set_attribute("normal", Attribute::v3(vec![[0.0, 0.0, 1.0]; 6]));
+        geometry.set_attribute(
+            "uv",
+            Attribute::v2(vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [0.0, 1.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 1.0],
+            ]),
+        );
+        geometry.compute_bounding_sphere();
+        let geometry_handle = scene.world.insert_geometry(geometry);
+        // flip_y = false (DataTexture default): row 0 is V = 0.
+        let map = if textured {
+            let data_texture = DataTexture::new(
+                vec![
+                    255, 0, 0, 255, // (0, 0) red
+                    0, 255, 0, 255, // (1, 0) green
+                    255, 0, 0, 255, // (0, 1) red
+                    0, 255, 0, 255, // (1, 1) green
+                ],
+                2,
+                2,
+            );
+            Some(scene.world.insert_texture(data_texture))
+        } else {
+            None
+        };
+        let material_handle = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color,
+                map,
+                ..Default::default()
+            },
+        ));
+        let mesh_handle = scene.create_mesh(geometry_handle, material_handle);
+        scene.add(mesh_handle);
+        scene.set_position(mesh_handle, 0.0, 0.0, 0.0);
+
+        let camera_handle = scene.create_camera();
+        scene.add(camera_handle);
+        {
+            let camera = scene.world.camera_mut(camera_handle).unwrap();
+            camera.kind = three_core::CameraKind::Perspective {
+                fov: 60.0,
+                aspect: 1.0,
+            };
+            camera.near = 0.1;
+            camera.far = 10.0;
+            camera.update_projection_matrix();
+        }
+        let object_handle: ObjectHandle = camera_handle.into();
+        scene.set_position(object_handle, 0.0, 0.0, 3.0);
+        scene.update_matrix_world(true);
+        let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
+        scene
+            .world
+            .camera_mut(camera_handle)
+            .unwrap()
+            .update_matrix_world_inverse(&matrix_world);
+        (scene, camera_handle)
+    }
+
+    /// Asserts the left / right quarters of `frame` sample the red / green
+    /// texels of the 2×2 test texture (the shader multiplies by
+    /// `0.25 + dot(n, light)` ≈ 0.807, so the hues stay dominant).
+    fn assert_red_green(frame: &Frame, context: &str) {
+        let left = frame.pixel(16, 32).expect("left pixel");
+        let right = frame.pixel(48, 32).expect("right pixel");
+        assert!(
+            left[0] > 150 && left[1] < 60 && left[2] < 60,
+            "{context}: left quarter should sample the red texel, got {left:?}"
+        );
+        assert!(
+            right[1] > 150 && right[0] < 60 && right[2] < 60,
+            "{context}: right quarter should sample the green texel, got {right:?}"
+        );
+    }
+
+    #[test]
+    fn test_renderer_textured_quad() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        // Textured draw (default HDR / output-transform path).
+        let (scene, camera_handle) = build_quad_scene(true, Color::WHITE);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("textured render");
+        let frame = renderer.capture_frame().expect("textured frame");
+        assert_red_green(&frame, "textured hdr");
+
+        // Untextured control: blue material × white fallback must stay blue
+        // (the 1×1 white texture multiplies by exactly 1).
+        let (scene, camera_handle) = build_quad_scene(false, Color::new_hex(0x00_00_ff));
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("untextured render");
+        let frame = renderer.capture_frame().expect("untextured frame");
+        let center = frame.pixel(32, 32).expect("center pixel");
+        assert!(
+            center[2] > 150 && center[0] < 60 && center[1] < 60,
+            "untextured blue quad should stay blue, got {center:?}"
+        );
+
+        // Textured draw on the plain (non-HDR) legacy pipeline: disabling the
+        // output colour space drops the post pass, so the main shader writes
+        // the framebuffer directly.
+        renderer.output_color_space = ColorSpace::LinearSrgb;
+        let (scene, camera_handle) = build_quad_scene(true, Color::WHITE);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("plain textured render");
+        let frame = renderer.capture_frame().expect("plain textured frame");
+        assert_red_green(&frame, "textured plain");
     }
 
     #[test]
@@ -4902,7 +5401,11 @@ fn vs_main( @builtin(vertex_index) vertex_index : u32 ) -> VertexOutput {
     let y = f32( ( vertex_index >> 1u ) & 1u ) * 4.0 - 1.0;
     var output : VertexOutput;
     output.clip_pos = vec4<f32>( x, y, 0.0, 1.0 );
-    output.uv = vec2<f32>( x, y ) * 0.5 + 0.5;
+    // WebGPU samples textures with V = 0 at the TOP row, while NDC +Y is the
+    // top of the viewport. Flip V so the post pass copies the HDR target
+    // upright (NDC +Y -> V = 0); the naive `y * 0.5 + 0.5` would sample the
+    // target upside-down.
+    output.uv = vec2<f32>( x * 0.5 + 0.5, 0.5 - y * 0.5 );
     return output;
 }
 

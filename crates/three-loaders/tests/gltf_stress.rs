@@ -17,7 +17,7 @@
 //! Every document is tiny and self-contained (no external files), so the suite
 //! runs offline and deterministically.
 
-use three_core::{ObjectKind, Scene};
+use three_core::{ObjectHandle, ObjectKind, Scene};
 use three_geometries::BufferGeometry;
 use three_loaders::gltf_loader::{GltfDocument, GltfLoader};
 use three_loaders::LoaderError;
@@ -117,7 +117,7 @@ fn triangle_position_accessor() -> Value {
 }
 
 /// Collects every mesh handle in a scene subtree.
-fn collect_meshes(scene: &Scene, handle: three_core::ObjectHandle, out: &mut Vec<three_core::MeshHandle>) {
+fn collect_meshes(scene: &Scene, handle: ObjectHandle, out: &mut Vec<three_core::MeshHandle>) {
     let object = scene.object(handle);
     if let ObjectKind::Mesh(mesh) = object.kind {
         out.push(mesh);
@@ -481,6 +481,90 @@ fn glb_container() {
     let index = geometry.index().expect("indexed GLB mesh");
     assert_eq!(index.count(), 3);
     assert_eq!(index.get(2), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Scene graph — MeshHandle <-> ObjectHandle index invariant
+// ---------------------------------------------------------------------------
+
+/// Every mesh object must land at the same dense index as its mesh payload so
+/// `MeshHandle -> ObjectHandle` (and therefore `scene.add(mesh)` /
+/// `scene.object(mesh.into())`) addresses the mesh object itself.
+///
+/// Regression test: the loader used to insert the object and the payload into
+/// their separate arenas without padding the payload arena, so the conversion
+/// returned an unrelated object (and its geometry) for every mesh.
+#[test]
+fn mesh_handle_object_handle_index_invariant() {
+    // Three meshes with distinct POSITION counts, parented under a group so
+    // the object arena contains non-mesh objects before the mesh objects.
+    let mut bin = Vec::new();
+    let mut accessors = Vec::new();
+    let mut buffer_views = Vec::new();
+    let mut meshes = Vec::new();
+    let mut offset = 0usize;
+    for (index, count) in [3usize, 4, 5].into_iter().enumerate() {
+        let mut positions = Vec::new();
+        for vertex in 0..count {
+            positions.push(vertex as f32);
+            positions.push(index as f32);
+            positions.push(0.0);
+        }
+        push_f32(&mut bin, &positions);
+        let byte_length = count * 3 * 4;
+        buffer_views.push(json!({
+            "buffer": 0, "byteOffset": offset, "byteLength": byte_length, "target": GLTF_ARRAY_BUFFER
+        }));
+        accessors.push(json!({
+            "bufferView": index, "componentType": GLTF_FLOAT, "count": count, "type": "VEC3",
+            "min": [0.0, index as f32, 0.0], "max": [count as f32 - 1.0, index as f32, 0.0]
+        }));
+        meshes.push(json!({
+            "name": format!("Mesh{index}"),
+            "primitives": [{ "attributes": { "POSITION": index }, "mode": 4 }]
+        }));
+        offset += byte_length;
+    }
+    let document_json = json!({
+        "asset": { "version": "2.0", "generator": "three-loaders-gltf-stress" },
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "name": "Root", "children": [1, 2, 3] },
+            { "name": "MeshA", "mesh": 0 },
+            { "name": "MeshB", "mesh": 1 },
+            { "name": "MeshC", "mesh": 2 }
+        ],
+        "meshes": meshes,
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{ "byteLength": bin.len(), "uri": data_uri(&bin) }]
+    });
+
+    let document = parse_json(&document_json).expect("glTF should parse");
+    let scene = &document.scenes[0];
+    let mut mesh_handles = Vec::new();
+    collect_meshes(scene, scene.root(), &mut mesh_handles);
+    assert_eq!(mesh_handles.len(), 3);
+    for (index, mesh_handle) in mesh_handles.into_iter().enumerate() {
+        let object: ObjectHandle = mesh_handle.into();
+        assert_eq!(
+            scene.object(object).kind,
+            ObjectKind::Mesh(mesh_handle),
+            "mesh {index}: MeshHandle -> ObjectHandle must address the mesh object"
+        );
+        let geometry = scene
+            .world
+            .geometry::<BufferGeometry>(scene.mesh(mesh_handle).geometry)
+            .expect("geometry should resolve");
+        assert_eq!(
+            geometry
+                .get_attribute("position")
+                .expect("position attribute")
+                .count(),
+            [3u32, 4, 5][index],
+            "mesh {index}: geometry must not be swapped"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
