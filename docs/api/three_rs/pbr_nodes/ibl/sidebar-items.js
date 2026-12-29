@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DFG_LUT_DATA","DFG_LUT_SIZE","DFG_LUT_WORDS","DFG_LUT_WORDS_LEN"],"fn":["compute_specular_occlusion","dfg_lut","environment_brdf","environment_brdf_multiscattering","get_geometry_roughness","get_roughness","ibl_sheen_brdf","multi_bounce_occlusion"]};

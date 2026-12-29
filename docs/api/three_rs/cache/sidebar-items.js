@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_MAX_ENTRIES"],"fn":["global","global_add","global_clear","global_enabled","global_get","global_len","global_remove","set_global_enabled"],"struct":["Cache"]};

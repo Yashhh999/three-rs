@@ -1,0 +1,34 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="`RectAreaLight` — 1:1 Rust port of Three.js r188 `src/lights/RectAreaLight.js`."><title>three_rs::rect_area_light - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module rect_area_light</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_rs/index.html">three_<wbr>rs</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module rect_<wbr>area_<wbr>light</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#numerical-parity" title="Numerical parity">Numerical parity</a></li><li><a href="#extensions--contract-clarifications" title="Extensions / contract clarifications">Extensions / contract clarifications</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_rs</a></div><h1>Module <span>rect_<wbr>area_<wbr>light</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_lights/lib.rs.html#26">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p><code>RectAreaLight</code> — 1:1 Rust port of Three.js r188 <code>src/lights/RectAreaLight.js</code>.</p>
+<p>A rectangular area light emits light uniformly across the face of a
+rectangular plane. It can be used to simulate light sources such as bright
+windows or strip lighting.</p>
+<p>Important notes (upstream):</p>
+<ul>
+<li>There is no shadow support.</li>
+<li>Only PBR materials are supported.</li>
+<li>The renderer must include the rect-area-light LTC uniforms/textures
+(<code>RectAreaLightUniformsLib</code> / <code>RectAreaLightTexturesLib</code>).</li>
+</ul>
+<h2 id="numerical-parity"><a class="doc-anchor" href="#numerical-parity">§</a>Numerical parity</h2>
+<ul>
+<li>Defaults: <code>width = 10</code>, <code>height = 10</code>.</li>
+<li><a href="../struct.RectAreaLight.html#method.power" title="method three_rs::RectAreaLight::power"><code>RectAreaLight::power</code></a> is the luminous power in lumens (lm). The
+intensity is measured in nits (cd/m²), so
+<code>power = intensity * width * height * π</code>.</li>
+<li>There is no shadow: <a href="../light/trait.Light.html#tymethod.cast_shadow" title="method three_rs::light::Light::cast_shadow"><code>Light::cast_shadow</code></a> always returns <code>false</code> and the
+struct has no <code>shadow</code> field.</li>
+</ul>
+<h2 id="extensions--contract-clarifications"><a class="doc-anchor" href="#extensions--contract-clarifications">§</a>Extensions / contract clarifications</h2>
+<ul>
+<li>Upstream inherits <code>lookAt</code> from <code>Object3D</code>. A light payload in <code>three-rs</code>
+is not an <code>Object3D</code>, so this struct carries its own
+<a href="../struct.RectAreaLight.html#structfield.position" title="field three_rs::RectAreaLight::position"><code>position</code></a> and
+<a href="../struct.RectAreaLight.html#structfield.quaternion" title="field three_rs::RectAreaLight::quaternion"><code>quaternion</code></a> so that
+<a href="../struct.RectAreaLight.html#method.look_at" title="method three_rs::RectAreaLight::look_at"><code>RectAreaLight::look_at</code></a> can compute the emitting plane’s orientation.
+The renderer should sync both onto the <code>Object3D</code> node.</li>
+<li><a href="../struct.RectAreaLight.html#method.look_at" title="method three_rs::RectAreaLight::look_at"><code>RectAreaLight::look_at</code></a> uses the camera-like convention (lights look
+down <code>-Z</code>), matching <code>Object3D::look_at</code> for <code>ObjectKind::Light</code>.</li>
+<li>Upstream <code>toJSON</code> is not ported: the frozen contract does not specify a
+serialization surface and <code>serde_json</code> is not a dependency of this crate.</li>
+</ul>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.RectAreaLight.html" title="struct three_rs::rect_area_light::RectAreaLight">Rect<wbr>Area<wbr>Light</a></dt><dd>A light that emits uniformly across the face of a rectangular plane.</dd></dl></section></div></main></body></html>

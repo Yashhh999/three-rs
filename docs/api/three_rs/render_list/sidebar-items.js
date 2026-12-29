@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["RenderBucket"],"fn":["batch_instanced","painter_sort_stable","reverse_painter_sort_stable"],"struct":["InstancedBatch","InstancedBatchKey","MaterialView","RenderItem","RenderList"]};

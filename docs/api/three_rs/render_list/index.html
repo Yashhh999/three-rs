@@ -1,0 +1,87 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Render list — 1:1 Rust port of Three.js r188’s render-list pipeline."><title>three_rs::render_list - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module render_list</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_rs/index.html">three_<wbr>rs</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module render_<wbr>list</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#upstream-mapping" title="Upstream mapping">Upstream mapping</a></li><li><a href="#contract-extensions" title="Contract extensions">Contract extensions</a></li><li><a href="#frustum-culling" title="Frustum culling">Frustum culling</a></li><li><a href="#sorting" title="Sorting">Sorting</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_rs</a></div><h1>Module <span>render_<wbr>list</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_wgpu/lib.rs.html#79">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Render list — 1:1 Rust port of Three.js r188’s render-list pipeline.</p>
+<p>This module ports the scene-analysis half of the WebGPU renderer:</p>
+<ul>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderList.js"><code>src/renderers/common/RenderList.js</code></a>
+— the per-scene/camera list of <a href="../struct.RenderItem.html" title="struct three_rs::RenderItem"><code>RenderItem</code></a>s, the painter / reverse
+painter comparators, <code>push</code> / <code>unshift</code> / <code>sort</code> / <code>clear</code> / <code>finish</code>.</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderLists.js"><code>src/renderers/common/RenderLists.js</code></a>
+— the scene/camera keyed cache (the contract’s <code>WebGpuRenderer</code> owns a
+single <a href="../struct.RenderList.html" title="struct three_rs::RenderList"><code>RenderList</code></a>, so the cache is intentionally not reproduced).</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderObject.js"><code>src/renderers/common/RenderObject.js</code></a>
+and
+<a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderObjects.js"><code>src/renderers/common/RenderObjects.js</code></a>
+— the draw-parameter / cache-key surface that the renderer consumes
+through <a href="../struct.RenderItem.html#structfield.program_id" title="field three_rs::RenderItem::program_id"><code>RenderItem::program_id</code></a> / <a href="../struct.RenderItem.html#structfield.material_id" title="field three_rs::RenderItem::material_id"><code>RenderItem::material_id</code></a>.</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/RenderContext.js"><code>src/renderers/common/RenderContext.js</code></a>
+— the render-context state (the contract models it as the renderer’s
+fields, not as a separate object).</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/common/StandardDrawingPipeline.js"><code>src/renderers/common/StandardDrawingPipeline.js</code></a>
+— <code>projectObject</code>, the recursive scene traversal that fills the list.</li>
+</ul>
+<h2 id="upstream-mapping"><a class="doc-anchor" href="#upstream-mapping">§</a>Upstream mapping</h2><div class="table"><table><thead><tr><th>Three.js r188</th><th><code>three-wgpu</code></th></tr></thead><tbody>
+<tr><td><code>RenderList#opaque</code></td><td><a href="../struct.RenderList.html#structfield.opaque" title="field three_rs::RenderList::opaque"><code>RenderList::opaque</code></a></td></tr>
+<tr><td><code>RenderList#transparent</code></td><td><a href="../struct.RenderList.html#structfield.transparent" title="field three_rs::RenderList::transparent"><code>RenderList::transparent</code></a></td></tr>
+<tr><td><code>RenderList#transparentDoublePass</code></td><td><a href="../struct.RenderItem.html#structfield.needs_double_pass" title="field three_rs::RenderItem::needs_double_pass"><code>RenderItem::needs_double_pass</code></a></td></tr>
+<tr><td><code>RenderList#transmissive</code> (WebGL)</td><td><a href="../struct.RenderList.html#structfield.transmissive" title="field three_rs::RenderList::transmissive"><code>RenderList::transmissive</code></a></td></tr>
+<tr><td><code>RenderList#renderItems</code> (pool)</td><td>not pooled — items are <code>Copy</code> values</td></tr>
+<tr><td><code>RenderList#lightsArray</code></td><td><a href="../struct.RenderList.html#structfield.lights" title="field three_rs::RenderList::lights"><code>RenderList::lights</code></a></td></tr>
+<tr><td><code>RenderList#bundles</code></td><td>not supported (no render bundles)</td></tr>
+<tr><td><code>RenderList#begin</code> / <code>#finish</code></td><td><a href="../struct.RenderList.html#method.build" title="method three_rs::RenderList::build"><code>RenderList::build</code></a> / <a href="../struct.RenderList.html#method.sort" title="method three_rs::RenderList::sort"><code>RenderList::sort</code></a></td></tr>
+<tr><td><code>RenderList#push</code> / <code>#unshift</code></td><td><a href="../struct.RenderList.html#method.push" title="method three_rs::RenderList::push"><code>RenderList::push</code></a></td></tr>
+<tr><td><code>RenderList#pushLight</code></td><td><a href="../struct.RenderList.html#method.push_light" title="method three_rs::RenderList::push_light"><code>RenderList::push_light</code></a></td></tr>
+<tr><td><code>RenderList#sort</code></td><td><a href="../struct.RenderList.html#method.sort" title="method three_rs::RenderList::sort"><code>RenderList::sort</code></a> / <a href="../struct.RenderList.html#method.sort_with" title="method three_rs::RenderList::sort_with"><code>RenderList::sort_with</code></a></td></tr>
+<tr><td><code>RenderList#clear</code></td><td><a href="../struct.RenderList.html#method.clear" title="method three_rs::RenderList::clear"><code>RenderList::clear</code></a></td></tr>
+<tr><td><code>painterSortStable</code></td><td><a href="../fn.painter_sort_stable.html" title="fn three_rs::painter_sort_stable"><code>painter_sort_stable</code></a></td></tr>
+<tr><td><code>reversePainterSortStable</code></td><td><a href="../fn.reverse_painter_sort_stable.html" title="fn three_rs::reverse_painter_sort_stable"><code>reverse_painter_sort_stable</code></a></td></tr>
+<tr><td><code>needsDoublePass</code></td><td><a href="../struct.MaterialView.html#method.needs_double_pass" title="method three_rs::MaterialView::needs_double_pass"><code>MaterialView::needs_double_pass</code></a></td></tr>
+<tr><td><code>projectObject</code></td><td><a href="../struct.RenderList.html#method.build" title="method three_rs::RenderList::build"><code>RenderList::build</code></a> (private traversal)</td></tr>
+</tbody></table>
+</div><h2 id="contract-extensions"><a class="doc-anchor" href="#contract-extensions">§</a>Contract extensions</h2>
+<p>The frozen contract (§10.4) fixes the nine <a href="../struct.RenderItem.html" title="struct three_rs::RenderItem"><code>RenderItem</code></a> fields and the
+five <a href="../struct.RenderList.html" title="struct three_rs::RenderList"><code>RenderList</code></a> methods. This module adds:</p>
+<ul>
+<li><a href="../struct.RenderItem.html#structfield.id" title="field three_rs::RenderItem::id"><code>RenderItem::id</code></a> — the stable object id used for the final tie-break
+(upstream <code>a.id - b.id</code>). Without it the sort is not deterministic.</li>
+<li><a href="../struct.RenderItem.html#structfield.group" title="field three_rs::RenderItem::group"><code>RenderItem::group</code></a> — the draw group (<code>{ start, count, materialIndex }</code>)
+for multi-group geometries. Upstream only splits a mesh into per-group
+render items when the material is an array; the frozen <code>Mesh</code> has a
+single material, so <code>geometry.groups</code> is IGNORED and the whole geometry
+is drawn in one item (v0.3.0 root-cause fix — 1 draw call, not N).</li>
+<li><a href="../struct.RenderItem.html#structfield.instance_count" title="field three_rs::RenderItem::instance_count"><code>RenderItem::instance_count</code></a> — the effective instance count (<code>1</code> for
+non-instanced draws), mirroring <code>RenderObject#getDrawParameters</code>.</li>
+<li><a href="../struct.RenderItem.html#structfield.needs_double_pass" title="field three_rs::RenderItem::needs_double_pass"><code>RenderItem::needs_double_pass</code></a> — the upstream
+<code>transparentDoublePass</code> flag, kept on the item so the renderer can draw
+the back/front passes without a second list.</li>
+<li><a href="../struct.RenderList.html#structfield.lights" title="field three_rs::RenderList::lights"><code>RenderList::lights</code></a> — the upstream <code>lightsArray</code>.</li>
+<li><a href="../struct.RenderList.html#method.sort_with" title="method three_rs::RenderList::sort_with"><code>RenderList::sort_with</code></a>, <a href="../struct.RenderList.html#method.push" title="method three_rs::RenderList::push"><code>RenderList::push</code></a>, <a href="../struct.RenderList.html#method.push_light" title="method three_rs::RenderList::push_light"><code>RenderList::push_light</code></a>,
+<a href="../struct.RenderList.html#method.iter" title="method three_rs::RenderList::iter"><code>RenderList::iter</code></a>, <a href="../struct.RenderList.html#method.is_empty" title="method three_rs::RenderList::is_empty"><code>RenderList::is_empty</code></a>.</li>
+<li><a href="../struct.MaterialView.html" title="struct three_rs::MaterialView"><code>MaterialView</code></a> — a <code>Copy</code> snapshot of the material state the list needs,
+plus deterministic <code>material_id</code> / <code>program_id</code> hashes.</li>
+<li><a href="../struct.InstancedBatch.html" title="struct three_rs::InstancedBatch"><code>InstancedBatch</code></a> / <a href="../fn.batch_instanced.html" title="fn three_rs::batch_instanced"><code>batch_instanced</code></a> — contiguous, pipeline-compatible
+runs consumed by the renderer’s multi-draw-indirect path. Batching never
+reorders render items: each batch is a slice of its source list.</li>
+</ul>
+<h2 id="frustum-culling"><a class="doc-anchor" href="#frustum-culling">§</a>Frustum culling</h2>
+<p><a href="../struct.RenderList.html#method.build" title="method three_rs::RenderList::build"><code>RenderList::build</code></a> builds a <a href="../struct.Frustum.html" title="struct three_rs::Frustum"><code>Frustum</code></a> with
+<code>Frustum::set_from_projection_matrix(camera.projection_matrix * camera.matrix_world_inverse)</code> and tests each object’s <strong>local</strong> bounding
+sphere (from <code>World::bounding_spheres</code>) transformed by
+<code>Object3D::matrix_world</code> through <a href="../struct.Frustum.html#method.intersects_sphere" title="method three_rs::Frustum::intersects_sphere"><code>Frustum::intersects_sphere</code></a>. Objects
+with <code>frustum_culled == false</code> are never culled. An empty / uninitialised
+sphere (radius <code>&lt;= 0</code> at the origin) is treated as “no bounds” and is
+never culled — the caller is expected to populate
+<code>World::bounding_spheres</code> before building.</p>
+<h2 id="sorting"><a class="doc-anchor" href="#sorting">§</a>Sorting</h2>
+<ul>
+<li>Opaque: <code>group_order</code> → <code>render_order</code> → <code>z</code> ascending (front-to-back)
+→ <code>id</code>.</li>
+<li>Transparent / transmissive: <code>group_order</code> → <code>render_order</code> → <code>z</code>
+descending (back-to-front) → <code>id</code>.</li>
+</ul>
+<p><code>z</code> is the clip-space z of the bounding-sphere centre (no perspective
+divide), matching upstream <code>_vector4.applyMatrix4(_projScreenMatrix).z</code>.
+NaN-safe <code>f32::total_cmp</code> is used instead of JS subtraction so the sort is
+a total order.</p>
+<p>No <code>unwrap()</code> is used outside of tests.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.InstancedBatch.html" title="struct three_rs::render_list::InstancedBatch">Instanced<wbr>Batch</a></dt><dd>A contiguous run of pipeline-compatible render items.</dd><dt><a class="struct" href="struct.InstancedBatchKey.html" title="struct three_rs::render_list::InstancedBatchKey">Instanced<wbr>Batch<wbr>Key</a></dt><dd>Pipeline and render-state compatibility key for <a href="../struct.InstancedBatch.html" title="struct three_rs::InstancedBatch"><code>InstancedBatch</code></a>.</dd><dt><a class="struct" href="struct.MaterialView.html" title="struct three_rs::render_list::MaterialView">Material<wbr>View</a></dt><dd>A <code>Copy</code> snapshot of the material state the render list needs.</dd><dt><a class="struct" href="struct.RenderItem.html" title="struct three_rs::render_list::RenderItem">Render<wbr>Item</a></dt><dd>A single draw call queued by <a href="../struct.RenderList.html" title="struct three_rs::RenderList"><code>RenderList</code></a>.</dd><dt><a class="struct" href="struct.RenderList.html" title="struct three_rs::render_list::RenderList">Render<wbr>List</a></dt><dd>A per-scene/camera list of render items, sorted for drawing.</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.RenderBucket.html" title="enum three_rs::render_list::RenderBucket">Render<wbr>Bucket</a></dt><dd>The bucket a <a href="../struct.RenderItem.html" title="struct three_rs::RenderItem"><code>RenderItem</code></a> is pushed into.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.batch_instanced.html" title="fn three_rs::render_list::batch_instanced">batch_<wbr>instanced</a></dt><dd>Splits <code>items</code> into contiguous runs that can share one indirect draw state.</dd><dt><a class="fn" href="fn.painter_sort_stable.html" title="fn three_rs::render_list::painter_sort_stable">painter_<wbr>sort_<wbr>stable</a></dt><dd>Default opaque comparator: <code>groupOrder</code> → <code>renderOrder</code> → <code>z</code> ascending →
+<code>id</code>.</dd><dt><a class="fn" href="fn.reverse_painter_sort_stable.html" title="fn three_rs::render_list::reverse_painter_sort_stable">reverse_<wbr>painter_<wbr>sort_<wbr>stable</a></dt><dd>Default transparent comparator: <code>groupOrder</code> → <code>renderOrder</code> → <code>z</code>
+descending → <code>id</code>.</dd></dl></section></div></main></body></html>

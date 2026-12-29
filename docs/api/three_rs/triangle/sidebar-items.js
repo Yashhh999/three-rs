@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["contains_point","get_barycoord","get_interpolated_attribute","get_interpolation","get_normal","is_front_facing"],"struct":["Triangle"],"trait":["BarycentricValue","VertexAttribute"]};

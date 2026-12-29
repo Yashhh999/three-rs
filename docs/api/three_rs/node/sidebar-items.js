@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Node","NodeError"],"struct":["FunctionId","NodeArena","NodeId","VarId"],"type":["NodeExpr"]};

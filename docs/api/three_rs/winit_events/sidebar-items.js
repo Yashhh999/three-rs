@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MOUSE_POINTER_ID"],"fn":["dom_button","dom_code","dom_key","modifier_flags","scroll_delta"],"struct":["FingerTable","WinitAppState","WinitEventAdapter","WinitEventApplication"]};

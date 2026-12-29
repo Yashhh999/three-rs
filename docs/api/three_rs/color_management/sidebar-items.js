@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ColorSpace","TransferFunction"],"fn":["linear_to_srgb","srgb_to_linear"],"struct":["ColorConversion","ColorManagement","ColorSpaceDefinition","ColorSpaceParseError"]};

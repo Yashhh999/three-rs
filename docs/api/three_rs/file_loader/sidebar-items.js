@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["HttpCacheMode","RequestPriority","ResponseType"],"struct":["FileLoader","LoaderConfig"]};

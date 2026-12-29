@@ -1,0 +1,56 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Multi-sample anti-aliasing (MSAA) configuration and capability queries."><title>three_rs::msaa - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module msaa</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_rs/index.html">three_<wbr>rs</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module msaa</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#upstream-reference" title="Upstream reference">Upstream reference</a></li><li><a href="#sample-counts" title="Sample counts">Sample counts</a></li><li><a href="#upstream-parity-note" title="Upstream parity note">Upstream parity note</a></li><li><a href="#resolve" title="Resolve">Resolve</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_rs</a></div><h1>Module <span>msaa</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_wgpu/lib.rs.html#75">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Multi-sample anti-aliasing (MSAA) configuration and capability queries.</p>
+<p>1:1 with the MSAA half of Three.js r188’s <code>WebGPURenderer</code> /
+<code>WebGPUBackend</code> (<code>src/renderers/webgpu/WebGPUBackend.js</code>,
+<code>src/renderers/common/Renderer.js</code>): the renderer picks a sample count
+from the adapter’s capabilities, allocates a multisampled colour texture
+plus a single-sampled resolve texture, and the render pass resolves
+automatically through <code>GPURenderPassColorAttachment.resolveTarget</code>.</p>
+<h2 id="upstream-reference"><a class="doc-anchor" href="#upstream-reference">§</a>Upstream reference</h2>
+<ul>
+<li><code>src/renderers/common/PostProcessing.js</code> — deprecated since r183 (renamed
+to <code>RenderPipeline</code>); it carries no MSAA logic of its own. The resolve
+semantics documented here follow the WebGPU <code>resolveTarget</code> contract that
+<code>RenderPipeline</code> / <code>WebGPUBackend</code> implement.</li>
+<li><code>src/renderers/webgpu/WebGPUBackend.js</code> — <code>_getDefaultRenderPassDescriptor</code>
+(canvas MSAA resolve), <code>_getExternalMSAATextures</code> /
+<code>_createExternalTextureViews</code> (per-face MSAA resolve) and
+<code>_getRenderPassDescriptor</code> (render-target MSAA resolve).</li>
+<li><code>src/renderers/webgpu/utils/WebGPUUtils.js#getSampleCount</code> — the
+upstream 1-or-4 sample-count rule (see the parity note below).</li>
+<li><code>src/renderers/webgpu/utils/WebGPUTextureUtils.js#getColorBuffer</code> /
+<code>getDepthBuffer</code> — the multisampled colour / depth texture allocation.</li>
+<li><code>src/core/RenderTarget.js</code> — <code>samples</code>, <code>resolveColorBuffer</code>,
+<code>resolveDepthBuffer</code>, <code>resolveStencilBuffer</code>, <code>storeMultisampled*</code>.</li>
+<li><code>src/renderers/common/CubeRenderTarget.js</code> — the cube render target.</li>
+</ul>
+<h2 id="sample-counts"><a class="doc-anchor" href="#sample-counts">§</a>Sample counts</h2>
+<p>WebGPU only permits <code>1, 2, 4, 8, 16</code> samples. <a href="../struct.Msaa.html#method.new" title="associated function three_rs::Msaa::new"><code>Msaa::new</code></a> normalises any
+other value (including <code>0</code>, which Three.js uses to mean “no MSAA”) to an
+accepted count, and <a href="../struct.Msaa.html#method.supported" title="associated function three_rs::Msaa::supported"><code>Msaa::supported</code></a> / <a href="../struct.Msaa.html#method.supported_for_format" title="associated function three_rs::Msaa::supported_for_format"><code>Msaa::supported_for_format</code></a>
+query the device / adapter so the renderer can fall back to <code>1</code> when MSAA
+is unavailable.</p>
+<h2 id="upstream-parity-note"><a class="doc-anchor" href="#upstream-parity-note">§</a>Upstream parity note</h2>
+<p>Three.js r188’s <code>WebGPUUtils#getSampleCount</code> is deliberately conservative:
+<code>sampleCount &gt;= 4 ? 4 : 1</code> (only <code>1</code> or <code>4</code>). This port accepts the full
+WebGPU set because <code>wgpu</code> exposes all five counts; the headless path
+(<code>headless::clamp_samples</code>) still applies the upstream 1-or-4 rule for
+bit-determinism. Call <a href="../struct.Msaa.html#method.clamp_to" title="method three_rs::Msaa::clamp_to"><code>Msaa::clamp_to</code></a> with <code>4</code> when exact
+<code>WebGPUUtils#getSampleCount</code> parity is required.</p>
+<h2 id="resolve"><a class="doc-anchor" href="#resolve">§</a>Resolve</h2>
+<p><a href="../struct.Msaa.html#structfield.resolve" title="field three_rs::Msaa::resolve"><code>Msaa::resolve</code></a> is <code>true</code> whenever <code>samples &gt; 1</code>: a multisampled colour
+attachment must be resolved into a single-sampled texture before a later
+pass can sample it. The resolve texture is owned by
+<a href="../struct.RenderTarget.html" title="struct three_rs::RenderTarget"><code>crate::render_target::RenderTarget</code></a>; this module only describes the
+sample count and produces the [<code>wgpu::MultisampleState</code>].</p>
+<p>A format can support multisampling <em>without</em> supporting the resolve
+operation (the <code>MULTISAMPLE_RESOLVE</code> format-feature flag). Query
+<a href="../struct.Msaa.html#method.resolve_supported" title="associated function three_rs::Msaa::resolve_supported"><code>Msaa::resolve_supported</code></a> / <a href="../struct.Msaa.html#method.max_resolve_sample_count" title="associated function three_rs::Msaa::max_resolve_sample_count"><code>Msaa::max_resolve_sample_count</code></a> (or the
+adapter-level <a href="../struct.Msaa.html#method.resolve_supported_for_format" title="associated function three_rs::Msaa::resolve_supported_for_format"><code>Msaa::resolve_supported_for_format</code></a>) before requesting
+<code>samples &gt; 1</code>; when resolve is unavailable the renderer must fall back to
+<code>1</code> sample, exactly like Three.js <code>WebGPUBackend</code> does.</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>three_wgpu::msaa::Msaa;
+<span class="kw">let </span>msaa = Msaa::new(<span class="number">4</span>);
+<span class="macro">assert_eq!</span>(msaa.samples, <span class="number">4</span>);
+<span class="macro">assert!</span>(msaa.resolve);
+<span class="macro">assert_eq!</span>(msaa.multisample_state().count, <span class="number">4</span>);</code></pre></div></div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.Msaa.html" title="struct three_rs::msaa::Msaa">Msaa</a></dt><dd>Multi-sample anti-aliasing configuration.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.DEFAULT_COLOR_FORMAT.html" title="constant three_rs::msaa::DEFAULT_COLOR_FORMAT">DEFAULT_<wbr>COLOR_<wbr>FORMAT</a></dt><dd>The colour format used by <a href="../struct.RenderTargetOptions.html#method.default" title="associated function three_rs::RenderTargetOptions::default"><code>RenderTargetOptions::default</code></a>.</dd><dt><a class="constant" href="constant.MAX_SAMPLE_COUNT.html" title="constant three_rs::msaa::MAX_SAMPLE_COUNT">MAX_<wbr>SAMPLE_<wbr>COUNT</a></dt><dd>The largest sample count the WebGPU specification permits (<code>16</code>).</dd><dt><a class="constant" href="constant.SUPPORTED_SAMPLE_COUNTS.html" title="constant three_rs::msaa::SUPPORTED_SAMPLE_COUNTS">SUPPORTED_<wbr>SAMPLE_<wbr>COUNTS</a></dt><dd>The sample counts the WebGPU specification permits, ascending.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.normalize_samples.html" title="fn three_rs::msaa::normalize_samples">normalize_<wbr>samples</a></dt><dd>Normalises a sample count to an accepted WebGPU count.</dd></dl></section></div></main></body></html>

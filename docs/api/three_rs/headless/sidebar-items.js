@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["HEADLESS_BACKENDS"],"fn":["render_triangle","resolve_samples"],"struct":["Frame","HeadlessDevice","TriangleSpec"]};

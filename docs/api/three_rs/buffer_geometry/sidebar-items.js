@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["GeoError","IndexArray","Value"],"fn":["array_needs_uint32"],"struct":["BufferGeometry","Group"],"type":["GeoResult"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_COLOR_FORMAT","DEFAULT_DEPTH_FORMAT","DEFAULT_DEPTH_STENCIL_FORMAT","HDR_COLOR_FORMAT"],"fn":["clamp_samples","depth_format_for","hdr_format_for","is_hdr_format"],"struct":["CubeFaceAttachment","PingPong","RenderContext","RenderContexts","RenderTarget","RenderTargetHandle","RenderTargetOptions","RenderTargetPool"]};

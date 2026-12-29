@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_FRAGMENT_SHADER","DEFAULT_VERTEX_SHADER"],"enum":["GLSLVersion","UniformValue","UniformsGroupError"],"struct":["ShaderMaterial","ShaderMaterialExtensions","ShaderMaterialParameters","Uniform","UniformsGroup"]};

@@ -1,0 +1,88 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Depth-only shadow pass: cascade shadow maps, point-light cube shadows and spot-light perspective shadows."><title>three_rs::shadow_pass - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module shadow_pass</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_rs/index.html">three_<wbr>rs</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module shadow_<wbr>pass</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#architecture" title="Architecture">Architecture</a><ul><li><a href="#depth-atlas" title="Depth atlas">Depth atlas</a></li><li><a href="#depth-only-rendering" title="Depth-only rendering">Depth-only rendering</a></li><li><a href="#coordinate-system" title="Coordinate system">Coordinate system</a></li><li><a href="#numerical-parity" title="Numerical parity">Numerical parity</a></li></ul></li><li><a href="#contract-gaps-reported-to-the-orchestrator" title="Contract gaps (reported to the orchestrator)">Contract gaps (reported to the orchestrator)</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_rs</a></div><h1>Module <span>shadow_<wbr>pass</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_wgpu/lib.rs.html#83">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Depth-only shadow pass: cascade shadow maps, point-light cube shadows and
+spot-light perspective shadows.</p>
+<p>1:1 with Three.js r188’s shadow rendering:</p>
+<ul>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/renderers/webgl/WebGLShadowMap.js"><code>WebGLShadowMap.js</code></a>
+â€” the classic render-to-shadow-map loop (the task’s
+<code>src/renderers/common/ShadowMap.js</code> no longer exists in r188; its logic
+moved here). Owns the per-light viewport / frame-extent machinery, the
+<code>shadowSide</code> table (<code>FrontSide -&gt; BackSide</code>, <code>BackSide -&gt; FrontSide</code>,
+<code>DoubleSide -&gt; DoubleSide</code>) and the depth-material selection.</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/nodes/lighting/ShadowNode.js"><code>ShadowNode.js</code></a>
+â€” the WebGPU node-based shadow renderer: a <code>DepthTexture</code> with
+<code>LessEqualCompare</code>, a <code>[0, 1]</code> depth range and the <code>bias * projection * view</code> shadow matrix.</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/src/nodes/lighting/PointShadowNode.js"><code>PointShadowNode.js</code></a>
+â€” point-light cube shadows: six 90Â° perspective faces (<code>+X, -X, +Y, -Y, +Z, -Z</code>), a pure-translation shadow matrix and the WebGL / WebGPU
+cube-direction tables.</li>
+<li><a href="https://github.com/mrdoob/three.js/blob/dev/examples/jsm/csm/CSMShadowNode.js"><code>CSMShadowNode.js</code></a>
+â€” cascaded directional shadows: the <code>uniform</code> / <code>logarithmic</code> /
+<code>practical</code> (Î» = 0.5) split schemes and the per-cascade orthographic
+frusta.</li>
+</ul>
+<p>The CPU-side shadow state and matrix math live in <code>three-lights</code>
+(<a href="../shadow/index.html" title="mod three_rs::shadow"><code>three_lights::shadow</code></a>, <a href="../shadow_map/index.html" title="mod three_rs::shadow_map"><code>three_lights::shadow_map</code></a>); this module owns
+the GPU resources (the depth atlas, the depth-only pipeline, the geometry
+cache) and drives the render passes.</p>
+<h2 id="architecture"><a class="doc-anchor" href="#architecture">§</a>Architecture</h2><div class="example-wrap"><pre class="language-text"><code>Scene + lights + camera
+     â”‚
+     â–¼
+plan_lights()  â”€â”€ per light: ShadowMapSlot, layer_base, per-face matrices
+     â”‚
+     â–¼
+collect_draws() â”€â”€ frustum cull + geometry upload + uniform pool
+     â”‚
+     â–¼
+execute_passes() â”€â”€ one depth-only render pass per array layer</code></pre></div><h3 id="depth-atlas"><a class="doc-anchor" href="#depth-atlas">§</a>Depth atlas</h3>
+<p>The atlas is a single 2-D <strong>depth array texture</strong>
+(<code>depth32float</code>, <code>TEXTURE_BINDING | RENDER_ATTACHMENT</code>). Every
+<code>(light, face)</code> pair owns one full array layer:</p>
+<div class="table"><table><thead><tr><th>light kind</th><th>faces</th><th>layer layout</th></tr></thead><tbody>
+<tr><td>directional</td><td><code>CASCADE_COUNT</code> (4 cascades)</td><td><code>layer_base + cascade</code></td></tr>
+<tr><td>point</td><td><code>CUBE_FACE_COUNT</code> (6 faces)</td><td><code>layer_base + face</code></td></tr>
+<tr><td>spot</td><td>1 perspective frustum</td><td><code>layer_base</code></td></tr>
+</tbody></table>
+</div>
+<p>This matches the frozen material bind-group layout
+(<code>CONTRACTS.md</code> Â§9.4: <code>@binding(10) @group(1) var shadow_map: texture_depth_2d_array;</code>). The main pass samples the atlas with
+<a href="../struct.ShadowPass.html#method.depth_view" title="method three_rs::ShadowPass::depth_view"><code>ShadowPass::depth_view</code></a> and addresses a layer with
+<a href="../struct.ShadowPass.html#method.face_layer" title="method three_rs::ShadowPass::face_layer"><code>ShadowPass::face_layer</code></a>.</p>
+<p>The CPU-side <a href="../struct.ShadowMap.html" title="struct three_rs::ShadowMap"><code>three_lights::shadow_map::ShadowMap</code></a> allocator still
+carves <code>(x, y, w, h)</code> slots (shelf packing) so the resolution / face-count
+policy is shared with the rest of the engine; the slot’s <code>x</code> / <code>y</code> are
+bookkeeping only (array layers are linear).</p>
+<h3 id="depth-only-rendering"><a class="doc-anchor" href="#depth-only-rendering">§</a>Depth-only rendering</h3>
+<p>The pipeline has <strong>no colour attachments and no fragment stage</strong>: the
+rasterizer writes the interpolated <code>gl_Position.z / w</code> depth directly.
+The vertex shader transforms <code>position</code> by the per-draw <code>view_proj * model</code> uniform (uploaded through a dynamic-offset uniform buffer).</p>
+<h3 id="coordinate-system"><a class="doc-anchor" href="#coordinate-system">§</a>Coordinate system</h3>
+<p>Shadow cameras use <a href="../enum.CoordinateSystem.html#variant.WebGpu" title="variant three_rs::CoordinateSystem::WebGpu"><code>CoordinateSystem::WebGpu</code></a> (the <code>[0, 1]</code> depth
+range), matching <code>ShadowNode.setupShadow</code> (<code>shadow.camera.coordinateSystem = camera.coordinateSystem</code>). The shadow matrix is therefore the WebGPU
+bias (<code>identity</code> Z) from <a href="../struct.LightShadow.html#method.update_matrix" title="method three_rs::LightShadow::update_matrix"><code>three_lights::shadow::LightShadow::update_matrix</code></a>.</p>
+<h3 id="numerical-parity"><a class="doc-anchor" href="#numerical-parity">§</a>Numerical parity</h3>
+<ul>
+<li>Cascade splits: <code>CascadeConfig::compute</code> (uniform / logarithmic /
+practical Î» = 0.5), <code>splits[0] == near</code>, <code>splits[N] == far</code>.</li>
+<li>Point cube directions / ups: the WebGL and WebGPU tables from
+<code>PointShadowNode.js</code> (the WebGPU set negates the X faces).</li>
+<li>Spot fov: <code>RAD2DEG * 2 * angle * focus</code>; aspect: <code>(mapSize.x / mapSize.y) * aspect</code>; far: <code>light.distance || camera.far</code>.</li>
+<li>Shadow matrix: <code>bias * projection * view</code> with the WebGPU identity-Z
+bias.</li>
+</ul>
+<h2 id="contract-gaps-reported-to-the-orchestrator"><a class="doc-anchor" href="#contract-gaps-reported-to-the-orchestrator">§</a>Contract gaps (reported to the orchestrator)</h2>
+<ul>
+<li><code>three_core::Object3D</code> has no <code>cast_shadow</code> / <code>receive_shadow</code> fields, so
+the pass renders <strong>every visible mesh</strong> (upstream filters on
+<code>object.castShadow</code>). The light-side <code>cast_shadow</code> flag <em>is</em> honoured.</li>
+<li><code>three_core::Light</code> (the arena payload) has no <code>target</code>, <code>distance</code> or
+<code>angle</code> fields. Directional / spot lights aim at the <strong>world origin</strong>;
+point / spot <code>distance</code> is <code>0</code> (use the shadow camera far plane); the
+spot cone angle is the upstream default <code>PI / 3</code>.</li>
+<li><code>three_core::Camera</code> (the payload passed to <a href="../struct.ShadowPass.html#method.render" title="method three_rs::ShadowPass::render"><code>ShadowPass::render</code></a>) has
+no <code>layers</code> field, so layer filtering uses <code>Layers::ALL</code>.</li>
+<li>Per-object <code>shadowSide</code> is not available; the pipeline culls
+<code>Face::Back</code> (the upstream default for <code>FrontSide</code> materials). Override
+with <a href="../struct.ShadowPass.html#method.set_cull_mode" title="method three_rs::ShadowPass::set_cull_mode"><code>ShadowPass::set_cull_mode</code></a>.</li>
+</ul>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.DirectionalPlan.html" title="struct three_rs::shadow_pass::DirectionalPlan">Directional<wbr>Plan</a></dt><dd>The per-cascade plan of a directional light.</dd><dt><a class="struct" href="struct.DrawUniform.html" title="struct three_rs::shadow_pass::DrawUniform">Draw<wbr>Uniform</a></dt><dd>The per-draw uniform block (128 bytes, <code>#[repr(C)]</code>).</dd><dt><a class="struct" href="struct.LightShadowState.html" title="struct three_rs::shadow_pass::LightShadowState">Light<wbr>Shadow<wbr>State</a></dt><dd>The GPU-side shadow state of one light, produced by
+<a href="../struct.ShadowPass.html#method.plan_lights" title="method three_rs::ShadowPass::plan_lights"><code>ShadowPass::plan_lights</code></a> and stored on the pass for the main render
+pass to sample.</dd><dt><a class="struct" href="struct.PointPlan.html" title="struct three_rs::shadow_pass::PointPlan">Point<wbr>Plan</a></dt><dd>The six-face plan of a point light.</dd><dt><a class="struct" href="struct.ShadowPass.html" title="struct three_rs::shadow_pass::ShadowPass">Shadow<wbr>Pass</a></dt><dd>The depth-only shadow pass.</dd><dt><a class="struct" href="struct.SpotPlan.html" title="struct three_rs::shadow_pass::SpotPlan">Spot<wbr>Plan</a></dt><dd>The single-frustum plan of a spot light.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.DEFAULT_POINT_FOV.html" title="constant three_rs::shadow_pass::DEFAULT_POINT_FOV">DEFAULT_<wbr>POINT_<wbr>FOV</a></dt><dd>The default point-light shadow camera fov (upstream <code>PointLightShadow</code>).</dd><dt><a class="constant" href="constant.DEFAULT_SPLIT_MODE.html" title="constant three_rs::shadow_pass::DEFAULT_SPLIT_MODE">DEFAULT_<wbr>SPLIT_<wbr>MODE</a></dt><dd>The default cascade split mode (upstream <code>CSMShadowNode</code> default).</dd><dt><a class="constant" href="constant.DEFAULT_SPOT_ANGLE.html" title="constant three_rs::shadow_pass::DEFAULT_SPOT_ANGLE">DEFAULT_<wbr>SPOT_<wbr>ANGLE</a></dt><dd>The default spot-light cone angle (upstream <code>SpotLight.angle = PI / 3</code>).</dd><dt><a class="constant" href="constant.DEFAULT_SPOT_FOV.html" title="constant three_rs::shadow_pass::DEFAULT_SPOT_FOV">DEFAULT_<wbr>SPOT_<wbr>FOV</a></dt><dd>The default spot-light shadow camera fov (upstream <code>SpotLightShadow</code>).</dd><dt><a class="constant" href="constant.MAX_DRAWS_PER_FRAME.html" title="constant three_rs::shadow_pass::MAX_DRAWS_PER_FRAME">MAX_<wbr>DRAWS_<wbr>PER_<wbr>FRAME</a></dt><dd>The maximum number of draws per frame the uniform pool can hold.</dd><dt><a class="constant" href="constant.SHADOW_CASCADE_COUNT.html" title="constant three_rs::shadow_pass::SHADOW_CASCADE_COUNT">SHADOW_<wbr>CASCADE_<wbr>COUNT</a></dt><dd>The number of cascades in a directional cascade shadow map.</dd><dt><a class="constant" href="constant.SHADOW_CUBE_FACE_COUNT.html" title="constant three_rs::shadow_pass::SHADOW_CUBE_FACE_COUNT">SHADOW_<wbr>CUBE_<wbr>FACE_<wbr>COUNT</a></dt><dd>The number of cube faces in a point-light shadow map.</dd><dt><a class="constant" href="constant.SHADOW_DEPTH_FORMAT.html" title="constant three_rs::shadow_pass::SHADOW_DEPTH_FORMAT">SHADOW_<wbr>DEPTH_<wbr>FORMAT</a></dt><dd>The depth format of the shadow atlas.</dd><dt><a class="constant" href="constant.SHADOW_SHADER.html" title="constant three_rs::shadow_pass::SHADOW_SHADER">SHADOW_<wbr>SHADER</a></dt><dd>The depth-only shadow-pass shader.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.plan_directional.html" title="fn three_rs::shadow_pass::plan_directional">plan_<wbr>directional</a></dt><dd>Computes the cascade plan of a directional light.</dd><dt><a class="fn" href="fn.plan_point.html" title="fn three_rs::shadow_pass::plan_point">plan_<wbr>point</a></dt><dd>Computes the six-face plan of a point light.</dd><dt><a class="fn" href="fn.plan_spot.html" title="fn three_rs::shadow_pass::plan_spot">plan_<wbr>spot</a></dt><dd>Computes the perspective plan of a spot light.</dd></dl></section></div></main></body></html>

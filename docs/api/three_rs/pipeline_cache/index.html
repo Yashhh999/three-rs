@@ -1,0 +1,72 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Pipeline cache — Rust port of Three.js r188’s render-pipeline management."><title>three_rs::pipeline_cache - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module pipeline_cache</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_rs/index.html">three_<wbr>rs</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module pipeline_<wbr>cache</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#design" title="Design">Design</a></li><li><a href="#v020-optimizations" title="v0.2.0 optimizations">v0.2.0 optimizations</a></li><li><a href="#determinism" title="Determinism">Determinism</a></li><li><a href="#refcounting-deviation" title="Refcounting deviation">Refcounting deviation</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_rs</a></div><h1>Module <span>pipeline_<wbr>cache</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_wgpu/lib.rs.html#76">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Pipeline cache — Rust port of Three.js r188’s render-pipeline management.</p>
+<p>Upstream references (1:1 behavioral parity):</p>
+<ul>
+<li><code>src/renderers/common/Pipelines.js</code> — the pipeline cache: keyed by
+<code>stageVertex.id,stageFragment.id,backend.getRenderCacheKey(renderObject)</code>,
+with a per-stage program cache and refcounted release.</li>
+<li><code>src/renderers/common/Pipeline.js</code> — the <code>cacheKey</code> + <code>usedTimes</code> base.</li>
+<li><code>src/renderers/webgpu/WebGPUBackend.js::getRenderCacheKey</code> — the render
+pipeline cache-key composition (material state, formats, topology,
+vertex buffer layout, …).</li>
+<li><code>src/renderers/webgpu/utils/WebGPUAttributeUtils.js::getVertexBufferLayout</code>
+and <code>getVertexBufferLayoutCacheKey</code> — the vertex buffer layout and its
+deterministic cache key.</li>
+<li><code>src/nodes/core/NodeUtils.js::hashString</code> — the <code>cyrb53</code> string hash,
+ported verbatim (including its <code>hashArray</code> sibling).</li>
+</ul>
+<h3 id="design"><a class="doc-anchor" href="#design">§</a>Design</h3>
+<p><a href="../struct.PipelineCache.html" title="struct three_rs::PipelineCache"><code>PipelineCache</code></a> owns four maps:</p>
+<ul>
+<li><code>pipelines: HashMap&lt;PipelineKey, wgpu::RenderPipeline&gt;</code> — the frozen
+contract map. A <code>wgpu::RenderPipeline</code> is immutable once created, so a
+cache hit can never be <em>stale</em> as long as <a href="../struct.PipelineKey.html" title="struct three_rs::PipelineKey"><code>PipelineKey</code></a> captures every
+descriptor field that affects the compiled pipeline. The key therefore
+contains the material hash (which stands in for upstream’s programmable
+stage ids), the full vertex layout, the color/depth formats, the MSAA
+sample count, the primitive topology, the cull mode and the blend state.</li>
+<li><code>layouts: HashMap&lt;LayoutKey, wgpu::PipelineLayout&gt;</code> — shared pipeline
+layouts, keyed structurally by their ordered bind-group layouts.</li>
+<li><code>programs: HashMap&lt;u64, Program&gt;</code> — shader stages registered per material
+hash. Upstream keys the cache by the two stage ids; here the material
+hash plays that role (it is derived from the shader source, so equal
+hashes imply equal stages).</li>
+<li><code>memo: Vec&lt;Option&lt;(PipelineKey, wgpu::RenderPipeline)&gt;&gt;</code> — a 16-slot
+direct-mapped last-hit memo. A renderer draws many objects with the same
+pipeline in a row; the memo short-circuits both the key hash and the
+hash-table probe for those hits.</li>
+</ul>
+<h3 id="v020-optimizations"><a class="doc-anchor" href="#v020-optimizations">§</a>v0.2.0 optimizations</h3>
+<ul>
+<li><strong>Direct-mapped memo.</strong> <a href="../struct.PipelineCache.html#method.get_or_create" title="method three_rs::PipelineCache::get_or_create"><code>PipelineCache::get_or_create</code></a> checks a
+16-slot memo keyed by <a href="../struct.PipelineKey.html#method.fnv_hash" title="method three_rs::PipelineKey::fnv_hash"><code>PipelineKey::fnv_hash</code></a> before touching the
+<code>HashMap</code>. A memo hit is a single key comparison (no hashing, no probe).</li>
+<li><strong>Allocation-free key hashing.</strong> <a href="../struct.PipelineKey.html#method.fnv_hash" title="method three_rs::PipelineKey::fnv_hash"><code>PipelineKey::fnv_hash</code></a> hashes the
+key with FNV-1a without building the <code>hash_key()</code> string; the latter
+remains available for labels and cross-process identification.</li>
+<li><strong>Pre-sizing.</strong> <a href="../struct.PipelineCache.html#method.with_capacity" title="associated function three_rs::PipelineCache::with_capacity"><code>PipelineCache::with_capacity</code></a> /
+<a href="../struct.PipelineCache.html#method.reserve" title="method three_rs::PipelineCache::reserve"><code>PipelineCache::reserve</code></a> let the renderer size the maps up front.</li>
+<li><strong>Allocation-free layout comparison.</strong> <a href="../enum.LayoutKey.html#method.bind_group_eq" title="method three_rs::LayoutKey::bind_group_eq"><code>LayoutKey::bind_group_eq</code></a>
+compares a <a href="../enum.LayoutKey.html#variant.BindGroup" title="variant three_rs::LayoutKey::BindGroup"><code>LayoutKey::BindGroup</code></a> against an entry slice without
+allocating a temporary <code>Vec</code> (used by <a href="../bind_group_cache/index.html" title="mod three_rs::bind_group_cache"><code>crate::bind_group_cache</code></a>).</li>
+</ul>
+<h3 id="determinism"><a class="doc-anchor" href="#determinism">§</a>Determinism</h3>
+<p>Every hash is computed with <a href="../fn.cyrb53.html" title="fn three_rs::cyrb53"><code>cyrb53</code></a> (the exact upstream <code>hashString</code>
+algorithm) or with a fixed FNV-1a pass over <code>Hash</code> impls; no <code>HashMap</code>
+iteration order is observable through the public API, and no randomness,
+addresses or process ids enter a key. <code>wgpu</code> handle identity (used inside
+<a href="../enum.LayoutKey.html#variant.Pipeline" title="variant three_rs::LayoutKey::Pipeline"><code>LayoutKey::Pipeline</code></a> and <code>BindGroupKey</code>) is a process-local atomic
+counter, which is all a cache key needs.</p>
+<h3 id="refcounting-deviation"><a class="doc-anchor" href="#refcounting-deviation">§</a>Refcounting deviation</h3>
+<p>Upstream refcounts pipelines/programs with <code>usedTimes</code> and destroys them
+at zero. <code>wgpu</code> handles are <code>Arc</code>-backed, so dropping the cache entry
+releases the underlying GPU object; explicit refcounting is unnecessary.
+The frozen contract also fixes the map value type to <code>wgpu::RenderPipeline</code>,
+so no entry struct is possible.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.PipelineCache.html" title="struct three_rs::pipeline_cache::PipelineCache">Pipeline<wbr>Cache</a></dt><dd>Cache of <code>wgpu::RenderPipeline</code>s, shared <code>wgpu::PipelineLayout</code>s and
+per-material shader <a href="../struct.Program.html" title="struct three_rs::Program"><code>Program</code></a>s.</dd><dt><a class="struct" href="struct.PipelineKey.html" title="struct three_rs::pipeline_cache::PipelineKey">Pipeline<wbr>Key</a></dt><dd>The render-pipeline cache key (CONTRACTS.md §10.2).</dd><dt><a class="struct" href="struct.Program.html" title="struct three_rs::pipeline_cache::Program">Program</a></dt><dd>The shader stages of one material (port of upstream’s per-stage program
+cache + <code>RenderObjectPipeline</code>).</dd><dt><a class="struct" href="struct.ProgrammableStage.html" title="struct three_rs::pipeline_cache::ProgrammableStage">Programmable<wbr>Stage</a></dt><dd>A compiled shader stage (port of upstream <code>ProgrammableStage</code>).</dd><dt><a class="struct" href="struct.VertexBufferLayout.html" title="struct three_rs::pipeline_cache::VertexBufferLayout">Vertex<wbr>Buffer<wbr>Layout</a></dt><dd>A single vertex buffer binding: the stride, the step mode and the
+attributes inside the buffer.</dd><dt><a class="struct" href="struct.VertexLayout.html" title="struct three_rs::pipeline_cache::VertexLayout">Vertex<wbr>Layout</a></dt><dd>The complete vertex input state of a pipeline: an ordered list of vertex
+buffer layouts (one per GPU buffer, interleaved or not).</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.LayoutKey.html" title="enum three_rs::pipeline_cache::LayoutKey">Layout<wbr>Key</a></dt><dd>Key for the shared layout caches: <a href="../struct.PipelineCache.html#structfield.layouts" title="field three_rs::PipelineCache::layouts"><code>PipelineCache::layouts</code></a> (pipeline
+layouts) and <code>BindGroupCache::layouts</code> (bind group layouts).</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.cyrb53.html" title="fn three_rs::pipeline_cache::cyrb53">cyrb53</a></dt><dd>cyrb53 (c) 2018 bryc (github.com/bryc). License: public domain.</dd><dt><a class="fn" href="fn.hash_array.html" title="fn three_rs::pipeline_cache::hash_array">hash_<wbr>array</a></dt><dd>Port of <code>NodeUtils.js::hashArray</code> — <code>cyrb53</code> over an array of <code>u32</code>
+values (JS <code>Math.imul</code> truncates each element to int32, which matches the
+<code>u32</code> bit pattern).</dd><dt><a class="fn" href="fn.hash_string.html" title="fn three_rs::pipeline_cache::hash_string">hash_<wbr>string</a></dt><dd>cyrb53 string hash — a 1:1 port of Three.js <code>NodeUtils.hashString</code>.</dd></dl></section></div></main></body></html>

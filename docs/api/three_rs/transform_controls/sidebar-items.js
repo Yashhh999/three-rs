@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["TransformMode","TransformSpace"],"struct":["Pointer","TransformControls","TransformControlsGizmo","TransformControlsPlane"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BLOOM_FACTORS","KERNEL_RADII","MAX_PAIRS","NUM_MIPS"],"fn":["blur_kernel","mip_size"],"struct":["BlendUniform","BlurUniform","CompositeUniform","HighPassUniform","UnrealBloomPass"]};

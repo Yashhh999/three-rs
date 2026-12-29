@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Usage"],"struct":["BufferAttribute","InstancedBufferAttribute"],"trait":["PodScalar"],"type":["Float32BufferAttribute","Int16BufferAttribute","Int32BufferAttribute","Int8BufferAttribute","Uint16BufferAttribute","Uint32BufferAttribute","Uint8BufferAttribute"]};

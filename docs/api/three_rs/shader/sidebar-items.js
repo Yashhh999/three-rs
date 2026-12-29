@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_ENTRY_POINT"],"enum":["ShaderError","ShaderStage"],"fn":["hash_string"],"struct":["Shader","ShaderCache","ShaderModule","ShaderSource","ValidatedShader"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["apply_morph_normals","apply_morph_positions","morph_target_names","update_morph_targets"],"struct":["MorphTarget"],"type":["MorphNormals","MorphTargets"]};

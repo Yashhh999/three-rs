@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["TubeGeometry","TubeParameters"],"trait":["Curve3"]};

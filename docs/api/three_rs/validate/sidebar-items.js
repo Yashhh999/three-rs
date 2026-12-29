@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["NagaError"],"fn":["is_valid_wgsl","validate_compiled_shader","validate_wgsl","validate_wgsl_module"],"struct":["ValidatedShader"]};

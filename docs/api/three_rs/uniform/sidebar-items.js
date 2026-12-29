@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["UniformBinding","UniformValue","UniformsGroupError"],"fn":["std140_align","std140_next_offset","std140_offsets","std140_pad"],"struct":["GpuUniformBuffer","Uniform","UniformBuffer","UniformBufferCache","UniformsGroup"]};

@@ -1,0 +1,57 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Bind group cache — Rust port of Three.js r188’s bind-group management."><title>three_rs::bind_group_cache - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="three_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module bind_group_cache</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../three_rs/index.html">three_<wbr>rs</a><span class="version">0.2.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module bind_<wbr>group_<wbr>cache</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#design" title="Design">Design</a></li><li><a href="#v020-optimizations" title="v0.2.0 optimizations">v0.2.0 optimizations</a></li><li><a href="#determinism" title="Determinism">Determinism</a></li><li><a href="#refcounting-deviation" title="Refcounting deviation">Refcounting deviation</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate three_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">three_rs</a></div><h1>Module <span>bind_<wbr>group_<wbr>cache</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/three_wgpu/lib.rs.html#70">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Bind group cache — Rust port of Three.js r188’s bind-group management.</p>
+<p>Upstream references (1:1 behavioral parity):</p>
+<ul>
+<li><code>src/renderers/common/BindGroup.js</code> — a named collection of <code>Binding</code>s
+with a monotonically increasing <code>id</code>.</li>
+<li><code>src/renderers/common/Binding.js</code> — the abstract base: <code>name</code>,
+<code>visibility</code> bitmask, <code>setVisibility</code>, <code>clone</code>.</li>
+<li><code>src/renderers/common/Bindings.js</code> — per-object bind-group creation
+(<code>getForRender</code> / <code>getForCompute</code>), shared bind groups keyed by
+<code>hashString</code>, version tracking, and reference-counted destruction.</li>
+<li><code>src/renderers/webgpu/utils/WebGPUBindingUtils.js</code> —
+<code>createBindingsLayout</code> (layout cache keyed by
+<code>hashString(JSON.stringify(entries))</code>) and <code>createBindings</code> (bind-group
+cache keyed by <code>cacheKey</code> + <code>version</code>).</li>
+</ul>
+<h3 id="design"><a class="doc-anchor" href="#design">§</a>Design</h3>
+<p><a href="../struct.BindGroupCache.html" title="struct three_rs::BindGroupCache"><code>BindGroupCache</code></a> owns three maps (CONTRACTS.md §10.3):</p>
+<ul>
+<li><code>groups: HashMap&lt;BindGroupKey, wgpu::BindGroup&gt;</code> — bind groups keyed by
+<a href="../struct.BindGroupKey.html" title="struct three_rs::BindGroupKey"><code>BindGroupKey</code></a> = (layout hash, resource hashes). A bind group is
+immutable once created, so a cache hit can never be stale as long as the
+key captures the layout handle and every resource handle.</li>
+<li><code>layouts: HashMap&lt;LayoutKey, wgpu::BindGroupLayout&gt;</code> — shared bind group
+layouts, keyed structurally by their entry list (the
+<a href="../enum.LayoutKey.html#variant.BindGroup" title="variant three_rs::LayoutKey::BindGroup"><code>LayoutKey::BindGroup</code></a> variant shared with <a href="../pipeline_cache/index.html" title="mod three_rs::pipeline_cache"><code>crate::pipeline_cache</code></a>).</li>
+<li><code>layout_index: HashMap&lt;u64, (LayoutKey, wgpu::BindGroupLayout)&gt;</code> — an
+FNV-1a hash index over the structural entry list. It lets a layout-cache
+hit avoid allocating a temporary <code>Vec&lt;BindGroupLayoutEntry&gt;</code> just to look
+the key up.</li>
+</ul>
+<h3 id="v020-optimizations"><a class="doc-anchor" href="#v020-optimizations">§</a>v0.2.0 optimizations</h3>
+<ul>
+<li><strong>Allocation-free keys.</strong> <a href="../struct.BindGroupKey.html#structfield.resource_hashes" title="field three_rs::BindGroupKey::resource_hashes"><code>BindGroupKey::resource_hashes</code></a> is a
+[<code>SmallVec</code>] with 8 inline slots, so <a href="../struct.BindGroupKey.html#method.from_entries" title="associated function three_rs::BindGroupKey::from_entries"><code>BindGroupKey::from_entries</code></a>
+builds the key entirely on the stack for the common case (≤ 8 bindings).
+The previous <code>Vec&lt;u64&gt;</code> allocated on <em>every</em> lookup, hit or miss.</li>
+<li><strong>Single-probe insertion.</strong> <a href="../struct.BindGroupCache.html#method.get_or_create_uniforms" title="method three_rs::BindGroupCache::get_or_create_uniforms"><code>BindGroupCache::get_or_create_uniforms</code></a>
+uses <code>HashMap::entry</code>, so a miss hashes the key once instead of twice
+(the previous <code>get</code> + <code>insert</code> pair).</li>
+<li><strong>Allocation-free layout hits.</strong> <a href="../struct.BindGroupCache.html#method.get_or_create_layout" title="method three_rs::BindGroupCache::get_or_create_layout"><code>BindGroupCache::get_or_create_layout</code></a>
+hashes the entry slice directly and verifies with
+<a href="../enum.LayoutKey.html#method.bind_group_eq" title="method three_rs::LayoutKey::bind_group_eq"><code>LayoutKey::bind_group_eq</code></a>, so a hit never allocates.</li>
+<li><strong>Pre-sizing.</strong> <a href="../struct.BindGroupCache.html#method.with_capacity" title="associated function three_rs::BindGroupCache::with_capacity"><code>BindGroupCache::with_capacity</code></a> /
+<a href="../struct.BindGroupCache.html#method.reserve" title="method three_rs::BindGroupCache::reserve"><code>BindGroupCache::reserve</code></a> let the renderer size the maps up front.</li>
+</ul>
+<h3 id="determinism"><a class="doc-anchor" href="#determinism">§</a>Determinism</h3>
+<p>Layout hashes and resource hashes use the fixed FNV-1a pass from
+<a href="../pipeline_cache/index.html" title="mod three_rs::pipeline_cache"><code>crate::pipeline_cache</code></a> over <code>wgpu</code> handle identity (a process-local
+atomic counter); the combined <a href="../struct.BindGroupKey.html#method.hash_key" title="method three_rs::BindGroupKey::hash_key"><code>BindGroupKey::hash_key</code></a> uses upstream’s
+<code>cyrb53</code>. No randomness, addresses or process ids enter a key beyond the
+handle ids themselves, which is all a cache key needs.</p>
+<h3 id="refcounting-deviation"><a class="doc-anchor" href="#refcounting-deviation">§</a>Refcounting deviation</h3>
+<p>Upstream refcounts bind groups with <code>usedTimes</code> and destroys them at zero.
+<code>wgpu</code> handles are <code>Arc</code>-backed, so dropping the cache entry releases the
+underlying GPU object; explicit refcounting is unnecessary.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.BindGroupCache.html" title="struct three_rs::bind_group_cache::BindGroupCache">Bind<wbr>Group<wbr>Cache</a></dt><dd>Cache of <code>wgpu::BindGroup</code>s and shared <code>wgpu::BindGroupLayout</code>s.</dd><dt><a class="struct" href="struct.BindGroupKey.html" title="struct three_rs::bind_group_cache::BindGroupKey">Bind<wbr>Group<wbr>Key</a></dt><dd>The bind-group cache key (CONTRACTS.md §10.3):
+<code>(layout hash, resource hashes)</code>.</dd></dl></section></div></main></body></html>
