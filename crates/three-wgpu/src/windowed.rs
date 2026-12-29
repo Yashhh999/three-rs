@@ -995,10 +995,12 @@ mod tests {
     /// created, and the event loop exits immediately afterwards. A panic in
     /// the body is re-raised outside the event loop.
     ///
-    /// On Windows the event loop is created with
-    /// [`EventLoopBuilderExtWindows::with_any_thread`] so that it can run on
+    /// On Windows and Linux the event loop is created with
+    /// [`EventLoopBuilderExtWindows::with_any_thread`] /
+    /// `EventLoopBuilderExtX11::with_any_thread` so that it can run on
     /// a libtest worker thread (the Rust test harness does not run tests on
-    /// the process main thread).
+    /// the process main thread). On a headless CI runner `build()` returns
+    /// `Err` (no display server) and the phase skips.
     fn with_renderer<T, F>(config: WindowedRendererConfig, body: F) -> Option<T>
     where
         T: Send + 'static,
@@ -1008,6 +1010,15 @@ mod tests {
         #[cfg(windows)]
         {
             use winit::platform::windows::EventLoopBuilderExtWindows;
+            let _ = builder.with_any_thread(true);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // winit panics when the event loop is created off the main
+            // thread; the libtest harness runs tests on worker threads.
+            // With `any_thread` set, a headless runner (no DISPLAY) makes
+            // `build()` return Err instead, and the phase skips cleanly.
+            use winit::platform::x11::EventLoopBuilderExtX11;
             let _ = builder.with_any_thread(true);
         }
         let event_loop = builder.build().ok()?;
