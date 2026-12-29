@@ -10,7 +10,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-three-math = { path = "../three-math" }
+three-math = { path = "../three-math", version = "0.6.0" }
 # `wgsl-in` is required by CONTRACTS.md §9.4: `validate_wgsl` must call
 # `naga::front::wgsl::parse_str`, which is gated behind this feature.
 # (naga 31 has no default features; wgpu enables it transitively, but

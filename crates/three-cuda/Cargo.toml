@@ -16,9 +16,9 @@ default = []
 cuda = ["dep:cudarc", "dep:ash"]
 
 [dependencies]
-three-math = { path = "../three-math" }
-three-core = { path = "../three-core" }
-three-geometries = { path = "../three-geometries" }
+three-math = { path = "../three-math", version = "0.6.0" }
+three-core = { path = "../three-core", version = "0.6.0" }
+three-geometries = { path = "../three-geometries", version = "0.6.0" }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }

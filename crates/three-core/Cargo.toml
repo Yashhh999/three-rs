@@ -10,7 +10,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-three-math = { path = "../three-math" }
+three-math = { path = "../three-math", version = "0.6.0" }
 slotmap = { workspace = true }
 bytemuck = { workspace = true }
 glam = { workspace = true }
