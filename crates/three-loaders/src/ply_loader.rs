@@ -328,7 +328,7 @@ impl PlyLoader {
     /// Returns [`PlyError::Io`] when the file cannot be read, plus every error
     /// from [`PlyLoader::parse`].
     pub fn load(&self, url: &str) -> Result<PlyDocument, PlyError> {
-        let data = std::fs::read(url)?;
+        let data = crate::loader::read_url_bytes(url)?;
         self.parse(&data)
     }
 

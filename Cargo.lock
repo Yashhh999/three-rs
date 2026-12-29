@@ -454,6 +454,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -721,8 +731,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 7.2.0",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2461,6 +2473,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "getrandom 0.4.4",
  "glam",
  "num-traits",
  "rayon",
@@ -2486,6 +2499,7 @@ dependencies = [
  "smallvec 2.0.0",
  "thiserror 2.0.27",
  "three-math",
+ "web-time",
 ]
 
 [[package]]
@@ -2609,6 +2623,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "three-wasm"
+version = "0.2.0"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "three-animation",
+ "three-core",
+ "three-geometries",
+ "three-lights",
+ "three-materials",
+ "three-math",
+ "three-tsl",
+ "three-wgpu",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "three-wgpu"
 version = "0.2.0"
 dependencies = [
@@ -2635,6 +2669,7 @@ dependencies = [
  "three-math",
  "three-tsl",
  "tracing",
+ "web-time",
  "wgpu",
  "winit",
 ]

@@ -1228,3 +1228,65 @@ The CPU render loop is now sub-millisecond; the GPU does the work.
 - BVH raycast 100k tris x 10k rays: **3.36 ms vs 7.78 s brute = 2,313x**.
 - CUDA sm_89 device-resident vs rayon: morph **22x**, skinning **3.7x**,
   instancing **2.17x**.
+
+---
+
+## v0.4.0 RELEASE (2026-12-29) ? Full wasm32 Browser WebGPU + Live GitHub Pages Demo
+
+**Gates:** `cargo check --target wasm32-unknown-unknown --workspace --exclude three-cuda` = exit 0 / 0 warnings;
+`cargo clippy --workspace --all-targets -- -D warnings` = exit 0;
+`cargo test --workspace --all-targets` = 0 failures.
+**Browser smoke test (headless Chrome, --enable-unsafe-webgpu): PASS** ? 0 console
+errors, 0 panics, non-blank canvas (luma stddev 15.06), all 4 scenes render,
+**66 FPS / draws=1 / 1,200,000 tris** for the 100k-cube scene.
+
+### What shipped
+- **`crates/three-wasm`** (new, cdylib): interactive WebGPU demo ? 4 procedural
+  scenes (100k instanced cubes, PBR+IBL, cascaded shadows, morph targets),
+  orbit + zoom, live HUD (FPS / ms / draws / tris / adapter / scene), WebGPU
+  fallback banner. Zero external assets. Built with `wasm-pack --target web
+  --release --no-opt` -> `docs/pkg` (830 KB raw / ~232 KB gzipped wasm).
+- **`docs/index.html`** dark-mode page + **GitHub Pages** (main `/docs`).
+- **Async WebGPU init** in `three-wgpu`: `Device::new_async`,
+  `WebGpuRenderer::new` (now truly async) + `WebGpuRenderer::from_surface`
+  (adapter requested with `compatible_surface`), and `present_frame` /
+  `render_and_present` (get_current_texture -> blit -> `Queue::present`).
+  Browsers cannot block the main thread, so the sync `pollster` path stays
+  native-only.
+- **`WasmSend` trait alias** (`three-wgpu/src/lib.rs`): `Send` on native, a
+  no-op on wasm32. wgpu's WebGPU backend is single-threaded (`Rc`-backed), so
+  `trait Pass: Send` failed to compile; the alias drops the bound on wasm32.
+
+### The two wasm32 runtime panics (found by the browser smoke test, NOT cargo check)
+1. **`std::time::SystemTime::now()`** in `three-core/src/uuid.rs::seed_state`
+   ("time not implemented on this platform"). UUID seeding runs during *every*
+   scene construction. Fixed -> `web_time::SystemTime` (also converted
+   `clock.rs`, `renderer.rs`, `window.rs`, `headless.rs` to `web_time`).
+2. **`std::process::id()`** in the same `seed_state` ("no pids on this
+   platform"). Fixed -> `0` on wasm32 (cfg-gated).
+Both are invisible to `cargo check --target wasm32` (they compile) and only
+panic at runtime ? the headless-Chrome smoke test was essential.
+
+### Portability hygiene
+- `rayon`: production parallel iterators exist only in `three-cuda` (excluded
+  from wasm) + one `three-animation` test (cfg-gated). No production gating needed.
+- `std::fs`: `read_file` / new `read_url_bytes` in `three-loaders` return a
+  clean `ErrorKind::Unsupported` on wasm32 (no panic); every loader's
+  file-path `load()` routes through them; byte-slice `parse_*` APIs are
+  untouched and work on both targets. (`three-addons` headless/PNG harness is
+  `#[cfg(not(target_arch = "wasm32"))]`.)
+- `three-wasm` is a workspace member but `#![cfg(target_arch = "wasm32")]`
+  (empty native stub) with browser-only deps target-gated, so the native
+  `cargo test/clippy --workspace` gates stay green.
+
+### Build notes
+- wasm-pack v0.15.2's bundled `wasm-opt` is older than Rust 1.100's bulk-memory
+  output and rejects `memory.copy` -> build with `--no-opt`.
+- `strip = "symbols"` removes the `target_features` section wasm-bindgen needs
+  -> removed from `[profile.release]` (native release keeps symbols).
+- `docs/pkg/.gitignore` (wasm-pack writes `*`) removed so the built bundle is
+  committed for GitHub Pages.
+
+### Headline
+**three-rs now runs in the browser.** 100k instanced cubes, one draw call, live
+WebGPU, deployed at https://Yashhh999.github.io/three-rs/ .

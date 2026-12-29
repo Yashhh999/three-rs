@@ -2794,6 +2794,10 @@ mod tests {
         assert_send_sync::<AnimationMixer>();
     }
 
+    // Native-only (v0.4.0 wasm gate): rayon's global pool falls back to a
+    // single thread on wasm32-unknown-unknown, so the parallel path is
+    // exercised on native targets only.
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn mixer_rayon_parallel() {
         use rayon::prelude::*;

@@ -16,7 +16,9 @@
 //!   `WinitEventApplication`).
 //! * **Headless harness** — renders reference scenes offscreen via `wgpu`,
 //!   verifies non-blank deterministic framebuffers and records frame-time
-//!   metrics.
+//!   metrics. **Native-only**: the harness and the PNG exporter need the
+//!   filesystem and the headless `three-wgpu` renderer, so both modules are
+//!   gated out on `wasm32-unknown-unknown` (`std::fs` panics there).
 //!
 //! ```ignore
 //! let harness = HeadlessHarness::new(1920, 1080)?;
@@ -37,10 +39,15 @@ pub mod face_normals_helper;
 pub mod fly_controls;
 pub mod fxaa_pass;
 pub mod grid_helper;
+// Native-only: the headless visual-parity harness renders offscreen via
+// `three-wgpu` and writes PNGs to disk (`std::fs` panics on wasm32).
+#[cfg(not(target_arch = "wasm32"))]
 pub mod headless_harness;
 pub mod mask_pass;
 pub mod orbit_controls;
 pub mod output_pass;
+// Native-only: PNG export writes files (`std::fs` panics on wasm32).
+#[cfg(not(target_arch = "wasm32"))]
 pub mod png_exporter;
 pub mod pointer_lock_controls;
 pub mod prelude;
@@ -74,6 +81,7 @@ pub use fly_controls::*;
 pub use fxaa_pass::*;
 #[allow(unused_imports)]
 pub use grid_helper::*;
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(unused_imports)]
 pub use headless_harness::*;
 #[allow(unused_imports)]
@@ -82,6 +90,7 @@ pub use mask_pass::*;
 pub use orbit_controls::*;
 #[allow(unused_imports)]
 pub use output_pass::*;
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(unused_imports)]
 pub use png_exporter::*;
 #[allow(unused_imports)]

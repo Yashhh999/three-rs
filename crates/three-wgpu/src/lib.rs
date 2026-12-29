@@ -46,6 +46,27 @@
 /// Crate version, mirroring the upstream package.json version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Trait alias for `Send` on native targets, and a no-op on `wasm32`.
+///
+/// `wgpu`'s WebGPU backend is single-threaded: its handles wrap `Rc` /
+/// `RefCell` and are therefore neither `Send` nor `Sync`. On native they are
+/// `Arc`-backed and `Send + Sync`. Bounds that are only needed for native
+/// multi-threading (e.g. `trait Pass: Send`) are expressed against this alias
+/// so the same source compiles on both targets: on `wasm32` the bound is
+/// dropped entirely (everything lives on one thread anyway).
+#[cfg(not(target_arch = "wasm32"))]
+pub trait WasmSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> WasmSend for T {}
+
+/// No-op marker on `wasm32` (see [`WasmSend`] on native). The blanket impl
+/// makes every type satisfy the bound, matching the single-threaded WebGPU
+/// backend where `Send` is neither implementable nor required.
+#[cfg(target_arch = "wasm32")]
+pub trait WasmSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> WasmSend for T {}
+
 pub mod bind_group_cache;
 pub mod bind_groups;
 pub mod buffer;

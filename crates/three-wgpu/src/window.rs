@@ -66,12 +66,10 @@
 //! # }
 //! ```
 
-use std::{
-    collections::{HashMap, HashSet},
-    fmt,
-    str::FromStr,
-    time::Instant,
-};
+use std::{collections::{HashMap, HashSet}, fmt, str::FromStr};
+
+// Drop-in `Instant` that also works on `wasm32` (see `web_time`).
+use web_time::Instant;
 
 use three_math::Vector2;
 use winit::{

@@ -657,7 +657,17 @@ pub(crate) fn read_url_bytes(url: &str) -> Result<Vec<u8>, LoaderError> {
         )));
     }
 
-    Ok(std::fs::read(url)?)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Ok(std::fs::read(url)?)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = url;
+        Err(LoaderError::UnsupportedFeature(
+            "filesystem is unavailable on wasm32; use the byte-slice parse API".to_string(),
+        ))
+    }
 }
 
 /// Returns `true` when `url` must be fetched over the network (or is a blob

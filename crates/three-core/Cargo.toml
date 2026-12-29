@@ -16,6 +16,7 @@ bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
+web-time = { workspace = true }
 hashbrown = { workspace = true }
 smallvec = { workspace = true }
 parking_lot = { workspace = true }

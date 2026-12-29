@@ -1,0 +1,56 @@
+[package]
+name = "three-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Interactive WebGPU browser demo (wasm32): 100k instanced cubes, PBR+IBL, cascaded shadows, morph targets, live HUD"
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Cross-platform deps (compile on native too). The crate *source* is gated
+# `#![cfg(target_arch = "wasm32")]` in src/lib.rs, so on native this is an empty
+# library — keeping it a workspace member without breaking the native gates.
+three-math = { path = "../three-math" }
+three-core = { path = "../three-core" }
+three-geometries = { path = "../three-geometries" }
+three-materials = { path = "../three-materials" }
+three-lights = { path = "../three-lights" }
+three-animation = { path = "../three-animation" }
+three-tsl = { path = "../three-tsl" }
+three-wgpu = { path = "../three-wgpu" }
+wgpu = { workspace = true }
+
+# Browser-only deps — built solely for wasm32.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Window",
+    "Document",
+    "HtmlCanvasElement",
+    "Element",
+    "HtmlElement",
+    "Node",
+    "EventTarget",
+    "Event",
+    "MouseEvent",
+    "WheelEvent",
+    "PointerEvent",
+    "KeyboardEvent",
+    "Performance",
+    "console",
+    "CssStyleDeclaration",
+    "Window",
+] }
+js-sys = { workspace = true }
+console_error_panic_hook = { workspace = true }
+
+[lints]
+workspace = true

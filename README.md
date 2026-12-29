@@ -7,6 +7,18 @@ materials, lights, animation, the TSL shading-language compiler and a full
 `wgpu` renderer — in pure Rust, with a generational-arena scene graph,
 zero-copy GPU buffers and native WGSL code generation.
 
+> ## 🚀 [Try the Live WebGPU Demo in Your Browser](https://Yashhh999.github.io/three-rs/)
+>
+> **100,000 instanced PBR cubes in a single `draw_indexed` call — rendering live
+> WebGPU on GitHub Pages right now.** Drag to orbit, scroll to zoom, and switch
+> between four procedural scenes (**100k cubes · PBR + IBL · cascaded shadows ·
+> morph targets**) with a real-time FPS / frame-time / draw-call / adapter HUD.
+> No install, no assets, no build — just a browser with WebGPU.
+>
+> **wasm bundle: 830 KB raw · ≈232 KB gzipped** · source: [`crates/three-wasm`](crates/three-wasm) · page: [`docs/index.html`](docs/index.html)
+
+![three-rs live WebGPU demo — 100k instanced cubes in one draw call, with the FPS / draw-call / adapter HUD](docs/screenshot.png)
+
 ```
 three-rs
 ├── crates/
@@ -20,14 +32,15 @@ three-rs
 │   ├── three-wgpu        # WebGPU renderer: pipelines, bind groups, shadows, winit
 │   ├── three-loaders     # GLTF/OBJ/FBX/STL/PLY/HDR/EXR loaders
 │   ├── three-addons      # Controls, post-processing, helpers, headless harness
-│   └── three-cuda        # Optional CUDA compute (sm_89), rayon CPU fallback
+│   ├── three-cuda        # Optional CUDA compute (sm_89), rayon CPU fallback
+│   └── three-wasm        # Browser WebGPU demo (wasm32) + GitHub Pages live site
 └── .three-rs/            # Orchestration control plane (state, contracts, tasks)
 ```
 
 The 15 reference examples live in
 [`crates/three-addons/examples/`](crates/three-addons/examples/).
 
-## Status — v0.3.0 RELEASED 🚀
+## Status — v0.4.0 RELEASED 🌐
 
 | Wave | Scope | Status |
 | --- | --- | --- |
@@ -37,9 +50,27 @@ The 15 reference examples live in
 | 3 | Loaders, controls, post-processing, visual parity | ✅ |
 | 4 | Docs, release `v0.1.0` | ✅ **released** |
 | 5 | v0.2.0 parity pass — 50-agent swarm | ✅ **released** |
-| 6 | **v0.3.0 performance** — zero-allocation render loop, device-resident CUDA, SAH BVH | ✅ **released** |
+| 6 | v0.3.0 performance — zero-allocation render loop, device-resident CUDA, SAH BVH | ✅ **released** |
+| 7 | **v0.4.0 browser** — full `wasm32-unknown-unknown` WebGPU port + live GitHub Pages demo | ✅ **released** |
 
-**v0.3.0: 11 crates · ~256k lines · 3,700+ tests · 0 failures · 0 warnings.**
+**v0.4.0: 12 crates · ~262k lines · 3,700+ tests · 0 failures · 0 warnings · live browser demo.**
+
+### 🌐 v0.4.0 — runs in the browser
+
+The whole engine now compiles for `wasm32-unknown-unknown` and renders real
+WebGPU in a browser tab. A new [`crates/three-wasm`](crates/three-wasm) `cdylib`
+mounts an interactive, orbitable demo into a `<canvas>` and is deployed to
+**[github.io/three-rs](https://Yashhh999.github.io/three-rs/)**.
+
+* **Async WebGPU init** — `WebGpuRenderer::from_surface` / `Device::new_async`
+  `.await` the adapter/device requests (no `pollster::block_on`, which panics on
+  wasm); the surface attaches to an HTML `<canvas>` via `SurfaceTarget::Canvas`.
+* **Zero-panic portability** — `web_time` replaces `std::time` (UUID seeding,
+  timers), `rayon`/`std::fs` are gated behind native with clean sequential /
+  byte-slice fallbacks, and the discrete-GPU adapter selection is preserved.
+* **Live demo** — 4 procedural scenes, orbit + zoom, a real-time HUD, and a
+  friendly WebGPU-unavailable banner. Verified in headless Chrome: **0 console
+  errors, 0 panics, non-blank canvas, all 4 scenes render.**
 
 ### ⚡ Performance vs Three.js r188 — direct comparison
 
@@ -63,8 +94,9 @@ three-rs render throughput vs Three.js per-frame (readback). Full telemetry:
 👉 Full launch post: [`LAUNCH.md`](./LAUNCH.md).
 
 * Repository: <https://github.com/Yashhh999/three-rs>
-* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.3.0>
-* Previous: <https://github.com/Yashhh999/three-rs/releases/tag/v0.2.0>
+* **Live demo: <https://Yashhh999.github.io/three-rs/>** 🌐
+* Release: <https://github.com/Yashhh999/three-rs/releases/tag/v0.4.0>
+* Previous: <https://github.com/Yashhh999/three-rs/releases/tag/v0.3.0>
 * Live state: [`.three-rs/STATE.json`](.three-rs/STATE.json) ·
   Architectural log: [`.three-rs/JOURNAL.md`](.three-rs/JOURNAL.md)
 

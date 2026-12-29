@@ -20,6 +20,12 @@ smallvec = { workspace = true }
 num-traits = { workspace = true }
 uuid = { workspace = true }
 
+# v0.4.0: uuid 1.26 uses getrandom 0.4, which needs the `wasm_js` feature for
+# a randomness source on wasm32-unknown-unknown. Feature unification makes it
+# available workspace-wide.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
 [dev-dependencies]
 anyhow = { workspace = true }
 

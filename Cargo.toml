@@ -12,6 +12,7 @@ members = [
     "crates/three-loaders",
     "crates/three-addons",
     "crates/three-cuda",
+    "crates/three-wasm",
 ]
 
 [workspace.package]
@@ -53,9 +54,17 @@ env_logger = "0.11"
 # so the original `winit = "0.31.0-beta.5"` caret requirement could not resolve.
 # Pinned to the newest 0.31 beta (agent 19, see JOURNAL.md).
 winit = "0.31.0-beta.5"
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "serde", "js"] }
 cudarc = { version = "0.19", features = ["cuda-12080"] }
 ash = "0.38"
+# ---- v0.4.0 wasm32 browser support ----
+# `web-time` is a drop-in `Instant`/`SystemTime` that works on wasm32 (no panic).
+web-time = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Element", "Performance", "console", "Node", "EventTarget", "HtmlElement"] }
+console_error_panic_hook = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -162,7 +171,9 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 panic = "abort"
-strip = "symbols"
+# NOTE: no `strip` — wasm-bindgen needs the `target_features` custom section to
+# detect bulk-memory etc. (stripping it makes wasm-bindgen emit the wrong glue).
+# Native release binaries keep their symbols, which also aids inspection.
 
 [profile.bench]
 opt-level = 3

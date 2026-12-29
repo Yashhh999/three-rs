@@ -1,6 +1,6 @@
 {
   "project": "three-rs",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "High-performance 1:1 Rust + wgpu rewrite of Three.js",
   "upstream": {
     "name": "three.js",
@@ -65,7 +65,7 @@
       "tag": "v0.3.0",
       "commit": "80a7426e871b82e809eb2f7b1c72485bfdc13473",
       "url": "https://github.com/Yashhh999/three-rs/releases/tag/v0.3.0",
-      "latest": true,
+      "latest": false,
       "author": "Yash Gupta <Yashhh999@users.noreply.github.com>",
       "co_author": "three-rs Orchestrator <orchestrator@three-rs.dev>",
       "loc": 258997,
@@ -84,6 +84,36 @@
     "root_cause_fixes": [
       "single-material meshes ignore geometry.groups -> 1 draw item (was 6)",
       "discrete-GPU adapter selection (was Intel iGPU via LowPower)"
+    ]
+  },
+  "v040": {
+    "version": "0.4.0",
+    "theme": "Full wasm32-unknown-unknown Browser WebGPU + Live GitHub Pages Demo",
+    "gates": {
+      "wasm_check": { "command": "cargo check --target wasm32-unknown-unknown --workspace --exclude three-cuda", "exit": 0, "warnings": 0 },
+      "test": { "command": "cargo test --workspace --all-targets", "exit": 0, "tests_failed": 0 },
+      "clippy": { "command": "cargo clippy --workspace --all-targets -- -D warnings", "exit": 0, "warnings": 0 },
+      "browser_smoke": { "engine": "headless Chrome --enable-unsafe-webgpu", "pass": true, "console_errors": 0, "panics": 0, "fps": 66, "draws": 1, "triangles": 1200000, "canvas_non_blank": true }
+    },
+    "release": {
+      "tag": "v0.4.0",
+      "url": "https://github.com/Yashhh999/three-rs/releases/tag/v0.4.0",
+      "latest": true,
+      "author": "Yash Gupta <Yashhh999@users.noreply.github.com>",
+      "co_author": "three-rs Orchestrator <orchestrator@three-rs.dev>",
+      "crates": 12
+    },
+    "live_demo": {
+      "url": "https://Yashhh999.github.io/three-rs/",
+      "pages_source": "main /docs",
+      "wasm_raw_kb": 830,
+      "wasm_gzip_kb": 232,
+      "scenes": ["100k Instanced Cubes", "PBR Spheres + IBL", "Cascaded Shadows", "Morph Targets"]
+    },
+    "new_crates": ["three-wasm"],
+    "wasm_panics_fixed": [
+      "std::time::SystemTime::now() in uuid seed_state -> web_time",
+      "std::process::id() in uuid seed_state -> 0 on wasm32"
     ]
   },
   "waves": {

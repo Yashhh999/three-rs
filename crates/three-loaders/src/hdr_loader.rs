@@ -25,7 +25,8 @@
 //! ```
 
 use std::future::Future;
-use std::path::Path;
+// (filesystem access is via `crate::loader::read_url_bytes`; `Path` is only
+// needed by the test module, which imports it itself.)
 
 use thiserror::Error;
 use three_math::{from_half_float, to_half_float};
@@ -161,7 +162,7 @@ impl HdrLoader {
     /// # Errors
     /// Returns [`HdrError::Io`] when the file cannot be read, or a parse error.
     pub fn load(&self, url: &str) -> Result<HdrDocument, HdrError> {
-        let buffer = std::fs::read(Path::new(url))?;
+        let buffer = crate::loader::read_url_bytes(url)?;
         self.parse(&buffer)
     }
 

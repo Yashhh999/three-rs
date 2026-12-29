@@ -200,12 +200,34 @@ pub fn request_adapter(
 }
 
 /// Async variant of [`request_adapter`].
+///
+/// Mirrors the sync version's explicit device-type selection: on Optimus
+/// laptops `request_adapter(HighPerformance)` can return the integrated iGPU,
+/// so we enumerate and pick the discrete GPU for `HighPerformance`.
 pub async fn request_adapter_async(
     instance: &Instance,
     backends: Backends,
     power_preference: PowerPreference,
 ) -> Result<Adapter, RendererError> {
     log::debug!("requesting adapter async (backends={backends:?}, power={power_preference:?})");
+    let adapters = instance.enumerate_adapters(backends).await;
+    let want_discrete = power_preference == PowerPreference::HighPerformance;
+    if let Some(adapter) = adapters.iter().find(|adapter| {
+        let device_type = adapter.get_info().device_type;
+        if want_discrete {
+            device_type == wgpu::DeviceType::DiscreteGpu
+        } else {
+            device_type == wgpu::DeviceType::IntegratedGpu
+        }
+    }) {
+        log::debug!(
+            "selected {} adapter: {}",
+            if want_discrete { "discrete" } else { "integrated" },
+            adapter.get_info().name
+        );
+        return Ok(adapter.clone());
+    }
+
     // First attempt: normal adapter request.
     let options = RequestAdapterOptions {
         power_preference,
@@ -337,6 +359,42 @@ impl Device {
     /// Tries Vulkan `llvmpipe` / `lavapipe`, then D3D12 WARP, then OpenGL.
     pub fn new_headless(backends: Backends) -> Result<Self, RendererError> {
         Self::new_with_backends(backends, PowerPreference::LowPower, default_limits())
+    }
+
+    /// Async variant of [`Device::new`].
+    ///
+    /// On `wasm32` this is the *only* usable constructor: browsers cannot block
+    /// the main thread, so the adapter/device requests must be `.await`ed.
+    pub async fn new_async(config: &RendererConfig) -> Result<Self, RendererError> {
+        Self::new_with_backends_async(
+            config.backends,
+            config.power_preference,
+            default_limits(),
+        )
+        .await
+    }
+
+    /// Async variant of [`Device::new_with_backends`].
+    pub async fn new_with_backends_async(
+        backends: Backends,
+        power_preference: PowerPreference,
+        required_limits: Limits,
+    ) -> Result<Self, RendererError> {
+        let instance = create_instance(backends);
+        let adapter = request_adapter_async(&instance, backends, power_preference).await?;
+        let features = supported_features(&adapter);
+        let (inner, queue) =
+            request_device_async(&adapter, features, required_limits.clone()).await?;
+        let info = adapter.get_info();
+        Ok(Self {
+            inner,
+            adapter,
+            instance,
+            queue,
+            features,
+            limits: required_limits,
+            info,
+        })
     }
 
     /// Creates a device from raw wgpu parts.

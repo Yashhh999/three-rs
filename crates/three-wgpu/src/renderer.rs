@@ -56,13 +56,12 @@
 //! [`WebGpuRenderer`] orchestrator, [`RendererConfig`] and
 //! [`RenderInfo`].
 
-use std::{
-    collections::HashMap,
-    fmt,
-    future::Future,
-    mem::size_of,
-    time::{Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, fmt, future::Future, mem::size_of};
+
+// `web_time` is a drop-in for `std::time` that also works on `wasm32`, where
+// `std::time::Instant::now()` / `SystemTime::now()` panic ("time not
+// implemented on this platform").
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
 use std::mem::align_of;
@@ -79,7 +78,8 @@ use three_materials::{
 use three_math::{Color, ColorManagement, ColorSpace, Matrix4, Vector2, Vector4};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-    BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Extent3d, Face,
+    BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, CurrentSurfaceTexture,
+    Extent3d, Face,
     IndexFormat, LoadOp, MultisampleState, Operations, PipelineLayout, PipelineLayoutDescriptor,
     PolygonMode, PrimitiveState, PrimitiveTopology, RenderPass, RenderPassColorAttachment,
     RenderPassDepthStencilAttachment, RenderPipeline, RenderPipelineDescriptor, Sampler,
@@ -92,7 +92,7 @@ use crate::bind_group_cache::BindGroupCache;
 use crate::bind_groups::{CameraUniform, MaterialUniform, ObjectUniform};
 use crate::device::{
     Device, RendererError, Surface, create_instance, default_limits, request_adapter,
-    request_device, supported_features,
+    request_adapter_async, request_device, request_device_async, supported_features,
 };
 use crate::headless::Frame;
 use crate::msaa::Msaa;
@@ -743,6 +743,41 @@ fn create_renderer_device(config: &RendererConfig) -> Result<Device, RendererErr
     ))
 }
 
+/// Async variant of [`create_renderer_device`].
+///
+/// Identical feature selection, but `.await`s the adapter/device requests so it
+/// is safe to call from a browser main thread (no `pollster::block_on`).
+async fn create_renderer_device_async(
+    config: &RendererConfig,
+) -> Result<Device, RendererError> {
+    let instance = create_instance(config.backends);
+    let adapter = request_adapter_async(&instance, config.backends, config.power_preference).await?;
+    let mut features = supported_features(&adapter);
+    if config.enable_multidraw {
+        let optional = wgpu::Features::INDIRECT_FIRST_INSTANCE | MULTI_DRAW_INDIRECT;
+        features |= adapter.features() & optional;
+    }
+    let limits = default_limits();
+    let (inner, queue, features) = match request_device_async(&adapter, features, limits.clone()).await {
+        Ok((inner, queue)) => (inner, queue, features),
+        Err(error) => {
+            let fallback_features = supported_features(&adapter)
+                & !(wgpu::Features::INDIRECT_FIRST_INSTANCE | MULTI_DRAW_INDIRECT);
+            if fallback_features == features {
+                return Err(error.into());
+            }
+            match request_device_async(&adapter, fallback_features, limits.clone()).await {
+                Ok((inner, queue)) => (inner, queue, fallback_features),
+                Err(_) => return Err(error.into()),
+            }
+        }
+    };
+    let info = adapter.get_info();
+    Ok(Device::from_parts(
+        inner, adapter, instance, queue, features, limits, info,
+    ))
+}
+
 /// Creates bind group 1 for the storage-backed instancing shader.
 fn create_storage_bind_group_layout(device: &Device) -> BindGroupLayout {
     let entries = [0u32, 1, 2].map(|binding| BindGroupLayoutEntry {
@@ -790,14 +825,59 @@ fn ensure_gpu_buffer(
 
 impl WebGpuRenderer {
     /// Creates a new renderer from a configuration.
-    #[allow(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "CONTRACTS.md §10.1 freezes `new` as an async constructor"
-    )]
+    ///
+    /// Async on every target: the adapter/device requests are `.await`ed, so
+    /// this is safe to call from a browser main thread. On native it is
+    /// equivalent to [`WebGpuRenderer::new_headless`] but with a configurable
+    /// [`RendererConfig`].
     pub async fn new(config: RendererConfig) -> Result<Self, RendererError> {
-        let device = create_renderer_device(&config)?;
+        let device = create_renderer_device_async(&config).await?;
         Self::from_device(device, config, None)
+    }
+
+    /// Creates a renderer that presents to an existing `surface` (e.g. a
+    /// browser `<canvas>`).
+    ///
+    /// The adapter is requested with `compatible_surface: Some(&surface)` so the
+    /// browser returns a swapchain-capable adapter. Async (browser-safe).
+    pub async fn from_surface(
+        instance: &wgpu::Instance,
+        surface: Surface,
+        config: RendererConfig,
+    ) -> Result<Self, RendererError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: config.power_preference,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(|error| {
+                RendererError::NotSupported(format!(
+                    "no WebGPU adapter compatible with the canvas surface: {error}"
+                ))
+            })?;
+        let mut features = supported_features(&adapter);
+        if config.enable_multidraw {
+            let optional = wgpu::Features::INDIRECT_FIRST_INSTANCE | MULTI_DRAW_INDIRECT;
+            features |= adapter.features() & optional;
+        }
+        let limits = default_limits();
+        let (inner, queue) = request_device_async(&adapter, features, limits.clone())
+            .await
+            .map_err(RendererError::from)?;
+        let info = adapter.get_info();
+        let device = Device::from_parts(
+            inner,
+            adapter,
+            instance.clone(),
+            queue,
+            features,
+            limits,
+            info,
+        );
+        Self::from_device(device, config, Some(surface))
     }
 
     /// Creates a new headless renderer (no surface).
@@ -1421,6 +1501,82 @@ impl WebGpuRenderer {
         Ok(data)
     }
 
+    /// Presents the current offscreen render target to the configured surface.
+    ///
+    /// Acquires the next swapchain texture, blits the resolved (single-sampled)
+    /// render target into it, and presents. This is the browser `<canvas>`
+    /// equivalent of [`crate::windowed::WindowedRenderer::render_frame`]'s
+    /// present step, without the winit window loop.
+    ///
+    /// A `Timeout` / `Occluded` / `Outdated` swapchain is not an error: the
+    /// frame is skipped and `Ok(())` is returned (the caller simply retries on
+    /// the next animation frame).
+    pub fn present_frame(&mut self) -> Result<(), RendererError> {
+        let surface = self.surface.as_ref().ok_or_else(|| {
+            RendererError::InvalidState(
+                "renderer has no surface; use capture_frame/read_pixels for offscreen".to_string(),
+            )
+        })?;
+        let frame = match surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            CurrentSurfaceTexture::Timeout
+            | CurrentSurfaceTexture::Occluded
+            | CurrentSurfaceTexture::Outdated => return Ok(()),
+            CurrentSurfaceTexture::Lost => {
+                return Err(RendererError::Surface("the swapchain was lost".to_string()))
+            }
+            CurrentSurfaceTexture::Validation => {
+                return Err(RendererError::Surface(
+                    "swapchain validation error".to_string(),
+                ))
+            }
+        };
+        let source = self
+            .render_target
+            .resolve_target
+            .as_ref()
+            .map_or_else(|| self.render_target.texture.clone(), |view| view.texture().clone());
+        let size = Extent3d {
+            width: self.render_target.width.min(frame.texture.width()),
+            height: self.render_target.height.min(frame.texture.height()),
+            depth_or_array_layers: 1,
+        };
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("three-rs present"),
+        });
+        encoder.copy_texture_to_texture(
+            TexelCopyTextureInfo {
+                texture: &source,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            TexelCopyTextureInfo {
+                texture: &frame.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            size,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        self.queue.present(frame);
+        Ok(())
+    }
+
+    /// Renders `scene` with `camera` and presents the result to the surface.
+    ///
+    /// Convenience wrapper around [`WebGpuRenderer::render`] +
+    /// [`WebGpuRenderer::present_frame`] for the browser animation loop.
+    pub fn render_and_present(
+        &mut self,
+        scene: &Scene,
+        camera: &Camera,
+    ) -> Result<(), RendererError> {
+        self.render(scene, camera)?;
+        self.present_frame()
+    }
+
     /// Captures the current frame as a [`Frame`].
     pub fn capture_frame(&mut self) -> Result<Frame, RendererError> {
         let rgba = self.read_pixels()?;
@@ -1433,6 +1589,24 @@ impl WebGpuRenderer {
             rgba,
             timestamp_ns,
         })
+    }
+
+    /// Clears scene-specific GPU caches so a different [`Scene`] can be swapped
+    /// in without stale handle collisions.
+    ///
+    /// Each `Scene` owns an independent generational arena, so `GeometryHandle`
+    /// values from two scenes can collide. The renderer's geometry upload cache
+    /// and the device-resident instance stream are keyed by those handles; this
+    /// drops them (plus the cached draw buffers) so the next `render` re-uploads
+    /// from the new scene. Persistent resources (device, pipelines, uniform
+    /// ring) are kept. Call this when switching the active scene.
+    pub fn clear_scene_caches(&mut self) {
+        self.geometry_cache.clear();
+        self.cached_instance = None;
+        self.draw_ids.clear();
+        self.draw_objects.clear();
+        self.instance_data.clear();
+        self.render_list.clear();
     }
 
     /// Disposes the renderer, freeing GPU resources.

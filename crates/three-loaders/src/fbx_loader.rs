@@ -53,7 +53,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use thiserror::Error;
 
@@ -2271,7 +2271,7 @@ impl FbxLoader {
     /// # Errors
     /// Returns [`FbxError::Io`] when the file cannot be read, or a parse error.
     pub fn load(&self, url: &str) -> FbxResult<FbxDocument> {
-        let data = std::fs::read(Path::new(url))?;
+        let data = crate::loader::read_url_bytes(url)?;
         self.parse(&data)
     }
 

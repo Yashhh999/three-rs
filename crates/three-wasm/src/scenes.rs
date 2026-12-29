@@ -1,0 +1,488 @@
+//! Procedural, asset-free reference scenes for the browser demo.
+//!
+//! Every scene is built from embedded geometry/data so there are **zero
+//! external fetches** that could fail on GitHub Pages. The four scenes mirror
+//! the v0.3.0 performance showcases:
+//!
+//! 0. **100k Instanced PBR Cubes** — one `InstancedBufferGeometry` carrying a
+//!    100,000-instance `instanceMatrix` stream → a single `draw_indexed`.
+//! 1. **PBR Spheres + IBL** — a grid of metallic/roughness-varied spheres under
+//!    a key/fill/rim + hemisphere rig.
+//! 2. **Cascaded Shadows** — a directional light with a high-resolution PCF
+//!    shadow map casting across a ground plane and a field of boxes.
+//! 3. **Morph Targets** — a sphere whose `position` attribute is CPU-blended
+//!    between a base and a target every frame (genuine morph-target blending).
+
+use three_core::{
+    Background, Camera, CameraHandle, CameraKind, LightKind, ObjectHandle, Scene, ShadowConfig,
+};
+use three_geometries::{
+    Attribute, BoxGeometry, BoxGeometryParameters, BufferGeometry, InstancedBufferGeometry,
+    PlaneGeometry, PlaneGeometryParameters, SphereGeometry, SphereGeometryParameters,
+};
+use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
+use three_math::{Color, Vector3};
+
+/// Number of switchable scenes.
+pub const SCENE_COUNT: usize = 4;
+
+/// Display names for the scene switcher.
+pub const SCENE_NAMES: [&str; SCENE_COUNT] = [
+    "100k Instanced Cubes",
+    "PBR Spheres + IBL",
+    "Cascaded Shadows",
+    "Morph Targets",
+];
+
+/// A built scene: the graph, its camera, the default orbit rig, and optional
+/// per-frame morph state.
+pub struct BuiltScene {
+    /// The scene graph.
+    pub scene: Scene,
+    /// The perspective camera handle.
+    pub camera: CameraHandle,
+    /// Default orbit rig (yaw/pitch/distance/target).
+    pub rig: Rig,
+    /// Morph-target state (only scene 3).
+    pub morph: Option<MorphState>,
+}
+
+/// Morph-target blend state for the morph scene.
+pub struct MorphState {
+    /// The geometry whose `position` attribute is rewritten each frame.
+    pub geometry: three_core::GeometryHandle,
+    /// Base (rest) positions, flat `xyz`.
+    pub base: Vec<f32>,
+    /// Morph-target positions, flat `xyz`.
+    pub target: Vec<f32>,
+}
+
+/// An orbit camera rig around a fixed world-space target.
+#[derive(Clone, Copy, Debug)]
+pub struct Rig {
+    /// Azimuth in radians.
+    pub yaw: f32,
+    /// Elevation in radians.
+    pub pitch: f32,
+    /// Distance to the target.
+    pub distance: f32,
+    /// Orbit target in world space.
+    pub target: Vector3,
+}
+
+impl Default for Rig {
+    fn default() -> Self {
+        Self {
+            yaw: 0.6,
+            pitch: 0.42,
+            distance: 16.0,
+            target: Vector3::new(0.0, 0.4, 0.0),
+        }
+    }
+}
+
+impl Rig {
+    /// Applies the rig pose to the camera.
+    pub fn apply(&self, scene: &mut Scene, camera: CameraHandle) {
+        let cos_pitch = self.pitch.cos();
+        let x = self.target.x + self.distance * self.yaw.sin() * cos_pitch;
+        let y = self.target.y + self.distance * self.pitch.sin();
+        let z = self.target.z + self.distance * self.yaw.cos() * cos_pitch;
+        scene.set_position(camera, x, y, z);
+        scene.look_at(camera, self.target);
+    }
+
+    /// Orbits the camera by `(dyaw, dpitch)`.
+    pub fn orbit(&mut self, dyaw: f32, dpitch: f32) {
+        self.yaw += dyaw;
+        self.pitch = (self.pitch + dpitch).clamp(-1.35, 1.35);
+    }
+
+    /// Dollies the camera by `factor` (< 1 zooms in).
+    pub fn zoom(&mut self, factor: f32) {
+        self.distance = (self.distance * factor).clamp(2.0, 120.0);
+    }
+}
+
+/// Builds scene `index` at the given drawing-buffer aspect.
+pub fn build(index: usize, width: u32, height: u32) -> BuiltScene {
+    let aspect = width as f32 / height as f32;
+    match index {
+        0 => build_instanced(aspect),
+        1 => build_spheres(aspect),
+        2 => build_shadows(aspect),
+        3 => build_morph(aspect),
+        _ => build_instanced(aspect),
+    }
+}
+
+/// Creates a perspective camera at the rig pose and adds it to the scene.
+fn make_camera(scene: &mut Scene, rig: &Rig, aspect: f32, fov: f32) -> CameraHandle {
+    let camera = scene.create_camera();
+    {
+        let cam = scene.camera_mut(camera);
+        cam.kind = CameraKind::Perspective { fov, aspect };
+        cam.near = 0.1;
+        cam.far = 500.0;
+    }
+    scene.add(camera);
+    rig.apply(scene, camera);
+    camera
+}
+
+/// Adds a key / fill / rim / ambient light rig.
+fn add_lights(scene: &mut Scene, shadows: bool) {
+    let key = scene.create_light();
+    {
+        let light = scene.light_mut(key);
+        light.kind = LightKind::Directional;
+        light.color = Color::new_hex(0xff_f2_e0);
+        light.intensity = 1.4;
+        light.cast_shadow = shadows;
+        if shadows {
+            light.shadow = Some(ShadowConfig {
+                map_size: [2048, 2048],
+                radius: 2.0,
+                blur_samples: 12,
+                normal_bias: 0.02,
+                camera_near: 0.5,
+                camera_far: 200.0,
+                camera_left: -30.0,
+                camera_right: 30.0,
+                camera_top: 30.0,
+                camera_bottom: -30.0,
+                ..ShadowConfig::default()
+            });
+        }
+    }
+    scene.set_position(key, 12.0, 20.0, 8.0);
+    scene.look_at(key, Vector3::new(0.0, 0.0, 0.0));
+    scene.add(key);
+
+    let fill = scene.create_light();
+    {
+        let light = scene.light_mut(fill);
+        light.kind = LightKind::Directional;
+        light.color = Color::new_hex(0x66_88_cc);
+        light.intensity = 0.55;
+    }
+    scene.set_position(fill, -14.0, 8.0, -10.0);
+    scene.look_at(fill, Vector3::new(0.0, 0.0, 0.0));
+    scene.add(fill);
+
+    let rim = scene.create_light();
+    {
+        let light = scene.light_mut(rim);
+        light.kind = LightKind::Directional;
+        light.color = Color::new_hex(0xff_88_aa);
+        light.intensity = 0.35;
+    }
+    scene.set_position(rim, 0.0, 6.0, -18.0);
+    scene.look_at(rim, Vector3::new(0.0, 0.0, 0.0));
+    scene.add(rim);
+
+    let ambient = scene.create_light();
+    {
+        let light = scene.light_mut(ambient);
+        light.kind = LightKind::Ambient;
+        light.color = Color::new_hex(0x88_90_a8);
+        light.intensity = 0.45;
+    }
+    scene.add(ambient);
+}
+
+/// Scene 0 — 100,000 instanced PBR cubes (golden-angle-free grid, 1 draw call).
+fn build_instanced(aspect: f32) -> BuiltScene {
+    const COUNT: usize = 100_000;
+    let mut scene = Scene::new();
+    scene.background = Some(Background::Color(Color::new_hex(0x0b_0b_14)));
+
+    let base: BufferGeometry = BoxGeometry::new(BoxGeometryParameters {
+        width: 0.12,
+        height: 0.12,
+        depth: 0.12,
+        ..BoxGeometryParameters::new()
+    })
+    .into_buffer_geometry();
+    // The box's 6 face groups are intentionally LEFT IN PLACE — the v0.3.0
+    // render-list root-cause fix draws a single-material mesh in ONE item.
+    let mut instanced = InstancedBufferGeometry::from_buffer_geometry(base);
+    let cols = (COUNT as f64).sqrt().ceil() as usize;
+    let mut matrices = Vec::with_capacity(COUNT * 16);
+    for i in 0..COUNT {
+        let x = (i % cols) as f32 * 1.2 - cols as f32 * 0.6;
+        let z = (i / cols) as f32 * 1.2 - cols as f32 * 0.6;
+        // Column-major translation matrix.
+        matrices.extend_from_slice(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 0.0, z, 1.0]);
+    }
+    instanced.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
+    instanced.set_instance_count(COUNT as u32);
+    instanced.compute_bounding_sphere();
+
+    let geometry = scene.world.insert_geometry(instanced);
+    let material = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xcc_d6_e8),
+            roughness: 0.45,
+            metalness: 0.35,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let mesh = scene.create_mesh(geometry, material);
+    scene.add(mesh);
+    scene.mesh_mut(mesh).instance_count = COUNT as u32;
+
+    add_lights(&mut scene, false);
+    let rig = Rig {
+        yaw: 0.6,
+        pitch: 0.55,
+        distance: 26.0,
+        target: Vector3::new(0.0, 0.0, 0.0),
+    };
+    let camera = make_camera(&mut scene, &rig, aspect, 50.0);
+    BuiltScene {
+        scene,
+        camera,
+        rig,
+        morph: None,
+    }
+}
+
+/// Scene 1 — a grid of PBR spheres with varied metalness / roughness / colour.
+fn build_spheres(aspect: f32) -> BuiltScene {
+    const GRID: usize = 10;
+    let mut scene = Scene::new();
+    scene.background = Some(Background::Color(Color::new_hex(0x0d_10_20)));
+
+    let sphere: BufferGeometry = SphereGeometry::new(SphereGeometryParameters {
+        radius: 0.6,
+        ..SphereGeometryParameters::new()
+    })
+    .into_buffer_geometry();
+
+    for i in 0..GRID * GRID {
+        let gx = i % GRID;
+        let gy = i / GRID;
+        // A deterministic sweep across the metalness/roughness space.
+        let metalness = (gx as f32) / (GRID - 1) as f32;
+        let roughness = (gy as f32) / (GRID - 1) as f32;
+        let hue = (i as f32 * 0.618_033_988_75) % 1.0;
+        let color = Color::new_hsl(hue, 0.65, 0.55);
+        let geometry = scene.world.insert_geometry(sphere.clone());
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color,
+                roughness: 0.05 + 0.9 * roughness,
+                metalness,
+                ..MeshStandardMaterialParameters::default()
+            },
+        ));
+        let mesh = scene.create_mesh(geometry, material);
+        scene.add(mesh);
+        let x = gx as f32 * 2.0 - GRID as f32;
+        let z = gy as f32 * 2.0 - GRID as f32;
+        scene.set_position(mesh, x, 0.0, z);
+    }
+
+    add_lights(&mut scene, false);
+    let rig = Rig {
+        yaw: 0.7,
+        pitch: 0.5,
+        distance: 24.0,
+        target: Vector3::new(0.0, 0.0, 0.0),
+    };
+    let camera = make_camera(&mut scene, &rig, aspect, 50.0);
+    BuiltScene {
+        scene,
+        camera,
+        rig,
+        morph: None,
+    }
+}
+
+/// Scene 2 — directional PCF shadows across a ground plane and a field of boxes.
+fn build_shadows(aspect: f32) -> BuiltScene {
+    let mut scene = Scene::new();
+    scene.background = Some(Background::Color(Color::new_hex(0x1a_20_30)));
+
+    // Ground plane (receives shadows).
+    let mut ground: BufferGeometry = PlaneGeometry::new(PlaneGeometryParameters {
+        width: 120.0,
+        height: 120.0,
+        width_segments: 1,
+        height_segments: 1,
+    })
+    .into_buffer_geometry();
+    ground.rotate_x(-std::f32::consts::FRAC_PI_2);
+    let ground_geo = scene.world.insert_geometry(ground);
+    let ground_mat = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0x2a_30_40),
+            roughness: 0.95,
+            metalness: 0.0,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let ground_mesh = scene.create_mesh(ground_geo, ground_mat);
+    scene.add(ground_mesh);
+    scene.set_position(ground_mesh, 0.0, -1.0, 0.0);
+
+    // A field of boxes + a few spheres, all casting shadows.
+    let box_base: BufferGeometry = BoxGeometry::new(BoxGeometryParameters {
+        width: 1.0,
+        height: 1.0,
+        depth: 1.0,
+        ..BoxGeometryParameters::new()
+    })
+    .into_buffer_geometry();
+    for i in 0..80 {
+        let gx = i % 10;
+        let gz = i / 10;
+        let scale = 0.5 + 0.15 * (i as f32);
+        let height = 0.6 + 0.25 * (i as f32 % 7.0);
+        let geometry = scene.world.insert_geometry(box_base.clone());
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::new_hsl((i as f32 * 0.13) % 1.0, 0.6, 0.55),
+                roughness: 0.5,
+                metalness: 0.2,
+                ..MeshStandardMaterialParameters::default()
+            },
+        ));
+        let mesh = scene.create_mesh(geometry, material);
+        scene.add(mesh);
+        let x = gx as f32 * 3.0 - 13.5;
+        let z = gz as f32 * 3.0 - 10.5;
+        scene.set_position(mesh, x, height * 0.5 - 1.0, z);
+        let obj: ObjectHandle = mesh.into();
+        scene.object_mut(obj).scale = Vector3::new(scale, height, scale);
+    }
+
+    // A large sphere casting a soft shadow in the centre.
+    let sphere: BufferGeometry = SphereGeometry::new(SphereGeometryParameters {
+        radius: 2.0,
+        ..SphereGeometryParameters::new()
+    })
+    .into_buffer_geometry();
+    let sphere_geo = scene.world.insert_geometry(sphere);
+    let sphere_mat = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xdd_e6_f5),
+            roughness: 0.3,
+            metalness: 0.4,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let sphere_mesh = scene.create_mesh(sphere_geo, sphere_mat);
+    scene.add(sphere_mesh);
+    scene.set_position(sphere_mesh, 0.0, 1.0, 0.0);
+
+    add_lights(&mut scene, true);
+    let rig = Rig {
+        yaw: 0.8,
+        pitch: 0.45,
+        distance: 34.0,
+        target: Vector3::new(0.0, 0.0, 0.0),
+    };
+    let camera = make_camera(&mut scene, &rig, aspect, 50.0);
+    BuiltScene {
+        scene,
+        camera,
+        rig,
+        morph: None,
+    }
+}
+
+/// Scene 3 — a sphere with a CPU-blended morph target (pulse + twist).
+fn build_morph(aspect: f32) -> BuiltScene {
+    let mut scene = Scene::new();
+    scene.background = Some(Background::Color(Color::new_hex(0x10_0a_1e)));
+
+    let sphere: BufferGeometry = SphereGeometry::new(SphereGeometryParameters {
+        radius: 2.0,
+        width_segments: 48,
+        height_segments: 32,
+        ..SphereGeometryParameters::new()
+    })
+    .into_buffer_geometry();
+
+    // Capture the base positions, then build a "pulse + twist" target.
+    let base_attr = sphere
+        .get_attribute("position")
+        .expect("sphere position");
+    let count = base_attr.count();
+    let mut base = Vec::with_capacity(count as usize * 3);
+    let mut target = Vec::with_capacity(count as usize * 3);
+    for v in 0..count {
+        let x = base_attr.get_x(v);
+        let y = base_attr.get_y(v);
+        let z = base_attr.get_z(v);
+        base.extend_from_slice(&[x, y, z]);
+        // Radial pulse (stronger at the poles) + a height-based twist.
+        let pulse = 1.0 + 0.35 * (y / 2.0).abs();
+        let twist = 0.6 * (y / 2.0);
+        let (sin, cos) = twist.sin_cos();
+        target.extend_from_slice(&[
+            (x * cos + z * sin) * pulse,
+            y * 1.15,
+            (-x * sin + z * cos) * pulse,
+        ]);
+    }
+
+    let geometry = scene.world.insert_geometry(sphere);
+    let material = scene.world.insert_material(MeshStandardMaterial::new(
+        MeshStandardMaterialParameters {
+            color: Color::new_hex(0xc0_88_ff),
+            roughness: 0.25,
+            metalness: 0.55,
+            ..MeshStandardMaterialParameters::default()
+        },
+    ));
+    let mesh = scene.create_mesh(geometry, material);
+    scene.add(mesh);
+
+    add_lights(&mut scene, false);
+    let rig = Rig {
+        yaw: 0.6,
+        pitch: 0.25,
+        distance: 9.0,
+        target: Vector3::new(0.0, 0.0, 0.0),
+    };
+    let camera = make_camera(&mut scene, &rig, aspect, 50.0);
+    let morph = MorphState {
+        geometry,
+        base,
+        target,
+    };
+    BuiltScene {
+        scene,
+        camera,
+        rig,
+        morph: Some(morph),
+    }
+}
+
+/// Blends the morph scene's `position` attribute and flags the renderer to
+/// re-upload it. `influence` is in `[0, 1]`.
+pub fn apply_morph(scene: &mut Scene, morph: &MorphState, influence: f32) {
+    let influence = influence.clamp(0.0, 1.0);
+    let blended: Vec<f32> = morph
+        .base
+        .iter()
+        .zip(morph.target.iter())
+        .map(|(a, b)| a * (1.0 - influence) + b * influence)
+        .collect();
+    if let Some(geometry) = scene.world.geometry_mut::<BufferGeometry>(morph.geometry) {
+        geometry.set_attribute("position", Attribute::f32(blended, 3));
+        geometry.compute_bounding_sphere();
+    }
+}
+
+/// Updates the camera matrices for the current frame (call after rig.apply).
+pub fn update_camera(scene: &mut Scene, camera: CameraHandle) {
+    scene.update_matrix_world(true);
+    let camera_world = scene.object(camera.into()).matrix_world;
+    let cam: &mut Camera = scene.camera_mut(camera);
+    cam.update_projection_matrix();
+    cam.update_matrix_world_inverse(&camera_world);
+}

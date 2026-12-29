@@ -367,6 +367,10 @@ pub fn percent_decode(input: &str) -> String {
 
 /// Reads a whole file into memory.
 ///
+/// On `wasm32` there is no filesystem: this returns a clean [`LoaderError::Io`]
+/// (`ErrorKind::Unsupported`) instead of panicking. Use the byte-slice
+/// `parse_*` APIs there — they work identically on both targets.
+///
 /// ```
 /// use std::path::Path;
 /// use three_loaders::loader::read_file;
@@ -374,7 +378,41 @@ pub fn percent_decode(input: &str) -> String {
 /// assert!(read_file(Path::new("C:\\definitely\\not\\here.bin")).is_err());
 /// ```
 pub fn read_file(path: &Path) -> Result<Vec<u8>> {
-    Ok(std::fs::read(path)?)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Ok(std::fs::read(path)?)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        Err(LoaderError::Io(unsupported_fs()))
+    }
+}
+
+/// Reads a URL (a filesystem path) into bytes, returning a raw `io::Error`.
+///
+/// The concrete loaders use this so their own `Io` error variant is produced via
+/// `?`. On `wasm32` it returns `ErrorKind::Unsupported` (no panic); the
+/// byte-slice `parse_*` APIs are the wasm32 path.
+pub fn read_url_bytes(url: &str) -> std::io::Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::read(url)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = url;
+        Err(unsupported_fs())
+    }
+}
+
+/// The canonical "no filesystem on wasm32" error.
+#[cfg(target_arch = "wasm32")]
+fn unsupported_fs() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "filesystem is unavailable on wasm32; use the byte-slice parse_* API",
+    )
 }
 
 /// Resolves a resource URI against a base directory.

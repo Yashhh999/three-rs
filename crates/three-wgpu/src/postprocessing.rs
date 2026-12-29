@@ -390,7 +390,7 @@ impl Default for PassBase {
 ///    │     if pass is ClearMaskPass → mask_active = false
 ///    └─ restore renderer.render_target
 /// ```
-pub trait Pass: Send {
+pub trait Pass: crate::WasmSend {
     /// Returns the shared base state.
     fn base(&self) -> &PassBase;
 

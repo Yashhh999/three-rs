@@ -3,7 +3,9 @@
 //! This module is a 1:1 Rust port of Three.js r188's `src/core/Clock.js` and
 //! `src/core/Timer.js`. The only deliberate deviation is the clock source:
 //! JavaScript uses `performance.now()` (milliseconds since the page loaded),
-//! while Rust uses [`std::time::Instant`]. Every delta is still reported in
+//! while Rust uses [`web_time::Instant`] (a drop-in `std::time::Instant` that
+//! also works on `wasm32`, where the standard `Instant::now()` panics). Every
+//! delta is still reported in
 //! **seconds** and every internal accumulation still happens in **milliseconds**
 //! for [`Timer`], exactly like the JavaScript source.
 //!
@@ -37,7 +39,7 @@
 //! assert!((timer.get_elapsed() - 0.016).abs() < 1e-12);
 //! ```
 
-use std::time::Instant;
+use web_time::Instant;
 
 /// A clock for keeping track of time.
 ///

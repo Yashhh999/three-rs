@@ -154,10 +154,17 @@ fn seed_state() -> u32 {
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    // `web_time` (not `std::time`) — `std::time::SystemTime::now()` panics on
+    // wasm32 ("time not implemented on this platform"). UUID seeding runs during
+    // scene construction, so it must work in the browser.
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0x9e37_79b9, |d| d.as_nanos() as u64);
+    // `std::process::id()` panics on wasm32 ("no pids on this platform").
+    #[cfg(not(target_arch = "wasm32"))]
     let pid = u64::from(std::process::id());
+    #[cfg(target_arch = "wasm32")]
+    let pid = 0u64;
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut s = (now ^ (pid << 32) ^ counter.rotate_left(17) ^ 0x2545_f491) as u32;
     if s == 0 {

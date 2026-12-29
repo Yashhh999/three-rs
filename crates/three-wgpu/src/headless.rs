@@ -50,7 +50,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::mpsc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{

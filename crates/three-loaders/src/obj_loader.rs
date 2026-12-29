@@ -141,7 +141,7 @@ impl ObjLoader {
     /// Returns [`ObjError::Io`] when the file cannot be read, plus every error
     /// from [`ObjLoader::parse`].
     pub fn load(&self, url: &str) -> Result<ObjDocument, ObjError> {
-        let data = std::fs::read(url)?;
+        let data = crate::loader::read_url_bytes(url)?;
         self.parse(&data)
     }
 
@@ -425,7 +425,7 @@ impl MtlLoader {
     /// Returns [`ObjError::Io`] when the file cannot be read, plus every error
     /// from [`MtlLoader::parse`].
     pub fn load(&self, url: &str) -> Result<MaterialCreator, ObjError> {
-        let data = std::fs::read(url)?;
+        let data = crate::loader::read_url_bytes(url)?;
         // Upstream `MTLLoader.load`: `this.path` when set, otherwise
         // `LoaderUtils.extractUrlBase(url)`.
         let path = if self.path.as_os_str().is_empty() {

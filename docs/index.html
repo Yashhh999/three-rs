@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="three-rs — a 1:1 Rust + wgpu port of Three.js, running live WebGPU in your browser. 100k instanced cubes in one draw call." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236ea8ff'/%3E%3Cstop offset='1' stop-color='%23b07cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='22' fill='%2307070f'/%3E%3Cpath d='M50 18 82 50 50 82 18 50Z' fill='url(%23g)'/%3E%3C/svg%3E" />
+  <title>three-rs · WebGPU in Rust — live demo</title>
+  <style>
+    :root {
+      --bg: #07070f;
+      --panel: rgba(16, 18, 32, 0.62);
+      --panel-border: rgba(120, 140, 255, 0.16);
+      --text: #e8ecf8;
+      --muted: #9aa3c0;
+      --accent: #6ea8ff;
+      --accent-2: #b07cff;
+      --good: #4ade80;
+      --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+      --mono: "Cascadia Code", "SF Mono", "JetBrains Mono", Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      background:
+        radial-gradient(1200px 700px at 78% -10%, rgba(110, 168, 255, 0.14), transparent 60%),
+        radial-gradient(1000px 600px at 8% 110%, rgba(176, 124, 255, 0.12), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      -webkit-font-smoothing: antialiased;
+    }
+    #three-canvas {
+      position: fixed; inset: 0;
+      width: 100vw; height: 100vh;
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    #three-canvas:active { cursor: grabbing; }
+
+    .hud {
+      position: fixed;
+      z-index: 10;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    /* --- brand --- */
+    .brand { top: 18px; left: 18px; padding: 14px 18px; max-width: 340px; }
+    .brand h1 {
+      font-size: 22px; font-weight: 800; letter-spacing: -0.02em;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .brand p { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .brand .tag {
+      display: inline-block; margin-top: 8px; padding: 2px 9px;
+      font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+      color: var(--good); border: 1px solid rgba(74, 222, 128, 0.35); border-radius: 999px;
+    }
+
+    /* --- stats --- */
+    .stats { top: 18px; right: 18px; padding: 12px 14px; min-width: 210px; display: grid; gap: 7px; }
+    .stat { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+    .stat .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
+    .stat .value { font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--text); }
+    .stat .value.small { font-size: 11.5px; font-weight: 500; color: var(--accent); text-align: right; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .stat:first-child .value { color: var(--good); font-size: 20px; }
+    .stats hr { border: 0; border-top: 1px solid var(--panel-border); margin: 2px 0; }
+
+    /* --- scene switcher --- */
+    .scene-switcher {
+      bottom: 20px; left: 50%; transform: translateX(-50%);
+      padding: 8px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center;
+      max-width: min(92vw, 760px);
+    }
+    .scene-btn {
+      appearance: none; border: 1px solid transparent; cursor: pointer;
+      background: rgba(255, 255, 255, 0.04); color: var(--muted);
+      font-family: var(--font); font-size: 12.5px; font-weight: 600;
+      padding: 8px 14px; border-radius: 10px; transition: all 0.16s ease; white-space: nowrap;
+    }
+    .scene-btn:hover { background: rgba(110, 168, 255, 0.14); color: var(--text); }
+    .scene-btn.active {
+      background: linear-gradient(90deg, rgba(110, 168, 255, 0.28), rgba(176, 124, 255, 0.28));
+      border-color: rgba(110, 168, 255, 0.5); color: #fff;
+      box-shadow: 0 0 18px rgba(110, 168, 255, 0.25);
+    }
+
+    /* --- hint + footer --- */
+    .hint { bottom: 20px; left: 18px; padding: 8px 13px; font-size: 11.5px; color: var(--muted); }
+    .hint b { color: var(--text); font-weight: 600; }
+    .footer { bottom: 20px; right: 18px; padding: 8px 13px; font-size: 11px; color: var(--muted); }
+    .footer a { color: var(--accent); text-decoration: none; }
+    .footer a:hover { text-decoration: underline; }
+
+    /* --- overlays --- */
+    .overlay {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(7, 7, 15, 0.82); backdrop-filter: blur(6px);
+    }
+    .overlay .card {
+      background: var(--panel); border: 1px solid var(--panel-border); border-radius: 18px;
+      padding: 30px 34px; max-width: 460px; text-align: center;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    }
+    .overlay h2 { font-size: 20px; margin-bottom: 10px; }
+    .overlay p { color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+    .overlay ul { text-align: left; margin: 14px 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.8; }
+    .overlay ul b { color: var(--text); }
+    .overlay .detail { margin-top: 10px; font-family: var(--mono); font-size: 11px; color: #ff9a9a; word-break: break-word; }
+    .spinner {
+      width: 42px; height: 42px; margin: 0 auto 16px; border-radius: 50%;
+      border: 3px solid rgba(110, 168, 255, 0.2); border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 720px) {
+      .brand { max-width: 220px; } .brand p { display: none; }
+      .stats { min-width: 150px; } .stat .value.small { max-width: 96px; }
+      .hint, .footer { display: none; }
+      .scene-btn { font-size: 11px; padding: 7px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="three-canvas"></canvas>
+
+  <!-- Brand -->
+  <header class="hud brand">
+    <h1>three-rs</h1>
+    <p>A 1:1 Rust&nbsp;+&nbsp;<code>wgpu</code> port of Three.js, rendering live WebGPU. 100,000 instanced cubes in a <em>single</em> draw call.</p>
+    <span class="tag">● WebGPU · Rust</span>
+  </header>
+
+  <!-- Live stats HUD -->
+  <div class="hud stats">
+    <div class="stat"><span class="label">FPS</span><span id="hud-fps" class="value">—</span></div>
+    <div class="stat"><span class="label">frame</span><span id="hud-ms" class="value">—</span></div>
+    <div class="stat"><span class="label">draws</span><span id="hud-draws" class="value">—</span></div>
+    <div class="stat"><span class="label">triangles</span><span id="hud-tris" class="value">—</span></div>
+    <hr />
+    <div class="stat"><span class="label">adapter</span><span id="hud-adapter" class="value small">—</span></div>
+    <div class="stat"><span class="label">scene</span><span id="hud-scene" class="value small">—</span></div>
+  </div>
+
+  <!-- Scene switcher -->
+  <nav class="hud scene-switcher">
+    <button class="scene-btn active" data-scene="0">100k Instanced Cubes</button>
+    <button class="scene-btn" data-scene="1">PBR Spheres + IBL</button>
+    <button class="scene-btn" data-scene="2">Cascaded Shadows</button>
+    <button class="scene-btn" data-scene="3">Morph Targets</button>
+  </nav>
+
+  <div class="hud hint"><b>drag</b> to orbit · <b>scroll</b> to zoom</div>
+  <div class="hud footer">
+    <a href="https://github.com/Yashhh999/three-rs" target="_blank" rel="noopener">github.com/Yashhh999/three-rs</a>
+  </div>
+
+  <!-- Loading -->
+  <div id="loading" class="overlay">
+    <div style="text-align:center">
+      <div class="spinner"></div>
+      <p>Initialising WebGPU&hellip;</p>
+    </div>
+  </div>
+
+  <!-- WebGPU fallback -->
+  <div id="fallback" class="overlay" style="display:none">
+    <div class="card">
+      <h2>WebGPU is unavailable</h2>
+      <p>three-rs renders with WebGPU. Your browser either doesn't support it yet, or it's disabled behind a flag. Enable it and reload:</p>
+      <ul>
+        <li><b>Chrome / Edge:</b> <code>chrome://flags</code> → enable <em>Unsafe WebGPU</em></li>
+        <li><b>Firefox:</b> <code>about:config</code> → <code>dom.webgpu.enabled = true</code></li>
+        <li><b>Safari:</b> WebGPU is on by default in recent versions</li>
+      </ul>
+      <p class="detail" id="fallback-detail"></p>
+    </div>
+  </div>
+
+  <script type="module">
+    // `init()` instantiates the wasm module; the crate's `#[wasm_bindgen(start)]`
+    // entry then probes WebGPU, builds the renderer and starts the rAF loop.
+    import init from './pkg/three_wasm.js';
+    init().catch((error) => {
+      console.error('three-rs failed to start:', error);
+      const detail = document.getElementById('fallback-detail');
+      if (detail) detail.textContent = String(error);
+      const fallback = document.getElementById('fallback');
+      const loading = document.getElementById('loading');
+      if (fallback) fallback.style.display = '';
+      if (loading) loading.style.display = 'none';
+    });
+  </script>
+</body>
+</html>

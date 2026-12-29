@@ -39,7 +39,7 @@
 
 use std::collections::HashSet;
 use std::io::Cursor;
-use std::path::Path;
+// (`Path` is only used by the test module, which imports it itself.)
 
 use exr::image::read::image::ReadLayers;
 use exr::image::read::layers::ReadChannels;
@@ -415,7 +415,7 @@ impl ExrLoader {
     /// # Errors
     /// Returns [`ExrError::Io`] when the file cannot be read, or a parse error.
     pub fn load(&self, url: &str) -> Result<ExrDocument, ExrError> {
-        let buffer = std::fs::read(Path::new(url))?;
+        let buffer = crate::loader::read_url_bytes(url)?;
         self.parse(&buffer)
     }
 
