@@ -198,9 +198,9 @@ fn build_instanced(aspect: f32) -> BuiltScene {
     scene.background = Some(Background::Color(Color::new_hex(0x0b_0b_14)));
 
     let base: BufferGeometry = BoxGeometry::new(BoxGeometryParameters {
-        width: 0.12,
-        height: 0.12,
-        depth: 0.12,
+        width: 0.28,
+        height: 0.28,
+        depth: 0.28,
         ..BoxGeometryParameters::new()
     })
     .into_buffer_geometry();
@@ -210,10 +210,13 @@ fn build_instanced(aspect: f32) -> BuiltScene {
     let cols = (COUNT as f64).sqrt().ceil() as usize;
     let mut matrices = Vec::with_capacity(COUNT * 16);
     for i in 0..COUNT {
-        let x = (i % cols) as f32 * 1.2 - cols as f32 * 0.6;
-        let z = (i / cols) as f32 * 1.2 - cols as f32 * 0.6;
+        let x = (i % cols) as f32 * 0.9 - cols as f32 * 0.45;
+        let z = (i / cols) as f32 * 0.9 - cols as f32 * 0.45;
+        // A gentle travelling wave lifts the field into a readable 3D surface
+        // (a flat grid of sub-pixel cubes reads as a dot screen).
+        let y = 1.8 * (x * 0.1).sin() * (z * 0.1).cos();
         // Column-major translation matrix.
-        matrices.extend_from_slice(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 0.0, z, 1.0]);
+        matrices.extend_from_slice(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0]);
     }
     instanced.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
     instanced.set_instance_count(COUNT as u32);
@@ -231,12 +234,15 @@ fn build_instanced(aspect: f32) -> BuiltScene {
     let mesh = scene.create_mesh(geometry, material);
     scene.add(mesh);
     scene.mesh_mut(mesh).instance_count = COUNT as u32;
+    // The instance stream spans a wide wave; disable culling so the whole field
+    // is never dropped by a stale bounds sphere.
+    scene.object_mut(mesh.into()).frustum_culled = false;
 
     add_lights(&mut scene, false);
     let rig = Rig {
         yaw: 0.6,
-        pitch: 0.55,
-        distance: 26.0,
+        pitch: 0.45,
+        distance: 24.0,
         target: Vector3::new(0.0, 0.0, 0.0),
     };
     let camera = make_camera(&mut scene, &rig, aspect, 50.0);
@@ -338,8 +344,10 @@ fn build_shadows(aspect: f32) -> BuiltScene {
     for i in 0..80 {
         let gx = i % 10;
         let gz = i / 10;
-        let scale = 0.5 + 0.15 * (i as f32);
-        let height = 0.6 + 0.25 * (i as f32 % 7.0);
+        // Bounded, varied box sizes (the earlier `0.5 + 0.15*i` grew to ~12 and
+        // swallowed the camera). Deterministic pseudo-random in [0.6, 1.2].
+        let scale = 0.6 + 0.15 * ((i * 7) % 5) as f32;
+        let height = 0.5 + 0.3 * ((i * 3) % 6) as f32;
         let geometry = scene.world.insert_geometry(box_base.clone());
         let material = scene.world.insert_material(MeshStandardMaterial::new(
             MeshStandardMaterialParameters {

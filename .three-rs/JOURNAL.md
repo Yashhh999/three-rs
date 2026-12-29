@@ -1290,3 +1290,52 @@ panic at runtime ? the headless-Chrome smoke test was essential.
 ### Headline
 **three-rs now runs in the browser.** 100k instanced cubes, one draw call, live
 WebGPU, deployed at https://Yashhh999.github.io/three-rs/ .
+
+---
+
+## v0.4.1 HOTFIX (2026-12-29) ? black WebGPU canvas + multi-draw transforms + vsync
+
+The v0.4.0 live demo rendered a **black canvas** on a real browser (it looked
+fine in the headless smoke test ? a false positive: the "non-blank" check
+measured the bright HUD overlay, not the 3D canvas). Found by viewing the actual
+canvas pixels. Three root causes, all fixed:
+
+1. **Black canvas ? surface `COPY_DST` missing.** `from_device` configured the
+   swapchain with `usage: RENDER_ATTACHMENT` only. `present_frame` blits the
+   resolved render target *into* the swapchain texture via
+   `copy_texture_to_texture`, which is a **wgpu validation error** unless the
+   destination has `COPY_DST` ? so the blit was silently dropped and the canvas
+   stayed pure black (0,0,0), not even the clear colour. `windowed.rs` already
+   did `usage |= COPY_DST` "for the blit"; the browser path now matches.
+   **Fix:** `usage: RENDER_ATTACHMENT | COPY_DST`.
+
+2. **Multi-draw collapse ? storage-path per-object staging.** The storage-backed
+   instancing path wrote `draw_object_buffer` *inside the render pass* (per
+   draw, all to offset 0). At submit only the **last** object survives, so every
+   mesh in a multi-item frame rendered at the last object's transform (100
+   spheres ? 1 sphere; 82 shadow boxes ? 1 blob). Single-item instanced scenes
+   (the 100k cubes) were unaffected, which is why the headline worked. This is
+   wasm32-relevant because `storage_pipeline = vertex_storage` (a WebGPU
+   feature) is true on wasm. **Fix:** two pipelines ? the storage path is used
+   only for true instanced meshes (`instance_count > 1`, a single item); 
+   singletons use a new **legacy pipeline** whose object/material uniforms are
+   pre-staged (`stage_uniforms`) and bound via dynamic offsets ? correct for any
+   number of draws. Added `legacy_pipeline` + `legacy_hdr_pipeline` (the demo
+   uses the HDR/sRGB output path).
+
+3. **Vsync off + toggle.** Default present mode is now `AutoNoVsync` (uncapped),
+   and a HUD **VSync toggle** (`set_vsync`) switches Fifo ? AutoNoVsync.
+
+Also: fixed the shadows-scene box-scale bug (`0.5 + 0.15*i` grew to ~12 and
+swallowed the camera), and made the 100k-cube field a gentle 3D wave (bigger
+cubes) so it reads as a surface rather than a dot screen. Removed the leftover
+`[storage]` / `[draw_batch]` debug `eprintln!`s (they spammed the browser
+console).
+
+**Verification:** headless-Chrome canvas-only screenshots (HUD hidden) confirm
+all 4 scenes render real content ? 100k-cube wave, 100 distinct PBR spheres,
+box+sphere shadow field, morph sphere. Native test + clippy gates re-run green.
+
+**Known limitation (pre-existing):** the renderer's main pass uses a minimal
+Lambertian shader, so shadow maps are cast but not sampled, and true PBR/IBL is
+approximated. Wiring the full TSL PBR shader into the main pass is future work.

@@ -628,6 +628,20 @@ pub struct WebGpuRenderer {
     pub output_color_space: ColorSpace,
     // --- internal state ---
     pipeline: Option<RenderPipeline>,
+    /// Legacy (non-storage) main pipeline, used for single-instance items.
+    ///
+    /// The storage-backed instancing path stages its per-object data *inside*
+    /// the render pass, which only works for a single instanced mesh (every
+    /// `write_buffer` targets offset 0, so a multi-item frame would collapse to
+    /// the last object). Singletons therefore use this legacy pipeline, whose
+    /// object/material uniforms are staged in a pre-pass (`stage_uniforms`) and
+    /// bound via dynamic offsets — correct for any number of draws.
+    legacy_pipeline: Option<RenderPipeline>,
+    /// Pipeline layout (bind-group-0 only) shared by the legacy main + HDR
+    /// pipelines.
+    legacy_pipeline_layout: Option<PipelineLayout>,
+    /// Legacy main pipeline for the HDR (floating-point) colour target.
+    legacy_hdr_pipeline: Option<RenderPipeline>,
     bind_group_layout: Option<BindGroupLayout>,
     pipeline_layout: Option<PipelineLayout>,
     storage_bind_group_layout: Option<BindGroupLayout>,
@@ -931,12 +945,15 @@ impl WebGpuRenderer {
         let render_target = RenderTarget::new(&device, width, height, colour_format, msaa.samples);
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: TextureUsages::RENDER_ATTACHMENT,
+            // `COPY_DST` is required so `present_frame` can blit the resolved
+            // render target into the swapchain texture (matches windowed.rs).
+            // Without it the copy is a wgpu validation error -> black canvas.
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_DST,
             format: colour_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width,
             height,
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode: wgpu::PresentMode::AutoNoVsync,
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: Vec::new(),
@@ -967,6 +984,9 @@ impl WebGpuRenderer {
             auto_clear: true,
             info: RenderInfo::new(),
             pipeline: None,
+            legacy_pipeline: None,
+            legacy_pipeline_layout: None,
+            legacy_hdr_pipeline: None,
             bind_group_layout: None,
             pipeline_layout: None,
             storage_bind_group_layout: None,
@@ -1609,6 +1629,25 @@ impl WebGpuRenderer {
         self.render_list.clear();
     }
 
+    /// Enables or disables vsync by switching the surface present mode.
+    ///
+    /// * `true`  → [`wgpu::PresentMode::Fifo`] (frame-rate locked to the display).
+    /// * `false` → [`wgpu::PresentMode::AutoNoVsync`] (uncapped: Immediate /
+    ///   Mailbox, may tear).
+    ///
+    /// The surface is reconfigured so the change takes effect immediately.
+    pub fn set_vsync(&mut self, enabled: bool) {
+        self.config.present_mode = if enabled {
+            wgpu::PresentMode::Fifo
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        if let Some(surface) = &self.surface {
+            let config = self.config.clone();
+            surface.configure(&self.device.inner, &config);
+        }
+    }
+
     /// Disposes the renderer, freeing GPU resources.
     pub fn dispose(&mut self) {
         if self.disposed {
@@ -1618,6 +1657,9 @@ impl WebGpuRenderer {
         self.bind_groups.clear();
         self.geometry_cache.clear();
         self.pipeline = None;
+        self.legacy_pipeline = None;
+        self.legacy_pipeline_layout = None;
+        self.legacy_hdr_pipeline = None;
         self.bind_group_layout = None;
         self.pipeline_layout = None;
         self.storage_bind_group_layout = None;
@@ -2127,10 +2169,30 @@ impl WebGpuRenderer {
             depth_format,
             self.msaa.samples.max(1),
         );
+        // Legacy pipeline (singletons): the same bind-group-0 layout, but no
+        // storage bind group. Its object/material uniforms are staged in the
+        // pre-pass and bound via dynamic offsets — correct for multi-draw.
+        let legacy_shader = device.create_shader_module_from_wgsl("three-rs legacy main", MAIN_SHADER_WGSL);
+        let legacy_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("three-rs legacy layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let legacy_pipeline = Self::build_main_pipeline(
+            device,
+            &legacy_shader,
+            &legacy_pipeline_layout,
+            "three-rs legacy main",
+            self.colour_format,
+            depth_format,
+            self.msaa.samples.max(1),
+        );
         self.bind_group_layout = Some(bind_group_layout);
         self.pipeline_layout = Some(pipeline_layout);
         self.storage_bind_group_layout = storage_bind_group_layout;
         self.pipeline = Some(pipeline);
+        self.legacy_pipeline = Some(legacy_pipeline);
+        self.legacy_pipeline_layout = Some(legacy_pipeline_layout);
     }
 
     /// Builds a main-pass render pipeline for the given colour / depth formats.
@@ -2246,7 +2308,24 @@ impl WebGpuRenderer {
             depth_format,
             samples,
         );
+        // Legacy (singleton) HDR pipeline: same HDR target, bind-group-0 only.
+        let legacy_hdr = if let Some(legacy_layout) = self.legacy_pipeline_layout.clone() {
+            let legacy_shader =
+                device.create_shader_module_from_wgsl("three-rs legacy hdr", MAIN_SHADER_WGSL);
+            Some(Self::build_main_pipeline(
+                device,
+                &legacy_shader,
+                &legacy_layout,
+                "three-rs legacy hdr",
+                format,
+                depth_format,
+                samples,
+            ))
+        } else {
+            None
+        };
         self.hdr_pipeline = Some(pipeline);
+        self.legacy_hdr_pipeline = legacy_hdr;
         self.hdr_pipeline_key = Some(key);
     }
 
@@ -2614,10 +2693,23 @@ impl WebGpuRenderer {
         // Geometry buffers.
         let gpu = self.ensure_geometry(item.geometry, geometry)?;
         let (start, count) = draw_range(mesh, geometry, &item, geometry_draw_count(&gpu));
-        let pipeline = self
-            .pipeline
-            .clone()
-            .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
+        // Storage-backed instancing is only correct for a *single* instanced
+        // mesh (its per-object data is staged inside the render pass, so a
+        // multi-item frame would collapse to the last object). Singletons use
+        // the legacy pipeline, whose uniforms are pre-staged — correct for any
+        // number of draws. See `legacy_pipeline` / `legacy_hdr_pipeline`.
+        let use_storage = self.storage_pipeline && item.instance_count > 1;
+        let pipeline = if use_storage {
+            self.pipeline.clone()
+        } else if self.needs_output_transform() {
+            self.legacy_hdr_pipeline
+                .clone()
+                .or_else(|| self.legacy_pipeline.clone())
+        } else {
+            self.legacy_pipeline.clone()
+        }
+        .or_else(|| self.pipeline.clone())
+        .ok_or_else(|| RendererError::InvalidState("pipeline not initialised".to_string()))?;
         render_pass.set_pipeline(&pipeline);
         self.set_uniform_bind_group(render_pass, uniform_slot)?;
         render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
@@ -2625,7 +2717,7 @@ impl WebGpuRenderer {
             render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
         }
 
-        if self.storage_pipeline {
+        if use_storage {
             self.prepare_direct_storage(
                 &scene.world,
                 mesh,
@@ -2648,8 +2740,8 @@ impl WebGpuRenderer {
             }
             self.draw_call_count += 1;
         } else if gpu.index_buffer.is_some() {
-            // Legacy fallback: repeat the draw to preserve instance_count. The
-            // legacy shader has no per-instance attribute path.
+            // Legacy: singletons draw once; when storage is unavailable an
+            // instanced mesh repeats the draw to preserve instance_count.
             for _ in 0..item.instance_count {
                 render_pass.draw_indexed(start..start.saturating_add(count), 0, 0..1);
             }
@@ -2691,7 +2783,6 @@ impl WebGpuRenderer {
         let cache_key = (mesh.geometry, item.instance_count);
         let cache_hit = self.cached_instance == Some(cache_key);
         if !cache_hit {
-            eprintln!("[storage] cache MISS: collecting {n} instances", n = item.instance_count);
             self.instance_data.clear();
             self.instance_data
                 .extend(collect_instance_data(world, mesh, item.instance_count));
@@ -2752,12 +2843,6 @@ impl WebGpuRenderer {
         // draw_batch rebuilds the instance stream from scratch; invalidate the
         // draw_item instance cache so it re-uploads next time.
         self.cached_instance = None;
-        let total_instances: u64 = items.iter().map(|i| u64::from(i.instance_count)).sum();
-        eprintln!(
-            "[draw_batch] {} items, {} total instances",
-            items.len(),
-            total_instances
-        );
         let draw_count = u32::try_from(items.len())
             .map_err(|_| RendererError::InvalidState("draw count exceeds u32".to_string()))?;
         let indirect_bytes = items.len().checked_mul(INDIRECT_ARGS_SIZE).ok_or_else(|| {
