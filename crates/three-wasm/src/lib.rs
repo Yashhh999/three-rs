@@ -80,6 +80,8 @@ struct App {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// rAF callback used by Smooth mode to pace the loop to the display.
+    static RAF_CB: RefCell<Option<Closure<dyn FnMut(f64)>>> = RefCell::new(None);
 }
 
 /// The `#[wasm_bindgen(start)]` entry point.
@@ -212,7 +214,7 @@ async fn run() -> Result<(), JsValue> {
         last_y: 0.0,
         auto_orbit: true,
         vsync_on: false,
-        uncapped: true,
+        uncapped: false,
     };
     app.renderer.set_clear_color(Color::new_hex(0x0b_0b_14), 1.0);
     // v0.4.0: vsync OFF by default (uncapped) — the user asked for it.
@@ -254,23 +256,27 @@ fn start_render_loop() {
     };
     let port1 = channel.port1();
     let port2 = channel.port2();
+
+    // Smooth-mode rAF callback: resumes the loop on the next *display* frame
+    // (compositor-synced). This paces to the real refresh rate (e.g. 144 Hz),
+    // not a fixed ~60 FPS timer, and yields the CPU so input stays responsive.
+    let port2_raf = port2.clone();
+    let raf_cb = Closure::wrap(Box::new(move |_t: f64| {
+        let _ = port2_raf.post_message(&JsValue::NULL);
+    }) as Box<dyn FnMut(f64)>);
+    let raf_fn: js_sys::Function = raf_cb.as_ref().unchecked_ref::<js_sys::Function>().clone();
+    RAF_CB.with(|r| *r.borrow_mut() = Some(raf_cb));
+
     let port2_cb = port2.clone();
     let closure = Closure::wrap(Box::new(move |_event: web_sys::MessageEvent| {
         let uncapped = APP.with(|slot| slot.borrow().as_ref().is_none_or(|a| a.uncapped));
+        render_frame();
         if uncapped {
-            // Uncapped: render + reschedule immediately (max throughput).
-            render_frame();
+            // Uncapped: reschedule immediately (max render throughput).
             let _ = port2_cb.post_message(&JsValue::NULL);
-        } else {
-            // Smooth: pace to ~60 FPS via setTimeout (yields, low CPU).
-            let port2_t = port2_cb.clone();
-            let cb = Closure::once_into_js(move |_t: f64| {
-                render_frame();
-                let _ = port2_t.post_message(&JsValue::NULL);
-            });
-            if let Ok(window) = get_window() {
-                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 16);
-            }
+        } else if let Ok(window) = get_window() {
+            // Smooth: pace to the display via rAF (compositor-synced, low CPU).
+            let _ = window.request_animation_frame(&raf_fn);
         }
     }) as Box<dyn FnMut(web_sys::MessageEvent)>);
     port1.set_onmessage(Some(closure.as_ref().unchecked_ref()));
