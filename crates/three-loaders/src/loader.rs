@@ -426,8 +426,8 @@ fn unsupported_fs() -> std::io::Error {
 /// ```
 /// use std::path::{Path, PathBuf};
 /// use three_loaders::loader::resolve_path;
-/// let base = Path::new("C:\\models");
-/// assert_eq!(resolve_path(base, "duck.gltf").unwrap(), PathBuf::from("C:\\models\\duck.gltf"));
+/// let base = Path::new("models");
+/// assert_eq!(resolve_path(base, "duck.gltf").unwrap(), PathBuf::from("models/duck.gltf"));
 /// assert!(resolve_path(base, "data:application/octet-stream;base64,AA==").is_err());
 /// ```
 pub fn resolve_path(base: &Path, uri: &str) -> Result<PathBuf> {
@@ -586,15 +586,30 @@ mod tests {
 
     #[test]
     fn test_resolve_path_relative() {
-        let base = Path::new("C:\\models");
-        assert_eq!(
-            resolve_path(base, "duck.gltf").unwrap(),
-            PathBuf::from("C:\\models\\duck.gltf")
-        );
-        assert_eq!(
-            resolve_path(base, "sub/../duck.gltf").unwrap(),
-            PathBuf::from("C:\\models\\sub/../duck.gltf")
-        );
+        #[cfg(windows)]
+        {
+            let base = Path::new("C:\\models");
+            assert_eq!(
+                resolve_path(base, "duck.gltf").unwrap(),
+                PathBuf::from("C:\\models\\duck.gltf")
+            );
+            assert_eq!(
+                resolve_path(base, "sub/../duck.gltf").unwrap(),
+                PathBuf::from("C:\\models\\sub/../duck.gltf")
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            let base = Path::new("/models");
+            assert_eq!(
+                resolve_path(base, "duck.gltf").unwrap(),
+                PathBuf::from("/models/duck.gltf")
+            );
+            assert_eq!(
+                resolve_path(base, "sub/../duck.gltf").unwrap(),
+                PathBuf::from("/models/sub/../duck.gltf")
+            );
+        }
     }
 
     #[test]
