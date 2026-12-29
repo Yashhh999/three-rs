@@ -177,13 +177,14 @@ fn vs_main(input : VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
-    let light_dir = normalize(vec3<f32>(0.5, 1.0, 0.75));
     let n = normalize(input.world_normal);
-    let diffuse = max(dot(n, light_dir), 0.0);
-    let ambient = 0.25;
+    let key = max(dot(n, normalize(vec3<f32>(0.5, 1.0, 0.75))), 0.0);
+    let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
+    let ambient = 0.45;
+    let light = ambient + key * 0.75 + fill * 0.3;
     let tex = textureSample(base_color, base_color_sampler, input.uv);
     let base = material.color.rgb * object.color.rgb * tex.rgb;
-    let lit = base * (ambient + diffuse) + material.emissive.rgb;
+    let lit = base * light + material.emissive.rgb;
     let alpha = material.color.a * object.color.a * tex.a;
     return vec4<f32>(lit, alpha);
 }
@@ -291,12 +292,13 @@ fn vs_main(
 
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
-    let light_dir = normalize(vec3<f32>(0.5, 1.0, 0.75));
     let n = normalize(input.world_normal);
-    let diffuse = max(dot(n, light_dir), 0.0);
-    let ambient = 0.25;
+    let key = max(dot(n, normalize(vec3<f32>(0.5, 1.0, 0.75))), 0.0);
+    let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
+    let ambient = 0.45;
+    let light = ambient + key * 0.75 + fill * 0.3;
     let tex = textureSample(base_color, base_color_sampler, input.uv);
-    let lit = input.base_color.rgb * tex.rgb * (ambient + diffuse) + input.emissive.rgb;
+    let lit = input.base_color.rgb * tex.rgb * light + input.emissive.rgb;
     return vec4<f32>(lit, input.base_color.a * tex.a);
 }
 ";
@@ -5432,9 +5434,11 @@ mod hdr_tests {
 
     /// Builds a scene with a single triangle facing +Z.
     ///
-    /// The main shader computes `base * (0.25 + dot(n, normalize(0.5, 1, 0.75)))`
-    /// with `n = (0, 0, 1)`, so the centre pixel radiance is
-    /// `color * 0.807086`.
+    /// The main shader computes
+    /// `base * (0.45 + 0.75*dot(n, normalize(0.5,1,0.75)) + 0.3*dot(n, normalize(-0.7,0.35,-0.6)))`
+    /// with `n = (0, 0, 1)` (the fill term is <= 0, clamped to 0), so the
+    /// centre pixel radiance is `color * 0.867815`. [`centre_radiance`] mirrors
+    /// this exactly.
     fn hdr_scene(color: [f32; 3]) -> (Scene, CameraHandle) {
         let mut scene = Scene::new();
         let mut geometry = BufferGeometry::new();
@@ -5495,9 +5499,20 @@ mod hdr_tests {
     }
 
     /// The linear radiance of the centre pixel for `color`.
+    ///
+    /// Mirrors `MAIN_SHADER_WGSL` for `n = (0, 0, 1)` so the expected value
+    /// tracks the shader's lighting (key + fill + ambient) exactly.
     fn centre_radiance(color: [f32; 3]) -> [f32; 3] {
-        let dot = 0.75f32 / (0.5f32 * 0.5 + 1.0 + 0.75 * 0.75).sqrt();
-        let factor = 0.25 + dot;
+        let n = [0.0f32, 0.0, 1.0];
+        let key_dir = [0.5f32, 1.0, 0.75];
+        let fill_dir = [-0.7f32, 0.35, -0.6];
+        let dot = |b: [f32; 3]| -> f32 {
+            let d = n[0] * b[0] + n[1] * b[1] + n[2] * b[2];
+            d / (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt()
+        };
+        let key = dot(key_dir).max(0.0);
+        let fill = dot(fill_dir).max(0.0);
+        let factor = 0.45 + key * 0.75 + fill * 0.3;
         [color[0] * factor, color[1] * factor, color[2] * factor]
     }
 
