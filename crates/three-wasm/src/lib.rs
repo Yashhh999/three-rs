@@ -85,8 +85,6 @@ struct App {
     last_y: f64,
     /// Auto-orbit when the user is not dragging.
     auto_orbit: bool,
-    /// Whether vsync is locked (`Fifo`). `false` = uncapped (`Immediate`).
-    vsync_on: bool,
     /// Whether the render loop is uncapped (MessageChannel) vs smooth (rAF-paced).
     uncapped: bool,
 }
@@ -230,7 +228,6 @@ async fn run() -> Result<(), JsValue> {
         last_x: 0.0,
         last_y: 0.0,
         auto_orbit: true,
-        vsync_on: false,
         uncapped: false,
     };
     app.renderer.set_clear_color(Color::new_hex(0x0b_0b_14), 1.0);
@@ -243,12 +240,11 @@ async fn run() -> Result<(), JsValue> {
 
     APP.with(|slot| *slot.borrow_mut() = Some(app));
 
-    // 5. Wire the UI (scene switcher, pointer/wheel orbit, resize, vsync,
+    // 5. Wire the UI (scene switcher, pointer/wheel orbit, resize,
     //    glTF drop-zone).
     wire_scene_switcher(&document);
     wire_pointer(&canvas, &window);
     wire_resize(&canvas, &window);
-    wire_vsync();
     wire_loop();
     wire_gltf(&document);
 
@@ -594,37 +590,6 @@ fn wire_resize(canvas: &HtmlCanvasElement, window: &web_sys::Window) {
     }) as Box<dyn FnMut(web_sys::Event)>);
     let _ = window.add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
     resize.forget();
-}
-
-/// Wires the VSync toggle button (`#vsync-toggle`): Fifo (locked) ↔ Immediate
-/// (uncapped). The button label + colour reflect the current state.
-fn wire_vsync() {
-    let Ok(window) = get_window() else { return; };
-    let Some(document) = window.document() else { return; };
-    let Some(button) = document.get_element_by_id("vsync-toggle") else {
-        return;
-    };
-    let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-        APP.with(|slot| {
-            let mut borrow = slot.borrow_mut();
-            let Some(app) = borrow.as_mut() else { return; };
-            app.vsync_on = !app.vsync_on;
-            app.renderer.set_vsync(app.vsync_on);
-            if let Ok(window) = get_window() {
-                if let Some(document) = window.document() {
-                    if let Some(button) = document.get_element_by_id("vsync-toggle") {
-                        set_text(&button, if app.vsync_on { "VSync: On" } else { "VSync: Off" });
-                        let _ = button.set_attribute(
-                            "class",
-                            if app.vsync_on { "vsync-btn" } else { "vsync-btn off" },
-                        );
-                    }
-                }
-            }
-        });
-    }) as Box<dyn FnMut(web_sys::Event)>);
-    let _ = button.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref());
-    closure.forget();
 }
 
 /// Wires the render-loop toggle button (`#loop-toggle`): Uncapped (max FPS) ↔
