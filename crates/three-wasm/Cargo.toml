@@ -25,6 +25,7 @@ three-lights = { path = "../three-lights" }
 three-animation = { path = "../three-animation" }
 three-tsl = { path = "../three-tsl" }
 three-wgpu = { path = "../three-wgpu" }
+three-loaders = { path = "../three-loaders" }
 wgpu = { workspace = true }
 
 # Browser-only deps — built solely for wasm32.
@@ -51,6 +52,15 @@ web-sys = { workspace = true, features = [
     "MessageEvent",
     "MessagePort",
     "Window",
+    # glTF drag-and-drop: read a dropped/picked File into bytes.
+    # (`ArrayBuffer` / `Uint8Array` live in `js-sys`, which is already a dep.)
+    "FileReader",
+    "Blob",
+    "DragEvent",
+    "File",
+    "FileList",
+    "DataTransfer",
+    "HtmlInputElement",
 ] }
 js-sys = { workspace = true }
 console_error_panic_hook = { workspace = true }

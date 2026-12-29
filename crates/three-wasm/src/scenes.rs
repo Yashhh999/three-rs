@@ -117,7 +117,10 @@ pub fn build(index: usize, width: u32, height: u32) -> BuiltScene {
 }
 
 /// Creates a perspective camera at the rig pose and adds it to the scene.
-fn make_camera(scene: &mut Scene, rig: &Rig, aspect: f32, fov: f32) -> CameraHandle {
+///
+/// Shared with the glTF model view ([`crate::model`]) so a loaded asset gets
+/// the same camera defaults as the procedural scenes.
+pub fn make_camera(scene: &mut Scene, rig: &Rig, aspect: f32, fov: f32) -> CameraHandle {
     let camera = scene.create_camera();
     {
         let cam = scene.camera_mut(camera);
@@ -131,7 +134,10 @@ fn make_camera(scene: &mut Scene, rig: &Rig, aspect: f32, fov: f32) -> CameraHan
 }
 
 /// Adds a key / fill / rim / ambient light rig.
-fn add_lights(scene: &mut Scene, shadows: bool) {
+///
+/// Shared with the glTF model view ([`crate::model`]) so a loaded asset is lit
+/// like the procedural scenes.
+pub fn add_lights(scene: &mut Scene, shadows: bool) {
     let key = scene.create_light();
     {
         let light = scene.light_mut(key);

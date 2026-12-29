@@ -42,5 +42,21 @@ web-sys = { workspace = true, features = [
     "Performance",
 ] }
 
+[features]
+# v0.5.0: modular features forwarded to three-loaders. The glTF loader + the
+# bridge's own OrbitControls are on by default; heavier format loaders are
+# opt-in so the wasm bundle ships only what it uses.
+default = ["gltf", "controls"]
+gltf = ["three-loaders/gltf"]
+controls = []
+fbx = ["three-loaders/fbx"]
+obj = ["three-loaders/obj"]
+stl = ["three-loaders/stl"]
+ply = ["three-loaders/ply"]
+hdr = ["three-loaders/hdr"]
+exr = ["three-loaders/exr"]
+postprocessing = []
+cuda = []
+
 [lints]
 workspace = true

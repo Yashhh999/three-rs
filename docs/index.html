@@ -110,6 +110,34 @@
       transition: all 0.15s ease;
     }
     .compare-btn:hover { background: rgba(110, 168, 255, 0.26); color: #fff; }
+
+    /* --- glTF drop-zone --- */
+    .dropzone {
+      top: 18px; left: 50%; transform: translateX(-50%);
+      padding: 9px 14px; display: flex; align-items: center; gap: 12px;
+      border-style: dashed; border-color: rgba(110, 168, 255, 0.4);
+      cursor: pointer; max-width: min(92vw, 400px);
+      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+    }
+    .dropzone:hover { background: rgba(110, 168, 255, 0.12); border-color: rgba(110, 168, 255, 0.7); }
+    .dropzone.dragover {
+      background: rgba(110, 168, 255, 0.22); border-color: var(--accent);
+      box-shadow: 0 0 26px rgba(110, 168, 255, 0.35);
+      transform: translateX(-50%) scale(1.03);
+    }
+    .dz-icon { font-size: 20px; line-height: 1; color: var(--accent); }
+    .dz-body { display: flex; flex-direction: column; gap: 2px; }
+    .dz-title { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+    .dz-title b { color: var(--accent); }
+    .dz-sub { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+    .drop-status {
+      top: 88px; left: 50%; transform: translateX(-50%);
+      padding: 6px 14px; font-family: var(--mono); font-size: 11px;
+      max-width: min(92vw, 560px); text-align: center; word-break: break-word;
+    }
+    .drop-status.error { color: #ff9a9a; border-color: rgba(255, 120, 120, 0.4); }
+    .drop-status.ok { color: var(--good); border-color: rgba(74, 222, 128, 0.4); }
+
     .footer { bottom: 20px; right: 18px; padding: 8px 13px; font-size: 11px; color: var(--muted); }
     .footer a { color: var(--accent); text-decoration: none; }
     .footer a:hover { text-decoration: underline; }
@@ -137,11 +165,16 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    @media (max-width: 960px) {
+      .dropzone { top: auto; bottom: 84px; }
+      .drop-status { top: auto; bottom: 140px; }
+    }
     @media (max-width: 720px) {
       .brand { max-width: 220px; } .brand p { display: none; }
       .stats { min-width: 150px; } .stat .value.small { max-width: 96px; }
       .hint, .footer { display: none; }
       .scene-btn { font-size: 11px; padding: 7px 10px; }
+      .dz-sub { display: none; }
     }
   </style>
 </head>
@@ -165,7 +198,20 @@
     <hr />
     <div class="stat"><span class="label">adapter</span><span id="hud-adapter" class="value small">—</span></div>
     <div class="stat"><span class="label">scene</span><span id="hud-scene" class="value small">—</span></div>
+    <div class="stat"><span class="label">model</span><span id="hud-model" class="value small">—</span></div>
   </div>
+
+  <!-- glTF drop-zone: drop a .glb / .gltf here, or click to browse -->
+  <div id="dropzone" class="hud dropzone" aria-label="Load a glTF model">
+    <span class="dz-icon" aria-hidden="true">&#11015;</span>
+    <span class="dz-body">
+      <span class="dz-title">Drop <b>.glb</b> / <b>.gltf</b> here</span>
+      <span class="dz-sub">auto-framed &amp; lit · or click to browse</span>
+    </span>
+    <button id="load-glb" class="vsync-btn" type="button">Load .glb</button>
+  </div>
+  <input id="glb-input" type="file" accept=".glb,.gltf" hidden />
+  <div id="drop-status" class="hud drop-status" style="display:none" role="status" aria-live="polite"></div>
 
   <!-- Scene switcher -->
   <nav class="hud scene-switcher">
@@ -173,6 +219,7 @@
     <button class="scene-btn" data-scene="1">PBR Spheres + IBL</button>
     <button class="scene-btn" data-scene="2">Cascaded Shadows</button>
     <button class="scene-btn" data-scene="3">Morph Targets</button>
+    <button class="scene-btn" data-scene="4" id="model-btn" disabled title="Loaded glTF model — drop a .glb / .gltf to populate">Loaded Model</button>
   </nav>
 
   <div class="hud hint"><span><b>drag</b> to orbit · <b>scroll</b> to zoom</span><button id="loop-toggle" class="vsync-btn off" title="Toggle render loop: Uncapped (max FPS, benchmark) vs Smooth (rAF-paced, low CPU)">Loop: Smooth</button><button id="vsync-toggle" class="vsync-btn off" title="Toggle vsync (Fifo = locked, Immediate = uncapped)">VSync: Off</button></div>
@@ -204,8 +251,11 @@
 
   <script type="module">
     // `init()` instantiates the wasm module; the crate's `#[wasm_bindgen(start)]`
-    // entry then probes WebGPU, builds the renderer and starts the rAF loop.
-    import init from './pkg/three_wasm.js';
+    // entry then probes WebGPU, builds the renderer, wires the glTF drop-zone
+    // and starts the render loop. `load_glb_file(bytes)` is exposed on `window`
+    // for programmatic / smoke-test use.
+    import init, { load_glb_file } from './pkg/three_wasm.js';
+    window.threeLoadGlb = load_glb_file;
     init().catch((error) => {
       console.error('three-rs failed to start:', error);
       const detail = document.getElementById('fallback-detail');

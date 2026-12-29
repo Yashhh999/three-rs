@@ -72,14 +72,20 @@
 )]
 
 pub use crate::cache::*;
+#[cfg(feature = "exr")]
 pub use crate::exr_loader::*;
+#[cfg(feature = "fbx")]
 pub use crate::fbx_loader::*;
 pub use crate::file_loader::*;
 pub use crate::gltf_loader::*;
+#[cfg(feature = "hdr")]
 pub use crate::hdr_loader::*;
 pub use crate::image_loader::*;
 pub use crate::loader::*;
+#[cfg(feature = "obj")]
 pub use crate::obj_loader::*;
+#[cfg(feature = "ply")]
 pub use crate::ply_loader::*;
+#[cfg(feature = "stl")]
 pub use crate::stl_loader::*;
 pub use crate::texture_loader::*;

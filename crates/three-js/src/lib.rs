@@ -780,6 +780,7 @@ impl OrbitControls {
 }
 
 /// glTF loader (byte-slice parse, works on wasm32).
+#[cfg(feature = "gltf")]
 #[wasm_bindgen]
 pub struct GLTFLoader;
 

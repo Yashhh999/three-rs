@@ -45,7 +45,7 @@ three-rs
 The 15 reference examples live in
 [`crates/three-addons/examples/`](crates/three-addons/examples/).
 
-## Status — v0.4.1 RELEASED 🌐
+## Status — v0.5.0 RELEASED 🛠️
 
 | Wave | Scope | Status |
 | --- | --- | --- |
@@ -56,14 +56,23 @@ The 15 reference examples live in
 | 4 | Docs, release `v0.1.0` | ✅ **released** |
 | 5 | v0.2.0 parity pass — 50-agent swarm | ✅ **released** |
 | 6 | v0.3.0 performance — zero-allocation render loop, device-resident CUDA, SAH BVH | ✅ **released** |
-| 7 | **v0.4.0 browser** — full `wasm32-unknown-unknown` WebGPU port + live GitHub Pages demo | ✅ **released** |
+| 7 | v0.4.0 browser — full `wasm32-unknown-unknown` WebGPU port + live GitHub Pages demo | ✅ **released** |
+| 8 | **v0.5.0 usability** — JS/TS NPM bridge, drag-drop `.glb` viewer, modular features, `wasm-opt -Oz`, crates.io umbrella, egui HUD, cookbook | ✅ **released** |
 
-**v0.4.1: 12 crates · ~262k lines · 3,700+ tests · 0 failures · 0 warnings · live browser demo.**
+**v0.5.0: 13 crates · ~270k lines · 3,800+ tests · 0 failures · 0 warnings · live demo + NPM package.**
 
-> **v0.4.1 hotfix** — fixed the live demo's black canvas (swapchain `COPY_DST`),
-> multi-draw transforms (legacy pipeline for singletons), and added a vsync
-> toggle. All 4 scenes verified rendering on the live site. See
-> [`releases/tag/v0.4.1`](https://github.com/Yashhh999/three-rs/releases/tag/v0.4.1).
+> **v0.5.0 usability & ecosystem release.**
+> * **JS/TS NPM bridge** — `npm install three-rs` exposes the engine as a
+>   Three.js-style TS API (`Scene`, `WebGPURenderer`, `InstancedMesh`,
+>   `Raycaster`, …) via `wasm-bindgen`. See [`packages/three-rs`](packages/three-rs).
+> * **Drag-and-drop `.glb`/`.gltf` viewer** in the live demo — drop your own
+>   model, auto-framed with orbit controls + mesh/tri/material stats.
+> * **Modular Cargo features** — `default = ["gltf","controls"]`; heavier
+>   loaders (`fbx`/`obj`/`stl`/`ply`/`hdr`/`exr`) are opt-in.
+> * **`wasm-opt -Oz`** shrinks the NPM wasm to **829 KB gzipped** (from 927 KB).
+> * **crates.io umbrella crate** `crates/three-rs` (`cargo package` clean).
+> * **`PointerLockControls` + `egui_hud` example** for game-dev basics.
+> * **[`COOKBOOK.md`](./COOKBOOK.md)** — 5 side-by-side Three.js → three-rs recipes.
 
 ### 🌐 v0.4.0 — runs in the browser
 

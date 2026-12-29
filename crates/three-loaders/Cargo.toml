@@ -19,7 +19,7 @@ three-animation = { path = "../three-animation" }
 three-tsl = { path = "../three-tsl" }
 gltf = { workspace = true }
 image = { workspace = true }
-exr = { workspace = true }
+exr = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -29,6 +29,19 @@ png = { workspace = true }
 rayon = { workspace = true }
 log = { workspace = true }
 smallvec = { workspace = true }
+
+[features]
+# v0.5.0: modular format loaders. The glTF loader + the shared core (loader,
+# file_loader, cache, image/texture) are on by default; the heavier format
+# loaders are opt-in so a wasm build can ship only what it uses.
+default = ["gltf"]
+gltf = []
+fbx = []
+obj = []
+stl = []
+ply = []
+hdr = []
+exr = ["dep:exr"]
 
 [dev-dependencies]
 env_logger = { workspace = true }

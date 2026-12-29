@@ -37,12 +37,16 @@ use three_loaders::HttpCacheMode;
 use three_loaders::ImageLoader;
 use three_loaders::LoaderError;
 use three_loaders::LoaderUtils;
-use three_loaders::ObjLoader;
-use three_loaders::ObjPrimitive;
 use three_loaders::RequestPriority;
 use three_loaders::ResponseType;
 use three_loaders::TextureLoader;
 use three_loaders::cache;
+// The heavier format loaders are opt-in features (see the crate's `[features]`);
+// the OBJ integration tests below only compile when `obj` is enabled.
+#[cfg(feature = "obj")]
+use three_loaders::ObjLoader;
+#[cfg(feature = "obj")]
+use three_loaders::ObjPrimitive;
 
 /// Directory holding the integration-test fixtures.
 fn fixtures_dir() -> PathBuf {
@@ -662,6 +666,7 @@ fn loaders_prelude() {
 // Acceptance: loaders_integration_obj
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "obj")]
 #[test]
 fn loaders_integration_obj() {
     let url = fixture_url("triangle.obj");
@@ -732,6 +737,7 @@ fn loaders_integration_obj() {
 }
 
 /// The OBJ fixture also parses from a raw byte slice (upstream `parse`).
+#[cfg(feature = "obj")]
 #[test]
 fn loaders_integration_obj_parse_slice() {
     let data = std::fs::read(fixture("triangle.obj")).expect("fixture readable");
