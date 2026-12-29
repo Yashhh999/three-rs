@@ -43,7 +43,7 @@ use three_math::Color;
 use three_wgpu::{RendererConfig, WebGpuRenderer};
 
 use model::{format_stats, load_model};
-use scenes::{BuiltScene, SCENE_COUNT, SCENE_NAMES, apply_morph, update_camera};
+use scenes::{BuiltScene, SCENE_COUNT, SCENE_NAMES, apply_animation, apply_morph, update_camera};
 
 /// Scene-vector index of the loaded glTF model view (right after the four
 /// procedural scenes). The render loop and scene switcher treat it like any
@@ -330,6 +330,14 @@ fn render_frame() {
             let influence = (app.time * 1.4).sin() * 0.5 + 0.5;
             apply_morph(&mut current.scene, morph, influence as f32);
             app.renderer.clear_scene_caches();
+        }
+
+        // glTF model animation: advance the looping clip and write the
+        // evaluated transforms into the scene graph. Only the model view
+        // carries a clip; the procedural scenes are unaffected.
+        if let Some(animation) = current.animation.as_mut() {
+            animation.advance(dt_s as f32);
+            apply_animation(&mut current.scene, animation);
         }
 
         current.rig.apply(&mut current.scene, current.camera);

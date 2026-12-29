@@ -9,7 +9,9 @@
 //!    scaled so its longest axis spans ~2 world units and translated so its
 //!    centre sits at the origin,
 //! 3. the perspective camera is placed on the orbit rig to fit the bounding
-//!    sphere (aspect-aware), and the shared key/fill/rim light rig is added.
+//!    sphere (aspect-aware), and the shared key/fill/rim light rig is added,
+//! 4. the asset's first animation clip is kept for looping playback in the
+//!    model view (see [`AnimationState`]).
 //!
 //! The mesh / triangle / material counts are returned for the HUD. Parsing is
 //! panic-free: malformed assets return a human-readable `Err` instead of
@@ -22,7 +24,7 @@ use three_geometries::BufferGeometry;
 use three_loaders::gltf_loader::GltfLoader;
 use three_math::{Box3, Color, Vector3};
 
-use crate::scenes::{BuiltScene, Rig, add_lights, make_camera};
+use crate::scenes::{AnimationState, BuiltScene, Rig, add_lights, make_camera};
 
 /// The longest axis of a loaded model spans this many world units.
 const MODEL_SPAN: f32 = 2.0;
@@ -51,13 +53,17 @@ pub fn load_model(
     width: u32,
     height: u32,
 ) -> Result<(BuiltScene, ModelStats), String> {
-    let document = GltfLoader::new()
+    let mut document = GltfLoader::new()
         .parse(bytes)
         .map_err(|error| format!("{error}"))?;
     if document.scenes.is_empty() {
         return Err("the glTF asset contains no scenes".to_string());
     }
     let index = document.scene.min(document.scenes.len() - 1);
+    // Keep the animation clips: the model view plays the first one, looped.
+    // Track targets are resolved against the scene graph below, once the
+    // model has been reparented under its `Model` group.
+    let animations = std::mem::take(&mut document.animations);
     let mut scene = document
         .scenes
         .into_iter()
@@ -168,12 +174,21 @@ pub fn load_model(
     add_lights(&mut scene, false);
     let camera = make_camera(&mut scene, &rig, aspect, MODEL_FOV);
 
+    // --- animation -------------------------------------------------------
+    // Play the asset's first clip, looped, in the model view. Track targets
+    // are resolved to node handles now that the graph is final.
+    let animation = animations
+        .into_iter()
+        .next()
+        .map(|clip| AnimationState::new(clip, &scene));
+
     Ok((
         BuiltScene {
             scene,
             camera,
             rig,
             morph: None,
+            animation,
         },
         stats,
     ))

@@ -13,6 +13,7 @@
 //! 3. **Morph Targets** — a sphere whose `position` attribute is CPU-blended
 //!    between a base and a target every frame (genuine morph-target blending).
 
+use three_animation::{AnimationClip, KeyframeTrack, PropertyBinding};
 use three_core::{
     Background, Camera, CameraHandle, CameraKind, LightKind, ObjectHandle, Scene, ShadowConfig,
 };
@@ -21,7 +22,7 @@ use three_geometries::{
     PlaneGeometry, PlaneGeometryParameters, SphereGeometry, SphereGeometryParameters,
 };
 use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
-use three_math::{Color, Vector3};
+use three_math::{Color, Quaternion, Vector3};
 
 /// Number of switchable scenes.
 pub const SCENE_COUNT: usize = 4;
@@ -35,7 +36,7 @@ pub const SCENE_NAMES: [&str; SCENE_COUNT] = [
 ];
 
 /// A built scene: the graph, its camera, the default orbit rig, and optional
-/// per-frame morph state.
+/// per-frame morph / animation state.
 pub struct BuiltScene {
     /// The scene graph.
     pub scene: Scene,
@@ -45,6 +46,8 @@ pub struct BuiltScene {
     pub rig: Rig,
     /// Morph-target state (only scene 3).
     pub morph: Option<MorphState>,
+    /// glTF animation playback state (only the model view).
+    pub animation: Option<AnimationState>,
 }
 
 /// Morph-target blend state for the morph scene.
@@ -55,6 +58,104 @@ pub struct MorphState {
     pub base: Vec<f32>,
     /// Morph-target positions, flat `xyz`.
     pub target: Vec<f32>,
+}
+
+/// Looping playback state for the first animation clip of a loaded glTF asset.
+///
+/// The clip's tracks are resolved to scene-node handles once at load time
+/// ([`AnimationState::new`]). Each frame [`AnimationState::advance`] moves the
+/// looping clock and [`apply_animation`] evaluates the tracks and writes the
+/// transforms into the scene graph.
+pub struct AnimationState {
+    /// The clip to play (the asset's first animation).
+    clip: AnimationClip,
+    /// Per-track target resolution, parallel to `clip.tracks`.
+    bindings: Vec<TrackBinding>,
+    /// Looping playback time in seconds, in `[0, clip.duration())`.
+    time: f32,
+}
+
+impl AnimationState {
+    /// Resolves every track's node name against `scene`.
+    ///
+    /// Called once at load time, after the scene graph is final (the model is
+    /// reparented under its `Model` group, which preserves node names).
+    pub fn new(clip: AnimationClip, scene: &Scene) -> Self {
+        let bindings = clip
+            .tracks
+            .iter()
+            .map(|track| {
+                let (name, property) = parse_track_target(track);
+                let node = name.and_then(|name| scene.get_object_by_name(&name));
+                TrackBinding { node, property }
+            })
+            .collect();
+        Self {
+            clip,
+            bindings,
+            time: 0.0,
+        }
+    }
+
+    /// Advances the looping playback clock by `dt` seconds.
+    pub fn advance(&mut self, dt: f32) {
+        let duration = self.clip.duration();
+        if duration > 0.0 {
+            self.time = (self.time + dt.max(0.0)) % duration;
+        }
+    }
+}
+
+/// A keyframe track bound to its target node.
+struct TrackBinding {
+    /// The animated node (`None` when no scene object matches the track name).
+    node: Option<ObjectHandle>,
+    /// Which transform the track drives.
+    property: TrackProperty,
+}
+
+/// The transform component a keyframe track drives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackProperty {
+    /// `position` — a 3-component translation.
+    Position,
+    /// `quaternion` — a 4-component rotation.
+    Quaternion,
+    /// `scale` — a 3-component scale.
+    Scale,
+    /// Any other property (e.g. `morphTargetInfluences`) — skipped.
+    Unsupported,
+}
+
+impl TrackProperty {
+    /// Number of floats the property reads from an evaluated track, or
+    /// `None` for unsupported properties.
+    const fn value_size(self) -> Option<usize> {
+        match self {
+            Self::Position | Self::Scale => Some(3),
+            Self::Quaternion => Some(4),
+            Self::Unsupported => None,
+        }
+    }
+}
+
+/// Parses a track name into its target node name + transform property.
+///
+/// glTF track names are `"{node_name}.{property}"` (e.g.
+/// `"Driving_Wheelset_3.quaternion"`), where the node name is the sanitized
+/// object name the loader assigned (see [`PropertyBinding`]).
+fn parse_track_target(track: &KeyframeTrack) -> (Option<String>, TrackProperty) {
+    let Ok(parsed) = PropertyBinding::try_parse_track_name(track.name()) else {
+        return (None, TrackProperty::Unsupported);
+    };
+    let name = parsed.object_index.or(parsed.node_name);
+    let property = match parsed.property_name.as_str() {
+        "position" => TrackProperty::Position,
+        "quaternion" => TrackProperty::Quaternion,
+        "scale" => TrackProperty::Scale,
+        _ => TrackProperty::Unsupported,
+    };
+    (name, property)
 }
 
 /// An orbit camera rig around a fixed world-space target.
@@ -257,6 +358,7 @@ fn build_instanced(aspect: f32) -> BuiltScene {
         camera,
         rig,
         morph: None,
+        animation: None,
     }
 }
 
@@ -309,6 +411,7 @@ fn build_spheres(aspect: f32) -> BuiltScene {
         camera,
         rig,
         morph: None,
+        animation: None,
     }
 }
 
@@ -404,6 +507,7 @@ fn build_shadows(aspect: f32) -> BuiltScene {
         camera,
         rig,
         morph: None,
+        animation: None,
     }
 }
 
@@ -473,6 +577,7 @@ fn build_morph(aspect: f32) -> BuiltScene {
         camera,
         rig,
         morph: Some(morph),
+        animation: None,
     }
 }
 
@@ -489,6 +594,48 @@ pub fn apply_morph(scene: &mut Scene, morph: &MorphState, influence: f32) {
     if let Some(geometry) = scene.world.geometry_mut::<BufferGeometry>(morph.geometry) {
         geometry.set_attribute("position", Attribute::f32(blended, 3));
         geometry.compute_bounding_sphere();
+    }
+}
+
+/// Evaluates the clip at its current playback time and writes the results
+/// into the scene graph.
+///
+/// This is the World write-back seam: `PropertyBinding`'s default
+/// `get_value` / `set_value` are no-ops, so `AnimationMixer::update` alone
+/// never touches the scene. The demo therefore evaluates each track directly
+/// and applies the result to the resolved node — the same pattern as the
+/// `three-addons` `skinned_animation` example.
+pub fn apply_animation(scene: &mut Scene, animation: &AnimationState) {
+    if animation.clip.duration() <= 0.0 {
+        return;
+    }
+    let time = animation.time;
+    // Reusable scratch buffer: glTF tracks evaluate to VEC3 (position /
+    // scale) or VEC4 (quaternion) values.
+    let mut buffer = [0.0_f32; 4];
+    for (track, binding) in animation.clip.tracks.iter().zip(&animation.bindings) {
+        let Some(handle) = binding.node else {
+            continue;
+        };
+        let Some(required) = binding.property.value_size() else {
+            continue;
+        };
+        let value_size = track.value_size();
+        if value_size < required || value_size > buffer.len() {
+            continue;
+        }
+        if track.evaluate(time, &mut buffer).is_err() {
+            continue;
+        }
+        let object = scene.object_mut(handle);
+        match binding.property {
+            TrackProperty::Position => object.set_position(buffer[0], buffer[1], buffer[2]),
+            TrackProperty::Quaternion => {
+                object.set_quaternion(&Quaternion::new(buffer[0], buffer[1], buffer[2], buffer[3]));
+            }
+            TrackProperty::Scale => object.set_scale(buffer[0], buffer[1], buffer[2]),
+            TrackProperty::Unsupported => {}
+        }
     }
 }
 
