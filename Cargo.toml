@@ -67,6 +67,13 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Element", "Performance", "console", "Node", "EventTarget", "HtmlElement"] }
 console_error_panic_hook = "0.1"
+# ---- v0.6.0 glTF compression (pure Rust, wasm32-friendly) ----
+# `meshopt-pure` exposes its library as `meshoptimizer`: a pure-Rust port of
+# meshoptimizer with no C/C++ toolchain requirement.
+meshopt-pure = "1.3"
+# `draco-core` is a pure-Rust Draco geometry codec. Default features are
+# disabled; the `draco` feature of three-loaders enables the decoder subset.
+draco-core = { version = "2.8", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

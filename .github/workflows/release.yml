@@ -1,0 +1,59 @@
+# Release automation for three-rs.
+# Triggered by pushing a tag matching v* (for example v0.6.0).
+#
+# Required repository secrets:
+#   CARGO_REGISTRY_TOKEN - crates.io API token (https://crates.io/-/me)
+#   NPM_TOKEN            - npm automation token (https://www.npmjs.com/access/tokens)
+#
+# Publish order note: the umbrella crate three-rs depends on the individual
+# workspace crates (three-math, three-core, three-geometries, ...). Those
+# crates must already exist on crates.io, otherwise `cargo publish` fails to
+# resolve them. Publish the leaf crates first, or extend this workflow with an
+# explicit publish order.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish-crates:
+    name: Publish three-rs to crates.io
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --release --workspace --exclude three-cuda
+      - name: Publish three-rs
+        working-directory: crates/three-rs
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        # --allow-dirty tolerates a dirty checkout; the tag push is the gate.
+        run: cargo publish --allow-dirty
+
+  publish-npm:
+    name: Publish three-rs to npm
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/three-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: https://registry.npmjs.org
+      - name: Publish three-rs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

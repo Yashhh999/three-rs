@@ -644,6 +644,120 @@ fn main() {
 
 ---
 
+## 6. Rapier3d Physics → InstancedMesh Sync
+
+A `rapier3d` `PhysicsWorld` stepped at a fixed timestep, with every rigid-body
+transform copied into an `InstancedBufferGeometry`'s `instanceMatrix` stream
+each frame. The full example — 2,048 bodies (cubes + spheres), two render
+passes, headless + `winit` — is `crates/three-addons/examples/rapier_physics.rs`.
+
+### Three.js (`@dimforge/rapier3d-compat` + `InstancedMesh`)
+
+```js
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+
+await RAPIER.init();
+const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+world.createCollider(RAPIER.ColliderDesc.cuboid(10, 0.5, 10), ground);
+
+const COUNT = 2000;
+const bodies = [];
+for (let i = 0; i < COUNT; i++) {
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation((i % 40) - 20, 5, Math.floor(i / 40) - 25),
+  );
+  world.createCollider(RAPIER.ColliderDesc.ball(0.25), body);
+  bodies.push(body);
+}
+
+const mesh = new THREE.InstancedMesh(geometry, material, COUNT);
+const m = new THREE.Matrix4();
+const p = new THREE.Vector3();
+const q = new THREE.Quaternion();
+const s = new THREE.Vector3(1, 1, 1);
+
+renderer.setAnimationLoop(() => {
+  world.step();                          // fixed 1/60 dt
+  for (let i = 0; i < COUNT; i++) {
+    const t = bodies[i].translation();
+    const r = bodies[i].rotation();
+    p.set(t.x, t.y, t.z);
+    q.set(r.x, r.y, r.z, r.w);
+    mesh.setMatrixAt(i, m.compose(p, q, s));
+  }
+  mesh.instanceMatrix.needsUpdate = true; // one upload per frame
+  renderer.render(scene, camera);
+});
+```
+
+### three-rs
+
+```rust
+use rapier3d::prelude::*;
+use three_geometries::{Attribute, InstancedBufferGeometry};
+use three_math::{Matrix4, Quaternion, Vector3};
+
+const DT: f32 = 1.0 / 60.0;
+
+struct Physics {
+    world: PhysicsWorld,
+    bodies: Vec<RigidBodyHandle>,
+}
+
+fn build() -> Physics {
+    let mut world = PhysicsWorld::new(); // gravity (0, -9.81, 0)
+    world.integration_parameters.dt = DT;
+    world.insert(
+        RigidBodyBuilder::fixed().translation(Vector::new(0.0, -0.5, 0.0)),
+        ColliderBuilder::cuboid(10.0, 0.5, 10.0),
+    );
+    let mut bodies = Vec::new();
+    for i in 0..2000 {
+        let (handle, _) = world.insert(
+            RigidBodyBuilder::dynamic().translation(Vector::new(
+                (i % 40) as f32 - 20.0, 5.0, (i / 40) as f32 - 25.0,
+            )),
+            ColliderBuilder::ball(0.25),
+        );
+        bodies.push(handle);
+    }
+    Physics { world, bodies }
+}
+
+/// One physics step + one instance-matrix upload.
+fn tick(physics: &mut Physics, geometry: &mut InstancedBufferGeometry) {
+    physics.world.step();
+    let Some(Attribute::F32(matrices)) = geometry.get_attribute_mut("instanceMatrix") else {
+        return;
+    };
+    for (index, handle) in physics.bodies.iter().enumerate() {
+        let body = &physics.world.bodies[*handle];
+        let t = body.translation();
+        let r = body.rotation();
+        let matrix = Matrix4::compose(
+            &Vector3::new(t.x, t.y, t.z),
+            &Quaternion::new(r.x, r.y, r.z, r.w),
+            &Vector3::new(1.0, 1.0, 1.0),
+        );
+        matrices.array[index * 16..(index + 1) * 16].copy_from_slice(&matrix.elements);
+    }
+    matrices.needs_update();
+}
+```
+
+> Instance-cache note. The renderer caches the device-resident instance stream
+> by `(GeometryHandle, instance_count)`; a static scene skips the per-frame
+> re-upload. Two instanced meshes with different geometries must be drawn in
+> separate `render()` passes (the alternating handle forces a re-collection
+> each pass) and composited with a fullscreen alpha blit — the storage path
+> stages per-object data at buffer offset 0, so two instanced meshes in one
+> pass would both read the last write. See `rapier_physics.rs`.
+
+---
+
 ## Verify
 
 Every Rust snippet above was checked against the actual source; no API was
@@ -670,6 +784,8 @@ and matching every call signature, parameter type and struct field:
 | 4 | TS `Raycaster::{intersect_batch,intersect_ray}` | `packages/three-rs/pkg/three_js.d.ts` |
 | 5 | `NodeArena`, `NodeId`, `position`, `position_local`, `vec3`, `vec4_from_vec3`, `mat4_mul_vec4`, `add`, `mul`, `float`, `model_view_matrix`, `projection_matrix` | `crates/three-tsl/src/{node,accessors,math_nodes}.rs`, `tests/wgsl_validation.rs` |
 | 5 | `Shader::new`, `compile_to_wgsl`, `validate_wgsl`, `ValidatedShader::{entry_point_count,has_no_duplicate_bindings}` | `crates/three-tsl/src/context.rs`, `validate.rs`, `wgsl.rs` |
+| 6 | `PhysicsWorld::{new,insert,step}`, `RigidBodyBuilder::{dynamic,fixed,translation}`, `ColliderBuilder::{cuboid,ball}`, `RigidBody::{translation,rotation}`, `IntegrationParameters::{dt,num_solver_iterations}` | `rapier3d` 0.36 `src/pipeline/physics_world.rs`, `src/dynamics/{rigid_body,integration_parameters}.rs`, `src/geometry/collider.rs` |
+| 6 | `InstancedBufferGeometry::get_attribute_mut`, `Attribute::F32`, `Matrix4::compose`, `Quaternion::new` | `crates/three-geometries/src/{instanced_buffer_geometry,attributes}.rs`, `crates/three-math/src/{matrix4,quaternion}.rs`, `crates/three-addons/examples/rapier_physics.rs` |
 
 To run them: copy a snippet into a `crates/three-addons/examples/` binary (or a
 scratch crate depending on the workspace crates) and `cargo run`. The headless

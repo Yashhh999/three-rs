@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="three-rs playground — edit JavaScript against the three-rs WebGPU API and run it live. Four presets: PBR cube, 10k instanced wave, SAH BVH batch raycasting, procedural material lab." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230b0c0e'/%3E%3Cpath d='M50 20 80 50 50 80 20 50Z' fill='none' stroke='%239aa0ab' stroke-width='6'/%3E%3C/svg%3E" />
+  <title>three-rs playground</title>
+  <style>
+    :root {
+      --bg: #0b0c0e;
+      --panel: #121316;
+      --panel-2: #17181c;
+      --border: #26282e;
+      --text: #e7e9ee;
+      --muted: #9aa0ab;
+      --accent: #6aa9e0;
+      --good: #6fbf8f;
+      --bad: #d98a8a;
+      --mono: ui-monospace, "Cascadia Code", "SF Mono", "JetBrains Mono", Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+
+    /* --- top bar (same language as docs/index.html) --- */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      height: 48px; display: flex; align-items: center; gap: 18px;
+      padding: 0 16px; background: rgba(18, 19, 22, 0.92);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+    .brand .name { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+    .brand .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+    .scenes { display: flex; align-items: center; gap: 4px; }
+    .scene-btn {
+      appearance: none; border: 1px solid transparent; cursor: pointer;
+      background: transparent; color: var(--muted);
+      font-family: var(--sans); font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 6px; transition: background 0.14s ease, color 0.14s ease; white-space: nowrap;
+    }
+    .scene-btn:hover { background: var(--panel-2); color: var(--text); }
+    .scene-btn.active { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+    .scene-btn:disabled { opacity: 0.4; cursor: default; }
+
+    .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .toplink {
+      color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 500;
+      padding: 5px 8px; border-radius: 6px; transition: color 0.14s ease, background 0.14s ease; white-space: nowrap;
+    }
+    .toplink:hover { color: var(--text); background: var(--panel-2); }
+    .run-btn {
+      appearance: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+      color: var(--text); font-family: var(--sans); font-size: 12px; font-weight: 500;
+      padding: 5px 12px; transition: border-color 0.14s ease, background 0.14s ease; white-space: nowrap;
+    }
+    .run-btn:hover { border-color: var(--accent); }
+    .run-btn:active { background: rgba(106, 169, 224, 0.14); }
+    .run-btn:disabled { opacity: 0.5; cursor: default; }
+    .run-btn .kbd {
+      font-family: var(--mono); font-size: 10px; color: var(--muted);
+      border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px;
+    }
+
+    /* --- split layout --- */
+    .split { position: fixed; top: 48px; bottom: 30px; left: 0; right: 0; display: flex; }
+    .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .editor-pane { flex: 0 0 44%; border-right: 1px solid var(--border); }
+    .render-pane { flex: 1; position: relative; }
+    .pane-head {
+      flex: none; height: 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+    }
+    .pane-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text); }
+    .pane-hint { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* --- editor --- */
+    .editor { flex: 1; display: flex; min-height: 0; background: var(--bg); }
+    .gutter {
+      flex: none; width: 46px; padding: 10px 0; overflow: hidden; text-align: right;
+      background: var(--panel); border-right: 1px solid var(--border);
+      font-family: var(--mono); font-size: 11px; line-height: 20px; color: #4a4e57; user-select: none;
+    }
+    .gutter div { height: 20px; padding-right: 10px; }
+    #code {
+      flex: 1; min-width: 0; background: transparent; color: var(--text);
+      border: 0; outline: none; resize: none;
+      font-family: var(--mono); font-size: 13px; line-height: 20px;
+      padding: 10px 14px; white-space: pre; overflow: auto; tab-size: 2; caret-color: var(--accent);
+    }
+    #code::selection { background: rgba(106, 169, 224, 0.28); }
+
+    /* --- render pane --- */
+    .canvas-host { flex: 1; min-height: 0; position: relative; background: var(--bg); }
+    .canvas-host canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+    .canvas-host canvas:active { cursor: grabbing; }
+    .run-error {
+      position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center;
+      background: rgba(11, 12, 14, 0.88);
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    }
+    .run-error[hidden] { display: none; }
+    .run-error-title { font-size: 14px; font-weight: 600; color: var(--bad); }
+    .run-error-msg {
+      font-family: var(--mono); font-size: 11.5px; line-height: 1.6; color: var(--text);
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px 16px; max-width: 560px; max-height: 240px; overflow: auto;
+      white-space: pre-wrap; word-break: break-word; text-align: left;
+    }
+    .run-error-hint { font-size: 11.5px; color: var(--muted); }
+
+    /* --- bottom bar (status + telemetry) --- */
+    .bottombar {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
+      height: 30px; display: flex; align-items: center; gap: 14px;
+      padding: 0 14px; background: rgba(18, 19, 22, 0.92);
+      border-top: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+    .status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .status.ok { color: var(--good); }
+    .status.err { color: var(--bad); }
+    .bar-actions { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+    .t-item { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+    .t-item .t-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .t-item b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+    /* --- boot overlay --- */
+    .overlay {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(11, 12, 14, 0.9);
+    }
+    .overlay .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 26px 30px; max-width: 480px; text-align: center;
+    }
+    .overlay h2 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+    .overlay p { color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .boot-detail {
+      margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted);
+      word-break: break-word; white-space: pre-wrap; text-align: left; line-height: 1.7;
+    }
+    .boot-detail.err { color: var(--bad); }
+    .spinner {
+      width: 34px; height: 34px; margin: 0 auto 14px; border-radius: 50%;
+      border: 2px solid var(--border); border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 1100px) {
+      .brand .sub { display: none; }
+    }
+    @media (max-width: 860px) {
+      .scenes { overflow-x: auto; }
+      .toplink { padding: 5px 6px; }
+    }
+    @media (max-width: 760px) {
+      .split { flex-direction: column; }
+      .editor-pane { flex: 0 0 46%; border-right: 0; border-bottom: 1px solid var(--border); }
+      .run-btn .kbd { display: none; }
+    }
+    @media (max-width: 640px) {
+      .brand .name { font-size: 13px; }
+      .scene-btn { font-size: 11px; padding: 4px 7px; }
+      .toplink { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="name">three-rs</span>
+      <span class="sub">playground</span>
+    </div>
+    <nav class="scenes" aria-label="Preset">
+      <button class="scene-btn active" data-preset="0" title="Rotating PBR cube & lights">PBR Cube</button>
+      <button class="scene-btn" data-preset="1" title="10,000 instanced wave — one Float32Array upload">Instanced 10k</button>
+      <button class="scene-btn" data-preset="2" title="SAH BVH batch raycasting">BVH Raycast</button>
+      <button class="scene-btn" data-preset="3" title="Procedural material lab & orbit camera">Material Lab</button>
+    </nav>
+    <div class="actions">
+      <a class="toplink" href="./index.html">Demo</a>
+      <button id="run-btn" class="run-btn" title="Run the editor (Ctrl+Enter)">Run <span class="kbd">Ctrl+Enter</span></button>
+    </div>
+  </header>
+
+  <main class="split">
+    <section class="pane editor-pane" aria-label="Code editor">
+      <div class="pane-head">
+        <span class="pane-title">editor</span>
+        <span class="pane-hint">javascript · three-rs api</span>
+      </div>
+      <div class="editor">
+        <div class="gutter" id="gutter" aria-hidden="true"></div>
+        <textarea id="code" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="off" aria-label="Program source"></textarea>
+      </div>
+    </section>
+    <section class="pane render-pane" aria-label="WebGPU render">
+      <div class="pane-head">
+        <span class="pane-title">webgpu</span>
+        <span class="pane-hint" id="build-label">loading build…</span>
+      </div>
+      <div class="canvas-host" id="canvas-host"></div>
+      <div class="run-error" id="run-error" hidden>
+        <div class="run-error-title">Run failed</div>
+        <pre class="run-error-msg" id="run-error-msg"></pre>
+        <div class="run-error-hint">Fix the code and press Ctrl+Enter.</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottombar">
+    <span id="status" class="status" role="status" aria-live="polite">initialising…</span>
+    <div class="bar-actions">
+      <span class="t-item"><span class="t-label">fps</span><b id="t-fps">—</b></span>
+      <span class="t-item"><span class="t-label">ms</span><b id="t-ms">—</b></span>
+      <span class="t-item"><span class="t-label">meshes</span><b id="t-meshes">—</b></span>
+      <span class="t-item" id="t-stats-wrap" hidden><span class="t-label">stats</span><b id="t-stats">—</b></span>
+    </div>
+  </footer>
+
+  <div id="boot" class="overlay">
+    <div class="card">
+      <div class="spinner" id="boot-spinner"></div>
+      <h2 id="boot-title">Initialising three-rs…</h2>
+      <p class="boot-detail" id="boot-detail">Loading the WebGPU wasm build.</p>
+    </div>
+  </div>
+
+  <script type="module">
+    // three-rs playground.
+    //
+    // The user's program runs in a scope where the three-rs classes are in
+    // binding position, plus a fresh canvas / scene / camera / renderer and a
+    // `hooks` object. The wasm build is imported dynamically (see
+    // BUILD_CANDIDATES) so a missing module degrades to a status line instead
+    // of a blank page.
+
+    const $ = (id) => document.getElementById(id);
+
+    const els = {
+      code: $('code'),
+      gutter: $('gutter'),
+      run: $('run-btn'),
+      status: $('status'),
+      buildLabel: $('build-label'),
+      canvasHost: $('canvas-host'),
+      runError: $('run-error'),
+      runErrorMsg: $('run-error-msg'),
+      boot: $('boot'),
+      bootSpinner: $('boot-spinner'),
+      bootTitle: $('boot-title'),
+      bootDetail: $('boot-detail'),
+      fps: $('t-fps'),
+      ms: $('t-ms'),
+      meshes: $('t-meshes'),
+      stats: $('t-stats'),
+      statsWrap: $('t-stats-wrap'),
+      presets: Array.from(document.querySelectorAll('.scene-btn[data-preset]')),
+    };
+
+    // Web-target wasm builds to try, in order; the first module exporting the
+    // three-rs class API wins. Only paths that are guaranteed to exist are
+    // requested — a 404 logs a console error. `./pkg-web/three_js.js` is the
+    // three-js library build (full class API); `./pkg/three_wasm.js` is the
+    // demo build (fallback). When the repo root is served (this page lives
+    // under /docs/), the in-tree library web build resolves at
+    // ../packages/three-rs/pkg-web/three_js.js.
+    const BUILD_CANDIDATES = (() => {
+      const list = ['./pkg-web/three_js.js', './pkg/three_wasm.js'];
+      if (location.pathname.includes('/docs/')) {
+        list.push('../packages/three-rs/pkg-web/three_js.js');
+      }
+      return list;
+    })();
+
+    // Classes bound into the user's scope.
+    const API_CLASSES = [
+      'Scene', 'WebGPURenderer', 'PerspectiveCamera', 'BoxGeometry', 'SphereGeometry',
+      'MeshStandardMaterial', 'Mesh', 'InstancedMesh', 'DirectionalLight',
+      'OrbitControls', 'GLTFLoader', 'Raycaster',
+    ];
+
+    const PRESETS = [
+      {
+        name: 'PBR Cube',
+        code: `// 1 / 4 · Rotating PBR cube & lights
+// Scope: the three-rs classes + canvas, scene, camera, renderer, hooks.
+// hooks.onFrame = (t, dt) => { ... } runs before every render.
+
+const geometry = new BoxGeometry(2, 2, 2);
+const material = new MeshStandardMaterial(0x6aa9e0, 0.32, 0.55);
+const cube = new Mesh(geometry, material);
+scene.add(cube);
+
+const key = new DirectionalLight(0xfff2e0, 1.4);
+key.set_position(4, 8, 6);
+scene.add_light(key);
+
+const fill = new DirectionalLight(0x9aa0ab, 0.5);
+fill.set_position(-6, 3, -4);
+scene.add_light(fill);
+
+camera.set_position(3.6, 2.6, 6.4);
+camera.look_at(0, 0, 0);
+
+hooks.onFrame = (t) => {
+  cube.set_rotation(t * 0.00045, t * 0.0007, 0);
+};
+`,
+      },
+      {
+        name: 'Instanced 10k',
+        code: `// 2 / 4 · 10,000 instanced wave — one Float32Array upload
+// InstancedMesh.set_matrices_from_float32_array uploads all 10,000 matrices
+// (16 floats each, column-major) in a single JS-to-WASM copy; the field draws
+// in one call. The wave is a static snapshot — the camera orbits it per frame.
+
+const COUNT = 10000;
+const COLS = 100;              // 100 x 100 grid
+const SPACING = 0.55;
+
+const geometry = new BoxGeometry(0.2, 0.2, 0.2);
+const material = new MeshStandardMaterial(0xccd6e8, 0.45, 0.35);
+const field = new InstancedMesh(geometry, material, COUNT);
+
+const matrices = new Float32Array(COUNT * 16);
+for (let i = 0; i < COUNT; i++) {
+  const x = (i % COLS) - COLS / 2 + 0.5;
+  const z = Math.floor(i / COLS) - COLS / 2 + 0.5;
+  const o = i * 16;
+  matrices[o + 0] = 1;         // identity rotation + scale
+  matrices[o + 5] = 1;
+  matrices[o + 10] = 1;
+  matrices[o + 15] = 1;
+  matrices[o + 12] = x * SPACING;
+  matrices[o + 13] = Math.sin(x * 0.32) * Math.cos(z * 0.27) * 1.4;
+  matrices[o + 14] = z * SPACING;
+}
+field.set_matrices_from_float32_array(matrices);   // ONE bulk upload
+scene.add_instanced(field);
+
+camera.set_position(0, 16, 26);
+camera.look_at(0, 0, 0);
+
+hooks.stats = { instances: COUNT, floats: COUNT * 16 };
+hooks.onFrame = (t) => {
+  const a = t * 0.00012;
+  camera.set_position(Math.sin(a) * 42, 24 + Math.sin(t * 0.0003) * 3, Math.cos(a) * 42);
+  camera.look_at(0, 0, 0);
+};
+`,
+      },
+      {
+        name: 'BVH Raycast',
+        code: `// 3 / 4 · SAH BVH batch raycasting
+// Raycaster.intersect_batch(origins, dirs) casts every ray against the
+// scene's SAH BVH in ONE WASM call. Green markers are hits, dim markers are
+// misses. (This build reports t = 0 for hits — see the marker note below.)
+
+const GRID = 6;                // 6 x 6 target boxes
+const RAYS = 40;               // 40 x 40 ray grid = 1600 rays
+const SPAN = 9;
+
+const geometry = new BoxGeometry(0.9, 0.9, 0.9);
+const material = new MeshStandardMaterial(0x9aa0ab, 0.5, 0.2);
+for (let i = 0; i < GRID * GRID; i++) {
+  const x = (i % GRID) - (GRID - 1) / 2;
+  const z = Math.floor(i / GRID) - (GRID - 1) / 2;
+  const box = new Mesh(geometry, material);
+  scene.add(box);                 // add first: set_position needs the scene handle
+  box.set_position(x * 1.7, 0, z * 1.7);
+}
+
+// Cast RAYS x RAYS parallel rays straight down onto the box grid.
+const n = RAYS * RAYS;
+const origins = new Float32Array(n * 3);
+const dirs = new Float32Array(n * 3);
+for (let i = 0; i < n; i++) {
+  origins[i * 3 + 0] = (i % RAYS) / (RAYS - 1) * SPAN - SPAN / 2;
+  origins[i * 3 + 1] = 6;
+  origins[i * 3 + 2] = Math.floor(i / RAYS) / (RAYS - 1) * SPAN - SPAN / 2;
+  dirs[i * 3 + 1] = -1;
+}
+const raycaster = new Raycaster(scene);
+// Render once first: the bridge raycasts against matrix_world, which the
+// renderer refreshes each frame (set_position alone leaves it stale).
+renderer.render(scene, camera);
+const hits = raycaster.intersect_batch(origins, dirs);   // ONE batched call
+
+// Visualise: hit markers (green) and miss markers (dim). Regular meshes,
+// not InstancedMesh: storage-backed instancing only supports a single
+// instanced mesh per frame (a second one collapses to the last).
+// Note: intersect_batch flags hits correctly but reports t = 0 for every
+// hit in this build (the bridge reads the wrong end of the BVH t-range),
+// so the hit point is rebuilt from the ray origin + the known box-top height.
+const BOX_TOP = 0.45;            // 0.9 cubes centred at y = 0
+const hitGeo = new BoxGeometry(0.22, 0.22, 0.22);
+const missGeo = new BoxGeometry(0.09, 0.09, 0.09);
+const hitMat = new MeshStandardMaterial(0x6fbf8f, 0.4, 0.1);
+const missMat = new MeshStandardMaterial(0x26282e, 0.6, 0.0);
+let hitCount = 0;
+for (let i = 0; i < n; i++) {
+  const t = hits[i];
+  const marker = new Mesh(t >= 0 ? hitGeo : missGeo, t >= 0 ? hitMat : missMat);
+  scene.add(marker);
+  marker.set_position(origins[i * 3 + 0], t >= 0 ? BOX_TOP : 0, origins[i * 3 + 2]);
+  if (t >= 0) hitCount++;
+}
+
+camera.set_position(7, 9, 11);
+camera.look_at(0, 0, 0);
+const controls = new OrbitControls(scene, camera);
+controls.attach(canvas);
+controls.set_target(0, 0, 0);
+
+hooks.stats = { rays: n, hits: hitCount };
+`,
+      },
+      {
+        name: 'Material Lab',
+        code: `// 4 / 4 · Procedural material lab & orbit camera
+// A procedural grid of PBR cubes: hue sweeps across X, roughness across Z,
+// metalness across X. Drag to orbit, scroll to zoom (OrbitControls).
+// Note: the wasm bridge's Mesh / InstancedMesh constructors take BoxGeometry.
+
+const COLS = 8;
+const ROWS = 8;
+const SPACING = 1.7;
+
+// HSL -> 0xRRGGBB (h, s, l in [0, 1]).
+function hsl(h, s, l) {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => {
+    const k = (n + h * 12) % 12;
+    return l - a * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1)));
+  };
+  const to = (v) => Math.round(v * 255);
+  return (to(f(0)) << 16) | (to(f(8)) << 8) | to(f(4));
+}
+
+const geometry = new BoxGeometry(1.05, 1.05, 1.05);
+const cubes = [];
+for (let iz = 0; iz < ROWS; iz++) {
+  for (let ix = 0; ix < COLS; ix++) {
+    const material = new MeshStandardMaterial(hsl(ix / (COLS - 1), 0.62, 0.55), 0.08 + (iz / (ROWS - 1)) * 0.85, ix / (COLS - 1));
+    const cube = new Mesh(geometry, material);
+    scene.add(cube);              // add first: set_position needs the scene handle
+    cube.set_position((ix - (COLS - 1) / 2) * SPACING, 0, (iz - (ROWS - 1) / 2) * SPACING);
+    cubes.push(cube);
+  }
+}
+
+const sun = new DirectionalLight(0xfff2e0, 1.3);
+sun.set_position(5, 9, 6);
+scene.add_light(sun);
+
+camera.set_position(0, 11, 17);
+camera.look_at(0, 0, 0);
+
+const controls = new OrbitControls(scene, camera);
+controls.attach(canvas);
+controls.set_target(0, 0, 0);
+
+hooks.stats = { cubes: cubes.length };
+hooks.onFrame = (t) => {
+  for (let i = 0; i < cubes.length; i++) cubes[i].set_rotation(0, t * 0.00025 + i * 0.13, 0);
+};
+`,
+      },
+    ];
+
+    // --- state ---
+    let api = null;            // loaded wasm module (classes + default init)
+    let buildPath = null;
+    let currentPreset = 0;
+    let current = null;        // active run context
+    let runInFlight = false;
+    let runToken = 0;
+    let raf = 0;
+    let frames = 0;
+    let fps = 0;
+    let frameMs = 0;
+    let lastT = 0;
+    let fpsWindowStart = 0;
+    let fpsWindowFrames = 0;
+
+    function setStatus(text, mode) {
+      els.status.textContent = text;
+      els.status.className = 'status' + (mode ? ' ' + mode : '');
+    }
+
+    function fmtStats(s) {
+      return Object.keys(s).map((k) => k + '=' + s[k]).join(' · ');
+    }
+
+    // --- editor ---
+    function updateGutter() {
+      const n = els.code.value.split('\n').length;
+      let html = '';
+      for (let i = 1; i <= n; i++) html += '<div>' + i + '</div>';
+      els.gutter.innerHTML = html;
+    }
+
+    els.code.addEventListener('input', updateGutter);
+    els.code.addEventListener('scroll', () => {
+      els.gutter.scrollTop = els.code.scrollTop;
+    });
+    els.code.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const s = els.code.selectionStart;
+        const en = els.code.selectionEnd;
+        els.code.setRangeText('  ', s, en, 'end');
+        updateGutter();
+      }
+    });
+
+    function loadPreset(i, andRun) {
+      const p = PRESETS[i];
+      if (!p) return;
+      currentPreset = i;
+      els.code.value = p.code;
+      updateGutter();
+      els.presets.forEach((b, j) => b.classList.toggle('active', j === i));
+      if (andRun) run();
+    }
+
+    els.presets.forEach((btn) => {
+      btn.addEventListener('click', () => loadPreset(Number(btn.dataset.preset), true));
+    });
+    els.run.addEventListener('click', () => run());
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        run();
+      }
+    });
+
+    // --- run lifecycle ---
+    function stopLoop() {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    }
+
+    function disposeCtx(ctx) {
+      if (!ctx || ctx.disposed) return;
+      ctx.disposed = true;
+      try { ctx.scene.dispose(); } catch (e) { /* noop */ }
+      try { ctx.renderer.dispose(); } catch (e) { /* noop */ }
+      if (ctx.canvas && ctx.canvas.parentNode) ctx.canvas.parentNode.removeChild(ctx.canvas);
+    }
+
+    function disposeCurrent() {
+      disposeCtx(current);
+      current = null;
+    }
+
+    // Runs the user's program with the three-rs classes + a fresh
+    // canvas / scene / camera / renderer / hooks in scope. The program is the
+    // body of an async function; a returned function becomes hooks.onFrame.
+    function execUser(code, canvas, scene, camera, renderer, hooks) {
+      const argNames = API_CLASSES.concat(['canvas', 'scene', 'camera', 'renderer', 'hooks']);
+      const args = API_CLASSES.map((k) => api[k]).concat([canvas, scene, camera, renderer, hooks]);
+      const src = '"use strict";\nreturn (async function () {\n' + code + '\n})();';
+      let fn;
+      try {
+        fn = new Function(...argNames, src);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      return Promise.resolve().then(() => fn(...args));
+    }
+
+    // Maps a stack frame inside the new Function wrapper back to an editor line.
+    // V8 numbers new Function bodies with a +2 wrapper offset; our own
+    // wrapper adds 2 more lines ("use strict"; + the async function open).
+    function errLine(err) {
+      const stack = err && err.stack ? String(err.stack) : '';
+      const m = stack.match(/<anonymous>:(\d+):(\d+)/);
+      if (m) {
+        const line = Number(m[1]) - 4;
+        if (line >= 1) return { line, col: Number(m[2]) };
+      }
+      return null;
+    }
+
+    function showRunError(err) {
+      stopLoop();
+      const msg = err && err.message ? err.message : String(err);
+      const loc = errLine(err);
+      const text = (err && err.name ? err.name + ': ' : '') + msg + (loc ? '\n(line ' + loc.line + ', col ' + loc.col + ')' : '');
+      els.runErrorMsg.textContent = text;
+      els.runError.hidden = false;
+      setStatus('error: ' + msg, 'err');
+      console.error('[playground]', err);
+    }
+
+    async function run() {
+      if (runInFlight) return;
+      runInFlight = true;
+      els.run.disabled = true;
+      const token = ++runToken;
+      // Reset counters synchronously so observers never see the previous
+      // run's frames while this run is still initialising.
+      frames = 0; fps = 0; frameMs = 0; fpsWindowFrames = 0;
+      stopLoop();
+      disposeCurrent();
+      els.runError.hidden = true;
+      const code = els.code.value;
+      const ctx = {
+        canvas: document.createElement('canvas'),
+        scene: null, camera: null, renderer: null, hooks: null,
+        disposed: false,
+      };
+      current = ctx;
+      try {
+        const host = els.canvasHost;
+        host.replaceChildren(ctx.canvas);
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        const w = Math.max(1, host.clientWidth);
+        const h = Math.max(1, host.clientHeight);
+        ctx.scene = new api.Scene();
+        ctx.scene.set_background(0x0b0c0e);
+        ctx.renderer = new api.WebGPURenderer();
+        ctx.camera = new api.PerspectiveCamera(50, w / h, 0.1, 500);
+        ctx.scene.add_camera(ctx.camera);
+        ctx.camera.set_position(0, 6, 12);
+        ctx.camera.look_at(0, 0, 0);
+        ctx.hooks = { onFrame: null, onResize: null, stats: null };
+
+        setStatus('initialising renderer…');
+        await ctx.renderer.init(ctx.canvas);
+        if (token !== runToken) { disposeCtx(ctx); return; }
+
+        setStatus('running…');
+        const result = await execUser(code, ctx.canvas, ctx.scene, ctx.camera, ctx.renderer, ctx.hooks);
+        if (token !== runToken) { disposeCtx(ctx); return; }
+        if (typeof result === 'function' && !ctx.hooks.onFrame) ctx.hooks.onFrame = result;
+        // Warm-up: validates the scene and refreshes world matrices before the loop.
+        ctx.renderer.render(ctx.scene, ctx.camera);
+
+        lastT = performance.now();
+        fpsWindowStart = lastT;
+        updateTelemetry();
+        setStatus('running · ' + PRESETS[currentPreset].name, 'ok');
+        raf = requestAnimationFrame(loop);
+      } catch (err) {
+        if (token !== runToken) return;
+        showRunError(err);
+      } finally {
+        runInFlight = false;
+        els.run.disabled = false;
+      }
+    }
+
+    function loop(t) {
+      raf = 0;
+      const ctx = current;
+      if (!ctx || ctx.disposed) return;
+      const dt = t - lastT;
+      lastT = t;
+      const t0 = performance.now();
+      try {
+        if (ctx.hooks.onFrame) ctx.hooks.onFrame(t, dt);
+        ctx.renderer.render(ctx.scene, ctx.camera);
+      } catch (err) {
+        showRunError(err);
+        return;
+      }
+      const ms = performance.now() - t0;
+      frameMs = frameMs * 0.9 + ms * 0.1;
+      frames++;
+      fpsWindowFrames++;
+      if (t - fpsWindowStart >= 500) {
+        fps = Math.round((fpsWindowFrames * 1000) / (t - fpsWindowStart));
+        fpsWindowStart = t;
+        fpsWindowFrames = 0;
+        updateTelemetry();
+      }
+      raf = requestAnimationFrame(loop);
+    }
+
+    function updateTelemetry() {
+      els.fps.textContent = fps > 0 ? String(fps) : '—';
+      els.ms.textContent = frameMs > 0 ? frameMs.toFixed(1) : '—';
+      let meshes = '—';
+      try { meshes = current ? String(current.scene.mesh_count()) : '—'; } catch (e) { /* noop */ }
+      els.meshes.textContent = meshes;
+      if (current && current.hooks && current.hooks.stats) {
+        els.statsWrap.hidden = false;
+        els.stats.textContent = fmtStats(current.hooks.stats);
+      } else {
+        els.statsWrap.hidden = true;
+      }
+    }
+
+    // --- resize ---
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(onResize, 150);
+    });
+
+    function onResize() {
+      const ctx = current;
+      if (!ctx || ctx.disposed) return;
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const w = Math.max(1, els.canvasHost.clientWidth);
+      const h = Math.max(1, els.canvasHost.clientHeight);
+      const dw = Math.round(w * dpr);
+      const dh = Math.round(h * dpr);
+      ctx.canvas.width = dw;
+      ctx.canvas.height = dh;
+      try {
+        ctx.renderer.set_size(dw, dh);
+        ctx.camera.set_aspect(w / h);
+        ctx.camera.update_projection_matrix();
+        if (ctx.hooks.onResize) ctx.hooks.onResize(w, h);
+      } catch (err) {
+        showRunError(err);
+      }
+    }
+
+    // --- boot ---
+    function showBootError(title, detail) {
+      els.bootSpinner.style.display = 'none';
+      els.bootTitle.textContent = title;
+      els.bootDetail.className = 'boot-detail err';
+      els.bootDetail.textContent = detail;
+      setStatus('error: ' + title, 'err');
+    }
+
+    async function boot() {
+      if (!navigator.gpu) {
+        showBootError('WebGPU is unavailable', 'This browser does not expose navigator.gpu. Enable Unsafe WebGPU (chrome://flags on Chrome/Edge) and reload.');
+        return;
+      }
+      const tried = [];
+      for (const spec of BUILD_CANDIDATES) {
+        try {
+          const mod = await import(spec);
+          if (mod && typeof mod.Scene === 'function' && typeof mod.WebGPURenderer === 'function' && typeof mod.PerspectiveCamera === 'function' && typeof mod.default === 'function') {
+            setStatus('initialising WebGPU…');
+            await mod.default();   // instantiate the wasm (once)
+            api = mod;
+            buildPath = spec;
+            els.buildLabel.textContent = spec;
+            els.boot.style.display = 'none';
+            setStatus('ready · ' + spec, 'ok');
+            loadPreset(0, true);
+            return;
+          }
+          tried.push(spec + ' (no class API)');
+        } catch (err) {
+          tried.push(spec + ' (' + (err && err.message ? err.message : err) + ')');
+        }
+      }
+      showBootError(
+        'three-rs web build not found',
+        'Tried:\n' + tried.join('\n') +
+        '\n\nNeed the three-js library web build (Scene, WebGPURenderer, ...). Options:\n' +
+        '  1. serve the repo root, open /docs/playground.html\n' +
+        '  2. wasm-pack build crates/three-js --target web --out-dir docs/pkg,\n' +
+        '     then add ./pkg/three_js.js to BUILD_CANDIDATES'
+      );
+    }
+
+    // --- smoke-test hook (used by the headless verification harness) ---
+    window.playground = {
+      run: () => run(),
+      loadPreset: (i) => loadPreset(i, true),
+      setCode: (code) => { els.code.value = code; updateGutter(); },
+      getState: () => {
+        let meshes = 0;
+        try { meshes = current ? current.scene.mesh_count() : 0; } catch (e) { meshes = 0; }
+        return {
+          status: els.status.textContent,
+          statusClass: els.status.className,
+          buildPath,
+          preset: currentPreset,
+          runId: runToken,
+          busy: runInFlight,
+          frames, fps, frameMs,
+          meshes,
+          stats: current && current.hooks && current.hooks.stats ? current.hooks.stats : null,
+          error: els.runError.hidden ? null : els.runErrorMsg.textContent,
+          bootVisible: els.boot.style.display !== 'none',
+          canvases: els.canvasHost.querySelectorAll('canvas').length,
+        };
+      },
+    };
+
+    updateGutter();
+    loadPreset(0, false);
+    boot();
+  </script>
+</body>
+</html>

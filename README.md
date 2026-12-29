@@ -3,7 +3,9 @@
 A Rust and `wgpu` implementation of [Three.js](https://github.com/mrdoob/three.js)
 (r188), targeting native Vulkan/DX12/Metal and WebAssembly/WebGPU.
 
-[Live Demo](https://yashhh999.github.io/three-rs/) · [Rust API Docs](https://yashhh999.github.io/three-rs/api/index.html) · [Cookbook](COOKBOOK.md) · [Benchmarks](BENCHMARKS.md) · [TypeScript Package](packages/three-rs)
+![CI](https://github.com/Yashhh999/three-rs/actions/workflows/ci.yml/badge.svg)
+
+[Live Demo](https://yashhh999.github.io/three-rs/) · [Playground](https://yashhh999.github.io/three-rs/playground.html) · [Rust API Docs](https://yashhh999.github.io/three-rs/api/index.html) · [Cookbook](COOKBOOK.md) · [Benchmarks](BENCHMARKS.md) · [TypeScript Package](packages/three-rs)
 
 ![three-rs live WebGPU demo: 100k instanced cubes with a telemetry overlay](docs/screenshot.png)
 

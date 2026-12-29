@@ -862,7 +862,9 @@ impl Raycaster {
                 };
                 let mut t = 0.0..f32::INFINITY;
                 if bvh.intersect(&ray, &mut t).is_some() {
-                    nearest = nearest.min(t.start);
+                    // `intersect` shrinks `t.end` to the nearest hit distance
+                    // (bvh.rs: `ray_t.end = best_t`), so the hit is `t.end`.
+                    nearest = nearest.min(t.end);
                 }
             }
             if nearest.is_finite() {

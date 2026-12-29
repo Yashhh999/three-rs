@@ -32,6 +32,17 @@
 //! [`LoaderError::UnsupportedFeature`] instead of failing hard, so callers can
 //! decide whether to install a decoder or skip the asset.
 //!
+//! Two hooks ship with a built-in decoder:
+//!
+//! * **Meshopt** (`meshopt` feature, enabled by default): [`MeshoptDecoder::new`]
+//!   wraps the pure-Rust `meshoptimizer` crate, so `EXT_meshopt_compression`
+//!   buffer views decode automatically with no setter call.
+//! * **Draco** (`draco` feature, opt-in): [`DracoDecoder::new`] wraps the
+//!   pure-Rust `draco-core` crate, so `KHR_draco_mesh_compression` primitives
+//!   decode automatically.
+//!
+//! KTX2 has no built-in transcoder; register a [`Ktx2Decoder`] callback.
+//!
 //! # Design notes
 //!
 //! * The `gltf` crate (with `features = ["utils"]`) parses the container and
@@ -241,20 +252,30 @@ pub struct GltfDocument {
 // Decoder hooks
 // ---------------------------------------------------------------------------
 
+/// The `KHR_draco_mesh_compression` attribute mapping: glTF semantic name
+/// (e.g. `POSITION`) to Draco unique attribute ID.
+pub type DracoAttributes = BTreeMap<String, usize>;
+
 /// A Draco decoder hook for `KHR_draco_mesh_compression`.
 ///
-/// The default implementation reports [`LoaderError::UnsupportedFeature`].
-/// Register a real decoder with [`DracoDecoder::with_decode_fn`]; the callback
-/// receives the raw Draco buffer-view bytes and returns a
-/// [`BufferGeometry`] whose attributes are already decompressed.
-#[derive(Clone, Default)]
+/// With the `draco` feature enabled, [`DracoDecoder::new`] returns a fully
+/// functional decoder backed by the pure-Rust `draco-core` crate, so
+/// compressed primitives decode automatically. Without the feature it is an
+/// empty hook that reports [`LoaderError::UnsupportedFeature`].
+///
+/// Register a custom decoder with [`DracoDecoder::with_decode_fn`]; the
+/// callback receives the raw Draco buffer-view bytes and the extension's
+/// [`DracoAttributes`] map, and returns a [`BufferGeometry`] whose attributes
+/// are already decompressed.
+#[derive(Clone)]
 pub struct DracoDecoder {
     /// Path to the Draco decoder WASM/JS files (informational).
     pub decoder_path: PathBuf,
     /// Maximum number of worker threads (informational).
     pub worker_limit: u32,
     /// The decode callback, if a real decoder was registered.
-    pub decode_fn: Option<Arc<dyn Fn(&[u8]) -> Result<BufferGeometry> + Send + Sync>>,
+    pub decode_fn:
+        Option<Arc<dyn Fn(&[u8], &DracoAttributes) -> Result<BufferGeometry> + Send + Sync>>,
 }
 
 impl std::fmt::Debug for DracoDecoder {
@@ -267,11 +288,36 @@ impl std::fmt::Debug for DracoDecoder {
     }
 }
 
+impl Default for DracoDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DracoDecoder {
-    /// Creates an empty hook (no decoder registered).
+    /// Creates a decoder.
+    ///
+    /// With the `draco` feature this wraps the pure-Rust `draco-core` crate;
+    /// without it, the decoder is an empty hook that reports
+    /// [`LoaderError::UnsupportedFeature`].
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        #[cfg(feature = "draco")]
+        {
+            Self {
+                decoder_path: PathBuf::new(),
+                worker_limit: 0,
+                decode_fn: Some(Arc::new(decode_draco_buffer)),
+            }
+        }
+        #[cfg(not(feature = "draco"))]
+        {
+            Self {
+                decoder_path: PathBuf::new(),
+                worker_limit: 0,
+                decode_fn: None,
+            }
+        }
     }
 
     /// Sets the decoder path.
@@ -292,7 +338,7 @@ impl DracoDecoder {
     #[must_use]
     pub fn with_decode_fn<F>(mut self, decode_fn: F) -> Self
     where
-        F: Fn(&[u8]) -> Result<BufferGeometry> + Send + Sync + 'static,
+        F: Fn(&[u8], &DracoAttributes) -> Result<BufferGeometry> + Send + Sync + 'static,
     {
         self.decode_fn = Some(Arc::new(decode_fn));
         self
@@ -300,14 +346,15 @@ impl DracoDecoder {
 
     /// Decodes raw Draco bytes into a [`BufferGeometry`].
     ///
+    /// `attributes` is the `KHR_draco_mesh_compression` extension's semantic
+    /// to Draco unique ID map; it determines the glTF attribute names.
+    ///
     /// Returns [`LoaderError::UnsupportedFeature`] when no callback is
     /// registered.
-    pub fn decode(&self, data: &[u8]) -> Result<BufferGeometry> {
+    pub fn decode(&self, data: &[u8], attributes: &DracoAttributes) -> Result<BufferGeometry> {
         match &self.decode_fn {
-            Some(decode_fn) => decode_fn(data),
-            None => Err(LoaderError::UnsupportedFeature(
-                EXTENSION_KHR_DRACO_MESH_COMPRESSION.to_string(),
-            )),
+            Some(decode_fn) => decode_fn(data, attributes),
+            None => Err(draco_unsupported()),
         }
     }
 }
@@ -396,11 +443,15 @@ impl Ktx2Decoder {
 /// A Meshopt decoder hook for `EXT_meshopt_compression` /
 /// `KHR_meshopt_compression`.
 ///
-/// The default implementation reports [`LoaderError::UnsupportedFeature`].
-/// Register a real decoder with [`MeshoptDecoder::with_decode_fn`]; the
+/// With the `meshopt` feature enabled (the default), [`MeshoptDecoder::new`]
+/// returns a fully functional decoder backed by the pure-Rust `meshoptimizer`
+/// crate, so compressed buffer views decode automatically. Without the
+/// feature it is an empty hook that reports [`LoaderError::UnsupportedFeature`].
+///
+/// Register a custom decoder with [`MeshoptDecoder::with_decode_fn`]; the
 /// callback mirrors the JavaScript `decodeGltfBuffer(count, stride, source,
 /// mode, filter)` and returns `count * stride` decoded bytes.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct MeshoptDecoder {
     /// Whether the decoder is available (mirrors `MeshoptDecoder.supported`).
     pub supported: bool,
@@ -418,11 +469,34 @@ impl std::fmt::Debug for MeshoptDecoder {
     }
 }
 
+impl Default for MeshoptDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MeshoptDecoder {
-    /// Creates an empty hook (no decoder registered).
+    /// Creates a decoder.
+    ///
+    /// With the `meshopt` feature this wraps the pure-Rust `meshoptimizer`
+    /// crate; without it, the decoder is an empty hook that reports
+    /// [`LoaderError::UnsupportedFeature`].
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        #[cfg(feature = "meshopt")]
+        {
+            Self {
+                supported: true,
+                decode_fn: Some(Arc::new(decode_meshopt_buffer)),
+            }
+        }
+        #[cfg(not(feature = "meshopt"))]
+        {
+            Self {
+                supported: false,
+                decode_fn: None,
+            }
+        }
     }
 
     /// Sets the `supported` flag.
@@ -469,6 +543,253 @@ impl MeshoptDecoder {
 }
 
 // ---------------------------------------------------------------------------
+// Built-in decoders (feature-gated)
+// ---------------------------------------------------------------------------
+
+/// Decodes a Meshopt-compressed buffer view with the pure-Rust `meshoptimizer`
+/// crate (the `meshopt` feature).
+///
+/// Mirrors the JavaScript `MeshoptDecoder.decodeGltfBuffer(count, stride,
+/// source, mode, filter)`: `ATTRIBUTES` decodes a vertex buffer and applies
+/// the optional filter (`OCTAHEDRAL`, `QUATERNION`, `EXPONENTIAL`, `COLOR`),
+/// `TRIANGLES` decodes an index buffer of 2- or 4-byte indices.
+#[cfg(feature = "meshopt")]
+fn decode_meshopt_buffer(
+    count: usize,
+    stride: usize,
+    source: &[u8],
+    mode: &str,
+    filter: &str,
+) -> Result<Vec<u8>> {
+    match mode {
+        "ATTRIBUTES" => {
+            let mut decoded = vec![0u8; count * stride];
+            meshoptimizer::decode_vertex_buffer(
+                &mut decoded,
+                count,
+                stride,
+                source,
+                source.len(),
+            )
+            .map_err(meshopt_decode_error)?;
+            let filter_fn: Option<
+                fn(&mut [u8], usize, usize) -> meshoptimizer::Result<()>,
+            > = match filter {
+                "NONE" | "" => None,
+                "OCTAHEDRAL" => Some(meshoptimizer::decode_filter_oct),
+                "QUATERNION" => Some(meshoptimizer::decode_filter_quat),
+                "EXPONENTIAL" => Some(meshoptimizer::decode_filter_exp),
+                "COLOR" => Some(meshoptimizer::decode_filter_color),
+                other => {
+                    return Err(LoaderError::InvalidData(format!(
+                        "THREE.GLTFLoader: meshopt filter must be NONE, OCTAHEDRAL, QUATERNION, EXPONENTIAL or COLOR, got {other}."
+                    )));
+                }
+            };
+            if let Some(filter_fn) = filter_fn {
+                filter_fn(&mut decoded, count, stride).map_err(meshopt_decode_error)?;
+            }
+            Ok(decoded)
+        }
+        "TRIANGLES" => {
+            let mut decoded = vec![0u8; count * stride];
+            match stride {
+                2 => {
+                    let mut indices = vec![0u16; count];
+                    meshoptimizer::decode_index_buffer::<u16>(
+                        &mut indices,
+                        count,
+                        source,
+                        source.len(),
+                    )
+                    .map_err(meshopt_decode_error)?;
+                    for (dst, &index) in decoded.chunks_exact_mut(2).zip(&indices) {
+                        dst.copy_from_slice(&index.to_le_bytes());
+                    }
+                }
+                4 => {
+                    let mut indices = vec![0u32; count];
+                    meshoptimizer::decode_index_buffer::<u32>(
+                        &mut indices,
+                        count,
+                        source,
+                        source.len(),
+                    )
+                    .map_err(meshopt_decode_error)?;
+                    for (dst, &index) in decoded.chunks_exact_mut(4).zip(&indices) {
+                        dst.copy_from_slice(&index.to_le_bytes());
+                    }
+                }
+                _ => {
+                    return Err(LoaderError::InvalidData(format!(
+                        "THREE.GLTFLoader: meshopt index stride must be 2 or 4, got {stride}."
+                    )));
+                }
+            }
+            Ok(decoded)
+        }
+        _ => Err(LoaderError::InvalidData(format!(
+            "THREE.GLTFLoader: meshopt mode must be ATTRIBUTES or TRIANGLES, got {mode}."
+        ))),
+    }
+}
+
+/// Maps a `meshoptimizer` decode error onto [`LoaderError`].
+#[cfg(feature = "meshopt")]
+fn meshopt_decode_error(error: meshoptimizer::Error) -> LoaderError {
+    LoaderError::InvalidData(format!("THREE.GLTFLoader: meshopt decode failed: {error}"))
+}
+
+/// Decodes a Draco bitstream with the pure-Rust `draco-core` crate (the
+/// `draco` feature).
+///
+/// `attributes` is the `KHR_draco_mesh_compression` extension's semantic to
+/// Draco unique ID map; it determines the glTF attribute names. When the map
+/// is empty (standalone `.drc` decoding), attributes fall back to their
+/// Draco semantic type.
+#[cfg(feature = "draco")]
+fn decode_draco_buffer(data: &[u8], attributes: &DracoAttributes) -> Result<BufferGeometry> {
+    let mesh = draco_core::MeshDecoder::new()
+        .decode_bytes(data, draco_core::DecodeLimits::default())
+        .map_err(|error| {
+            LoaderError::InvalidData(format!(
+                "THREE.GLTFLoader: Draco decode failed: {error}"
+            ))
+        })?;
+    draco_mesh_to_geometry(&mesh, attributes)
+}
+
+/// Converts a decoded Draco mesh into a [`BufferGeometry`], mapping Draco
+/// unique IDs to glTF attribute names via `attributes`.
+#[cfg(feature = "draco")]
+fn draco_mesh_to_geometry(
+    mesh: &draco_core::Mesh,
+    attributes: &DracoAttributes,
+) -> Result<BufferGeometry> {
+    let mut geometry = BufferGeometry::new();
+    let num_points = mesh.num_points();
+    for (semantic, unique_id) in attributes {
+        let name = attribute_name(semantic);
+        if geometry.has_attribute(&name) {
+            continue;
+        }
+        let unique_id = u32::try_from(*unique_id).map_err(|_| {
+            LoaderError::InvalidData(format!(
+                "THREE.GLTFLoader: Draco attribute id {unique_id} is out of range."
+            ))
+        })?;
+        let attribute = mesh.attribute_by_unique_id(unique_id).ok_or_else(|| {
+            LoaderError::InvalidData(format!(
+                "THREE.GLTFLoader: Draco attribute {unique_id} ({semantic}) is missing from the bitstream."
+            ))
+        })?;
+        let attribute = draco_point_attribute(attribute, num_points, semantic)?;
+        geometry.set_attribute(&name, attribute);
+    }
+    if mesh.num_faces() > 0 {
+        let mut indices = Vec::with_capacity(mesh.num_faces() * 3);
+        for face in mesh.faces() {
+            for point in face {
+                indices.push(point.0);
+            }
+        }
+        geometry.set_index(IndexArray::U32(BufferAttribute::new(indices, 1)));
+    }
+    Ok(geometry)
+}
+
+/// Reads one Draco point attribute into a three-rs [`Attribute`], preserving
+/// the Draco component type and normalized flag.
+///
+/// `COLOR_*` and `WEIGHTS_0` attributes are forced normalized when stored as
+/// integers, matching three.js `DRACOLoader`: Draco encoders leave the
+/// normalized flag unset for those semantics.
+#[cfg(feature = "draco")]
+fn draco_point_attribute(
+    attribute: &draco_core::PointAttribute,
+    num_points: usize,
+    semantic: &str,
+) -> Result<Attribute> {
+    let components = u32::from(attribute.num_components());
+    let data_type = attribute.data_type();
+    let mut normalized = attribute.normalized();
+    if !normalized
+        && data_type.is_integral()
+        && (semantic.starts_with("COLOR_") || semantic == "WEIGHTS_0")
+    {
+        normalized = true;
+    }
+    let map_err = |error: draco_core::DracoError| {
+        LoaderError::InvalidData(format!(
+            "THREE.GLTFLoader: Draco attribute {semantic} decode failed: {error}"
+        ))
+    };
+    let attribute = match data_type {
+        draco_core::DataType::Float32 => Attribute::F32(BufferAttribute::with_normalized(
+            attribute.read_values::<f32>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Float64 => {
+            let values = attribute.read_values::<f64>(num_points).map_err(map_err)?;
+            Attribute::F32(BufferAttribute::with_normalized(
+                values.iter().map(|&value| value as f32).collect(),
+                components,
+                normalized,
+            ))
+        }
+        draco_core::DataType::Uint8 => Attribute::U8(BufferAttribute::with_normalized(
+            attribute.read_values::<u8>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Uint16 => Attribute::U16(BufferAttribute::with_normalized(
+            attribute.read_values::<u16>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Uint32 => Attribute::U32(BufferAttribute::with_normalized(
+            attribute.read_values::<u32>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Int8 => Attribute::I8(BufferAttribute::with_normalized(
+            attribute.read_values::<i8>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Int16 => Attribute::I16(BufferAttribute::with_normalized(
+            attribute.read_values::<i16>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Int32 => Attribute::I32(BufferAttribute::with_normalized(
+            attribute.read_values::<i32>(num_points).map_err(map_err)?,
+            components,
+            normalized,
+        )),
+        draco_core::DataType::Int64
+        | draco_core::DataType::Uint64
+        | draco_core::DataType::Bool
+        | draco_core::DataType::Invalid => {
+            return Err(LoaderError::UnsupportedFeature(format!(
+                "Draco attribute {semantic} has unsupported data type {data_type:?}"
+            )));
+        }
+    };
+    Ok(attribute)
+}
+
+/// The error returned when a Draco-compressed primitive is encountered
+/// without a registered decoder.
+fn draco_unsupported() -> LoaderError {
+    LoaderError::UnsupportedFeature(format!(
+        "{}: Draco-compressed glTF requires a Draco decoder; set one via GltfLoader::set_draco_decoder or use an uncompressed asset",
+        EXTENSION_KHR_DRACO_MESH_COMPRESSION
+    ))
+}
+
+// ---------------------------------------------------------------------------
 // GltfLoader
 // ---------------------------------------------------------------------------
 
@@ -481,23 +802,70 @@ impl MeshoptDecoder {
 ///     .set_path("assets/models")
 ///     .set_resource_path("assets/models");
 /// ```
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct GltfLoader {
     /// The base path from which the asset is loaded (upstream `path`).
     pub path: PathBuf,
     /// The base path from which dependent resources are loaded (upstream
     /// `resourcePath`). When empty, derived from the asset URL.
     pub resource_path: PathBuf,
-    /// The Draco decoder hook, if registered.
+    /// The Draco decoder hook. Installed by default with the `draco` feature.
     pub draco_decoder: Option<DracoDecoder>,
     /// The KTX2 decoder hook, if registered.
     pub ktx2_decoder: Option<Ktx2Decoder>,
-    /// The Meshopt decoder hook, if registered.
+    /// The Meshopt decoder hook. Installed by default with the `meshopt`
+    /// feature.
     pub meshopt_decoder: Option<MeshoptDecoder>,
+}
+
+impl Default for GltfLoader {
+    fn default() -> Self {
+        Self {
+            path: PathBuf::new(),
+            resource_path: PathBuf::new(),
+            draco_decoder: default_draco_decoder(),
+            ktx2_decoder: None,
+            meshopt_decoder: default_meshopt_decoder(),
+        }
+    }
+}
+
+/// The default Draco decoder: the pure-Rust `draco-core`-backed decoder when
+/// the `draco` feature is enabled, otherwise no decoder (compressed assets
+/// report [`LoaderError::UnsupportedFeature`]).
+#[cfg(feature = "draco")]
+fn default_draco_decoder() -> Option<DracoDecoder> {
+    Some(DracoDecoder::new())
+}
+
+/// The default Draco decoder when the `draco` feature is disabled.
+#[cfg(not(feature = "draco"))]
+fn default_draco_decoder() -> Option<DracoDecoder> {
+    None
+}
+
+/// The default Meshopt decoder: the pure-Rust `meshoptimizer`-backed decoder
+/// when the `meshopt` feature is enabled, otherwise no decoder (compressed
+/// assets report [`LoaderError::UnsupportedFeature`]).
+#[cfg(feature = "meshopt")]
+fn default_meshopt_decoder() -> Option<MeshoptDecoder> {
+    Some(MeshoptDecoder::new())
+}
+
+/// The default Meshopt decoder when the `meshopt` feature is disabled.
+#[cfg(not(feature = "meshopt"))]
+fn default_meshopt_decoder() -> Option<MeshoptDecoder> {
+    None
 }
 
 impl GltfLoader {
     /// Creates a new loader with the upstream default configuration.
+    ///
+    /// With the `meshopt` feature (the default) a Meshopt decoder is
+    /// installed, so `EXT_meshopt_compression` assets decode without a setter
+    /// call. With the `draco` feature a Draco decoder is installed likewise.
+    /// Both can be replaced or removed with
+    /// [`GltfLoader::set_meshopt_decoder`] / [`GltfLoader::set_draco_decoder`].
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -2531,11 +2899,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
 
         let mut geometry = BufferGeometry::new();
         if let Some(buffer_view) = primitive.draco_buffer_view {
-            let decoder = self.parser.draco_decoder.as_ref().ok_or_else(|| {
-                LoaderError::UnsupportedFeature(EXTENSION_KHR_DRACO_MESH_COMPRESSION.to_string())
-            })?;
+            let decoder = self
+                .parser
+                .draco_decoder
+                .as_ref()
+                .ok_or_else(draco_unsupported)?;
             let bytes = self.parser.buffer_view_data(buffer_view)?.into_owned();
-            geometry = decoder.decode(&bytes)?;
+            geometry = decoder.decode(&bytes, &primitive.draco_attributes)?;
             self.add_primitive_attributes(&mut geometry, primitive)?;
         } else {
             self.add_primitive_attributes(&mut geometry, primitive)?;
@@ -5922,12 +6292,10 @@ mod tests {
             "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
         });
         let bytes = serde_json::to_vec(&json).unwrap();
-        let error = GltfLoader::new().parse(&bytes).unwrap_err();
-        assert!(matches!(error, LoaderError::UnsupportedFeature(_)));
 
         // With a decoder registered, the hook is invoked.
         let mut loader = GltfLoader::new();
-        let _ = loader.set_draco_decoder(Some(DracoDecoder::new().with_decode_fn(|_| {
+        let _ = loader.set_draco_decoder(Some(DracoDecoder::new().with_decode_fn(|_, _| {
             let mut geometry = BufferGeometry::new();
             geometry.set_attribute(
                 "position",
@@ -5937,6 +6305,50 @@ mod tests {
         })));
         let document = loader.parse(&bytes).unwrap();
         assert_eq!(document.scenes.len(), 1);
+    }
+
+    #[test]
+    fn gltf_draco_without_decoder() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": ["KHR_draco_mesh_compression"],
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "extensions": {
+                    "KHR_draco_mesh_compression": {
+                        "bufferView": 0,
+                        "attributes": { "POSITION": 0 }
+                    }
+                },
+                "mode": 4
+            }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let bytes = serde_json::to_vec(&json).unwrap();
+
+        // Removing the decoder (the default without the `draco` feature)
+        // yields an actionable error instead of a silent failure.
+        let mut loader = GltfLoader::new();
+        let _ = loader.set_draco_decoder(None);
+        let error = loader.parse(&bytes).unwrap_err();
+        match error {
+            LoaderError::UnsupportedFeature(message) => {
+                assert!(message.contains("set_draco_decoder"), "{message}");
+            }
+            other => panic!("expected UnsupportedFeature, got {other:?}"),
+        }
     }
 
     #[test]
@@ -6017,9 +6429,8 @@ mod tests {
             "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
         });
         let bytes = serde_json::to_vec(&json).unwrap();
-        let error = GltfLoader::new().parse(&bytes).unwrap_err();
-        assert!(matches!(error, LoaderError::UnsupportedFeature(_)));
 
+        // A registered decoder overrides the built-in one.
         let mut loader = GltfLoader::new();
         let _ = loader.set_meshopt_decoder(Some(
             MeshoptDecoder::new().with_supported(true).with_decode_fn(
@@ -6028,6 +6439,80 @@ mod tests {
         ));
         let document = loader.parse(&bytes).unwrap();
         assert_eq!(document.scenes.len(), 1);
+    }
+
+    #[test]
+    fn gltf_meshopt_opt_out() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": ["EXT_meshopt_compression"],
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{
+                "buffer": 0, "byteLength": 36,
+                "extensions": {
+                    "EXT_meshopt_compression": {
+                        "buffer": 0, "byteOffset": 0, "byteLength": 36,
+                        "count": 3, "byteStride": 12, "mode": "ATTRIBUTES", "filter": "NONE"
+                    }
+                }
+            }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let bytes = serde_json::to_vec(&json).unwrap();
+
+        // Removing the decoder (the default without the `meshopt` feature)
+        // reports the unsupported extension.
+        let mut loader = GltfLoader::new();
+        let _ = loader.set_meshopt_decoder(None);
+        let error = loader.parse(&bytes).unwrap_err();
+        assert!(matches!(error, LoaderError::UnsupportedFeature(_)));
+    }
+
+    #[cfg(feature = "meshopt")]
+    #[test]
+    fn gltf_meshopt_builtin_rejects_garbage() {
+        // The built-in decoder is installed by default; it must reject data
+        // that is not a valid Meshopt stream instead of failing silently.
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": ["EXT_meshopt_compression"],
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{
+                "buffer": 0, "byteLength": 36,
+                "extensions": {
+                    "EXT_meshopt_compression": {
+                        "buffer": 0, "byteOffset": 0, "byteLength": 36,
+                        "count": 3, "byteStride": 12, "mode": "ATTRIBUTES", "filter": "NONE"
+                    }
+                }
+            }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let bytes = serde_json::to_vec(&json).unwrap();
+        let error = GltfLoader::new().parse(&bytes).unwrap_err();
+        assert!(matches!(error, LoaderError::InvalidData(_)));
     }
 
     // ------------------------------------------------------------------
@@ -6396,7 +6881,7 @@ mod tests {
     #[test]
     fn test_decoder_defaults() {
         let draco = DracoDecoder::new();
-        assert!(draco.decode(&[]).is_err());
+        assert!(draco.decode(&[], &BTreeMap::new()).is_err());
         let ktx2 = Ktx2Decoder::new();
         assert!(ktx2.decode(&[]).is_err());
         let meshopt = MeshoptDecoder::new();

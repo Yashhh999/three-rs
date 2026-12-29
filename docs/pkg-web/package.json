@@ -1,0 +1,29 @@
+{
+  "name": "three-js",
+  "type": "module",
+  "description": "wasm-bindgen NPM bridge exposing three-rs as a drop-in WebGPU engine for JS/TS (Scene, WebGPURenderer, InstancedMesh, Raycaster, ...)",
+  "version": "0.2.0",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yashhh999/three-rs"
+  },
+  "files": [
+    "three_js_bg.wasm",
+    "three_js.js",
+    "three_js.d.ts"
+  ],
+  "main": "three_js.js",
+  "types": "three_js.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ],
+  "keywords": [
+    "3d",
+    "graphics",
+    "wgpu",
+    "threejs",
+    "rendering",
+    "webgpu"
+  ]
+}

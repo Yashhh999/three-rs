@@ -42,6 +42,10 @@ pollster = { workspace = true, optional = true }
 
 [dev-dependencies]
 env_logger = { workspace = true }
+# `rapier_physics` example: a rapier3d rigid-body world (gravity, 2,048 dynamic
+# bodies) synced into an InstancedMesh every physics step. `parallel` enables
+# the rayon-backed island / contact solver.
+rapier3d = { version = "0.36", features = ["parallel"] }
 
 [features]
 # Enables the CUDA sm_89 kernels in three-cuda (RTX 40-series). Without it

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Asset loaders: GLTF (Draco/Meshopt/KTX2 hooks), OBJ, FBX, STL, PLY, HDR, EXR"
+description = "Asset loaders: GLTF (built-in Meshopt/Draco decoders, KTX2 hook), OBJ, FBX, STL, PLY, HDR, EXR"
 keywords.workspace = true
 categories.workspace = true
 
@@ -18,6 +18,8 @@ three-lights = { path = "../three-lights" }
 three-animation = { path = "../three-animation" }
 three-tsl = { path = "../three-tsl" }
 gltf = { workspace = true }
+meshopt-pure = { workspace = true, optional = true }
+draco-core = { workspace = true, optional = true }
 image = { workspace = true }
 exr = { workspace = true, optional = true }
 serde = { workspace = true }
@@ -34,8 +36,17 @@ smallvec = { workspace = true }
 # v0.5.0: modular format loaders. The glTF loader + the shared core (loader,
 # file_loader, cache, image/texture) are on by default; the heavier format
 # loaders are opt-in so a wasm build can ship only what it uses.
-default = ["gltf"]
+# v0.6.0: `meshopt` (pure-Rust EXT/KHR_meshopt_compression decoder) is on by
+# default; `draco` (pure-Rust KHR_draco_mesh_compression decoder) is opt-in.
+default = ["gltf", "meshopt"]
 gltf = []
+meshopt = ["dep:meshopt-pure"]
+draco = [
+    "dep:draco-core",
+    "draco-core/decoder",
+    "draco-core/edgebreaker_valence_decode",
+    "draco-core/legacy_bitstream_decode",
+]
 fbx = []
 obj = []
 stl = []
@@ -45,6 +56,8 @@ exr = ["dep:exr"]
 
 [dev-dependencies]
 env_logger = { workspace = true }
+# The meshopt encoder builds the compressed fixtures in the compression tests.
+meshopt-pure = { workspace = true }
 
 [lints]
 workspace = true
