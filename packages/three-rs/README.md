@@ -64,19 +64,99 @@ new OrbitControls(scene, camera).attach(canvas);       // drag + scroll
 
 ## API
 
+### Core
+
 | Class | Notes |
 | --- | --- |
-| `Scene` | `add`, `add_instanced`, `add_camera`, `add_light`, `set_background`, `mesh_count`, `dispose` |
-| `WebGPURenderer` | `await init(canvas)`, `render(scene, camera)`, `set_size`, `dispose` |
+| `Scene` | `add`, `add_instanced`, `add_camera`, `add_light`, `add_object`, `add_group`, `create_group`, `add_texture`, `set_background`, `set_fog`, `get_object_by_name`, `traverse`, `mesh_count`, `object_count`, `dispose` |
+| `WebGPURenderer` | `await init(canvas)`, `render(scene, camera)`, `render_composed(scene, camera, composer, delta)`, `present()`, `set_size`, `set_clear_color`, `dispose` |
 | `PerspectiveCamera` | `set_fov/aspect/near/far`, `set_position`, `look_at`, `update_projection_matrix` |
-| `BoxGeometry`, `SphereGeometry` | procedural, asset-free |
-| `MeshStandardMaterial` | `set_color` |
-| `Mesh` | `set_position`, `set_scale`, `set_rotation`, `set_instance_count` |
-| `InstancedMesh` | `set_matrices_from_float32_array` (bulk), `count`, `set_position` |
-| `DirectionalLight` | `set_position`, `set_cast_shadow` |
 | `OrbitControls` | `attach(canvas)`, `set_target`, `update` |
 | `GLTFLoader` | `parse(arrayBuffer)` → `Scene` (byte-slice, wasm-safe) |
 | `Raycaster` | `intersect_batch(origins, dirs)` (SAH-BVH, one WASM call), `intersect_ray` |
+
+### Scene hierarchy
+
+| Class | Notes |
+| --- | --- |
+| `Object3D` | `add` (Object3D/Group), `add_mesh`, `add_instanced_mesh`, `add_camera`, `add_light`, `remove`, `traverse(cb)`, `set_position`, `set_rotation`, `set_scale`, `set_scale_uniform`, `set_visible`, `visible`, `look_at`, `set_name`, `name`, `world_position`, `child_count`, `dispose` |
+| `Group` | extends `Object3D` (`ObjectKind::Group`) |
+
+### Geometries
+
+| Class | Notes |
+| --- | --- |
+| `BufferGeometry` | `set_attribute_f32/u32/u16`, `set_index_u32/u16`, `compute_vertex_normals`, `compute_bounding_sphere/box`, `set_draw_range`, `add_group`, `translate`, `rotate_x`, `scale`, `center`, `vertex_count`, `index_count`, `dispose` |
+| `BoxGeometry`, `SphereGeometry` | procedural, asset-free |
+| `PlaneGeometry` | `(width, height, widthSegments?, heightSegments?)` |
+| `CylinderGeometry` | all args optional (Three.js defaults) |
+| `TorusGeometry` | all args optional (Three.js defaults) |
+
+All primitives **extend** `BufferGeometry`, so they inherit the full attribute /
+index surface and are accepted anywhere a `BufferGeometry` is.
+
+### Materials & textures
+
+| Class | Notes |
+| --- | --- |
+| `Material` | base: `set_map`, `set_opacity`, `set_wireframe`, `dispose` |
+| `MeshStandardMaterial` | extends `Material`: `set_color`, `set_roughness`, `set_metalness`, `set_emissive`, `set_emissive_intensity` |
+| `MeshBasicMaterial` | extends `Material`: `set_color` (unlit) |
+| `MeshPhysicalMaterial` | extends `Material`: `set_clearcoat`, `set_transmission`, `set_ior`, `set_thickness`, `set_sheen`, ... |
+| `ShaderMaterial` | extends `Material`: WGSL `set_vertex_shader` / `set_fragment_shader`, `set_uniform_float/int/bool/vec3/vec4/color/mat4`, `set_define` |
+| `Texture` | `set_color_space`, `set_wrap_repeat/clamp`, `set_flip_y`, `set_repeat`, `set_offset`, `set_rotation`, `set_needs_update`, `dispose` |
+| `TextureLoader` | `load_from_bytes(uint8Array)`, `await load_from_url(url)` (fetch + decode) |
+
+`Mesh` / `InstancedMesh` accept **any** geometry × **any** material:
+
+```ts
+const mesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial(0xff0000));
+const glass = new Mesh(new TorusGeometry(0.5, 0.2), new MeshPhysicalMaterial(0xffffff, 0.1, 0.0));
+glass.material; // extends Material
+```
+
+### Lights & shadows
+
+| Class | Notes |
+| --- | --- |
+| `Light` | base: `set_position`, `set_color`, `set_intensity`, `set_cast_shadow`, `cast_shadow`, `dispose` |
+| `DirectionalLight` | extends `Light` |
+| `AmbientLight` | extends `Light` |
+| `PointLight` | extends `Light`: `set_distance`, `set_decay` |
+| `SpotLight` | extends `Light`: `set_angle`, `set_penumbra`, `set_distance`, `set_decay` |
+| `HemisphereLight` | extends `Light`: `set_ground_color` |
+
+`Mesh` / `InstancedMesh` expose `set_receive_shadow` / `receive_shadow` (API
+parity). The renderer honours the light-side `cast_shadow` flag and applies
+shadows to every object (the arena `Object3D` has no per-object receive flag).
+
+### Animation
+
+| Class | Notes |
+| --- | --- |
+| `AnimationClip` | `add_track(name, times, values, value_size)`, `duration`, `track_count`, `name`, `uuid`, `dispose` |
+| `AnimationMixer` | `clip_action(clip)`, `update(dt)`, `set_time`, `time`, `time_scale`, `set_time_scale`, `stop_all_action`, `action_count`, `static with_root(node)`, `dispose` |
+| `AnimationAction` | `play`, `stop`, `reset`, `is_running`, `is_scheduled`, `set_loop(mode, reps)`, `loop_mode`, `repetitions`, `set_effective_weight`, `weight`, `set_effective_time_scale`, `time_scale`, `time`, `set_time`, `set_paused`, `paused`, `set_enabled`, `enabled`, `set_clamp_when_finished`, `clamp_when_finished`, `fade_in`, `fade_out`, `dispose` |
+
+> **Write-back limitation:** `three-animation`'s `PropertyMixer` writes to an
+> internal `bound_value` seam, not the scene graph. The bridge exposes the full
+> mixer / action API, but keyframe tracks do not yet mutate scene objects;
+> wiring `PropertyBinding` to the arena is an engine-side task.
+
+### Post-processing
+
+| Class | Notes |
+| --- | --- |
+| `EffectComposer` | `new EffectComposer(renderer, scene, camera)` (scene render pass at index 0), `add_bloom_pass(strength, radius, threshold)`, `add_output_pass()`, `remove_pass`, `set_pass_enabled`, `pass_count`, `render(delta)`, `set_size`, `set_pixel_ratio`, `dispose` |
+| `UnrealBloomPass` | `new UnrealBloomPass(strength, radius, threshold)`, `set_strength`, `set_radius`, `set_threshold`, `dispose` |
+| `OutputPass` | `new OutputPass()`, `set_tone_mapping(mode)`, `set_output_color_space(srgb)`, `set_exposure`, `dispose` |
+
+```ts
+const composer = new EffectComposer(renderer, scene, camera);
+composer.add_bloom_pass(0.9, 0.5, 0.8);
+composer.add_output_pass();
+renderer.render_composed(scene, camera, composer, delta);
+```
 
 ### Batch methods
 
@@ -104,7 +184,7 @@ The `web` build exports a default `init` — `import init, { … } from "three-r
 
 ### Bundle size
 
-`wasm-opt -Oz` (binaryen 134) shrinks the wasm, and the default features
+`wasm-opt -Oz` (binaryen) shrinks the wasm, and the default features
 (`gltf`, `controls`) ship only the glTF loader — `fbx`/`obj`/`stl`/`ply`/`hdr`/
 `exr` are opt-in Cargo features.
 
@@ -112,6 +192,12 @@ The `web` build exports a default `init` — `import init, { … } from "three-r
 | --- | --- | --- |
 | before `wasm-opt` | 3,062 KB | 927 KB |
 | after `wasm-opt -Oz` | 2,145 KB | 829 KB |
+
+> **v0.8.0 note:** the full JS/TS bridge (scene hierarchy, materials, textures,
+> lights, animation, post-processing) pulls in `three-addons` + `three-animation`
+> + `three-tsl`, which grows the optimized wasm to 4,840 KB raw / 1,871 KB
+> gzipped (`wasm-opt -Oz`, binaryen 130). The engine-side `postprocessing`
+> Cargo feature is reserved for a future opt-out split.
 
 Rebuild + optimize:
 

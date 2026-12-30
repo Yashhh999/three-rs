@@ -3198,12 +3198,15 @@ name = "three-js"
 version = "0.6.0"
 dependencies = [
  "js-sys",
+ "three-addons",
+ "three-animation",
  "three-core",
  "three-geometries",
  "three-lights",
  "three-loaders",
  "three-materials",
  "three-math",
+ "three-tsl",
  "three-wgpu",
  "wasm-bindgen",
  "wasm-bindgen-futures",

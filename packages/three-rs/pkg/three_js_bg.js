@@ -1,87 +1,766 @@
 /**
- * A box geometry.
+ * A handle to one action inside an [`AnimationMixer`] (Three.js
+ * `AnimationAction`). Mutations write through to the mixer's authoritative
+ * copy.
  */
-export class BoxGeometry {
+export class AnimationAction {
+    static __wrap(ptr) {
+        const obj = Object.create(AnimationAction.prototype);
+        obj.__wbg_ptr = ptr;
+        AnimationActionFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
-        BoxGeometryFinalization.unregister(this);
+        AnimationActionFinalization.unregister(this);
         return ptr;
     }
     free() {
         const ptr = this.__destroy_into_raw();
-        wasm.__wbg_boxgeometry_free(ptr, 0);
+        wasm.__wbg_animationaction_free(ptr, 0);
+    }
+    /**
+     * Returns `true` when playback clamps on the last frame.
+     * @returns {boolean}
+     */
+    clamp_when_finished() {
+        const ret = wasm.animationaction_clamp_when_finished(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Frees the action handle (the mixer keeps the authoritative copy until
+     * `dispose`).
+     */
+    dispose() {
+        wasm.animationaction_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Returns `true` when the action is enabled.
+     * @returns {boolean}
+     */
+    enabled() {
+        const ret = wasm.animationaction_enabled(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Starts a fade-in over `duration` seconds.
+     * @param {number} duration
+     */
+    fade_in(duration) {
+        wasm.animationaction_fade_in(this.__wbg_ptr, duration);
+    }
+    /**
+     * Starts a fade-out over `duration` seconds.
+     * @param {number} duration
+     */
+    fade_out(duration) {
+        wasm.animationaction_fade_out(this.__wbg_ptr, duration);
+    }
+    /**
+     * Returns `true` when the action is running.
+     * @returns {boolean}
+     */
+    is_running() {
+        const ret = wasm.animationaction_is_running(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Returns `true` when the action is scheduled on a mixer.
+     * @returns {boolean}
+     */
+    is_scheduled() {
+        const ret = wasm.animationaction_is_scheduled(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The loop mode as a numeric constant.
+     * @returns {number}
+     */
+    loop_mode() {
+        const ret = wasm.animationaction_loop_mode(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Returns `true` when the action is paused.
+     * @returns {boolean}
+     */
+    paused() {
+        const ret = wasm.animationaction_paused(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Starts the action.
+     */
+    play() {
+        wasm.animationaction_play(this.__wbg_ptr);
+    }
+    /**
+     * The number of repetitions.
+     * @returns {number}
+     */
+    repetitions() {
+        const ret = wasm.animationaction_repetitions(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Resets the action to its initial state.
+     */
+    reset() {
+        wasm.animationaction_reset(this.__wbg_ptr);
+    }
+    /**
+     * Sets whether playback pauses on the last frame.
+     * @param {boolean} clamp
+     */
+    set_clamp_when_finished(clamp) {
+        wasm.animationaction_set_clamp_when_finished(this.__wbg_ptr, clamp);
+    }
+    /**
+     * Sets the effective time scale.
+     * @param {number} time_scale
+     */
+    set_effective_time_scale(time_scale) {
+        wasm.animationaction_set_effective_time_scale(this.__wbg_ptr, time_scale);
+    }
+    /**
+     * Sets the effective weight in `[0, 1]`.
+     * @param {number} weight
+     */
+    set_effective_weight(weight) {
+        wasm.animationaction_set_effective_weight(this.__wbg_ptr, weight);
+    }
+    /**
+     * Sets the enabled flag.
+     * @param {boolean} enabled
+     */
+    set_enabled(enabled) {
+        wasm.animationaction_set_enabled(this.__wbg_ptr, enabled);
+    }
+    /**
+     * Sets the loop mode (`2200` once, `2201` repeat, `2202` ping-pong).
+     * @param {number} mode
+     * @param {number} repetitions
+     */
+    set_loop(mode, repetitions) {
+        wasm.animationaction_set_loop(this.__wbg_ptr, mode, repetitions);
+    }
+    /**
+     * Sets the paused flag.
+     * @param {boolean} paused
+     */
+    set_paused(paused) {
+        wasm.animationaction_set_paused(this.__wbg_ptr, paused);
+    }
+    /**
+     * Sets the local action time.
+     * @param {number} time
+     */
+    set_time(time) {
+        wasm.animationaction_set_time(this.__wbg_ptr, time);
+    }
+    /**
+     * Stops the action.
+     */
+    stop() {
+        wasm.animationaction_stop(this.__wbg_ptr);
+    }
+    /**
+     * The local action time in seconds.
+     * @returns {number}
+     */
+    time() {
+        const ret = wasm.animationaction_time(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The effective time scale.
+     * @returns {number}
+     */
+    time_scale() {
+        const ret = wasm.animationaction_time_scale(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The effective weight.
+     * @returns {number}
+     */
+    weight() {
+        const ret = wasm.animationaction_weight(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) AnimationAction.prototype[Symbol.dispose] = AnimationAction.prototype.free;
+
+/**
+ * A reusable set of keyframe tracks (Three.js `AnimationClip`).
+ */
+export class AnimationClip {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        AnimationClipFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_animationclip_free(ptr, 0);
+    }
+    /**
+     * Appends a keyframe track. `value_size` is 1 (number), 3 (color/vector),
+     * 4 (quaternion) or any other vector width.
+     * @param {string} name
+     * @param {Float32Array} times
+     * @param {Float32Array} values
+     * @param {number} value_size
+     */
+    add_track(name, times, values, value_size) {
+        const val2 = +value_size;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.animationclip_add_track(this.__wbg_ptr, ptr0, len0, times, values, val2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Frees the clip.
+     */
+    dispose() {
+        wasm.animationclip_dispose(this.__wbg_ptr);
+    }
+    /**
+     * The clip duration in seconds.
+     * @returns {number}
+     */
+    duration() {
+        const ret = wasm.animationclip_duration(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The clip name.
+     * @returns {string}
+     */
+    name() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.animationclip_name(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Creates an empty clip with the given name.
+     * @param {string} name
+     */
+    constructor(name) {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.animationclip_new(ptr0, len0);
+        this.__wbg_ptr = ret;
+        AnimationClipFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * The number of tracks.
+     * @returns {number}
+     */
+    track_count() {
+        const ret = wasm.animationclip_track_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * The clip UUID (hex string).
+     * @returns {string}
+     */
+    uuid() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.animationclip_uuid(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) AnimationClip.prototype[Symbol.dispose] = AnimationClip.prototype.free;
+
+/**
+ * A player for animations on a scene object (Three.js `AnimationMixer`).
+ */
+export class AnimationMixer {
+    static __wrap(ptr) {
+        const obj = Object.create(AnimationMixer.prototype);
+        obj.__wbg_ptr = ptr;
+        AnimationMixerFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        AnimationMixerFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_animationmixer_free(ptr, 0);
+    }
+    /**
+     * The number of actions ever created.
+     * @returns {number}
+     */
+    action_count() {
+        const ret = wasm.animationmixer_action_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Returns (or creates) the action for `clip`, activated eagerly.
+     * @param {AnimationClip} clip
+     * @returns {AnimationAction}
+     */
+    clip_action(clip) {
+        _assertClass(clip, AnimationClip);
+        const ret = wasm.animationmixer_clip_action(this.__wbg_ptr, clip.__wbg_ptr);
+        return AnimationAction.__wrap(ret);
+    }
+    /**
+     * Frees the mixer (actions are dropped with it).
+     */
+    dispose() {
+        wasm.animationmixer_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Creates a mixer with a null root.
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.animationmixer_new();
+        this.__wbg_ptr = ret;
+        AnimationMixerFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Sets the global mixer to a specific time.
+     * @param {number} time
+     */
+    set_time(time) {
+        wasm.animationmixer_set_time(this.__wbg_ptr, time);
+    }
+    /**
+     * Sets the global time scale.
+     * @param {number} time_scale
+     */
+    set_time_scale(time_scale) {
+        wasm.animationmixer_set_time_scale(this.__wbg_ptr, time_scale);
+    }
+    /**
+     * Deactivates all scheduled actions.
+     */
+    stop_all_action() {
+        wasm.animationmixer_stop_all_action(this.__wbg_ptr);
+    }
+    /**
+     * The global mixer time in seconds.
+     * @returns {number}
+     */
+    time() {
+        const ret = wasm.animationmixer_time(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The global time scale.
+     * @returns {number}
+     */
+    time_scale() {
+        const ret = wasm.animationmixer_time_scale(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Advances the global mixer time and updates the animation.
+     * @param {number} delta_time
+     */
+    update(delta_time) {
+        wasm.animationmixer_update(this.__wbg_ptr, delta_time);
+    }
+    /**
+     * Creates a mixer rooted at an attached node (the property binding root).
+     * @param {Object3D} root
+     * @returns {AnimationMixer}
+     */
+    static with_root(root) {
+        _assertClass(root, Object3D);
+        const ret = wasm.animationmixer_with_root(root.__wbg_ptr_Object3D);
+        return AnimationMixer.__wrap(ret);
+    }
+}
+if (Symbol.dispose) AnimationMixer.prototype[Symbol.dispose] = AnimationMixer.prototype.free;
+
+/**
+ * A custom buffer geometry: upload your own attributes and index buffers.
+ *
+ * ```ts
+ * const geo = new BufferGeometry();
+ * geo.set_attribute_f32("position", new Float32Array([...]), 3);
+ * geo.set_index_u32(new Uint32Array([0, 1, 2]));
+ * geo.compute_vertex_normals();
+ * ```
+ */
+export class BufferGeometry {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_BufferGeometry = 0;
+        BufferGeometryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_BufferGeometry) { throw new TypeError('BufferGeometry: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_buffergeometry_free(ptr, 0);
+    }
+    /**
+     * Adds a draw group (multi-material rendering).
+     * @param {number} start
+     * @param {number} count
+     * @param {number} material_index
+     */
+    add_group(start, count, material_index) {
+        wasm.buffergeometry_add_group(this.__wbg_ptr_BufferGeometry, start, count, material_index);
+    }
+    /**
+     * Centres the geometry on the origin.
+     */
+    center() {
+        wasm.buffergeometry_center(this.__wbg_ptr_BufferGeometry);
+    }
+    /**
+     * Recomputes the bounding box.
+     */
+    compute_bounding_box() {
+        wasm.buffergeometry_compute_bounding_box(this.__wbg_ptr_BufferGeometry);
+    }
+    /**
+     * Recomputes the bounding sphere.
+     */
+    compute_bounding_sphere() {
+        wasm.buffergeometry_compute_bounding_sphere(this.__wbg_ptr_BufferGeometry);
+    }
+    /**
+     * Recomputes vertex normals from the position + index attributes.
+     */
+    compute_vertex_normals() {
+        wasm.buffergeometry_compute_vertex_normals(this.__wbg_ptr_BufferGeometry);
     }
     /**
      * Frees the geometry.
      */
     dispose() {
-        wasm.boxgeometry_dispose(this.__wbg_ptr);
+        wasm.buffergeometry_dispose(this.__wbg_ptr_BufferGeometry);
     }
     /**
-     * Creates a box geometry (width, height, depth).
-     * @param {number} width
-     * @param {number} height
-     * @param {number} depth
+     * The number of indices (0 when non-indexed).
+     * @returns {number}
      */
-    constructor(width, height, depth) {
-        const ret = wasm.boxgeometry_new(width, height, depth);
-        this.__wbg_ptr = ret;
-        BoxGeometryFinalization.register(this, this.__wbg_ptr, this);
-        return this;
-    }
-}
-if (Symbol.dispose) BoxGeometry.prototype[Symbol.dispose] = BoxGeometry.prototype.free;
-
-/**
- * A directional light.
- */
-export class DirectionalLight {
-    __destroy_into_raw() {
-        const ptr = this.__wbg_ptr;
-        this.__wbg_ptr = 0;
-        DirectionalLightFinalization.unregister(this);
-        return ptr;
-    }
-    free() {
-        const ptr = this.__destroy_into_raw();
-        wasm.__wbg_directionallight_free(ptr, 0);
+    index_count() {
+        const ret = wasm.buffergeometry_index_count(this.__wbg_ptr_BufferGeometry);
+        return ret >>> 0;
     }
     /**
-     * Frees the light's arena slot.
+     * Creates an empty buffer geometry.
      */
-    dispose() {
-        wasm.directionallight_dispose(this.__wbg_ptr);
-    }
-    /**
-     * Creates a directional light (`color` is `0xRRGGBB`, intensity ~1).
-     * @param {number} color
-     * @param {number} intensity
-     */
-    constructor(color, intensity) {
-        const ret = wasm.directionallight_new(color, intensity);
-        this.__wbg_ptr = ret;
-        DirectionalLightFinalization.register(this, this.__wbg_ptr, this);
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.buffergeometry_new();
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_BufferGeometry = ret >>> 0;
+        BufferGeometryFinalization.register(this, { __wbg_ptr_BufferGeometry: ret >>> 0 }, this);
         return this;
     }
     /**
-     * Enables/disables shadow casting.
-     * @param {boolean} cast
+     * Rotates the geometry around X by `angle` radians.
+     * @param {number} angle
      */
-    set_cast_shadow(cast) {
-        wasm.directionallight_set_cast_shadow(this.__wbg_ptr, cast);
+    rotate_x(angle) {
+        wasm.buffergeometry_rotate_x(this.__wbg_ptr_BufferGeometry, angle);
     }
     /**
-     * Sets the light position.
+     * Scales the geometry.
      * @param {number} x
      * @param {number} y
      * @param {number} z
      */
-    set_position(x, y, z) {
-        wasm.directionallight_set_position(this.__wbg_ptr, x, y, z);
+    scale(x, y, z) {
+        wasm.buffergeometry_scale(this.__wbg_ptr_BufferGeometry, x, y, z);
+    }
+    /**
+     * Sets a `float32` vertex attribute (`item_size` components per vertex).
+     * @param {string} name
+     * @param {Float32Array} data
+     * @param {number} item_size
+     */
+    set_attribute_f32(name, data, item_size) {
+        const val2 = +item_size;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.buffergeometry_set_attribute_f32(this.__wbg_ptr_BufferGeometry, ptr0, len0, data, val2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets a `uint16` vertex attribute.
+     * @param {string} name
+     * @param {Uint16Array} data
+     * @param {number} item_size
+     */
+    set_attribute_u16(name, data, item_size) {
+        const val2 = +item_size;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.buffergeometry_set_attribute_u16(this.__wbg_ptr_BufferGeometry, ptr0, len0, data, val2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets a `uint32` vertex attribute.
+     * @param {string} name
+     * @param {Uint32Array} data
+     * @param {number} item_size
+     */
+    set_attribute_u32(name, data, item_size) {
+        const val2 = +item_size;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.buffergeometry_set_attribute_u32(this.__wbg_ptr_BufferGeometry, ptr0, len0, data, val2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets the draw range (`count == u32::MAX` means "draw all").
+     * @param {number} start
+     * @param {number} count
+     */
+    set_draw_range(start, count) {
+        wasm.buffergeometry_set_draw_range(this.__wbg_ptr_BufferGeometry, start, count);
+    }
+    /**
+     * Sets the index buffer from a `Uint16Array`.
+     * @param {Uint16Array} data
+     */
+    set_index_u16(data) {
+        const ret = wasm.buffergeometry_set_index_u16(this.__wbg_ptr_BufferGeometry, data);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets the index buffer from a `Uint32Array` (u16/u32 chosen automatically).
+     * @param {Uint32Array} data
+     */
+    set_index_u32(data) {
+        const ret = wasm.buffergeometry_set_index_u32(this.__wbg_ptr_BufferGeometry, data);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Translates the geometry by `(x, y, z)`.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    translate(x, y, z) {
+        wasm.buffergeometry_translate(this.__wbg_ptr_BufferGeometry, x, y, z);
+    }
+    /**
+     * The number of vertices.
+     * @returns {number}
+     */
+    vertex_count() {
+        const ret = wasm.buffergeometry_vertex_count(this.__wbg_ptr_BufferGeometry);
+        return ret >>> 0;
     }
 }
-if (Symbol.dispose) DirectionalLight.prototype[Symbol.dispose] = DirectionalLight.prototype.free;
+if (Symbol.dispose) BufferGeometry.prototype[Symbol.dispose] = BufferGeometry.prototype.free;
+
+/**
+ * A cylinder geometry along the Y axis (extends [`BufferGeometry`]).
+ */
+export class CylinderGeometry extends BufferGeometry {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_CylinderGeometry = 0;
+        const __anc_BufferGeometry = this.__wbg_ptr_BufferGeometry;
+        this.__wbg_ptr_BufferGeometry = 0;
+        if (__anc_BufferGeometry !== 0) wasm.__wbg_buffergeometry_free(__anc_BufferGeometry >>> 0, 1);
+        CylinderGeometryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_CylinderGeometry) { throw new TypeError('CylinderGeometry: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_cylindergeometry_free(ptr, 0);
+    }
+    /**
+     * Creates a cylinder (radiusTop, radiusBottom, height, radialSegments,
+     * heightSegments, openEnded, thetaStart, thetaLength).
+     *
+     * Every argument is optional (Three.js defaults: 1, 1, 1, 32, 1, false,
+     * 0, 2π).
+     * @param {number | null} [radius_top]
+     * @param {number | null} [radius_bottom]
+     * @param {number | null} [height]
+     * @param {number | null} [radial_segments]
+     * @param {number | null} [height_segments]
+     * @param {boolean | null} [open_ended]
+     * @param {number | null} [theta_start]
+     * @param {number | null} [theta_length]
+     */
+    constructor(radius_top, radius_bottom, height, radial_segments, height_segments, open_ended, theta_start, theta_length) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.cylindergeometry_new(isLikeNone(radius_top) ? Number.MAX_SAFE_INTEGER : Math.fround(radius_top), isLikeNone(radius_bottom) ? Number.MAX_SAFE_INTEGER : Math.fround(radius_bottom), isLikeNone(height) ? Number.MAX_SAFE_INTEGER : Math.fround(height), isLikeNone(radial_segments) ? Number.MAX_SAFE_INTEGER : (radial_segments) >>> 0, isLikeNone(height_segments) ? Number.MAX_SAFE_INTEGER : (height_segments) >>> 0, isLikeNone(open_ended) ? 0xFFFFFF : open_ended ? 1 : 0, isLikeNone(theta_start) ? Number.MAX_SAFE_INTEGER : Math.fround(theta_start), isLikeNone(theta_length) ? Number.MAX_SAFE_INTEGER : Math.fround(theta_length));
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_CylinderGeometry = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_cylindergeometry_to_buffergeometry(ret >>> 0) >>> 0;
+        this.__wbg_ptr_BufferGeometry = __wbg_anc_0;
+        CylinderGeometryFinalization.register(this, { __wbg_ptr_CylinderGeometry: ret >>> 0, __wbg_ptr_BufferGeometry: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) CylinderGeometry.prototype[Symbol.dispose] = CylinderGeometry.prototype.free;
+
+/**
+ * A post-processing chain: scene render pass + bloom + output
+ * (Three.js `EffectComposer`).
+ *
+ * ```ts
+ * const composer = new EffectComposer(renderer, scene, camera);
+ * composer.addBloomPass(0.8, 0.4, 0.85);
+ * composer.addOutputPass();
+ * renderer.renderComposed(scene, camera, composer, delta);
+ * ```
+ */
+export class EffectComposer {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        EffectComposerFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_effectcomposer_free(ptr, 0);
+    }
+    /**
+     * Appends an Unreal bloom pass and returns its index.
+     * @param {number} strength
+     * @param {number} radius
+     * @param {number} threshold
+     * @returns {number}
+     */
+    add_bloom_pass(strength, radius, threshold) {
+        const ret = wasm.effectcomposer_add_bloom_pass(this.__wbg_ptr, strength, radius, threshold);
+        return ret >>> 0;
+    }
+    /**
+     * Appends an output (tone mapping + colour space) pass and returns its index.
+     * @returns {number}
+     */
+    add_output_pass() {
+        const ret = wasm.effectcomposer_add_output_pass(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Frees the composer GPU resources.
+     */
+    dispose() {
+        wasm.effectcomposer_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Creates a composer for `renderer`, rendering `scene` with `camera`.
+     *
+     * The scene render pass is inserted at index 0; add bloom / output passes
+     * with [`EffectComposer::add_bloom_pass`] / [`EffectComposer::add_output_pass`].
+     * @param {WebGPURenderer} renderer
+     * @param {Scene} scene
+     * @param {PerspectiveCamera} camera
+     */
+    constructor(renderer, scene, camera) {
+        if (arguments[0] === __wbgSuperSkip) return;
+        _assertClass(renderer, WebGPURenderer);
+        _assertClass(scene, Scene);
+        _assertClass(camera, PerspectiveCamera);
+        const ret = wasm.effectcomposer_new(renderer.__wbg_ptr, scene.__wbg_ptr, camera.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        EffectComposerFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * The number of passes in the chain.
+     * @returns {number}
+     */
+    pass_count() {
+        const ret = wasm.effectcomposer_pass_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Removes the pass at `index`.
+     * @param {number} index
+     */
+    remove_pass(index) {
+        wasm.effectcomposer_remove_pass(this.__wbg_ptr, index);
+    }
+    /**
+     * Runs the pass chain (does not present; use
+     * `renderer.renderComposed` for a full frame).
+     * @param {number} delta
+     */
+    render(delta) {
+        const ret = wasm.effectcomposer_render(this.__wbg_ptr, delta);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Enables/disables the pass at `index`.
+     * @param {number} index
+     * @param {boolean} enabled
+     */
+    set_pass_enabled(index, enabled) {
+        wasm.effectcomposer_set_pass_enabled(this.__wbg_ptr, index, enabled);
+    }
+    /**
+     * Sets the device pixel ratio and resizes.
+     * @param {number} pixel_ratio
+     */
+    set_pixel_ratio(pixel_ratio) {
+        wasm.effectcomposer_set_pixel_ratio(this.__wbg_ptr, pixel_ratio);
+    }
+    /**
+     * Resizes the ping-pong buffers and every pass.
+     * @param {number} width
+     * @param {number} height
+     */
+    set_size(width, height) {
+        wasm.effectcomposer_set_size(this.__wbg_ptr, width, height);
+    }
+}
+if (Symbol.dispose) EffectComposer.prototype[Symbol.dispose] = EffectComposer.prototype.free;
 
 /**
  * glTF loader (byte-slice parse, works on wasm32).
@@ -101,6 +780,7 @@ export class GLTFLoader {
      * Creates a glTF loader.
      */
     constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
         const ret = wasm.gltfloader_new();
         this.__wbg_ptr = ret;
         GLTFLoaderFinalization.register(this, this.__wbg_ptr, this);
@@ -147,34 +827,50 @@ export class InstancedMesh {
         return ret >>> 0;
     }
     /**
-     * Frees the instanced mesh's arena slot.
+     * Frees the instanced mesh's arena slot. A second call is a safe no-op.
      */
     dispose() {
         wasm.instancedmesh_dispose(this.__wbg_ptr);
     }
     /**
-     * Creates an instanced mesh of `count` instances of `geometry`.
-     * @param {BoxGeometry} geometry
-     * @param {MeshStandardMaterial} material
+     * Creates an instanced mesh of `count` instances of any geometry.
+     *
+     * Returns a `JsValue` error when `count * 16` does not fit in memory
+     * instead of aborting the WASM module.
+     * @param {BufferGeometry} geometry
+     * @param {Material} material
      * @param {number} count
      */
     constructor(geometry, material, count) {
-        _assertClass(geometry, BoxGeometry);
-        _assertClass(material, MeshStandardMaterial);
-        const ret = wasm.instancedmesh_new(geometry.__wbg_ptr, material.__wbg_ptr, count);
+        if (arguments[0] === __wbgSuperSkip) return;
+        _assertClass(geometry, BufferGeometry);
+        _assertClass(material, Material);
+        const ret = wasm.instancedmesh_new(geometry.__wbg_ptr_BufferGeometry, material.__wbg_ptr_Material, count);
         this.__wbg_ptr = ret;
         InstancedMeshFinalization.register(this, this.__wbg_ptr, this);
         return this;
     }
     /**
+     * Returns `true` when shadow receiving is enabled.
+     * @returns {boolean}
+     */
+    receive_shadow() {
+        const ret = wasm.instancedmesh_receive_shadow(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * **Zero-bottleneck:** uploads all instance matrices from a single
      * `Float32Array` (16 floats per instance, column-major) in ONE copy.
-     * @param {Float32Array | number[]} data
+     *
+     * Returns a `JsValue` error for oversized arrays instead of panicking WASM
+     * memory; a trailing partial matrix is ignored by `count`.
+     * @param {Float32Array} data
      */
     set_matrices_from_float32_array(data) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        wasm.instancedmesh_set_matrices_from_float32_array(this.__wbg_ptr, ptr0, len0);
+        const ret = wasm.instancedmesh_set_matrices_from_float32_array(this.__wbg_ptr, data);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Positions the whole instanced field.
@@ -185,11 +881,188 @@ export class InstancedMesh {
     set_position(x, y, z) {
         wasm.instancedmesh_set_position(this.__wbg_ptr, x, y, z);
     }
+    /**
+     * Enables/disables shadow receiving (API parity).
+     * @param {boolean} receive
+     */
+    set_receive_shadow(receive) {
+        wasm.instancedmesh_set_receive_shadow(this.__wbg_ptr, receive);
+    }
+    /**
+     * Rotates the instanced field (Euler radians).
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_rotation(x, y, z) {
+        wasm.instancedmesh_set_rotation(this.__wbg_ptr, x, y, z);
+    }
+    /**
+     * Sets a uniform scale.
+     * @param {number} s
+     */
+    set_scale(s) {
+        wasm.instancedmesh_set_scale(this.__wbg_ptr, s);
+    }
+    /**
+     * Sets visibility.
+     * @param {boolean} visible
+     */
+    set_visible(visible) {
+        wasm.instancedmesh_set_visible(this.__wbg_ptr, visible);
+    }
 }
 if (Symbol.dispose) InstancedMesh.prototype[Symbol.dispose] = InstancedMesh.prototype.free;
 
 /**
+ * The light base class (Three.js `Light`).
+ *
+ * Holds the shared [`LightNode`]; the concrete lights extend it and add their
+ * typed parameters.
+ */
+export class Light {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_Light = 0;
+        LightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_Light) { throw new TypeError('Light: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_light_free(ptr, 0);
+    }
+    /**
+     * Returns `true` when the light casts shadows.
+     * @returns {boolean}
+     */
+    cast_shadow() {
+        const ret = wasm.light_cast_shadow(this.__wbg_ptr_Light);
+        return ret !== 0;
+    }
+    /**
+     * Frees the light's arena slot. A second call is a safe no-op.
+     */
+    dispose() {
+        wasm.light_dispose(this.__wbg_ptr_Light);
+    }
+    /**
+     * Creates a default (white ambient) light.
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.light_new();
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_Light = ret >>> 0;
+        LightFinalization.register(this, { __wbg_ptr_Light: ret >>> 0 }, this);
+        return this;
+    }
+    /**
+     * Enables/disables shadow casting.
+     * @param {boolean} cast
+     */
+    set_cast_shadow(cast) {
+        wasm.light_set_cast_shadow(this.__wbg_ptr_Light, cast);
+    }
+    /**
+     * Sets the light colour (`0xRRGGBB`).
+     * @param {number} color
+     */
+    set_color(color) {
+        wasm.light_set_color(this.__wbg_ptr_Light, color);
+    }
+    /**
+     * Sets the light intensity.
+     * @param {number} intensity
+     */
+    set_intensity(intensity) {
+        wasm.light_set_intensity(this.__wbg_ptr_Light, intensity);
+    }
+    /**
+     * Sets the light position.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_position(x, y, z) {
+        wasm.light_set_position(this.__wbg_ptr_Light, x, y, z);
+    }
+}
+if (Symbol.dispose) Light.prototype[Symbol.dispose] = Light.prototype.free;
+
+/**
+ * The material base class (Three.js `Material`).
+ *
+ * Holds the concrete engine material; the subclasses (`MeshStandardMaterial`,
+ * `MeshBasicMaterial`, `MeshPhysicalMaterial`, `ShaderMaterial`) extend it and
+ * add their typed setters.
+ */
+export class Material {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_Material = 0;
+        MaterialFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_Material) { throw new TypeError('Material: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_material_free(ptr, 0);
+    }
+    /**
+     * Frees the material.
+     */
+    dispose() {
+        wasm.material_dispose(this.__wbg_ptr_Material);
+    }
+    /**
+     * Creates a default (white standard) material.
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.material_new();
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_Material = ret >>> 0;
+        MaterialFinalization.register(this, { __wbg_ptr_Material: ret >>> 0 }, this);
+        return this;
+    }
+    /**
+     * Binds a colour map (must be added to the scene first).
+     * @param {Texture} texture
+     */
+    set_map(texture) {
+        _assertClass(texture, Texture);
+        const ret = wasm.material_set_map(this.__wbg_ptr_Material, texture.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets opacity in `[0, 1]` (enables transparency when `< 1`).
+     * @param {number} opacity
+     */
+    set_opacity(opacity) {
+        wasm.material_set_opacity(this.__wbg_ptr_Material, opacity);
+    }
+    /**
+     * Sets wireframe rendering.
+     * @param {boolean} wireframe
+     */
+    set_wireframe(wireframe) {
+        wasm.material_set_wireframe(this.__wbg_ptr_Material, wireframe);
+    }
+}
+if (Symbol.dispose) Material.prototype[Symbol.dispose] = Material.prototype.free;
+
+/**
  * A mesh (geometry + material), added to a scene with `scene.add(mesh)`.
+ *
+ * The constructor accepts any [`BufferGeometry`] (including the procedural
+ * primitives, which extend it) and any [`Material`] (including
+ * `MeshStandardMaterial`, `MeshBasicMaterial`, `MeshPhysicalMaterial` and
+ * `ShaderMaterial`, which extend it).
  */
 export class Mesh {
     __destroy_into_raw() {
@@ -203,23 +1076,41 @@ export class Mesh {
         wasm.__wbg_mesh_free(ptr, 0);
     }
     /**
-     * Frees the mesh's arena slot.
+     * Frees the mesh's arena slot. A second call is a safe no-op.
      */
     dispose() {
         wasm.mesh_dispose(this.__wbg_ptr);
     }
     /**
-     * Creates a mesh from a geometry + material.
-     * @param {BoxGeometry} geometry
-     * @param {MeshStandardMaterial} material
+     * Points the mesh at `(x, y, z)` in world space.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    look_at(x, y, z) {
+        wasm.mesh_look_at(this.__wbg_ptr, x, y, z);
+    }
+    /**
+     * Creates a mesh from any geometry + material.
+     * @param {BufferGeometry} geometry
+     * @param {Material} material
      */
     constructor(geometry, material) {
-        _assertClass(geometry, BoxGeometry);
-        _assertClass(material, MeshStandardMaterial);
-        const ret = wasm.mesh_new(geometry.__wbg_ptr, material.__wbg_ptr);
+        if (arguments[0] === __wbgSuperSkip) return;
+        _assertClass(geometry, BufferGeometry);
+        _assertClass(material, Material);
+        const ret = wasm.mesh_new(geometry.__wbg_ptr_BufferGeometry, material.__wbg_ptr_Material);
         this.__wbg_ptr = ret;
         MeshFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Returns `true` when shadow receiving is enabled.
+     * @returns {boolean}
+     */
+    receive_shadow() {
+        const ret = wasm.mesh_receive_shadow(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * Sets the instance count (for instanced rendering).
@@ -229,6 +1120,15 @@ export class Mesh {
         wasm.mesh_set_instance_count(this.__wbg_ptr, count);
     }
     /**
+     * Sets the mesh name.
+     * @param {string} name
+     */
+    set_name(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.mesh_set_name(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Positions the mesh at `(x, y, z)`.
      * @param {number} x
      * @param {number} y
@@ -236,6 +1136,14 @@ export class Mesh {
      */
     set_position(x, y, z) {
         wasm.mesh_set_position(this.__wbg_ptr, x, y, z);
+    }
+    /**
+     * Enables/disables shadow receiving (API parity; the renderer applies
+     * shadows to every object).
+     * @param {boolean} receive
+     */
+    set_receive_shadow(receive) {
+        wasm.mesh_set_receive_shadow(this.__wbg_ptr, receive);
     }
     /**
      * Rotates the mesh (Euler radians).
@@ -253,28 +1161,212 @@ export class Mesh {
     set_scale(s) {
         wasm.mesh_set_scale(this.__wbg_ptr, s);
     }
+    /**
+     * Sets a non-uniform scale.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_scale_xyz(x, y, z) {
+        wasm.mesh_set_scale_xyz(this.__wbg_ptr, x, y, z);
+    }
+    /**
+     * Sets visibility.
+     * @param {boolean} visible
+     */
+    set_visible(visible) {
+        wasm.mesh_set_visible(this.__wbg_ptr, visible);
+    }
+    /**
+     * Returns `true` when the mesh is visible.
+     * @returns {boolean}
+     */
+    visible() {
+        const ret = wasm.mesh_visible(this.__wbg_ptr);
+        return ret !== 0;
+    }
 }
 if (Symbol.dispose) Mesh.prototype[Symbol.dispose] = Mesh.prototype.free;
 
 /**
- * A standard PBR material.
+ * An unlit material (extends [`Material`], Three.js `MeshBasicMaterial`).
  */
-export class MeshStandardMaterial {
+export class MeshBasicMaterial extends Material {
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
+        this.__wbg_ptr_MeshBasicMaterial = 0;
+        const __anc_Material = this.__wbg_ptr_Material;
+        this.__wbg_ptr_Material = 0;
+        if (__anc_Material !== 0) wasm.__wbg_material_free(__anc_Material >>> 0, 1);
+        MeshBasicMaterialFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_MeshBasicMaterial) { throw new TypeError('MeshBasicMaterial: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_meshbasicmaterial_free(ptr, 0);
+    }
+    /**
+     * Creates a basic material (`color` is `0xRRGGBB`).
+     * @param {number} color
+     */
+    constructor(color) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.meshbasicmaterial_new(color);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_MeshBasicMaterial = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_meshbasicmaterial_to_material(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Material = __wbg_anc_0;
+        MeshBasicMaterialFinalization.register(this, { __wbg_ptr_MeshBasicMaterial: ret >>> 0, __wbg_ptr_Material: __wbg_anc_0 }, this);
+        return this;
+    }
+    /**
+     * Sets the colour (`0xRRGGBB`).
+     * @param {number} color
+     */
+    set_color(color) {
+        wasm.meshbasicmaterial_set_color(this.__wbg_ptr_MeshBasicMaterial, color);
+    }
+}
+if (Symbol.dispose) MeshBasicMaterial.prototype[Symbol.dispose] = MeshBasicMaterial.prototype.free;
+
+/**
+ * A physically based material with clearcoat / transmission / sheen (extends
+ * [`Material`], Three.js `MeshPhysicalMaterial`).
+ */
+export class MeshPhysicalMaterial extends Material {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_MeshPhysicalMaterial = 0;
+        const __anc_Material = this.__wbg_ptr_Material;
+        this.__wbg_ptr_Material = 0;
+        if (__anc_Material !== 0) wasm.__wbg_material_free(__anc_Material >>> 0, 1);
+        MeshPhysicalMaterialFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_MeshPhysicalMaterial) { throw new TypeError('MeshPhysicalMaterial: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_meshphysicalmaterial_free(ptr, 0);
+    }
+    /**
+     * Creates a physical material (`color` is `0xRRGGBB`).
+     * @param {number} color
+     * @param {number} roughness
+     * @param {number} metalness
+     */
+    constructor(color, roughness, metalness) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.meshphysicalmaterial_new(color, roughness, metalness);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_MeshPhysicalMaterial = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_meshphysicalmaterial_to_material(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Material = __wbg_anc_0;
+        MeshPhysicalMaterialFinalization.register(this, { __wbg_ptr_MeshPhysicalMaterial: ret >>> 0, __wbg_ptr_Material: __wbg_anc_0 }, this);
+        return this;
+    }
+    /**
+     * Sets the clearcoat layer intensity in `[0, 1]`.
+     * @param {number} clearcoat
+     */
+    set_clearcoat(clearcoat) {
+        wasm.meshphysicalmaterial_set_clearcoat(this.__wbg_ptr_MeshPhysicalMaterial, clearcoat);
+    }
+    /**
+     * Sets the clearcoat roughness.
+     * @param {number} roughness
+     */
+    set_clearcoat_roughness(roughness) {
+        wasm.meshphysicalmaterial_set_clearcoat_roughness(this.__wbg_ptr_MeshPhysicalMaterial, roughness);
+    }
+    /**
+     * Sets the colour (`0xRRGGBB`).
+     * @param {number} color
+     */
+    set_color(color) {
+        wasm.meshphysicalmaterial_set_color(this.__wbg_ptr_MeshPhysicalMaterial, color);
+    }
+    /**
+     * Sets the emissive colour (`0xRRGGBB`).
+     * @param {number} color
+     */
+    set_emissive(color) {
+        wasm.meshphysicalmaterial_set_emissive(this.__wbg_ptr_MeshPhysicalMaterial, color);
+    }
+    /**
+     * Sets the emissive intensity.
+     * @param {number} intensity
+     */
+    set_emissive_intensity(intensity) {
+        wasm.meshphysicalmaterial_set_emissive_intensity(this.__wbg_ptr_MeshPhysicalMaterial, intensity);
+    }
+    /**
+     * Sets the index of refraction.
+     * @param {number} ior
+     */
+    set_ior(ior) {
+        wasm.meshphysicalmaterial_set_ior(this.__wbg_ptr_MeshPhysicalMaterial, ior);
+    }
+    /**
+     * Sets metalness in `[0, 1]`.
+     * @param {number} metalness
+     */
+    set_metalness(metalness) {
+        wasm.meshphysicalmaterial_set_metalness(this.__wbg_ptr_MeshPhysicalMaterial, metalness);
+    }
+    /**
+     * Sets roughness in `[0, 1]`.
+     * @param {number} roughness
+     */
+    set_roughness(roughness) {
+        wasm.meshphysicalmaterial_set_roughness(this.__wbg_ptr_MeshPhysicalMaterial, roughness);
+    }
+    /**
+     * Sets the sheen intensity in `[0, 1]`.
+     * @param {number} sheen
+     */
+    set_sheen(sheen) {
+        wasm.meshphysicalmaterial_set_sheen(this.__wbg_ptr_MeshPhysicalMaterial, sheen);
+    }
+    /**
+     * Sets the volume thickness for transmission.
+     * @param {number} thickness
+     */
+    set_thickness(thickness) {
+        wasm.meshphysicalmaterial_set_thickness(this.__wbg_ptr_MeshPhysicalMaterial, thickness);
+    }
+    /**
+     * Sets optical transmission in `[0, 1]` (glass).
+     * @param {number} transmission
+     */
+    set_transmission(transmission) {
+        wasm.meshphysicalmaterial_set_transmission(this.__wbg_ptr_MeshPhysicalMaterial, transmission);
+    }
+}
+if (Symbol.dispose) MeshPhysicalMaterial.prototype[Symbol.dispose] = MeshPhysicalMaterial.prototype.free;
+
+/**
+ * A standard PBR material (extends [`Material`]).
+ */
+export class MeshStandardMaterial extends Material {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_MeshStandardMaterial = 0;
+        const __anc_Material = this.__wbg_ptr_Material;
+        this.__wbg_ptr_Material = 0;
+        if (__anc_Material !== 0) wasm.__wbg_material_free(__anc_Material >>> 0, 1);
         MeshStandardMaterialFinalization.unregister(this);
         return ptr;
     }
     free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_MeshStandardMaterial) { throw new TypeError('MeshStandardMaterial: free cannot be invoked through subclass prototype dispatch'); }
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_meshstandardmaterial_free(ptr, 0);
-    }
-    /**
-     * Frees the material.
-     */
-    dispose() {
-        wasm.meshstandardmaterial_dispose(this.__wbg_ptr);
     }
     /**
      * Creates a material. `color` is `0xRRGGBB`, roughness/metalness in `[0,1]`.
@@ -283,9 +1375,14 @@ export class MeshStandardMaterial {
      * @param {number} metalness
      */
     constructor(color, roughness, metalness) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
         const ret = wasm.meshstandardmaterial_new(color, roughness, metalness);
-        this.__wbg_ptr = ret;
-        MeshStandardMaterialFinalization.register(this, this.__wbg_ptr, this);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_MeshStandardMaterial = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_meshstandardmaterial_to_material(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Material = __wbg_anc_0;
+        MeshStandardMaterialFinalization.register(this, { __wbg_ptr_MeshStandardMaterial: ret >>> 0, __wbg_ptr_Material: __wbg_anc_0 }, this);
         return this;
     }
     /**
@@ -293,10 +1390,263 @@ export class MeshStandardMaterial {
      * @param {number} color
      */
     set_color(color) {
-        wasm.meshstandardmaterial_set_color(this.__wbg_ptr, color);
+        wasm.meshstandardmaterial_set_color(this.__wbg_ptr_MeshStandardMaterial, color);
+    }
+    /**
+     * Sets the emissive colour (`0xRRGGBB`).
+     * @param {number} color
+     */
+    set_emissive(color) {
+        wasm.meshstandardmaterial_set_emissive(this.__wbg_ptr_MeshStandardMaterial, color);
+    }
+    /**
+     * Sets the emissive intensity.
+     * @param {number} intensity
+     */
+    set_emissive_intensity(intensity) {
+        wasm.meshstandardmaterial_set_emissive_intensity(this.__wbg_ptr_MeshStandardMaterial, intensity);
+    }
+    /**
+     * Sets metalness in `[0, 1]`.
+     * @param {number} metalness
+     */
+    set_metalness(metalness) {
+        wasm.meshstandardmaterial_set_metalness(this.__wbg_ptr_MeshStandardMaterial, metalness);
+    }
+    /**
+     * Sets roughness in `[0, 1]`.
+     * @param {number} roughness
+     */
+    set_roughness(roughness) {
+        wasm.meshstandardmaterial_set_roughness(this.__wbg_ptr_MeshStandardMaterial, roughness);
     }
 }
 if (Symbol.dispose) MeshStandardMaterial.prototype[Symbol.dispose] = MeshStandardMaterial.prototype.free;
+
+/**
+ * A plain scene-graph node (Three.js `Object3D`).
+ *
+ * The transform / hierarchy surface is shared with [`Group`] (which extends
+ * this class). Children that are not `Object3D`s (meshes, cameras, lights) are
+ * added with the typed `addMesh` / `addCamera` / `addLight` methods.
+ */
+export class Object3D {
+    static __wrap(ptr) {
+        const obj = Object.create(Object3D.prototype);
+        obj.__wbg_ptr = ptr;
+        obj.__wbg_ptr_Object3D = ptr;
+
+        Object3DFinalization.register(obj, { __wbg_ptr_Object3D: obj.__wbg_ptr_Object3D }, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_Object3D = 0;
+        Object3DFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_Object3D) { throw new TypeError('Object3D: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_object3d_free(ptr, 0);
+    }
+    /**
+     * Adds a [`crate::PerspectiveCamera`] as a child of this node.
+     * @param {PerspectiveCamera} child
+     */
+    add_camera(child) {
+        _assertClass(child, PerspectiveCamera);
+        const ret = wasm.object3d_add_camera(this.__wbg_ptr_Object3D, child.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds `child` (an `Object3D` or `Group`) as a child of this node.
+     * @param {Object3D} child
+     */
+    add(child) {
+        _assertClass(child, Object3D);
+        const ret = wasm.object3d_add(this.__wbg_ptr_Object3D, child.__wbg_ptr_Object3D);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds an [`crate::InstancedMesh`] as a child of this node.
+     * @param {InstancedMesh} child
+     */
+    add_instanced_mesh(child) {
+        _assertClass(child, InstancedMesh);
+        const ret = wasm.object3d_add_instanced_mesh(this.__wbg_ptr_Object3D, child.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds a [`crate::Light`] (any light kind) as a child of this node.
+     * @param {Light} child
+     */
+    add_light(child) {
+        _assertClass(child, Light);
+        const ret = wasm.object3d_add_light(this.__wbg_ptr_Object3D, child.__wbg_ptr_Light);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds a [`crate::Mesh`] as a child of this node.
+     * @param {Mesh} child
+     */
+    add_mesh(child) {
+        _assertClass(child, Mesh);
+        const ret = wasm.object3d_add_mesh(this.__wbg_ptr_Object3D, child.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Returns the number of children.
+     * @returns {number}
+     */
+    child_count() {
+        const ret = wasm.object3d_child_count(this.__wbg_ptr_Object3D);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * Frees the node's arena slot. A second call is a safe no-op.
+     */
+    dispose() {
+        wasm.object3d_dispose(this.__wbg_ptr_Object3D);
+    }
+    /**
+     * Points the node at `(x, y, z)` in world space.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    look_at(x, y, z) {
+        wasm.object3d_look_at(this.__wbg_ptr_Object3D, x, y, z);
+    }
+    /**
+     * Returns the node name.
+     * @returns {string}
+     */
+    name() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.object3d_name(this.__wbg_ptr_Object3D);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Creates an unattached node; add it with `scene.addObject(node)`.
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.object3d_new();
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_Object3D = ret >>> 0;
+        Object3DFinalization.register(this, { __wbg_ptr_Object3D: ret >>> 0 }, this);
+        return this;
+    }
+    /**
+     * Removes this node from its parent (the subtree stays intact).
+     */
+    remove() {
+        wasm.object3d_remove(this.__wbg_ptr_Object3D);
+    }
+    /**
+     * Sets the node name (usable with `scene.getObjectByName`).
+     * @param {string} name
+     */
+    set_name(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.object3d_set_name(this.__wbg_ptr_Object3D, ptr0, len0);
+    }
+    /**
+     * Sets the local position.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_position(x, y, z) {
+        wasm.object3d_set_position(this.__wbg_ptr_Object3D, x, y, z);
+    }
+    /**
+     * Sets the local Euler rotation (radians, XYZ order).
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_rotation(x, y, z) {
+        wasm.object3d_set_rotation(this.__wbg_ptr_Object3D, x, y, z);
+    }
+    /**
+     * Sets a non-uniform local scale.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_scale(x, y, z) {
+        wasm.object3d_set_scale(this.__wbg_ptr_Object3D, x, y, z);
+    }
+    /**
+     * Sets a uniform local scale.
+     * @param {number} s
+     */
+    set_scale_uniform(s) {
+        wasm.object3d_set_scale_uniform(this.__wbg_ptr_Object3D, s);
+    }
+    /**
+     * Sets visibility.
+     * @param {boolean} visible
+     */
+    set_visible(visible) {
+        wasm.object3d_set_visible(this.__wbg_ptr_Object3D, visible);
+    }
+    /**
+     * Visits this node and every descendant depth-first, calling `callback`
+     * with an `Object3D` view of each node (Three.js `traverse`).
+     * @param {Function} callback
+     */
+    traverse(callback) {
+        const ret = wasm.object3d_traverse(this.__wbg_ptr_Object3D, callback);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Returns `true` when the node is visible.
+     * @returns {boolean}
+     */
+    visible() {
+        const ret = wasm.object3d_visible(this.__wbg_ptr_Object3D);
+        return ret !== 0;
+    }
+    /**
+     * Returns the world position as `[x, y, z]`.
+     * @returns {Float32Array}
+     */
+    world_position() {
+        const ret = wasm.object3d_world_position(this.__wbg_ptr_Object3D);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) Object3D.prototype[Symbol.dispose] = Object3D.prototype.free;
 
 /**
  * Simple orbit controls (drag to rotate, wheel to zoom) for a camera.
@@ -331,6 +1681,7 @@ export class OrbitControls {
      * @param {PerspectiveCamera} camera
      */
     constructor(scene, camera) {
+        if (arguments[0] === __wbgSuperSkip) return;
         _assertClass(scene, Scene);
         _assertClass(camera, PerspectiveCamera);
         const ret = wasm.orbitcontrols_new(scene.__wbg_ptr, camera.__wbg_ptr);
@@ -360,6 +1711,62 @@ export class OrbitControls {
 if (Symbol.dispose) OrbitControls.prototype[Symbol.dispose] = OrbitControls.prototype.free;
 
 /**
+ * An output pass (Three.js `OutputPass`): tone mapping + colour-space
+ * conversion, usually the last pass in the chain.
+ */
+export class OutputPass {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OutputPassFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_outputpass_free(ptr, 0);
+    }
+    /**
+     * Frees the pass.
+     */
+    dispose() {
+        wasm.outputpass_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Creates an output pass (no tone mapping, sRGB output, exposure 1).
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.outputpass_new();
+        this.__wbg_ptr = ret;
+        OutputPassFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Sets the tone-mapping exposure multiplier.
+     * @param {number} exposure
+     */
+    set_exposure(exposure) {
+        wasm.outputpass_set_exposure(this.__wbg_ptr, exposure);
+    }
+    /**
+     * Sets the output colour space (`true` = sRGB, `false` = linear).
+     * @param {boolean} srgb
+     */
+    set_output_color_space(srgb) {
+        wasm.outputpass_set_output_color_space(this.__wbg_ptr, srgb);
+    }
+    /**
+     * Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+     * `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+     * @param {number} mode
+     */
+    set_tone_mapping(mode) {
+        wasm.outputpass_set_tone_mapping(this.__wbg_ptr, mode);
+    }
+}
+if (Symbol.dispose) OutputPass.prototype[Symbol.dispose] = OutputPass.prototype.free;
+
+/**
  * A perspective camera.
  */
 export class PerspectiveCamera {
@@ -380,7 +1787,7 @@ export class PerspectiveCamera {
         wasm.__wbg_perspectivecamera_free(ptr, 0);
     }
     /**
-     * Frees the camera's arena slot.
+     * Frees the camera's arena slot. A second call is a safe no-op.
      */
     dispose() {
         wasm.perspectivecamera_dispose(this.__wbg_ptr);
@@ -402,6 +1809,7 @@ export class PerspectiveCamera {
      * @param {number} far
      */
     constructor(fov, aspect, near, far) {
+        if (arguments[0] === __wbgSuperSkip) return;
         const ret = wasm.perspectivecamera_new(fov, aspect, near, far);
         this.__wbg_ptr = ret;
         PerspectiveCameraFinalization.register(this, this.__wbg_ptr, this);
@@ -454,6 +1862,102 @@ export class PerspectiveCamera {
 if (Symbol.dispose) PerspectiveCamera.prototype[Symbol.dispose] = PerspectiveCamera.prototype.free;
 
 /**
+ * A plane geometry facing +Z (extends [`BufferGeometry`]).
+ */
+export class PlaneGeometry extends BufferGeometry {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_PlaneGeometry = 0;
+        const __anc_BufferGeometry = this.__wbg_ptr_BufferGeometry;
+        this.__wbg_ptr_BufferGeometry = 0;
+        if (__anc_BufferGeometry !== 0) wasm.__wbg_buffergeometry_free(__anc_BufferGeometry >>> 0, 1);
+        PlaneGeometryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_PlaneGeometry) { throw new TypeError('PlaneGeometry: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_planegeometry_free(ptr, 0);
+    }
+    /**
+     * Creates a plane geometry (width, height, width/height segments).
+     *
+     * Segment counts default to `1` (Three.js parity).
+     * @param {number} width
+     * @param {number} height
+     * @param {number | null} [width_segments]
+     * @param {number | null} [height_segments]
+     */
+    constructor(width, height, width_segments, height_segments) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.planegeometry_new(width, height, isLikeNone(width_segments) ? Number.MAX_SAFE_INTEGER : (width_segments) >>> 0, isLikeNone(height_segments) ? Number.MAX_SAFE_INTEGER : (height_segments) >>> 0);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_PlaneGeometry = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_planegeometry_to_buffergeometry(ret >>> 0) >>> 0;
+        this.__wbg_ptr_BufferGeometry = __wbg_anc_0;
+        PlaneGeometryFinalization.register(this, { __wbg_ptr_PlaneGeometry: ret >>> 0, __wbg_ptr_BufferGeometry: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) PlaneGeometry.prototype[Symbol.dispose] = PlaneGeometry.prototype.free;
+
+/**
+ * A point light (radiates in all directions from a position).
+ */
+export class PointLight extends Light {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_PointLight = 0;
+        const __anc_Light = this.__wbg_ptr_Light;
+        this.__wbg_ptr_Light = 0;
+        if (__anc_Light !== 0) wasm.__wbg_light_free(__anc_Light >>> 0, 1);
+        PointLightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_PointLight) { throw new TypeError('PointLight: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_pointlight_free(ptr, 0);
+    }
+    /**
+     * Creates a point light (`color` is `0xRRGGBB`, intensity ~1).
+     * @param {number} color
+     * @param {number} intensity
+     * @param {number} distance
+     * @param {number} decay
+     */
+    constructor(color, intensity, distance, decay) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.pointlight_new(color, intensity, distance, decay);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_PointLight = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_pointlight_to_light(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Light = __wbg_anc_0;
+        PointLightFinalization.register(this, { __wbg_ptr_PointLight: ret >>> 0, __wbg_ptr_Light: __wbg_anc_0 }, this);
+        return this;
+    }
+    /**
+     * Sets the decay exponent.
+     * @param {number} decay
+     */
+    set_decay(decay) {
+        wasm.pointlight_set_decay(this.__wbg_ptr_PointLight, decay);
+    }
+    /**
+     * Sets the distance falloff (0 = no cutoff).
+     * @param {number} distance
+     */
+    set_distance(distance) {
+        wasm.pointlight_set_distance(this.__wbg_ptr_PointLight, distance);
+    }
+}
+if (Symbol.dispose) PointLight.prototype[Symbol.dispose] = PointLight.prototype.free;
+
+/**
  * A raycaster with batched BVH intersection.
  */
 export class Raycaster {
@@ -477,51 +1981,39 @@ export class Raycaster {
      * **Zero-bottleneck:** casts `origins.length/3` rays (origins + directions,
      * flat `xyz`) against the scene's BVH and returns one nearest-hit distance
      * per ray (`-1` = no hit), in a single WASM call.
-     * @param {Float32Array | number[]} origins
-     * @param {Float32Array | number[]} dirs
+     *
+     * Returns a `JsValue` error for oversized `Float32Array` inputs instead of
+     * panicking WASM memory.
+     * @param {Float32Array} origins
+     * @param {Float32Array} dirs
      * @returns {Float32Array}
      */
     intersect_batch(origins, dirs) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passArrayF32ToWasm0(origins, wasm.__wbindgen_malloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passArrayF32ToWasm0(dirs, wasm.__wbindgen_malloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
-            throw e;
+        const ret = wasm.raycaster_intersect_batch(this.__wbg_ptr, origins, dirs);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
         }
-        const ret = wasm.raycaster_intersect_batch(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * Single-ray convenience: returns the nearest hit distance or `-1`.
-     * @param {Float32Array | number[]} origin
-     * @param {Float32Array | number[]} dir
+     * @param {Float32Array} origin
+     * @param {Float32Array} dir
      * @returns {number}
      */
     intersect_ray(origin, dir) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passArrayF32ToWasm0(origin, wasm.__wbindgen_malloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passArrayF32ToWasm0(dir, wasm.__wbindgen_malloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
-            throw e;
+        const ret = wasm.raycaster_intersect_ray(this.__wbg_ptr, origin, dir);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
         }
-        const ret = wasm.raycaster_intersect_ray(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
+        return ret[0];
     }
     /**
      * Creates a raycaster for `scene`.
      * @param {Scene} scene
      */
     constructor(scene) {
+        if (arguments[0] === __wbgSuperSkip) return;
         _assertClass(scene, Scene);
         const ret = wasm.raycaster_new(scene.__wbg_ptr);
         this.__wbg_ptr = ret;
@@ -570,6 +2062,14 @@ export class Scene {
         wasm.scene_add(this.__wbg_ptr, mesh.__wbg_ptr);
     }
     /**
+     * Adds a [`Group`] node to the scene root.
+     * @param {Group} group
+     */
+    add_group(group) {
+        _assertClass(group, Group);
+        wasm.scene_add_group(this.__wbg_ptr, group.__wbg_ptr_Group);
+    }
+    /**
      * Adds an [`InstancedMesh`].
      * @param {InstancedMesh} mesh
      */
@@ -578,12 +2078,31 @@ export class Scene {
         wasm.scene_add_instanced(this.__wbg_ptr, mesh.__wbg_ptr);
     }
     /**
-     * Adds a [`DirectionalLight`].
-     * @param {DirectionalLight} light
+     * Adds a [`Light`] (any light kind) to the scene.
+     * @param {Light} light
      */
     add_light(light) {
-        _assertClass(light, DirectionalLight);
-        wasm.scene_add_light(this.__wbg_ptr, light.__wbg_ptr);
+        _assertClass(light, Light);
+        wasm.scene_add_light(this.__wbg_ptr, light.__wbg_ptr_Light);
+    }
+    /**
+     * Adds an [`Object3D`] node to the scene root.
+     * @param {Object3D} object
+     */
+    add_object(object) {
+        _assertClass(object, Object3D);
+        wasm.scene_add_object(this.__wbg_ptr, object.__wbg_ptr_Object3D);
+    }
+    /**
+     * Adds a [`Texture`] to the scene's texture arena so materials can bind it.
+     * @param {Texture} texture
+     */
+    add_texture(texture) {
+        _assertClass(texture, Texture);
+        const ret = wasm.scene_add_texture(this.__wbg_ptr, texture.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Creates a camera positioned to view the scene (a convenience).
@@ -598,13 +2117,33 @@ export class Scene {
         return PerspectiveCamera.__wrap(ret);
     }
     /**
-     * Frees the whole scene graph (all arena slots).
+     * Creates and attaches an empty [`Group`] (convenience).
+     * @returns {Group}
+     */
+    create_group() {
+        const ret = wasm.scene_create_group(this.__wbg_ptr);
+        return Group.__wrap(ret);
+    }
+    /**
+     * Frees the whole scene graph (all arena slots) and invalidates wrappers.
      */
     dispose() {
         wasm.scene_dispose(this.__wbg_ptr);
     }
     /**
-     * Number of meshes currently in the scene.
+     * Returns the first object in the scene whose name matches
+     * (`getObjectByName`), or `null`.
+     * @param {string} name
+     * @returns {Object3D | undefined}
+     */
+    get_object_by_name(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.scene_get_object_by_name(this.__wbg_ptr, ptr0, len0);
+        return ret === 0 ? undefined : Object3D.__wrap(ret);
+    }
+    /**
+     * Number of live meshes currently in the scene.
      * @returns {number}
      */
     mesh_count() {
@@ -615,10 +2154,19 @@ export class Scene {
      * Creates an empty scene.
      */
     constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
         const ret = wasm.scene_new();
         this.__wbg_ptr = ret;
         SceneFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Number of objects currently in the scene graph.
+     * @returns {number}
+     */
+    object_count() {
+        const ret = wasm.scene_object_count(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * Sets the background colour (`0xRRGGBB`).
@@ -627,28 +2175,225 @@ export class Scene {
     set_background(hex) {
         wasm.scene_set_background(this.__wbg_ptr, hex);
     }
+    /**
+     * Sets linear fog (`color` is `0xRRGGBB`, near/far distances).
+     * @param {number} hex
+     * @param {number} near
+     * @param {number} far
+     */
+    set_fog(hex, near, far) {
+        wasm.scene_set_fog(this.__wbg_ptr, hex, near, far);
+    }
+    /**
+     * Visits every object in the scene depth-first, calling `callback` with an
+     * `Object3D` view of each node.
+     * @param {Function} callback
+     */
+    traverse(callback) {
+        const ret = wasm.scene_traverse(this.__wbg_ptr, callback);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
 }
 if (Symbol.dispose) Scene.prototype[Symbol.dispose] = Scene.prototype.free;
 
 /**
- * A sphere geometry.
+ * A custom-shader material (extends [`Material`], Three.js `ShaderMaterial`).
+ *
+ * Shaders are **WGSL** source strings (the engine has no GLSL frontend);
+ * `projectionMatrix` / `modelViewMatrix` are prepended automatically.
  */
-export class SphereGeometry {
+export class ShaderMaterial extends Material {
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
+        this.__wbg_ptr_ShaderMaterial = 0;
+        const __anc_Material = this.__wbg_ptr_Material;
+        this.__wbg_ptr_Material = 0;
+        if (__anc_Material !== 0) wasm.__wbg_material_free(__anc_Material >>> 0, 1);
+        ShaderMaterialFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_ShaderMaterial) { throw new TypeError('ShaderMaterial: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_shadermaterial_free(ptr, 0);
+    }
+    /**
+     * Creates a shader material from WGSL vertex + fragment sources.
+     * @param {string} vertex_shader
+     * @param {string} fragment_shader
+     */
+    constructor(vertex_shader, fragment_shader) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(vertex_shader, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(fragment_shader, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.shadermaterial_new(ptr0, len0, ptr1, len1);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_ShaderMaterial = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_shadermaterial_to_material(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Material = __wbg_anc_0;
+        ShaderMaterialFinalization.register(this, { __wbg_ptr_ShaderMaterial: ret >>> 0, __wbg_ptr_Material: __wbg_anc_0 }, this);
+        return this;
+    }
+    /**
+     * Adds (or replaces) a `#define` directive.
+     * @param {string} name
+     * @param {string} value
+     */
+    set_define(name, value) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(value, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        wasm.shadermaterial_set_define(this.__wbg_ptr_ShaderMaterial, ptr0, len0, ptr1, len1);
+    }
+    /**
+     * Replaces the fragment shader source.
+     * @param {string} source
+     */
+    set_fragment_shader(source) {
+        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_fragment_shader(this.__wbg_ptr_ShaderMaterial, ptr0, len0);
+    }
+    /**
+     * Sets a `bool` uniform.
+     * @param {string} name
+     * @param {boolean} value
+     */
+    set_uniform_bool(name, value) {
+        const val2 = +value;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_uniform_bool(this.__wbg_ptr_ShaderMaterial, ptr0, len0, val2);
+    }
+    /**
+     * Sets a colour uniform (`0xRRGGBB`).
+     * @param {string} name
+     * @param {number} color
+     */
+    set_uniform_color(name, color) {
+        const val2 = +color;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_uniform_color(this.__wbg_ptr_ShaderMaterial, ptr0, len0, val2);
+    }
+    /**
+     * Sets a `float` uniform (creating it when absent).
+     * @param {string} name
+     * @param {number} value
+     */
+    set_uniform_float(name, value) {
+        const val2 = +value;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_uniform_float(this.__wbg_ptr_ShaderMaterial, ptr0, len0, val2);
+    }
+    /**
+     * Sets an `int` uniform.
+     * @param {string} name
+     * @param {number} value
+     */
+    set_uniform_int(name, value) {
+        const val2 = +value;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_uniform_int(this.__wbg_ptr_ShaderMaterial, ptr0, len0, val2);
+    }
+    /**
+     * Sets a `mat4` uniform from 16 column-major floats.
+     * @param {string} name
+     * @param {Float32Array} data
+     */
+    set_uniform_mat4(name, data) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.shadermaterial_set_uniform_mat4(this.__wbg_ptr_ShaderMaterial, ptr0, len0, data);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets a `vec3` uniform.
+     * @param {string} name
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_uniform_vec3(name, x, y, z) {
+        const val2 = +x;
+        const val3 = +y;
+        const val4 = +z;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_uniform_vec3(this.__wbg_ptr_ShaderMaterial, ptr0, len0, val2, val3, val4);
+    }
+    /**
+     * Sets a `vec4` uniform.
+     * @param {string} name
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     * @param {number} w
+     */
+    set_uniform_vec4(name, x, y, z, w) {
+        const val2 = +x;
+        const val3 = +y;
+        const val4 = +z;
+        const val5 = +w;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_uniform_vec4(this.__wbg_ptr_ShaderMaterial, ptr0, len0, val2, val3, val4, val5);
+    }
+    /**
+     * Replaces the vertex shader source.
+     * @param {string} source
+     */
+    set_vertex_shader(source) {
+        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.shadermaterial_set_vertex_shader(this.__wbg_ptr_ShaderMaterial, ptr0, len0);
+    }
+}
+if (Symbol.dispose) ShaderMaterial.prototype[Symbol.dispose] = ShaderMaterial.prototype.free;
+
+/**
+ * A sphere geometry (extends [`BufferGeometry`]).
+ */
+export class SphereGeometry extends BufferGeometry {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_SphereGeometry = 0;
+        const __anc_BufferGeometry = this.__wbg_ptr_BufferGeometry;
+        this.__wbg_ptr_BufferGeometry = 0;
+        if (__anc_BufferGeometry !== 0) wasm.__wbg_buffergeometry_free(__anc_BufferGeometry >>> 0, 1);
         SphereGeometryFinalization.unregister(this);
         return ptr;
     }
     free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_SphereGeometry) { throw new TypeError('SphereGeometry: free cannot be invoked through subclass prototype dispatch'); }
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_spheregeometry_free(ptr, 0);
-    }
-    /**
-     * Frees the geometry.
-     */
-    dispose() {
-        wasm.spheregeometry_dispose(this.__wbg_ptr);
     }
     /**
      * Creates a sphere geometry (radius, width/height segments).
@@ -657,13 +2402,370 @@ export class SphereGeometry {
      * @param {number} height_segments
      */
     constructor(radius, width_segments, height_segments) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
         const ret = wasm.spheregeometry_new(radius, width_segments, height_segments);
-        this.__wbg_ptr = ret;
-        SphereGeometryFinalization.register(this, this.__wbg_ptr, this);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_SphereGeometry = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_spheregeometry_to_buffergeometry(ret >>> 0) >>> 0;
+        this.__wbg_ptr_BufferGeometry = __wbg_anc_0;
+        SphereGeometryFinalization.register(this, { __wbg_ptr_SphereGeometry: ret >>> 0, __wbg_ptr_BufferGeometry: __wbg_anc_0 }, this);
         return this;
     }
 }
 if (Symbol.dispose) SphereGeometry.prototype[Symbol.dispose] = SphereGeometry.prototype.free;
+
+/**
+ * A spotlight (a directional cone from a position).
+ */
+export class SpotLight extends Light {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_SpotLight = 0;
+        const __anc_Light = this.__wbg_ptr_Light;
+        this.__wbg_ptr_Light = 0;
+        if (__anc_Light !== 0) wasm.__wbg_light_free(__anc_Light >>> 0, 1);
+        SpotLightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_SpotLight) { throw new TypeError('SpotLight: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_spotlight_free(ptr, 0);
+    }
+    /**
+     * Creates a spotlight (`color` is `0xRRGGBB`, intensity ~1,
+     * `angle` in radians, `penumbra` in `[0, 1]`).
+     * @param {number} color
+     * @param {number} intensity
+     * @param {number} angle
+     * @param {number} penumbra
+     * @param {number} distance
+     * @param {number} decay
+     */
+    constructor(color, intensity, angle, penumbra, distance, decay) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.spotlight_new(color, intensity, angle, penumbra, distance, decay);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_SpotLight = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_spotlight_to_light(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Light = __wbg_anc_0;
+        SpotLightFinalization.register(this, { __wbg_ptr_SpotLight: ret >>> 0, __wbg_ptr_Light: __wbg_anc_0 }, this);
+        return this;
+    }
+    /**
+     * Sets the cone half-angle in radians.
+     * @param {number} angle
+     */
+    set_angle(angle) {
+        wasm.spotlight_set_angle(this.__wbg_ptr_SpotLight, angle);
+    }
+    /**
+     * Sets the decay exponent.
+     * @param {number} decay
+     */
+    set_decay(decay) {
+        wasm.spotlight_set_decay(this.__wbg_ptr_SpotLight, decay);
+    }
+    /**
+     * Sets the distance falloff (0 = no cutoff).
+     * @param {number} distance
+     */
+    set_distance(distance) {
+        wasm.spotlight_set_distance(this.__wbg_ptr_SpotLight, distance);
+    }
+    /**
+     * Sets the edge softness in `[0, 1]`.
+     * @param {number} penumbra
+     */
+    set_penumbra(penumbra) {
+        wasm.spotlight_set_penumbra(this.__wbg_ptr_SpotLight, penumbra);
+    }
+}
+if (Symbol.dispose) SpotLight.prototype[Symbol.dispose] = SpotLight.prototype.free;
+
+/**
+ * A GPU texture resource. Add it to a scene with `scene.addTexture(texture)`
+ * before binding it to a material.
+ */
+export class Texture {
+    static __wrap(ptr) {
+        const obj = Object.create(Texture.prototype);
+        obj.__wbg_ptr = ptr;
+        TextureFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        TextureFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_texture_free(ptr, 0);
+    }
+    /**
+     * Frees the texture (and detaches it from its scene).
+     */
+    dispose() {
+        wasm.texture_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Returns the texture name.
+     * @returns {string}
+     */
+    name() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.texture_name(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Creates an empty texture (no pixel data).
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.texture_new();
+        this.__wbg_ptr = ret;
+        TextureFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Marks the texture as sRGB (colour maps) or linear (data maps).
+     * @param {boolean} srgb
+     */
+    set_color_space(srgb) {
+        wasm.texture_set_color_space(this.__wbg_ptr, srgb);
+    }
+    /**
+     * Sets the vertical flip flag.
+     * @param {boolean} flip
+     */
+    set_flip_y(flip) {
+        wasm.texture_set_flip_y(this.__wbg_ptr, flip);
+    }
+    /**
+     * Sets the texture name.
+     * @param {string} name
+     */
+    set_name(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.texture_set_name(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * Flags the texture for re-upload (call after mutating pixel data).
+     */
+    set_needs_update() {
+        wasm.texture_set_needs_update(this.__wbg_ptr);
+    }
+    /**
+     * Sets the UV offset.
+     * @param {number} x
+     * @param {number} y
+     */
+    set_offset(x, y) {
+        wasm.texture_set_offset(this.__wbg_ptr, x, y);
+    }
+    /**
+     * Sets the repeat factors.
+     * @param {number} x
+     * @param {number} y
+     */
+    set_repeat(x, y) {
+        wasm.texture_set_repeat(this.__wbg_ptr, x, y);
+    }
+    /**
+     * Sets the UV rotation in radians.
+     * @param {number} angle
+     */
+    set_rotation(angle) {
+        wasm.texture_set_rotation(this.__wbg_ptr, angle);
+    }
+    /**
+     * Sets clamp-to-edge wrapping on both axes.
+     */
+    set_wrap_clamp() {
+        wasm.texture_set_wrap_clamp(this.__wbg_ptr);
+    }
+    /**
+     * Sets repeat wrapping on both axes.
+     */
+    set_wrap_repeat() {
+        wasm.texture_set_wrap_repeat(this.__wbg_ptr);
+    }
+}
+if (Symbol.dispose) Texture.prototype[Symbol.dispose] = Texture.prototype.free;
+
+/**
+ * Loads image bytes / URLs into [`Texture`] resources (Three.js `TextureLoader`).
+ */
+export class TextureLoader {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        TextureLoaderFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_textureloader_free(ptr, 0);
+    }
+    /**
+     * Frees the loader.
+     */
+    dispose() {
+        wasm.textureloader_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Decodes image bytes (PNG / JPEG / ...) into a texture.
+     * @param {Uint8Array | number[]} data
+     * @returns {Texture}
+     */
+    load_from_bytes(data) {
+        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.textureloader_load_from_bytes(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Texture.__wrap(ret[0]);
+    }
+    /**
+     * Fetches `url` and decodes it into a texture (async).
+     * @param {string} url
+     * @returns {Promise<Texture>}
+     */
+    load_from_url(url) {
+        const ptr0 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.textureloader_load_from_url(this.__wbg_ptr, ptr0, len0);
+        return ret;
+    }
+    /**
+     * Creates a texture loader.
+     */
+    constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.textureloader_new();
+        this.__wbg_ptr = ret;
+        TextureLoaderFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) TextureLoader.prototype[Symbol.dispose] = TextureLoader.prototype.free;
+
+/**
+ * A torus geometry (extends [`BufferGeometry`]).
+ */
+export class TorusGeometry extends BufferGeometry {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_TorusGeometry = 0;
+        const __anc_BufferGeometry = this.__wbg_ptr_BufferGeometry;
+        this.__wbg_ptr_BufferGeometry = 0;
+        if (__anc_BufferGeometry !== 0) wasm.__wbg_buffergeometry_free(__anc_BufferGeometry >>> 0, 1);
+        TorusGeometryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_TorusGeometry) { throw new TypeError('TorusGeometry: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_torusgeometry_free(ptr, 0);
+    }
+    /**
+     * Creates a torus (radius, tube, radialSegments, tubularSegments, arc).
+     *
+     * Every argument is optional (Three.js defaults: 1, 0.4, 12, 48, 2π).
+     * @param {number | null} [radius]
+     * @param {number | null} [tube]
+     * @param {number | null} [radial_segments]
+     * @param {number | null} [tubular_segments]
+     * @param {number | null} [arc]
+     */
+    constructor(radius, tube, radial_segments, tubular_segments, arc) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.torusgeometry_new(isLikeNone(radius) ? Number.MAX_SAFE_INTEGER : Math.fround(radius), isLikeNone(tube) ? Number.MAX_SAFE_INTEGER : Math.fround(tube), isLikeNone(radial_segments) ? Number.MAX_SAFE_INTEGER : (radial_segments) >>> 0, isLikeNone(tubular_segments) ? Number.MAX_SAFE_INTEGER : (tubular_segments) >>> 0, isLikeNone(arc) ? Number.MAX_SAFE_INTEGER : Math.fround(arc));
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_TorusGeometry = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_torusgeometry_to_buffergeometry(ret >>> 0) >>> 0;
+        this.__wbg_ptr_BufferGeometry = __wbg_anc_0;
+        TorusGeometryFinalization.register(this, { __wbg_ptr_TorusGeometry: ret >>> 0, __wbg_ptr_BufferGeometry: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) TorusGeometry.prototype[Symbol.dispose] = TorusGeometry.prototype.free;
+
+/**
+ * A bloom pass (Three.js `UnrealBloomPass`). Add it to an
+ * [`EffectComposer`] with `composer.addPass(pass)` or use
+ * `composer.addBloomPass(...)`.
+ */
+export class UnrealBloomPass {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        UnrealBloomPassFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_unrealbloompass_free(ptr, 0);
+    }
+    /**
+     * Frees the pass.
+     */
+    dispose() {
+        wasm.unrealbloompass_dispose(this.__wbg_ptr);
+    }
+    /**
+     * Creates a bloom pass (`strength` ~1, `radius` in `[0, 1]`,
+     * `threshold` is the luminance cutoff).
+     * @param {number} strength
+     * @param {number} radius
+     * @param {number} threshold
+     */
+    constructor(strength, radius, threshold) {
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.unrealbloompass_new(strength, radius, threshold);
+        this.__wbg_ptr = ret;
+        UnrealBloomPassFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Sets the bloom radius in `[0, 1]`.
+     * @param {number} radius
+     */
+    set_radius(radius) {
+        wasm.unrealbloompass_set_radius(this.__wbg_ptr, radius);
+    }
+    /**
+     * Sets the bloom strength.
+     * @param {number} strength
+     */
+    set_strength(strength) {
+        wasm.unrealbloompass_set_strength(this.__wbg_ptr, strength);
+    }
+    /**
+     * Sets the luminance threshold.
+     * @param {number} threshold
+     */
+    set_threshold(threshold) {
+        wasm.unrealbloompass_set_threshold(this.__wbg_ptr, threshold);
+    }
+}
+if (Symbol.dispose) UnrealBloomPass.prototype[Symbol.dispose] = UnrealBloomPass.prototype.free;
 
 /**
  * The WebGPU renderer. `await renderer.init(canvas)` then `render(scene, camera)`.
@@ -707,10 +2809,38 @@ export class WebGPURenderer {
      * Creates a renderer (call `await init(canvas)` before rendering).
      */
     constructor() {
+        if (arguments[0] === __wbgSuperSkip) return;
         const ret = wasm.webgpurenderer_new();
         this.__wbg_ptr = ret;
         WebGPURendererFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Presents the current offscreen render target to the canvas (pair with
+     * `composer.render(delta)` for manual post-processing loops).
+     */
+    present() {
+        const ret = wasm.webgpurenderer_present(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Renders `scene` through `composer` (post-processing) and presents the
+     * composed frame to the canvas.
+     * @param {Scene} scene
+     * @param {PerspectiveCamera} camera
+     * @param {EffectComposer} composer
+     * @param {number} delta
+     */
+    render_composed(scene, camera, composer, delta) {
+        _assertClass(scene, Scene);
+        _assertClass(camera, PerspectiveCamera);
+        _assertClass(composer, EffectComposer);
+        const ret = wasm.webgpurenderer_render_composed(this.__wbg_ptr, scene.__wbg_ptr, camera.__wbg_ptr, composer.__wbg_ptr, delta);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Renders `scene` with `camera` and presents to the canvas.
@@ -724,6 +2854,14 @@ export class WebGPURenderer {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * Sets the clear colour (`0xRRGGBB`) and alpha.
+     * @param {number} hex
+     * @param {number} alpha
+     */
+    set_clear_color(hex, alpha) {
+        wasm.webgpurenderer_set_clear_color(this.__wbg_ptr, hex, alpha);
     }
     /**
      * Resizes the drawing buffer (call on window resize).
@@ -743,6 +2881,213 @@ export class WebGPURenderer {
     }
 }
 if (Symbol.dispose) WebGPURenderer.prototype[Symbol.dispose] = WebGPURenderer.prototype.free;
+
+/**
+ * An ambient light (uniform, unlit fill).
+ */
+export class AmbientLight extends Light {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_AmbientLight = 0;
+        const __anc_Light = this.__wbg_ptr_Light;
+        this.__wbg_ptr_Light = 0;
+        if (__anc_Light !== 0) wasm.__wbg_light_free(__anc_Light >>> 0, 1);
+        AmbientLightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_AmbientLight) { throw new TypeError('AmbientLight: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_ambientlight_free(ptr, 0);
+    }
+    /**
+     * Creates an ambient light (`color` is `0xRRGGBB`, intensity ~1).
+     * @param {number} color
+     * @param {number} intensity
+     */
+    constructor(color, intensity) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.ambientlight_new(color, intensity);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_AmbientLight = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_ambientlight_to_light(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Light = __wbg_anc_0;
+        AmbientLightFinalization.register(this, { __wbg_ptr_AmbientLight: ret >>> 0, __wbg_ptr_Light: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) AmbientLight.prototype[Symbol.dispose] = AmbientLight.prototype.free;
+
+/**
+ * A box geometry (extends [`BufferGeometry`]).
+ */
+export class BoxGeometry extends BufferGeometry {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_BoxGeometry = 0;
+        const __anc_BufferGeometry = this.__wbg_ptr_BufferGeometry;
+        this.__wbg_ptr_BufferGeometry = 0;
+        if (__anc_BufferGeometry !== 0) wasm.__wbg_buffergeometry_free(__anc_BufferGeometry >>> 0, 1);
+        BoxGeometryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_BoxGeometry) { throw new TypeError('BoxGeometry: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_boxgeometry_free(ptr, 0);
+    }
+    /**
+     * Creates a box geometry (width, height, depth).
+     * @param {number} width
+     * @param {number} height
+     * @param {number} depth
+     */
+    constructor(width, height, depth) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.boxgeometry_new(width, height, depth);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_BoxGeometry = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_boxgeometry_to_buffergeometry(ret >>> 0) >>> 0;
+        this.__wbg_ptr_BufferGeometry = __wbg_anc_0;
+        BoxGeometryFinalization.register(this, { __wbg_ptr_BoxGeometry: ret >>> 0, __wbg_ptr_BufferGeometry: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) BoxGeometry.prototype[Symbol.dispose] = BoxGeometry.prototype.free;
+
+/**
+ * A directional light (parallel rays from a direction).
+ */
+export class DirectionalLight extends Light {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_DirectionalLight = 0;
+        const __anc_Light = this.__wbg_ptr_Light;
+        this.__wbg_ptr_Light = 0;
+        if (__anc_Light !== 0) wasm.__wbg_light_free(__anc_Light >>> 0, 1);
+        DirectionalLightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_DirectionalLight) { throw new TypeError('DirectionalLight: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_directionallight_free(ptr, 0);
+    }
+    /**
+     * Creates a directional light (`color` is `0xRRGGBB`, intensity ~1).
+     * @param {number} color
+     * @param {number} intensity
+     */
+    constructor(color, intensity) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.directionallight_new(color, intensity);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_DirectionalLight = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_directionallight_to_light(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Light = __wbg_anc_0;
+        DirectionalLightFinalization.register(this, { __wbg_ptr_DirectionalLight: ret >>> 0, __wbg_ptr_Light: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) DirectionalLight.prototype[Symbol.dispose] = DirectionalLight.prototype.free;
+
+/**
+ * A grouping node (Three.js `Group`, extends [`Object3D`]).
+ */
+export class Group extends Object3D {
+    static __wrap(ptr) {
+        const obj = Object.create(Group.prototype);
+        obj.__wbg_ptr = ptr;
+        obj.__wbg_ptr_Group = ptr;
+        const __wbg_anc_0 = wasm.__wbg_upcast_group_to_object3d(ptr) >>> 0;
+        obj.__wbg_ptr_Object3D = __wbg_anc_0;
+
+        GroupFinalization.register(obj, { __wbg_ptr_Group: obj.__wbg_ptr_Group, __wbg_ptr_Object3D: obj.__wbg_ptr_Object3D }, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_Group = 0;
+        const __anc_Object3D = this.__wbg_ptr_Object3D;
+        this.__wbg_ptr_Object3D = 0;
+        if (__anc_Object3D !== 0) wasm.__wbg_object3d_free(__anc_Object3D >>> 0, 1);
+        GroupFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_Group) { throw new TypeError('Group: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_group_free(ptr, 0);
+    }
+    /**
+     * Creates an unattached group; add it with `scene.addGroup(group)`.
+     */
+    constructor() {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.group_new();
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_Group = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_group_to_object3d(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Object3D = __wbg_anc_0;
+        GroupFinalization.register(this, { __wbg_ptr_Group: ret >>> 0, __wbg_ptr_Object3D: __wbg_anc_0 }, this);
+        return this;
+    }
+}
+if (Symbol.dispose) Group.prototype[Symbol.dispose] = Group.prototype.free;
+
+/**
+ * A hemisphere light (sky / ground gradient).
+ */
+export class HemisphereLight extends Light {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        this.__wbg_ptr_HemisphereLight = 0;
+        const __anc_Light = this.__wbg_ptr_Light;
+        this.__wbg_ptr_Light = 0;
+        if (__anc_Light !== 0) wasm.__wbg_light_free(__anc_Light >>> 0, 1);
+        HemisphereLightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        if (this.__wbg_ptr !== this.__wbg_ptr_HemisphereLight) { throw new TypeError('HemisphereLight: free cannot be invoked through subclass prototype dispatch'); }
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_hemispherelight_free(ptr, 0);
+    }
+    /**
+     * Creates a hemisphere light (`sky_color` / `ground_color` are `0xRRGGBB`).
+     * @param {number} sky_color
+     * @param {number} ground_color
+     * @param {number} intensity
+     */
+    constructor(sky_color, ground_color, intensity) {
+        super(__wbgSuperSkip);
+        if (arguments[0] === __wbgSuperSkip) return;
+        const ret = wasm.hemispherelight_new(sky_color, ground_color, intensity);
+        this.__wbg_ptr = ret >>> 0;
+        this.__wbg_ptr_HemisphereLight = ret >>> 0;
+        const __wbg_anc_0 = wasm.__wbg_upcast_hemispherelight_to_light(ret >>> 0) >>> 0;
+        this.__wbg_ptr_Light = __wbg_anc_0;
+        HemisphereLightFinalization.register(this, { __wbg_ptr_HemisphereLight: ret >>> 0, __wbg_ptr_Light: __wbg_anc_0 }, this);
+        return this;
+    }
+    /**
+     * Sets the ground colour (`0xRRGGBB`).
+     * @param {number} color
+     */
+    set_ground_color(color) {
+        wasm.hemispherelight_set_ground_color(this.__wbg_ptr_HemisphereLight, color);
+    }
+}
+if (Symbol.dispose) HemisphereLight.prototype[Symbol.dispose] = HemisphereLight.prototype.free;
 export function __wbg_Error_562e9416b3d784fb(arg0, arg1) {
     const ret = Error(getStringFromWasm0(arg0, arg1));
     return ret;
@@ -754,6 +3099,11 @@ export function __wbg_Window_2eea0e8c11667edf(arg0) {
 export function __wbg_WorkerGlobalScope_3c7dac1200510f9e(arg0) {
     const ret = arg0.WorkerGlobalScope;
     return ret;
+}
+export function __wbg___wbindgen_boolean_get_7ad5fa40acd34b97(arg0) {
+    const v = arg0;
+    const ret = typeof(v) === 'boolean' ? v : undefined;
+    return isLikeNone(ret) ? 0xFFFFFF : ret ? 1 : 0;
 }
 export function __wbg___wbindgen_debug_string_dc1dadd35b3e7e2d(arg0, arg1) {
     const ret = debugString(arg1);
@@ -778,6 +3128,12 @@ export function __wbg___wbindgen_is_undefined_d7900680c4b516fa(arg0) {
     const ret = arg0 === undefined;
     return ret;
 }
+export function __wbg___wbindgen_number_get_b43464d9a51bf96f(arg0, arg1) {
+    const obj = arg1;
+    const ret = typeof(obj) === 'number' ? obj : undefined;
+    getDataViewMemory0().setFloat64((arg0 >>> 0) + 8 * 1, isLikeNone(ret) ? 0 : ret, true);
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, !isLikeNone(ret), true);
+}
 export function __wbg___wbindgen_string_get_79aced79d7fa0b56(arg0, arg1) {
     const obj = arg1;
     const ret = typeof(obj) === 'string' ? obj : undefined;
@@ -792,19 +3148,162 @@ export function __wbg___wbindgen_throw_a69a1cfc42edeaa0(arg0, arg1) {
 export function __wbg__wbg_cb_unref_9baf4a35d4541521(arg0) {
     arg0._wbg_cb_unref();
 }
+export function __wbg_activeTexture_3e12ac38c611238f(arg0, arg1) {
+    arg0.activeTexture(arg1 >>> 0);
+}
+export function __wbg_activeTexture_5a374be44c2d9f31(arg0, arg1) {
+    arg0.activeTexture(arg1 >>> 0);
+}
 export function __wbg_addEventListener_a409fe8fd88372b4() { return handleError(function (arg0, arg1, arg2, arg3) {
     arg0.addEventListener(getStringFromWasm0(arg1, arg2), arg3);
 }, arguments); }
+export function __wbg_arrayBuffer_426679e2462fec27() { return handleError(function (arg0) {
+    const ret = arg0.arrayBuffer();
+    return ret;
+}, arguments); }
+export function __wbg_attachShader_1186799d96a9bb74(arg0, arg1, arg2) {
+    arg0.attachShader(arg1, arg2);
+}
+export function __wbg_attachShader_d664ca32e5767d3b(arg0, arg1, arg2) {
+    arg0.attachShader(arg1, arg2);
+}
+export function __wbg_beginQuery_8a395b848deae06f(arg0, arg1, arg2) {
+    arg0.beginQuery(arg1 >>> 0, arg2);
+}
 export function __wbg_beginRenderPass_42a259ff4e5eca67() { return handleError(function (arg0, arg1) {
     const ret = arg0.beginRenderPass(arg1);
     return ret;
 }, arguments); }
+export function __wbg_bindAttribLocation_989577b52f19abe4(arg0, arg1, arg2, arg3, arg4) {
+    arg0.bindAttribLocation(arg1, arg2 >>> 0, getStringFromWasm0(arg3, arg4));
+}
+export function __wbg_bindAttribLocation_d30826adbc8dc624(arg0, arg1, arg2, arg3, arg4) {
+    arg0.bindAttribLocation(arg1, arg2 >>> 0, getStringFromWasm0(arg3, arg4));
+}
+export function __wbg_bindBufferRange_d5e22eff369bdf7e(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.bindBufferRange(arg1 >>> 0, arg2 >>> 0, arg3, arg4, arg5);
+}
+export function __wbg_bindBuffer_90edd4b70b3a0962(arg0, arg1, arg2) {
+    arg0.bindBuffer(arg1 >>> 0, arg2);
+}
+export function __wbg_bindBuffer_b51c82e7fb625d05(arg0, arg1, arg2) {
+    arg0.bindBuffer(arg1 >>> 0, arg2);
+}
+export function __wbg_bindFramebuffer_3041681326e55d9b(arg0, arg1, arg2) {
+    arg0.bindFramebuffer(arg1 >>> 0, arg2);
+}
+export function __wbg_bindFramebuffer_a274a04c15ec88b2(arg0, arg1, arg2) {
+    arg0.bindFramebuffer(arg1 >>> 0, arg2);
+}
+export function __wbg_bindRenderbuffer_0ae30fecba48dc42(arg0, arg1, arg2) {
+    arg0.bindRenderbuffer(arg1 >>> 0, arg2);
+}
+export function __wbg_bindRenderbuffer_b193fa52b4f87e25(arg0, arg1, arg2) {
+    arg0.bindRenderbuffer(arg1 >>> 0, arg2);
+}
+export function __wbg_bindSampler_3dec363495e5147d(arg0, arg1, arg2) {
+    arg0.bindSampler(arg1 >>> 0, arg2);
+}
+export function __wbg_bindTexture_c7bcb67dd6757d30(arg0, arg1, arg2) {
+    arg0.bindTexture(arg1 >>> 0, arg2);
+}
+export function __wbg_bindTexture_f25713fc2cf783db(arg0, arg1, arg2) {
+    arg0.bindTexture(arg1 >>> 0, arg2);
+}
+export function __wbg_bindVertexArrayOES_f404307c057cff95(arg0, arg1) {
+    arg0.bindVertexArrayOES(arg1);
+}
+export function __wbg_bindVertexArray_b2c1ec1266e95520(arg0, arg1) {
+    arg0.bindVertexArray(arg1);
+}
+export function __wbg_blendColor_1fd7a385830760fa(arg0, arg1, arg2, arg3, arg4) {
+    arg0.blendColor(arg1, arg2, arg3, arg4);
+}
+export function __wbg_blendColor_c21af7a78f95983e(arg0, arg1, arg2, arg3, arg4) {
+    arg0.blendColor(arg1, arg2, arg3, arg4);
+}
+export function __wbg_blendEquationSeparate_7543cb9818dd5266(arg0, arg1, arg2) {
+    arg0.blendEquationSeparate(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_blendEquationSeparate_c6919a30a6d9881f(arg0, arg1, arg2) {
+    arg0.blendEquationSeparate(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_blendEquation_8f47c5d3b14c90f1(arg0, arg1) {
+    arg0.blendEquation(arg1 >>> 0);
+}
+export function __wbg_blendEquation_d362ee6a1fe17169(arg0, arg1) {
+    arg0.blendEquation(arg1 >>> 0);
+}
+export function __wbg_blendFuncSeparate_1bc13c9068cfd59c(arg0, arg1, arg2, arg3, arg4) {
+    arg0.blendFuncSeparate(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
+}
+export function __wbg_blendFuncSeparate_da4cba8ac34a2e4d(arg0, arg1, arg2, arg3, arg4) {
+    arg0.blendFuncSeparate(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
+}
+export function __wbg_blendFunc_02144295b1fefda4(arg0, arg1, arg2) {
+    arg0.blendFunc(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_blendFunc_28c8e92fbdf0e4d6(arg0, arg1, arg2) {
+    arg0.blendFunc(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_blitFramebuffer_b47ee13bb7baf658(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
+    arg0.blitFramebuffer(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0);
+}
+export function __wbg_bufferData_04df6a08a13c19b4(arg0, arg1, arg2, arg3) {
+    arg0.bufferData(arg1 >>> 0, arg2, arg3 >>> 0);
+}
+export function __wbg_bufferData_121b5996d610def9(arg0, arg1, arg2, arg3) {
+    arg0.bufferData(arg1 >>> 0, arg2, arg3 >>> 0);
+}
+export function __wbg_bufferData_41a1053db12c1d33(arg0, arg1, arg2, arg3) {
+    arg0.bufferData(arg1 >>> 0, arg2, arg3 >>> 0);
+}
+export function __wbg_bufferData_d3972c9f0cecdd7a(arg0, arg1, arg2, arg3) {
+    arg0.bufferData(arg1 >>> 0, arg2, arg3 >>> 0);
+}
+export function __wbg_bufferSubData_0a0189af1c3877e2(arg0, arg1, arg2, arg3) {
+    arg0.bufferSubData(arg1 >>> 0, arg2, arg3);
+}
+export function __wbg_bufferSubData_446120f4e60a853a(arg0, arg1, arg2, arg3) {
+    arg0.bufferSubData(arg1 >>> 0, arg2, arg3);
+}
 export function __wbg_call_a3262fb19e5defc3() { return handleError(function (arg0, arg1, arg2) {
     const ret = arg0.call(arg1, arg2);
     return ret;
 }, arguments); }
+export function __wbg_clearBufferfv_33bcb9f88de0c12f(arg0, arg1, arg2, arg3, arg4) {
+    arg0.clearBufferfv(arg1 >>> 0, arg2, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_clearBufferiv_efd36b476f4170d9(arg0, arg1, arg2, arg3, arg4) {
+    arg0.clearBufferiv(arg1 >>> 0, arg2, getArrayI32FromWasm0(arg3, arg4));
+}
+export function __wbg_clearBufferuiv_1a50abce58c7f930(arg0, arg1, arg2, arg3, arg4) {
+    arg0.clearBufferuiv(arg1 >>> 0, arg2, getArrayU32FromWasm0(arg3, arg4));
+}
+export function __wbg_clearDepth_1b173349b5f1ac7b(arg0, arg1) {
+    arg0.clearDepth(arg1);
+}
+export function __wbg_clearDepth_2fa1cfc90d898166(arg0, arg1) {
+    arg0.clearDepth(arg1);
+}
+export function __wbg_clearStencil_3155de788b2fd066(arg0, arg1) {
+    arg0.clearStencil(arg1);
+}
+export function __wbg_clearStencil_46a0d8c5a7730e62(arg0, arg1) {
+    arg0.clearStencil(arg1);
+}
+export function __wbg_clear_70a7f7f6fee006c4(arg0, arg1) {
+    arg0.clear(arg1 >>> 0);
+}
+export function __wbg_clear_f2750d092fda23e3(arg0, arg1) {
+    arg0.clear(arg1 >>> 0);
+}
 export function __wbg_clientHeight_c63071c58c9ad0ca(arg0) {
     const ret = arg0.clientHeight;
+    return ret;
+}
+export function __wbg_clientWaitSync_aec19a85584fadf7(arg0, arg1, arg2, arg3) {
+    const ret = arg0.clientWaitSync(arg1, arg2 >>> 0, arg3 >>> 0);
     return ret;
 }
 export function __wbg_clientWidth_0b6562f8045cb810(arg0) {
@@ -819,9 +3318,48 @@ export function __wbg_clientY_8a27eba3bc2fbdc5(arg0) {
     const ret = arg0.clientY;
     return ret;
 }
+export function __wbg_colorMask_7d36664c95dfd0d4(arg0, arg1, arg2, arg3, arg4) {
+    arg0.colorMask(arg1 !== 0, arg2 !== 0, arg3 !== 0, arg4 !== 0);
+}
+export function __wbg_colorMask_8ec83d62884dbc73(arg0, arg1, arg2, arg3, arg4) {
+    arg0.colorMask(arg1 !== 0, arg2 !== 0, arg3 !== 0, arg4 !== 0);
+}
+export function __wbg_compileShader_976dc442a67a9c4c(arg0, arg1) {
+    arg0.compileShader(arg1);
+}
+export function __wbg_compileShader_b73d1bf649ec5e44(arg0, arg1) {
+    arg0.compileShader(arg1);
+}
+export function __wbg_compressedTexSubImage2D_00c2e8e0e0aed47c(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.compressedTexSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8, arg9);
+}
+export function __wbg_compressedTexSubImage2D_594e1150a3fa0e78(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+    arg0.compressedTexSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8);
+}
+export function __wbg_compressedTexSubImage2D_680e9b6072f2721a(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+    arg0.compressedTexSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8);
+}
+export function __wbg_compressedTexSubImage3D_2c81a456151c2d34(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.compressedTexSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10, arg11);
+}
+export function __wbg_compressedTexSubImage3D_936f486ba534393d(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
+    arg0.compressedTexSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10);
+}
 export function __wbg_configure_508f3035b606bb74() { return handleError(function (arg0, arg1) {
     arg0.configure(arg1);
 }, arguments); }
+export function __wbg_copyBufferSubData_10f3eafc08c464f7(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.copyBufferSubData(arg1 >>> 0, arg2 >>> 0, arg3, arg4, arg5);
+}
+export function __wbg_copyTexSubImage2D_9f149fa1bae8b455(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+    arg0.copyTexSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+}
+export function __wbg_copyTexSubImage2D_c55e38bbade354fb(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+    arg0.copyTexSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+}
+export function __wbg_copyTexSubImage3D_1c12abc07cef2db9(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.copyTexSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
+}
 export function __wbg_copyTextureToTexture_d9e6a01f80a1d38b() { return handleError(function (arg0, arg1, arg2, arg3) {
     arg0.copyTextureToTexture(arg1, arg2, arg3);
 }, arguments); }
@@ -833,22 +3371,62 @@ export function __wbg_createBindGroup_e6598a031aa86476(arg0, arg1) {
     const ret = arg0.createBindGroup(arg1);
     return ret;
 }
+export function __wbg_createBuffer_70bad89f58b03535(arg0) {
+    const ret = arg0.createBuffer();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_createBuffer_abdff9466d60b4ee() { return handleError(function (arg0, arg1) {
     const ret = arg0.createBuffer(arg1);
     return ret;
 }, arguments); }
+export function __wbg_createBuffer_b0577d5a4244f8eb(arg0) {
+    const ret = arg0.createBuffer();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_createCommandEncoder_2bf53c21b5947b1d(arg0, arg1) {
     const ret = arg0.createCommandEncoder(arg1);
     return ret;
+}
+export function __wbg_createFramebuffer_14fda6a4927dde7d(arg0) {
+    const ret = arg0.createFramebuffer();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createFramebuffer_1cdfccfbb2105ceb(arg0) {
+    const ret = arg0.createFramebuffer();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
 }
 export function __wbg_createPipelineLayout_cfa06d2b432b7035(arg0, arg1) {
     const ret = arg0.createPipelineLayout(arg1);
     return ret;
 }
+export function __wbg_createProgram_1672d0e11116257d(arg0) {
+    const ret = arg0.createProgram();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createProgram_88135b6e969c1b6d(arg0) {
+    const ret = arg0.createProgram();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createQuery_5f9a85e5b7fd6d1a(arg0) {
+    const ret = arg0.createQuery();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_createRenderPipeline_578e922ae509d0c4() { return handleError(function (arg0, arg1) {
     const ret = arg0.createRenderPipeline(arg1);
     return ret;
 }, arguments); }
+export function __wbg_createRenderbuffer_04e3fbffb3c7d111(arg0) {
+    const ret = arg0.createRenderbuffer();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createRenderbuffer_676b4f56f3ee9dcc(arg0) {
+    const ret = arg0.createRenderbuffer();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createSampler_871e9652b4034ddc(arg0) {
+    const ret = arg0.createSampler();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_createSampler_c47d9e091432ab0a(arg0, arg1) {
     const ret = arg0.createSampler(arg1);
     return ret;
@@ -857,17 +3435,116 @@ export function __wbg_createShaderModule_e97d2748d02dfa91(arg0, arg1) {
     const ret = arg0.createShaderModule(arg1);
     return ret;
 }
+export function __wbg_createShader_8b956746c223fbb1(arg0, arg1) {
+    const ret = arg0.createShader(arg1 >>> 0);
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createShader_ccb0c4c8352e4f9d(arg0, arg1) {
+    const ret = arg0.createShader(arg1 >>> 0);
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_createTexture_5f030a0cccdc8591() { return handleError(function (arg0, arg1) {
     const ret = arg0.createTexture(arg1);
     return ret;
 }, arguments); }
+export function __wbg_createTexture_89f07ff9f5c58541(arg0) {
+    const ret = arg0.createTexture();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createTexture_a82012211e6722a2(arg0) {
+    const ret = arg0.createTexture();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createVertexArrayOES_8ddc4cbfc7a0c595(arg0) {
+    const ret = arg0.createVertexArrayOES();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_createVertexArray_36b17e449336b46c(arg0) {
+    const ret = arg0.createVertexArray();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_createView_09e0e676463cecea() { return handleError(function (arg0, arg1) {
     const ret = arg0.createView(arg1);
     return ret;
 }, arguments); }
+export function __wbg_cullFace_831da7267b729185(arg0, arg1) {
+    arg0.cullFace(arg1 >>> 0);
+}
+export function __wbg_cullFace_b68e4df62b5753d9(arg0, arg1) {
+    arg0.cullFace(arg1 >>> 0);
+}
+export function __wbg_deleteBuffer_12ceebebfb8262fd(arg0, arg1) {
+    arg0.deleteBuffer(arg1);
+}
+export function __wbg_deleteBuffer_b2f5f688ca6758d6(arg0, arg1) {
+    arg0.deleteBuffer(arg1);
+}
+export function __wbg_deleteFramebuffer_3ddf681182ff52d0(arg0, arg1) {
+    arg0.deleteFramebuffer(arg1);
+}
+export function __wbg_deleteFramebuffer_5c2a46e60bfdcd25(arg0, arg1) {
+    arg0.deleteFramebuffer(arg1);
+}
+export function __wbg_deleteProgram_db72e8a20c2d94e1(arg0, arg1) {
+    arg0.deleteProgram(arg1);
+}
+export function __wbg_deleteProgram_e895a0f39208c804(arg0, arg1) {
+    arg0.deleteProgram(arg1);
+}
+export function __wbg_deleteQuery_d35181106f6d43a6(arg0, arg1) {
+    arg0.deleteQuery(arg1);
+}
+export function __wbg_deleteRenderbuffer_24b6af26ff968995(arg0, arg1) {
+    arg0.deleteRenderbuffer(arg1);
+}
+export function __wbg_deleteRenderbuffer_dbe8e2e5fa374c34(arg0, arg1) {
+    arg0.deleteRenderbuffer(arg1);
+}
+export function __wbg_deleteSampler_8a65679030b76b1d(arg0, arg1) {
+    arg0.deleteSampler(arg1);
+}
+export function __wbg_deleteShader_742c6f2ab774714e(arg0, arg1) {
+    arg0.deleteShader(arg1);
+}
+export function __wbg_deleteShader_a8b735fcbbe0924b(arg0, arg1) {
+    arg0.deleteShader(arg1);
+}
+export function __wbg_deleteSync_5f6c0e7645164306(arg0, arg1) {
+    arg0.deleteSync(arg1);
+}
+export function __wbg_deleteTexture_79bce92e2466840b(arg0, arg1) {
+    arg0.deleteTexture(arg1);
+}
+export function __wbg_deleteTexture_d9c2b4d058146df4(arg0, arg1) {
+    arg0.deleteTexture(arg1);
+}
+export function __wbg_deleteVertexArrayOES_1f5f82ae917d1160(arg0, arg1) {
+    arg0.deleteVertexArrayOES(arg1);
+}
+export function __wbg_deleteVertexArray_497a349af6f0364e(arg0, arg1) {
+    arg0.deleteVertexArray(arg1);
+}
 export function __wbg_deltaY_413464fac694c5b7(arg0) {
     const ret = arg0.deltaY;
     return ret;
+}
+export function __wbg_depthFunc_06117cbf1247b493(arg0, arg1) {
+    arg0.depthFunc(arg1 >>> 0);
+}
+export function __wbg_depthFunc_ec60a944eb0175ac(arg0, arg1) {
+    arg0.depthFunc(arg1 >>> 0);
+}
+export function __wbg_depthMask_2642483e3ca42af3(arg0, arg1) {
+    arg0.depthMask(arg1 !== 0);
+}
+export function __wbg_depthMask_5abd7cab95855689(arg0, arg1) {
+    arg0.depthMask(arg1 !== 0);
+}
+export function __wbg_depthRange_e0212f3d84c3a97d(arg0, arg1, arg2) {
+    arg0.depthRange(arg1, arg2);
+}
+export function __wbg_depthRange_e3660203c61762c1(arg0, arg1, arg2) {
+    arg0.depthRange(arg1, arg2);
 }
 export function __wbg_description_08111d97288c92de(arg0, arg1) {
     const ret = arg1.description;
@@ -876,9 +3553,24 @@ export function __wbg_description_08111d97288c92de(arg0, arg1) {
     getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
     getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
 }
+export function __wbg_destroy_850d580fdc17a0f5(arg0) {
+    arg0.destroy();
+}
 export function __wbg_devicePixelRatio_96d662ff77b2c4ba(arg0) {
     const ret = arg0.devicePixelRatio;
     return ret;
+}
+export function __wbg_disableVertexAttribArray_8deeac53c2155bf1(arg0, arg1) {
+    arg0.disableVertexAttribArray(arg1 >>> 0);
+}
+export function __wbg_disableVertexAttribArray_df2206a546ee44dd(arg0, arg1) {
+    arg0.disableVertexAttribArray(arg1 >>> 0);
+}
+export function __wbg_disable_8200293acb2acef2(arg0, arg1) {
+    arg0.disable(arg1 >>> 0);
+}
+export function __wbg_disable_cb3792586052c86d(arg0, arg1) {
+    arg0.disable(arg1 >>> 0);
 }
 export function __wbg_document_57ebcbd4f26217d1(arg0) {
     const ret = arg0.document;
@@ -887,6 +3579,30 @@ export function __wbg_document_57ebcbd4f26217d1(arg0) {
 export function __wbg_done_41e55af55bb94b06(arg0) {
     const ret = arg0.done;
     return ret;
+}
+export function __wbg_drawArraysInstancedANGLE_ea713c1fccdbef9c(arg0, arg1, arg2, arg3, arg4) {
+    arg0.drawArraysInstancedANGLE(arg1 >>> 0, arg2, arg3, arg4);
+}
+export function __wbg_drawArraysInstanced_2eb432f6670e06cf(arg0, arg1, arg2, arg3, arg4) {
+    arg0.drawArraysInstanced(arg1 >>> 0, arg2, arg3, arg4);
+}
+export function __wbg_drawArrays_6ac8aafd654abd56(arg0, arg1, arg2, arg3) {
+    arg0.drawArrays(arg1 >>> 0, arg2, arg3);
+}
+export function __wbg_drawArrays_a84b9461c60b5d98(arg0, arg1, arg2, arg3) {
+    arg0.drawArrays(arg1 >>> 0, arg2, arg3);
+}
+export function __wbg_drawBuffersWEBGL_f5ba1e5b33e13434(arg0, arg1) {
+    arg0.drawBuffersWEBGL(arg1);
+}
+export function __wbg_drawBuffers_e9ed57c3e39025d2(arg0, arg1) {
+    arg0.drawBuffers(arg1);
+}
+export function __wbg_drawElementsInstancedANGLE_a1590bf3203e1794(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.drawElementsInstancedANGLE(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
+}
+export function __wbg_drawElementsInstanced_012ff48ca030bce1(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.drawElementsInstanced(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
 }
 export function __wbg_drawIndexedIndirect_686d847fc932e172(arg0, arg1, arg2) {
     arg0.drawIndexedIndirect(arg1, arg2);
@@ -900,6 +3616,21 @@ export function __wbg_drawIndirect_d0cbb79a4b462088(arg0, arg1, arg2) {
 export function __wbg_draw_1fec30819b27edeb(arg0, arg1, arg2, arg3, arg4) {
     arg0.draw(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
 }
+export function __wbg_enableVertexAttribArray_1f336bac1ea51271(arg0, arg1) {
+    arg0.enableVertexAttribArray(arg1 >>> 0);
+}
+export function __wbg_enableVertexAttribArray_e34bae2097ed397a(arg0, arg1) {
+    arg0.enableVertexAttribArray(arg1 >>> 0);
+}
+export function __wbg_enable_b27e2aaba713da98(arg0, arg1) {
+    arg0.enable(arg1 >>> 0);
+}
+export function __wbg_enable_e1aec59ca459898a(arg0, arg1) {
+    arg0.enable(arg1 >>> 0);
+}
+export function __wbg_endQuery_d29b311742ec94f0(arg0, arg1) {
+    arg0.endQuery(arg1 >>> 0);
+}
 export function __wbg_end_c253c98163862dc7(arg0) {
     arg0.end();
 }
@@ -907,13 +3638,60 @@ export function __wbg_features_21b67b9db055df6a(arg0) {
     const ret = arg0.features;
     return ret;
 }
+export function __wbg_fenceSync_4058c9ed2811c5ae(arg0, arg1, arg2) {
+    const ret = arg0.fenceSync(arg1 >>> 0, arg2 >>> 0);
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_fetch_66970660f223fde4(arg0, arg1, arg2) {
+    const ret = arg0.fetch(getStringFromWasm0(arg1, arg2));
+    return ret;
+}
 export function __wbg_finish_19a97d34cce03dd8(arg0, arg1) {
     const ret = arg0.finish(arg1);
     return ret;
 }
+export function __wbg_finish_508c2c4980018927(arg0) {
+    arg0.finish();
+}
 export function __wbg_finish_8642c0ffd4348612(arg0) {
     const ret = arg0.finish();
     return ret;
+}
+export function __wbg_finish_ce44dd364873d960(arg0) {
+    arg0.finish();
+}
+export function __wbg_flush_035d534fb4a5d418(arg0) {
+    arg0.flush();
+}
+export function __wbg_flush_04a07b68320459f4(arg0) {
+    arg0.flush();
+}
+export function __wbg_framebufferRenderbuffer_a2ea40f8952d9ddf(arg0, arg1, arg2, arg3, arg4) {
+    arg0.framebufferRenderbuffer(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4);
+}
+export function __wbg_framebufferRenderbuffer_ab456241c15a259a(arg0, arg1, arg2, arg3, arg4) {
+    arg0.framebufferRenderbuffer(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4);
+}
+export function __wbg_framebufferTexture2D_e77f17c26e1b0e4f(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.framebufferTexture2D(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4, arg5);
+}
+export function __wbg_framebufferTexture2D_fe71388adaab0a04(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.framebufferTexture2D(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4, arg5);
+}
+export function __wbg_framebufferTextureLayer_073911c1ea8d823c(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.framebufferTextureLayer(arg1 >>> 0, arg2 >>> 0, arg3, arg4, arg5);
+}
+export function __wbg_framebufferTextureMultiviewOVR_27c54ec9392ee776(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    arg0.framebufferTextureMultiviewOVR(arg1 >>> 0, arg2 >>> 0, arg3, arg4, arg5, arg6);
+}
+export function __wbg_frontFace_19b73732a3749cdd(arg0, arg1) {
+    arg0.frontFace(arg1 >>> 0);
+}
+export function __wbg_frontFace_da0c1329809faf2c(arg0, arg1) {
+    arg0.frontFace(arg1 >>> 0);
+}
+export function __wbg_getBufferSubData_542a42bd06b2d7f2(arg0, arg1, arg2, arg3) {
+    arg0.getBufferSubData(arg1 >>> 0, arg2, arg3);
 }
 export function __wbg_getContext_4ffd840f262be757() { return handleError(function (arg0, arg1, arg2) {
     const ret = arg0.getContext(getStringFromWasm0(arg1, arg2));
@@ -923,21 +3701,117 @@ export function __wbg_getContext_52ce4bcb04b63dca() { return handleError(functio
     const ret = arg0.getContext(getStringFromWasm0(arg1, arg2));
     return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
 }, arguments); }
+export function __wbg_getContext_b61524f06960a3e2() { return handleError(function (arg0, arg1, arg2, arg3) {
+    const ret = arg0.getContext(getStringFromWasm0(arg1, arg2), arg3);
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}, arguments); }
+export function __wbg_getContext_c7edce255b18cfcb() { return handleError(function (arg0, arg1, arg2, arg3) {
+    const ret = arg0.getContext(getStringFromWasm0(arg1, arg2), arg3);
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}, arguments); }
 export function __wbg_getCurrentTexture_9f208d94dd233dd0() { return handleError(function (arg0) {
     const ret = arg0.getCurrentTexture();
+    return ret;
+}, arguments); }
+export function __wbg_getExtension_e97819bd35631604() { return handleError(function (arg0, arg1, arg2) {
+    const ret = arg0.getExtension(getStringFromWasm0(arg1, arg2));
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}, arguments); }
+export function __wbg_getIndexedParameter_4e992b42fdbb660a() { return handleError(function (arg0, arg1, arg2) {
+    const ret = arg0.getIndexedParameter(arg1 >>> 0, arg2 >>> 0);
     return ret;
 }, arguments); }
 export function __wbg_getMappedRange_7793601815075041() { return handleError(function (arg0, arg1, arg2) {
     const ret = arg0.getMappedRange(arg1, arg2);
     return ret;
 }, arguments); }
+export function __wbg_getParameter_bc948312ab5eea50() { return handleError(function (arg0, arg1) {
+    const ret = arg0.getParameter(arg1 >>> 0);
+    return ret;
+}, arguments); }
+export function __wbg_getParameter_f2b3ae478aad4ad1() { return handleError(function (arg0, arg1) {
+    const ret = arg0.getParameter(arg1 >>> 0);
+    return ret;
+}, arguments); }
 export function __wbg_getPreferredCanvasFormat_1de1aae5b9a5e3df(arg0) {
     const ret = arg0.getPreferredCanvasFormat();
     return (__wbindgen_enum_GpuTextureFormat.indexOf(ret) + 1 || 102) - 1;
 }
+export function __wbg_getProgramInfoLog_5f225b8988511b37(arg0, arg1, arg2) {
+    const ret = arg1.getProgramInfoLog(arg2);
+    var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+}
+export function __wbg_getProgramInfoLog_618ab827f807d56e(arg0, arg1, arg2) {
+    const ret = arg1.getProgramInfoLog(arg2);
+    var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+}
+export function __wbg_getProgramParameter_b0a3487738d89907(arg0, arg1, arg2) {
+    const ret = arg0.getProgramParameter(arg1, arg2 >>> 0);
+    return ret;
+}
+export function __wbg_getProgramParameter_f05549e8200b530e(arg0, arg1, arg2) {
+    const ret = arg0.getProgramParameter(arg1, arg2 >>> 0);
+    return ret;
+}
+export function __wbg_getQueryParameter_8713f4584e80bbda(arg0, arg1, arg2) {
+    const ret = arg0.getQueryParameter(arg1, arg2 >>> 0);
+    return ret;
+}
 export function __wbg_getRandomValues_abdecda20e6541f1() { return handleError(function (arg0, arg1) {
     globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
 }, arguments); }
+export function __wbg_getShaderInfoLog_5c19f55e3dc63d2e(arg0, arg1, arg2) {
+    const ret = arg1.getShaderInfoLog(arg2);
+    var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+}
+export function __wbg_getShaderInfoLog_81b653afeeb993cc(arg0, arg1, arg2) {
+    const ret = arg1.getShaderInfoLog(arg2);
+    var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+    getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+}
+export function __wbg_getShaderParameter_3fd4c1d013467842(arg0, arg1, arg2) {
+    const ret = arg0.getShaderParameter(arg1, arg2 >>> 0);
+    return ret;
+}
+export function __wbg_getShaderParameter_8bf6962996775aef(arg0, arg1, arg2) {
+    const ret = arg0.getShaderParameter(arg1, arg2 >>> 0);
+    return ret;
+}
+export function __wbg_getSupportedExtensions_5e83adc75bea7d2c(arg0) {
+    const ret = arg0.getSupportedExtensions();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_getSupportedProfiles_a3fe18f1c3cf3b6b(arg0) {
+    const ret = arg0.getSupportedProfiles();
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_getSyncParameter_e6acf8dc06483a80(arg0, arg1, arg2) {
+    const ret = arg0.getSyncParameter(arg1, arg2 >>> 0);
+    return ret;
+}
+export function __wbg_getUniformBlockIndex_914a79d011e3a89a(arg0, arg1, arg2, arg3) {
+    const ret = arg0.getUniformBlockIndex(arg1, getStringFromWasm0(arg2, arg3));
+    return ret;
+}
+export function __wbg_getUniformLocation_2f748d999bc68c05(arg0, arg1, arg2, arg3) {
+    const ret = arg0.getUniformLocation(arg1, getStringFromWasm0(arg2, arg3));
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
+export function __wbg_getUniformLocation_5ee7b5188e84ed45(arg0, arg1, arg2, arg3) {
+    const ret = arg0.getUniformLocation(arg1, getStringFromWasm0(arg2, arg3));
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+}
 export function __wbg_get_2d688887297fef9d(arg0, arg1) {
     const ret = arg0[arg1 >>> 0];
     return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -946,12 +3820,50 @@ export function __wbg_get_index_b16bcc185bab1405(arg0, arg1) {
     const ret = arg0[arg1 >>> 0];
     return ret;
 }
+export function __wbg_get_unchecked_d336d9096ad9175f(arg0, arg1) {
+    const ret = arg0[arg1 >>> 0];
+    return ret;
+}
 export function __wbg_gpu_d3192d6ec3a8dfb0(arg0) {
     const ret = arg0.gpu;
     return ret;
 }
+export function __wbg_includes_ff30558a33ab492e(arg0, arg1, arg2) {
+    const ret = arg0.includes(arg1, arg2);
+    return ret;
+}
 export function __wbg_info_332523bd6a02ea1c(arg0) {
     const ret = arg0.info;
+    return ret;
+}
+export function __wbg_instanceof_HtmlCanvasElement_fd1ff43a22265e2f(arg0) {
+    let result;
+    try {
+        result = arg0 instanceof HTMLCanvasElement;
+    } catch (_) {
+        result = false;
+    }
+    const ret = result;
+    return ret;
+}
+export function __wbg_instanceof_Response_05e0860c17b73c19(arg0) {
+    let result;
+    try {
+        result = arg0 instanceof Response;
+    } catch (_) {
+        result = false;
+    }
+    const ret = result;
+    return ret;
+}
+export function __wbg_instanceof_WebGl2RenderingContext_039f60361c880096(arg0) {
+    let result;
+    try {
+        result = arg0 instanceof WebGL2RenderingContext;
+    } catch (_) {
+        result = false;
+    }
+    const ret = result;
     return ret;
 }
 export function __wbg_instanceof_Window_e13d1aa68bf947d7(arg0) {
@@ -964,8 +3876,15 @@ export function __wbg_instanceof_Window_e13d1aa68bf947d7(arg0) {
     const ret = result;
     return ret;
 }
+export function __wbg_invalidateFramebuffer_78451ffe73f2269c() { return handleError(function (arg0, arg1, arg2) {
+    arg0.invalidateFramebuffer(arg1 >>> 0, arg2);
+}, arguments); }
 export function __wbg_isFallbackAdapter_6bc5bf5dbbfbb11d(arg0) {
     const ret = arg0.isFallbackAdapter;
+    return ret;
+}
+export function __wbg_is_1cee7bc35f8a4162(arg0, arg1) {
+    const ret = Object.is(arg0, arg1);
     return ret;
 }
 export function __wbg_label_41404e58f675de82(arg0, arg1) {
@@ -975,6 +3894,22 @@ export function __wbg_label_41404e58f675de82(arg0, arg1) {
     getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
     getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
 }
+export function __wbg_length_21c2a14fe2f3fdcd(arg0) {
+    const ret = arg0.length;
+    return ret;
+}
+export function __wbg_length_94aad34b79625a4e(arg0) {
+    const ret = arg0.length;
+    return ret;
+}
+export function __wbg_length_b759258cbcb7eee4(arg0) {
+    const ret = arg0.length;
+    return ret;
+}
+export function __wbg_length_cd4c7e41546a8675(arg0) {
+    const ret = arg0.length;
+    return ret;
+}
 export function __wbg_length_f910e4387e9c59ad(arg0) {
     const ret = arg0.length;
     return ret;
@@ -982,6 +3917,12 @@ export function __wbg_length_f910e4387e9c59ad(arg0) {
 export function __wbg_limits_2a594a4714068364(arg0) {
     const ret = arg0.limits;
     return ret;
+}
+export function __wbg_linkProgram_baec66a5bb081107(arg0, arg1) {
+    arg0.linkProgram(arg1);
+}
+export function __wbg_linkProgram_d1bf0b7c3a3c6d07(arg0, arg1) {
+    arg0.linkProgram(arg1);
 }
 export function __wbg_mapAsync_ce2b6eca2cec92cb(arg0, arg1, arg2, arg3) {
     const ret = arg0.mapAsync(arg1 >>> 0, arg2, arg3);
@@ -1135,6 +4076,10 @@ export function __wbg_navigator_7fc364f1deea8613(arg0) {
     const ret = arg0.navigator;
     return ret;
 }
+export function __wbg_new_47440762304a86e7(arg0) {
+    const ret = new Uint8Array(arg0);
+    return ret;
+}
 export function __wbg_new_6c8302ee24a11b7b() {
     const ret = new Object();
     return ret;
@@ -1143,6 +4088,10 @@ export function __wbg_new_814b620467f04fed() { return handleError(function (arg0
     const ret = new OffscreenCanvas(arg0 >>> 0, arg1 >>> 0);
     return ret;
 }, arguments); }
+export function __wbg_new_faf1c9a2329cf89c() {
+    const ret = new Array();
+    return ret;
+}
 export function __wbg_new_from_slice_583ed92f9846c7db(arg0, arg1) {
     const ret = new Float32Array(getArrayF32FromWasm0(arg0, arg1));
     return ret;
@@ -1185,6 +4134,14 @@ export function __wbg_now_e7c6795a7f81e10f(arg0) {
     const ret = arg0.now();
     return ret;
 }
+export function __wbg_object3d_new(arg0) {
+    const ret = Object3D.__wrap(arg0);
+    return ret;
+}
+export function __wbg_of_298433cef350a21f(arg0) {
+    const ret = Array.of(arg0);
+    return ret;
+}
 export function __wbg_onSubmittedWorkDone_c3071df8f9e882bb(arg0) {
     const ret = arg0.onSubmittedWorkDone();
     return ret;
@@ -1193,19 +4150,51 @@ export function __wbg_performance_7e4e4494fdc9d07a(arg0) {
     const ret = arg0.performance;
     return ret;
 }
+export function __wbg_pixelStorei_3be5b49dd2f6b227(arg0, arg1, arg2) {
+    arg0.pixelStorei(arg1 >>> 0, arg2);
+}
+export function __wbg_pixelStorei_4e683538ee5a404b(arg0, arg1, arg2) {
+    arg0.pixelStorei(arg1 >>> 0, arg2);
+}
 export function __wbg_pointerId_1186a6c5ac75997f(arg0) {
     const ret = arg0.pointerId;
     return ret;
 }
+export function __wbg_polygonOffset_77311ad8b4c399b1(arg0, arg1, arg2) {
+    arg0.polygonOffset(arg1, arg2);
+}
+export function __wbg_polygonOffset_dc8f33b7653ea718(arg0, arg1, arg2) {
+    arg0.polygonOffset(arg1, arg2);
+}
 export function __wbg_preventDefault_14833ea7ff4143f8(arg0) {
     arg0.preventDefault();
+}
+export function __wbg_prototypesetcall_533889d34305bee5(arg0, arg1, arg2) {
+    Uint32Array.prototype.set.call(getArrayU32FromWasm0(arg0, arg1), arg2);
+}
+export function __wbg_prototypesetcall_a0bee308943af86a(arg0, arg1, arg2) {
+    Uint16Array.prototype.set.call(getArrayU16FromWasm0(arg0, arg1), arg2);
 }
 export function __wbg_prototypesetcall_bbd428f999d16198(arg0, arg1, arg2) {
     Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
 }
+export function __wbg_prototypesetcall_cdfae22d90b032cf(arg0, arg1, arg2) {
+    Float32Array.prototype.set.call(getArrayF32FromWasm0(arg0, arg1), arg2);
+}
+export function __wbg_push_21a3ecbc3ed077b5(arg0, arg1) {
+    const ret = arg0.push(arg1);
+    return ret;
+}
+export function __wbg_queryCounterEXT_8db68f4e461aed97(arg0, arg1, arg2) {
+    arg0.queryCounterEXT(arg1, arg2 >>> 0);
+}
 export function __wbg_querySelectorAll_2e8abd9a043a59cf() { return handleError(function (arg0, arg1, arg2) {
     const ret = arg0.querySelectorAll(getStringFromWasm0(arg1, arg2));
     return ret;
+}, arguments); }
+export function __wbg_querySelector_af13a468ff5993e7() { return handleError(function (arg0, arg1, arg2) {
+    const ret = arg0.querySelector(getStringFromWasm0(arg1, arg2));
+    return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
 }, arguments); }
 export function __wbg_queueMicrotask_843aafe15bfde377(arg0) {
     queueMicrotask(arg0);
@@ -1217,6 +4206,27 @@ export function __wbg_queueMicrotask_ecc9d783687d74a2(arg0) {
 export function __wbg_queue_2fe18f51dae24ad8(arg0) {
     const ret = arg0.queue;
     return ret;
+}
+export function __wbg_readBuffer_0b878c34d4a6b0f5(arg0, arg1) {
+    arg0.readBuffer(arg1 >>> 0);
+}
+export function __wbg_readPixels_1835a87126b3f0a1() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+    arg0.readPixels(arg1, arg2, arg3, arg4, arg5 >>> 0, arg6 >>> 0, arg7);
+}, arguments); }
+export function __wbg_readPixels_42cb8027c3647df6() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+    arg0.readPixels(arg1, arg2, arg3, arg4, arg5 >>> 0, arg6 >>> 0, arg7);
+}, arguments); }
+export function __wbg_readPixels_9efcb5b548b3be4f() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+    arg0.readPixels(arg1, arg2, arg3, arg4, arg5 >>> 0, arg6 >>> 0, arg7);
+}, arguments); }
+export function __wbg_renderbufferStorageMultisample_b8b8a2ff6f7558bf(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.renderbufferStorageMultisample(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
+}
+export function __wbg_renderbufferStorage_503dc7981b3d4f3d(arg0, arg1, arg2, arg3, arg4) {
+    arg0.renderbufferStorage(arg1 >>> 0, arg2 >>> 0, arg3, arg4);
+}
+export function __wbg_renderbufferStorage_879a3a5c5c894d31(arg0, arg1, arg2, arg3, arg4) {
+    arg0.renderbufferStorage(arg1 >>> 0, arg2 >>> 0, arg3, arg4);
 }
 export function __wbg_requestAdapter_585159593620fb46(arg0, arg1) {
     const ret = arg0.requestAdapter(arg1);
@@ -1230,12 +4240,27 @@ export function __wbg_resolve_7beb272f3dce1fba(arg0) {
     const ret = Promise.resolve(arg0);
     return ret;
 }
+export function __wbg_samplerParameterf_3aefee798e4a894e(arg0, arg1, arg2, arg3) {
+    arg0.samplerParameterf(arg1, arg2 >>> 0, arg3);
+}
+export function __wbg_samplerParameteri_80f4c2bde71bd14c(arg0, arg1, arg2, arg3) {
+    arg0.samplerParameteri(arg1, arg2 >>> 0, arg3);
+}
+export function __wbg_scissor_40014a41894e0f42(arg0, arg1, arg2, arg3, arg4) {
+    arg0.scissor(arg1, arg2, arg3, arg4);
+}
+export function __wbg_scissor_c69057f331472487(arg0, arg1, arg2, arg3, arg4) {
+    arg0.scissor(arg1, arg2, arg3, arg4);
+}
 export function __wbg_setBindGroup_1c631d224e86f4ff(arg0, arg1, arg2) {
     arg0.setBindGroup(arg1 >>> 0, arg2);
 }
 export function __wbg_setBindGroup_a49c15c4441b469a() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
     arg0.setBindGroup(arg1 >>> 0, arg2, getArrayU32FromWasm0(arg3, arg4), arg5, arg6 >>> 0);
 }, arguments); }
+export function __wbg_setIndexBuffer_c1fc7334b72a9a91(arg0, arg1, arg2, arg3) {
+    arg0.setIndexBuffer(arg1, __wbindgen_enum_GpuIndexFormat[arg2], arg3);
+}
 export function __wbg_setIndexBuffer_ca6593b4735d4af1(arg0, arg1, arg2, arg3, arg4) {
     arg0.setIndexBuffer(arg1, __wbindgen_enum_GpuIndexFormat[arg2], arg3, arg4);
 }
@@ -1783,6 +4808,12 @@ export function __wbg_set_y_3d6c599a88a9d48b(arg0, arg1) {
 export function __wbg_set_z_44dae2609d70b666(arg0, arg1) {
     arg0.z = arg1 >>> 0;
 }
+export function __wbg_shaderSource_c022bd58fe9e4a53(arg0, arg1, arg2, arg3) {
+    arg0.shaderSource(arg1, getStringFromWasm0(arg2, arg3));
+}
+export function __wbg_shaderSource_cca1415f8f306ea0(arg0, arg1, arg2, arg3) {
+    arg0.shaderSource(arg1, getStringFromWasm0(arg2, arg3));
+}
 export function __wbg_static_accessor_GLOBAL_5b59c807dad946c8() {
     const ret = typeof global === 'undefined' ? undefined : global;
     return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -1799,6 +4830,34 @@ export function __wbg_static_accessor_WINDOW_7cd050778d82f47e() {
     const ret = typeof window === 'undefined' ? undefined : window;
     return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
 }
+export function __wbg_stencilFuncSeparate_bb84ece7e3b3973c(arg0, arg1, arg2, arg3, arg4) {
+    arg0.stencilFuncSeparate(arg1 >>> 0, arg2 >>> 0, arg3, arg4 >>> 0);
+}
+export function __wbg_stencilFuncSeparate_bd27387b43898bcc(arg0, arg1, arg2, arg3, arg4) {
+    arg0.stencilFuncSeparate(arg1 >>> 0, arg2 >>> 0, arg3, arg4 >>> 0);
+}
+export function __wbg_stencilMaskSeparate_077959bf7386f386(arg0, arg1, arg2) {
+    arg0.stencilMaskSeparate(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_stencilMaskSeparate_bdf4cda3664cdc96(arg0, arg1, arg2) {
+    arg0.stencilMaskSeparate(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_stencilMask_d8f6bd8e1b55318f(arg0, arg1) {
+    arg0.stencilMask(arg1 >>> 0);
+}
+export function __wbg_stencilMask_f37e042ec5153e86(arg0, arg1) {
+    arg0.stencilMask(arg1 >>> 0);
+}
+export function __wbg_stencilOpSeparate_1a6b75db60124110(arg0, arg1, arg2, arg3, arg4) {
+    arg0.stencilOpSeparate(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
+}
+export function __wbg_stencilOpSeparate_c6a8b7ce8bb18b20(arg0, arg1, arg2, arg3, arg4) {
+    arg0.stencilOpSeparate(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
+}
+export function __wbg_subarray_a5811154b417afba(arg0, arg1, arg2) {
+    const ret = arg0.subarray(arg1 >>> 0, arg2 >>> 0);
+    return ret;
+}
 export function __wbg_subgroupMaxSize_032c175c9ace1bf4(arg0) {
     const ret = arg0.subgroupMaxSize;
     return ret;
@@ -1810,6 +4869,84 @@ export function __wbg_subgroupMinSize_03ce92546475196b(arg0) {
 export function __wbg_submit_8d87f9cb410e6352(arg0, arg1, arg2) {
     arg0.submit(getArrayJsValueViewFromWasm0(arg1, arg2));
 }
+export function __wbg_texImage2D_74ae306252aab3cb() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texImage2D_9422527c5f33530c() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texImage2D_d5685c4ef05efc2d() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texImage3D_579a4179accae2fc() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
+    arg0.texImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8 >>> 0, arg9 >>> 0, arg10);
+}, arguments); }
+export function __wbg_texImage3D_57eb90a7de74e989() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
+    arg0.texImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8 >>> 0, arg9 >>> 0, arg10);
+}, arguments); }
+export function __wbg_texParameteri_18d42f7a3d861670(arg0, arg1, arg2, arg3) {
+    arg0.texParameteri(arg1 >>> 0, arg2 >>> 0, arg3);
+}
+export function __wbg_texParameteri_bd714bc882f610bd(arg0, arg1, arg2, arg3) {
+    arg0.texParameteri(arg1 >>> 0, arg2 >>> 0, arg3);
+}
+export function __wbg_texStorage2D_f7e9f00516277dfb(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.texStorage2D(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
+}
+export function __wbg_texStorage3D_9cb99255b71dda44(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    arg0.texStorage3D(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5, arg6);
+}
+export function __wbg_texSubImage2D_1a1b2d72de5bb0a0() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_6cc165906f01db52() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_725f10cb94bd6df7() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_74a9e0cb2a870f36() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_7669569318063c4a() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_ea568aedec020967() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_f42e4a97bb6987ce() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_f7d3f6f62e242a29() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage2D_fd37a26cbfb4219b() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+    arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+}, arguments); }
+export function __wbg_texSubImage3D_11e533fc7f47c55e() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_32b1a43c3135828e() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_37f07ed14486e8b9() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_4b447be4b6a69fa4() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_851b5d842c32d7ff() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_be788b6195ca6423() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_c16d7658f88c8c95() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
+export function __wbg_texSubImage3D_d4aa011a5182b43d() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+    arg0.texSubImage3D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0, arg11);
+}, arguments); }
 export function __wbg_then_50c4cf7c4d3bbb80(arg0, arg1, arg2) {
     const ret = arg0.then(arg1, arg2);
     return ret;
@@ -1821,8 +4958,119 @@ export function __wbg_then_e2c8d38f1d0ac48e(arg0, arg1) {
 export function __wbg_unconfigure_9b44be57c8467275(arg0) {
     arg0.unconfigure();
 }
+export function __wbg_uniform1f_818a0bc19210ac99(arg0, arg1, arg2) {
+    arg0.uniform1f(arg1, arg2);
+}
+export function __wbg_uniform1f_ab3cb4f147ca90e9(arg0, arg1, arg2) {
+    arg0.uniform1f(arg1, arg2);
+}
+export function __wbg_uniform1i_a7a2db6fcaf4dbca(arg0, arg1, arg2) {
+    arg0.uniform1i(arg1, arg2);
+}
+export function __wbg_uniform1i_e391d5033884c865(arg0, arg1, arg2) {
+    arg0.uniform1i(arg1, arg2);
+}
+export function __wbg_uniform1ui_638197e4148c578b(arg0, arg1, arg2) {
+    arg0.uniform1ui(arg1, arg2 >>> 0);
+}
+export function __wbg_uniform2fv_35c5ab7858251d76(arg0, arg1, arg2, arg3) {
+    arg0.uniform2fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform2fv_53a8207d2f37fe46(arg0, arg1, arg2, arg3) {
+    arg0.uniform2fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform2iv_79bcbda64191fa4d(arg0, arg1, arg2, arg3) {
+    arg0.uniform2iv(arg1, getArrayI32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform2iv_82d2d9938a8cdd3f(arg0, arg1, arg2, arg3) {
+    arg0.uniform2iv(arg1, getArrayI32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform2uiv_74089ba0653ad1dc(arg0, arg1, arg2, arg3) {
+    arg0.uniform2uiv(arg1, getArrayU32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform3fv_7ffd82225f7386cf(arg0, arg1, arg2, arg3) {
+    arg0.uniform3fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform3fv_9ea2e2aab92786ab(arg0, arg1, arg2, arg3) {
+    arg0.uniform3fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform3iv_1a5d587a3dab8353(arg0, arg1, arg2, arg3) {
+    arg0.uniform3iv(arg1, getArrayI32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform3iv_5f376cb2fcc5e8a9(arg0, arg1, arg2, arg3) {
+    arg0.uniform3iv(arg1, getArrayI32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform3uiv_8c53a562bf8b1b23(arg0, arg1, arg2, arg3) {
+    arg0.uniform3uiv(arg1, getArrayU32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform4f_3f7685f8d5323bbd(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.uniform4f(arg1, arg2, arg3, arg4, arg5);
+}
+export function __wbg_uniform4f_6f39898bf460f232(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.uniform4f(arg1, arg2, arg3, arg4, arg5);
+}
+export function __wbg_uniform4fv_3d44b8a202950f0f(arg0, arg1, arg2, arg3) {
+    arg0.uniform4fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform4fv_902814d2bb0297e6(arg0, arg1, arg2, arg3) {
+    arg0.uniform4fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform4iv_4620d5ec814c718e(arg0, arg1, arg2, arg3) {
+    arg0.uniform4iv(arg1, getArrayI32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform4iv_59192b3e3b04bb43(arg0, arg1, arg2, arg3) {
+    arg0.uniform4iv(arg1, getArrayI32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniform4uiv_096a27a275c80a98(arg0, arg1, arg2, arg3) {
+    arg0.uniform4uiv(arg1, getArrayU32FromWasm0(arg2, arg3));
+}
+export function __wbg_uniformBlockBinding_c07352e62ab28751(arg0, arg1, arg2, arg3) {
+    arg0.uniformBlockBinding(arg1, arg2 >>> 0, arg3 >>> 0);
+}
+export function __wbg_uniformMatrix2fv_9cb564b0b3e3ee59(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix2fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix2fv_a56d97c08d5caca4(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix2fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix2x3fv_3de3a19f25337330(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix2x3fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix2x4fv_1b36a8fb1559da83(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix2x4fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix3fv_41b692f57851c624(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix3fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix3fv_a9dd4c176a199df5(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix3fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix3x2fv_2db1c793506c86a0(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix3x2fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix3x4fv_c98919bc0870c7ca(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix3x4fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix4fv_e13d6aa176330460(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix4fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix4fv_e92521a98ad6eda6(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix4fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix4x2fv_419640b1eb20bcbb(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix4x2fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
+export function __wbg_uniformMatrix4x3fv_03b1aba96a9fd243(arg0, arg1, arg2, arg3, arg4) {
+    arg0.uniformMatrix4x3fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));
+}
 export function __wbg_unmap_48f231ef442cb798(arg0) {
     arg0.unmap();
+}
+export function __wbg_useProgram_dc2cd4f3e981b320(arg0, arg1) {
+    arg0.useProgram(arg1);
+}
+export function __wbg_useProgram_fa367872aedba171(arg0, arg1) {
+    arg0.useProgram(arg1);
 }
 export function __wbg_value_0cfd08ada53ba480(arg0) {
     const ret = arg0.value;
@@ -1832,6 +5080,27 @@ export function __wbg_values_b379e8ec60e0ea71(arg0) {
     const ret = arg0.values();
     return ret;
 }
+export function __wbg_vertexAttribDivisorANGLE_4cb7735b60926674(arg0, arg1, arg2) {
+    arg0.vertexAttribDivisorANGLE(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_vertexAttribDivisor_bf540c41e2fb6182(arg0, arg1, arg2) {
+    arg0.vertexAttribDivisor(arg1 >>> 0, arg2 >>> 0);
+}
+export function __wbg_vertexAttribIPointer_9bf1c4120e520dad(arg0, arg1, arg2, arg3, arg4, arg5) {
+    arg0.vertexAttribIPointer(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
+}
+export function __wbg_vertexAttribPointer_259dc89999825634(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    arg0.vertexAttribPointer(arg1 >>> 0, arg2, arg3 >>> 0, arg4 !== 0, arg5, arg6);
+}
+export function __wbg_vertexAttribPointer_5d0ba29af798f64f(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    arg0.vertexAttribPointer(arg1 >>> 0, arg2, arg3 >>> 0, arg4 !== 0, arg5, arg6);
+}
+export function __wbg_viewport_b61b9a7483d8b6e8(arg0, arg1, arg2, arg3, arg4) {
+    arg0.viewport(arg1, arg2, arg3, arg4);
+}
+export function __wbg_viewport_ecbea0c22578981d(arg0, arg1, arg2, arg3, arg4) {
+    arg0.viewport(arg1, arg2, arg3, arg4);
+}
 export function __wbg_writeBuffer_9e17fa50d69736ec() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
     arg0.writeBuffer(arg1, arg2, getArrayU8FromWasm0(arg3, arg4), arg5, arg6);
 }, arguments); }
@@ -1839,33 +5108,33 @@ export function __wbg_writeTexture_79caa0350c508976() { return handleError(funct
     arg0.writeTexture(arg1, getArrayU8FromWasm0(arg2, arg3), arg4, arg5);
 }, arguments); }
 export function __wbindgen_generic_0000000000000001(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1575, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 3625, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000002(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 565, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_);
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 890, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000003(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 562, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 883, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000004(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 562, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__62);
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 883, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__250);
     return ret;
 }
 export function __wbindgen_generic_0000000000000005(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 565, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__63);
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 890, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__251);
     return ret;
 }
 export function __wbindgen_generic_0000000000000006(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 565, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__64);
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 890, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__252);
     return ret;
 }
 export function __wbindgen_generic_0000000000000007(arg0) {
@@ -1874,13 +5143,48 @@ export function __wbindgen_generic_0000000000000007(arg0) {
     return ret;
 }
 export function __wbindgen_generic_0000000000000008(arg0, arg1) {
+    // Cast intrinsic for `Ref(Slice(F32)) -> NamedExternref("Float32Array")`.
+    const ret = getArrayF32FromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_0000000000000009(arg0, arg1) {
+    // Cast intrinsic for `Ref(Slice(I16)) -> NamedExternref("Int16Array")`.
+    const ret = getArrayI16FromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_000000000000000a(arg0, arg1) {
+    // Cast intrinsic for `Ref(Slice(I32)) -> NamedExternref("Int32Array")`.
+    const ret = getArrayI32FromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_000000000000000b(arg0, arg1) {
+    // Cast intrinsic for `Ref(Slice(I8)) -> NamedExternref("Int8Array")`.
+    const ret = getArrayI8FromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_000000000000000c(arg0, arg1) {
+    // Cast intrinsic for `Ref(Slice(U16)) -> NamedExternref("Uint16Array")`.
+    const ret = getArrayU16FromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_000000000000000d(arg0, arg1) {
+    // Cast intrinsic for `Ref(Slice(U32)) -> NamedExternref("Uint32Array")`.
+    const ret = getArrayU32FromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_000000000000000e(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(U8)) -> NamedExternref("Uint8Array")`.
     const ret = getArrayU8FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_0000000000000009(arg0, arg1) {
+export function __wbindgen_generic_000000000000000f(arg0, arg1) {
     // Cast intrinsic for `Ref(String) -> Externref`.
     const ret = getStringFromWasm0(arg0, arg1);
+    return ret;
+}
+export function __wbindgen_generic_0000000000000010(arg0) {
+    // Cast intrinsic for `RustStruct { name: "Texture", unique_crate_identifier: "three-js-f0eeaa67162896f7" } -> Externref`.
+    const ret = Texture.__wrap(arg0);
     return ret;
 }
 export function __wbindgen_init_externref_table() {
@@ -1891,12 +5195,13 @@ export function __wbindgen_init_externref_table() {
     table.set(1026, true);
     table.set(1027, false);
 }
+const __wbgSuperSkip = Symbol('wasm-bindgen.super-skip');
 function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true_(arg0, arg1, arg2) {
     wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__62(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__62(arg0, arg1, arg2);
+function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__250(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__250(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_(arg0, arg1, arg2) {
@@ -1906,22 +5211,22 @@ function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bin
     }
 }
 
-function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_(arg0, arg1, arg2);
+function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__63(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__63(arg0, arg1, arg2);
+function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__251(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__251(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__64(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_a654f237641ea75c___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__64(arg0, arg1, arg2);
+function wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__252(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__252(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -2011,39 +5316,142 @@ const __wbindgen_enum_GpuVertexFormat = ["uint8", "uint8x2", "uint8x4", "sint8",
 
 
 const __wbindgen_enum_GpuVertexStepMode = ["vertex", "instance"];
+const AmbientLightFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_ambientlight_free(tok.__wbg_ptr_AmbientLight >>> 0, 1);
+wasm.__wbg_light_free(tok.__wbg_ptr_Light >>> 0, 1);
+});
+const AnimationActionFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_animationaction_free(ptr, 1));
+const AnimationClipFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_animationclip_free(ptr, 1));
+const AnimationMixerFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_animationmixer_free(ptr, 1));
 const BoxGeometryFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(ptr => wasm.__wbg_boxgeometry_free(ptr, 1));
+    : new FinalizationRegistry((tok) => { wasm.__wbg_boxgeometry_free(tok.__wbg_ptr_BoxGeometry >>> 0, 1);
+wasm.__wbg_buffergeometry_free(tok.__wbg_ptr_BufferGeometry >>> 0, 1);
+});
+const BufferGeometryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_buffergeometry_free(tok.__wbg_ptr_BufferGeometry >>> 0, 1);
+});
+const CylinderGeometryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_cylindergeometry_free(tok.__wbg_ptr_CylinderGeometry >>> 0, 1);
+wasm.__wbg_buffergeometry_free(tok.__wbg_ptr_BufferGeometry >>> 0, 1);
+});
 const DirectionalLightFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(ptr => wasm.__wbg_directionallight_free(ptr, 1));
+    : new FinalizationRegistry((tok) => { wasm.__wbg_directionallight_free(tok.__wbg_ptr_DirectionalLight >>> 0, 1);
+wasm.__wbg_light_free(tok.__wbg_ptr_Light >>> 0, 1);
+});
+const EffectComposerFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_effectcomposer_free(ptr, 1));
 const GLTFLoaderFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_gltfloader_free(ptr, 1));
+const GroupFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_group_free(tok.__wbg_ptr_Group >>> 0, 1);
+wasm.__wbg_object3d_free(tok.__wbg_ptr_Object3D >>> 0, 1);
+});
+const HemisphereLightFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_hemispherelight_free(tok.__wbg_ptr_HemisphereLight >>> 0, 1);
+wasm.__wbg_light_free(tok.__wbg_ptr_Light >>> 0, 1);
+});
 const InstancedMeshFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_instancedmesh_free(ptr, 1));
+const LightFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_light_free(tok.__wbg_ptr_Light >>> 0, 1);
+});
+const MaterialFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_material_free(tok.__wbg_ptr_Material >>> 0, 1);
+});
 const MeshFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_mesh_free(ptr, 1));
+const MeshBasicMaterialFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_meshbasicmaterial_free(tok.__wbg_ptr_MeshBasicMaterial >>> 0, 1);
+wasm.__wbg_material_free(tok.__wbg_ptr_Material >>> 0, 1);
+});
+const MeshPhysicalMaterialFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_meshphysicalmaterial_free(tok.__wbg_ptr_MeshPhysicalMaterial >>> 0, 1);
+wasm.__wbg_material_free(tok.__wbg_ptr_Material >>> 0, 1);
+});
 const MeshStandardMaterialFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(ptr => wasm.__wbg_meshstandardmaterial_free(ptr, 1));
+    : new FinalizationRegistry((tok) => { wasm.__wbg_meshstandardmaterial_free(tok.__wbg_ptr_MeshStandardMaterial >>> 0, 1);
+wasm.__wbg_material_free(tok.__wbg_ptr_Material >>> 0, 1);
+});
+const Object3DFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_object3d_free(tok.__wbg_ptr_Object3D >>> 0, 1);
+});
 const OrbitControlsFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_orbitcontrols_free(ptr, 1));
+const OutputPassFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_outputpass_free(ptr, 1));
 const PerspectiveCameraFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_perspectivecamera_free(ptr, 1));
+const PlaneGeometryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_planegeometry_free(tok.__wbg_ptr_PlaneGeometry >>> 0, 1);
+wasm.__wbg_buffergeometry_free(tok.__wbg_ptr_BufferGeometry >>> 0, 1);
+});
+const PointLightFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_pointlight_free(tok.__wbg_ptr_PointLight >>> 0, 1);
+wasm.__wbg_light_free(tok.__wbg_ptr_Light >>> 0, 1);
+});
 const RaycasterFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_raycaster_free(ptr, 1));
 const SceneFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_scene_free(ptr, 1));
+const ShaderMaterialFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_shadermaterial_free(tok.__wbg_ptr_ShaderMaterial >>> 0, 1);
+wasm.__wbg_material_free(tok.__wbg_ptr_Material >>> 0, 1);
+});
 const SphereGeometryFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(ptr => wasm.__wbg_spheregeometry_free(ptr, 1));
+    : new FinalizationRegistry((tok) => { wasm.__wbg_spheregeometry_free(tok.__wbg_ptr_SphereGeometry >>> 0, 1);
+wasm.__wbg_buffergeometry_free(tok.__wbg_ptr_BufferGeometry >>> 0, 1);
+});
+const SpotLightFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_spotlight_free(tok.__wbg_ptr_SpotLight >>> 0, 1);
+wasm.__wbg_light_free(tok.__wbg_ptr_Light >>> 0, 1);
+});
+const TextureFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_texture_free(ptr, 1));
+const TextureLoaderFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_textureloader_free(ptr, 1));
+const TorusGeometryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry((tok) => { wasm.__wbg_torusgeometry_free(tok.__wbg_ptr_TorusGeometry >>> 0, 1);
+wasm.__wbg_buffergeometry_free(tok.__wbg_ptr_BufferGeometry >>> 0, 1);
+});
+const UnrealBloomPassFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_unrealbloompass_free(ptr, 1));
 const WebGPURendererFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_webgpurenderer_free(ptr, 1));
@@ -2127,6 +5535,21 @@ function getArrayF32FromWasm0(ptr, len) {
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
+function getArrayI16FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getInt16ArrayMemory0().subarray(ptr / 2, ptr / 2 + len);
+}
+
+function getArrayI32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getInt32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
+function getArrayI8FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getInt8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
 function getArrayJsValueViewFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -2135,6 +5558,11 @@ function getArrayJsValueViewFromWasm0(ptr, len) {
         result.push(wasm.__wbindgen_externrefs.get(mem.getUint32(i, true)));
     }
     return result;
+}
+
+function getArrayU16FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint16ArrayMemory0().subarray(ptr / 2, ptr / 2 + len);
 }
 
 function getArrayU32FromWasm0(ptr, len) {
@@ -2163,6 +5591,30 @@ function getFloat32ArrayMemory0() {
     return cachedFloat32ArrayMemory0;
 }
 
+let cachedInt16ArrayMemory0 = null;
+function getInt16ArrayMemory0() {
+    if (cachedInt16ArrayMemory0 === null || cachedInt16ArrayMemory0.byteLength === 0) {
+        cachedInt16ArrayMemory0 = new Int16Array(wasm.memory.buffer);
+    }
+    return cachedInt16ArrayMemory0;
+}
+
+let cachedInt32ArrayMemory0 = null;
+function getInt32ArrayMemory0() {
+    if (cachedInt32ArrayMemory0 === null || cachedInt32ArrayMemory0.byteLength === 0) {
+        cachedInt32ArrayMemory0 = new Int32Array(wasm.memory.buffer);
+    }
+    return cachedInt32ArrayMemory0;
+}
+
+let cachedInt8ArrayMemory0 = null;
+function getInt8ArrayMemory0() {
+    if (cachedInt8ArrayMemory0 === null || cachedInt8ArrayMemory0.byteLength === 0) {
+        cachedInt8ArrayMemory0 = new Int8Array(wasm.memory.buffer);
+    }
+    return cachedInt8ArrayMemory0;
+}
+
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     if (len <= 12) {
@@ -2182,6 +5634,14 @@ function getStringFromWasm0(ptr, len) {
         if (i === end) return str;
     }
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
+}
+
+let cachedUint16ArrayMemory0 = null;
+function getUint16ArrayMemory0() {
+    if (cachedUint16ArrayMemory0 === null || cachedUint16ArrayMemory0.byteLength === 0) {
+        cachedUint16ArrayMemory0 = new Uint16Array(wasm.memory.buffer);
+    }
+    return cachedUint16ArrayMemory0;
 }
 
 let cachedUint32ArrayMemory0 = null;
@@ -2245,13 +5705,6 @@ function makeMutClosure(arg0, arg1, f) {
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
-    WASM_VECTOR_LEN = arg.length;
-    return ptr;
-}
-
-function passArrayF32ToWasm0(arg, malloc) {
-    const ptr = malloc(arg.length * 4, 4) >>> 0;
-    getFloat32ArrayMemory0().set(arg, ptr / 4);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }
