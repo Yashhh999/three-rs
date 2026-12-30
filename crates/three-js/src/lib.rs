@@ -166,17 +166,7 @@ impl Scene {
     pub fn add(&self, mesh: &Mesh) {
         let link = self.link();
         let mut scene = self.inner.borrow_mut();
-        let geo = scene
-            .world
-            .insert_geometry(mesh.geometry.borrow().clone());
-        let mat = insert_material(&mut scene.world, &mesh.material.borrow());
-        let handle = scene.create_mesh(geo, mat);
-        scene.add(handle);
-        if let Some(count) = mesh.instance_count.get() {
-            scene.mesh_mut(handle).instance_count = count;
-        }
-        *mesh.handle.borrow_mut() = Some(handle);
-        *mesh.scene.borrow_mut() = Some(link);
+        attach_mesh(&mut scene, link, mesh);
     }
 
     /// Adds an [`InstancedMesh`].
@@ -214,6 +204,11 @@ impl Scene {
             cam.far = camera.far.get();
         }
         scene.add(handle);
+        // Apply the stored pose (Three.js parity: setters before add_camera).
+        let pos = *camera.position.borrow();
+        scene.set_position(handle, pos.x, pos.y, pos.z);
+        let target = *camera.target.borrow();
+        scene.look_at(handle, target);
         *camera.handle.borrow_mut() = Some(handle);
         *camera.scene.borrow_mut() = Some(link);
     }
@@ -295,6 +290,8 @@ impl Scene {
             far: Cell::new(far),
             scene: RefCell::new(None),
             handle: RefCell::new(None),
+            position: RefCell::new(Vector3::new(0.0, 0.0, 0.0)),
+            target: RefCell::new(Vector3::new(0.0, 0.0, 0.0)),
         }
     }
 
@@ -315,6 +312,34 @@ impl Scene {
     }
 }
 
+/// Attaches `mesh` to `scene`: creates the arena handle, applies the stored
+/// transform, and links the wrapper. Shared by `Scene::add` and
+/// `Group::add_mesh` (Three.js parity: a group can adopt an unattached mesh).
+pub(crate) fn attach_mesh(scene: &mut CoreScene, link: SceneLink, mesh: &Mesh) {
+    let geo = scene
+        .world
+        .insert_geometry(mesh.geometry.borrow().clone());
+    let mat = insert_material(&mut scene.world, &mesh.material.borrow());
+    let handle = scene.create_mesh(geo, mat);
+    scene.add(handle);
+    if let Some(count) = mesh.instance_count.get() {
+        scene.mesh_mut(handle).instance_count = count;
+    }
+    let pos = *mesh.position.borrow();
+    scene.set_position(handle, pos.x, pos.y, pos.z);
+    let scale = *mesh.scale.borrow();
+    scene.object_mut(handle.into()).scale = scale;
+    let rot = mesh.rotation.borrow();
+    scene
+        .object_mut(handle.into())
+        .set_rotation_from_euler(&rot);
+    let obj = scene.object_mut(handle.into());
+    obj.visible = mesh.visible.get();
+    obj.name = mesh.name.borrow().to_string();
+    *mesh.handle.borrow_mut() = Some(handle);
+    *mesh.scene.borrow_mut() = Some(link);
+}
+
 /// A perspective camera.
 #[wasm_bindgen]
 pub struct PerspectiveCamera {
@@ -324,6 +349,9 @@ pub struct PerspectiveCamera {
     far: Cell<f32>,
     scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<CameraHandle>>,
+    // Stored pose — Three.js parity: setters work before `scene.add_camera`.
+    position: RefCell<Vector3>,
+    target: RefCell<Vector3>,
 }
 
 #[wasm_bindgen]
@@ -338,6 +366,8 @@ impl PerspectiveCamera {
             far: Cell::new(far),
             scene: RefCell::new(None),
             handle: RefCell::new(None),
+            position: RefCell::new(Vector3::new(0.0, 0.0, 0.0)),
+            target: RefCell::new(Vector3::new(0.0, 0.0, 0.0)),
         }
     }
 
@@ -363,6 +393,7 @@ impl PerspectiveCamera {
     }
     /// Positions the camera at `(x, y, z)`.
     pub fn set_position(&self, x: f32, y: f32, z: f32) {
+        *self.position.borrow_mut() = Vector3::new(x, y, z);
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().set_position(h, x, y, z);
@@ -371,6 +402,7 @@ impl PerspectiveCamera {
     }
     /// Points the camera at `(x, y, z)`.
     pub fn look_at(&self, x: f32, y: f32, z: f32) {
+        *self.target.borrow_mut() = Vector3::new(x, y, z);
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().look_at(h, Vector3::new(x, y, z));
@@ -436,6 +468,12 @@ pub struct Mesh {
     receive_shadow: Cell<bool>,
     scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<MeshHandle>>,
+    // Stored transform — Three.js parity: setters work before `scene.add`.
+    position: RefCell<Vector3>,
+    scale: RefCell<Vector3>,
+    rotation: RefCell<three_math::Euler>,
+    visible: Cell<bool>,
+    name: RefCell<String>,
 }
 
 #[wasm_bindgen]
@@ -450,14 +488,29 @@ impl Mesh {
             receive_shadow: Cell::new(false),
             scene: RefCell::new(None),
             handle: RefCell::new(None),
+            position: RefCell::new(Vector3::new(0.0, 0.0, 0.0)),
+            scale: RefCell::new(Vector3::new(1.0, 1.0, 1.0)),
+            rotation: RefCell::new(three_math::Euler::new(
+                0.0,
+                0.0,
+                0.0,
+                three_math::EulerOrder::XYZ,
+            )),
+            visible: Cell::new(true),
+            name: RefCell::new(String::new()),
         }
     }
     /// Sets the instance count (for instanced rendering).
     pub fn set_instance_count(&self, count: u32) {
         self.instance_count.set(Some(count));
     }
+    /// Returns `true` when the mesh is attached to a scene.
+    pub(crate) fn is_attached(&self) -> bool {
+        current_scene_link(&self.scene).is_some()
+    }
     /// Positions the mesh at `(x, y, z)`.
     pub fn set_position(&self, x: f32, y: f32, z: f32) {
+        *self.position.borrow_mut() = Vector3::new(x, y, z);
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().set_position(h, x, y, z);
@@ -466,6 +519,7 @@ impl Mesh {
     }
     /// Sets a uniform scale.
     pub fn set_scale(&self, s: f32) {
+        *self.scale.borrow_mut() = Vector3::new(s, s, s);
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().object_mut(h.into()).scale = Vector3::new(s, s, s);
@@ -474,6 +528,7 @@ impl Mesh {
     }
     /// Sets a non-uniform scale.
     pub fn set_scale_xyz(&self, x: f32, y: f32, z: f32) {
+        *self.scale.borrow_mut() = Vector3::new(x, y, z);
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().object_mut(h.into()).scale = Vector3::new(x, y, z);
@@ -482,9 +537,10 @@ impl Mesh {
     }
     /// Rotates the mesh (Euler radians).
     pub fn set_rotation(&self, x: f32, y: f32, z: f32) {
+        let euler = three_math::Euler::new(x, y, z, three_math::EulerOrder::XYZ);
+        *self.rotation.borrow_mut() = euler;
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
-                let euler = three_math::Euler::new(x, y, z, three_math::EulerOrder::XYZ);
                 link.scene
                     .borrow_mut()
                     .object_mut(h.into())
@@ -494,6 +550,7 @@ impl Mesh {
     }
     /// Sets visibility.
     pub fn set_visible(&self, visible: bool) {
+        self.visible.set(visible);
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().object_mut(h.into()).visible = visible;
@@ -502,18 +559,11 @@ impl Mesh {
     }
     /// Returns `true` when the mesh is visible.
     pub fn visible(&self) -> bool {
-        if let Some(link) = current_scene_link(&self.scene) {
-            if let Some(h) = *self.handle.borrow() {
-                let sc = link.scene.borrow();
-                if let Some(object) = sc.world.object(h.into()) {
-                    return object.visible;
-                }
-            }
-        }
-        true
+        self.visible.get()
     }
     /// Sets the mesh name.
     pub fn set_name(&self, name: &str) {
+        *self.name.borrow_mut() = name.to_string();
         if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
                 link.scene.borrow_mut().object_mut(h.into()).name = name.to_string();
@@ -788,6 +838,10 @@ impl WebGPURenderer {
             cam.update_matrix_world_inverse(&camera_world);
         }
         let cam = sc.camera(handle);
+        // Three.js parity: the scene background drives the clear colour.
+        if let Some(Background::Color(color)) = &sc.background {
+            renderer.set_clear_color(*color, 1.0);
+        }
         renderer
             .render_and_present(&sc, cam)
             .map_err(|e| JsValue::from_str(&format!("render: {e}")))?;
@@ -1091,6 +1145,9 @@ impl GLTFLoader {
             epoch: Rc::new(Cell::new(0)),
         })
     }
+
+    /// Frees the loader (no-op; the loader holds no resources). Three.js parity.
+    pub fn dispose(&self) {}
 }
 
 /// A raycaster with batched BVH intersection.

@@ -279,6 +279,15 @@ impl Object3D {
 
     /// Adds a [`crate::Mesh`] as a child of this node.
     pub fn add_mesh(&self, child: &crate::Mesh) -> Result<(), JsValue> {
+        // Three.js parity: a group can adopt a mesh that is not yet in a scene.
+        if !child.is_attached() {
+            let link = self
+                .state
+                .scene_link()
+                .ok_or_else(|| JsValue::from_str("add: parent not attached to a scene"))?;
+            let mut scene = link.scene.borrow_mut();
+            crate::attach_mesh(&mut scene, link.clone(), child);
+        }
         reparent(&self.state, child)
     }
 

@@ -8569,4 +8569,47 @@ mod tests {
         let other = map_gltf_error(gltf::Error::UnsupportedScheme);
         assert!(matches!(other, LoaderError::Gltf(_)));
     }
+
+    #[test]
+    fn gltf_probe_asset_counts() {
+        let base = r"C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs-compare\assets-normalized";
+        for name in ["Fox.glb", "TransmissionTest.glb", "DamagedHelmet.glb", "MorphPrimitivesTest.glb"] {
+            let path = std::path::Path::new(base).join(name);
+            let data = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
+            let document = GltfLoader::new().parse(&data).unwrap_or_else(|e| panic!("parse {name}: {e}"));
+            let scene = &document.scenes[document.scene];
+            let mut meshes = 0usize;
+            let mut bones = 0usize;
+            let mut groups = 0usize;
+            let mut cameras = 0usize;
+            let mut lights = 0usize;
+            let mut other = 0usize;
+            let mut names: Vec<String> = Vec::new();
+            for (_i, object) in scene.world.objects.iter() {
+                match object.kind {
+                    ObjectKind::Mesh(_) => meshes += 1,
+                    ObjectKind::Bone => bones += 1,
+                    ObjectKind::Group => groups += 1,
+                    ObjectKind::Camera(_) => cameras += 1,
+                    ObjectKind::Light(_) => lights += 1,
+                    _ => other += 1,
+                }
+                if !object.name.is_empty() && names.len() < 8 {
+                    names.push(object.name.clone());
+                }
+            }
+            eprintln!(
+                "{name}: objects={} meshes={} bones={} groups={} cameras={} lights={} other={} arena_meshes={} arena_objects={} names={names:?}",
+                scene.world.objects.len(),
+                meshes,
+                bones,
+                groups,
+                cameras,
+                lights,
+                other,
+                scene.world.meshes.len(),
+                scene.world.objects.len(),
+            );
+        }
+    }
 }
