@@ -864,6 +864,34 @@ impl WebGPURenderer {
         }
     }
 
+    /// Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+    /// `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+    pub fn set_tone_mapping(&mut self, mode: u32) {
+        if let Some(r) = self.inner.as_mut() {
+            if let Some(mapping) = three_wgpu::ToneMappingMode::from_three_js(mode) {
+                r.set_tone_mapping(mapping);
+            }
+        }
+    }
+
+    /// Sets the tone-mapping exposure multiplier.
+    pub fn set_tone_mapping_exposure(&mut self, exposure: f32) {
+        if let Some(r) = self.inner.as_mut() {
+            r.set_tone_mapping_exposure(exposure);
+        }
+    }
+
+    /// Sets the output colour space (`true` = sRGB, `false` = linear).
+    pub fn set_output_color_space(&mut self, srgb: bool) {
+        if let Some(r) = self.inner.as_mut() {
+            r.set_output_color_space(if srgb {
+                three_math::ColorSpace::Srgb
+            } else {
+                three_math::ColorSpace::LinearSrgb
+            });
+        }
+    }
+
     /// The drawing-buffer width.
     pub fn width(&self) -> u32 {
         self.width

@@ -1273,9 +1273,22 @@ export class WebGPURenderer {
      */
     set_clear_color(hex: number, alpha: number): void;
     /**
+     * Sets the output colour space (`true` = sRGB, `false` = linear).
+     */
+    set_output_color_space(srgb: boolean): void;
+    /**
      * Resizes the drawing buffer (call on window resize).
      */
     set_size(width: number, height: number): void;
+    /**
+     * Sets the tone-mapping exposure multiplier.
+     */
+    set_tone_mapping_exposure(exposure: number): void;
+    /**
+     * Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+     * `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+     */
+    set_tone_mapping(mode: number): void;
     /**
      * The drawing-buffer width.
      */

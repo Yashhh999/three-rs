@@ -193,9 +193,13 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
     let illumination = light.ambient + key * light.key_intensity + fill * light.fill_intensity;
     let tex = textureSample(base_color, base_color_sampler, input.uv);
+    let alpha = material.color.a * object.color.a * tex.a;
+    let alpha_test = material.opacity_alpha_test.y;
+    if (alpha_test > 0.0 && alpha < alpha_test) {
+        discard;
+    }
     let base = material.color.rgb * object.color.rgb * tex.rgb;
     let lit = base * illumination + material.emissive.rgb;
-    let alpha = material.color.a * object.color.a * tex.a;
     return vec4<f32>(lit, alpha);
 }
 ";
@@ -284,6 +288,7 @@ struct VertexOutput {
     @location(2) base_color : vec4<f32>,
     @location(3) emissive : vec4<f32>,
     @location(4) uv : vec2<f32>,
+    @location(5) alpha_test : f32,
 }
 
 @vertex
@@ -305,6 +310,7 @@ fn vs_main(
     output.base_color = draw_object.material.color * draw_object.object.color * instance.color;
     output.emissive = draw_object.material.emissive;
     output.uv = input.uv;
+    output.alpha_test = draw_object.material.opacity_alpha_test.y;
     return output;
 }
 
@@ -315,8 +321,12 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
     let illumination = light.ambient + key * light.key_intensity + fill * light.fill_intensity;
     let tex = textureSample(base_color, base_color_sampler, input.uv);
+    let alpha = input.base_color.a * tex.a;
+    if (input.alpha_test > 0.0 && alpha < input.alpha_test) {
+        discard;
+    }
     let lit = input.base_color.rgb * tex.rgb * illumination + input.emissive.rgb;
-    return vec4<f32>(lit, input.base_color.a * tex.a);
+    return vec4<f32>(lit, alpha);
 }
 ";
 
