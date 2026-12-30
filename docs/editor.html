@@ -503,6 +503,9 @@
     let recreating = false;   // renderer re-initialisation in progress (frame loop skips)
     let booted = false;       // first scene built; later scene swaps need a fresh renderer
     let rebuildTimer = 0;     // debounced full rebuild (material / light edits)
+    let needsRender = true;   // render-on-demand flag
+
+    function requestRender() { needsRender = true; }
 
     // Schedule a debounced full scene rebuild. Material and light edits need a
     // rebuild (the bridge only exposes live position / colour updates); a full
@@ -901,6 +904,7 @@
       renderTree();
       renderInspector();
       updateActionButtons();
+      requestRender();
     }
 
     // =========================================================================
@@ -930,6 +934,7 @@
     }
 
     function applyTransform(obj) {
+      requestRender();
       if (obj.kind === 'light') {
         if (obj.lightHandle) obj.lightHandle.set_position(obj.position[0], obj.position[1], obj.position[2]);
         return;
@@ -1067,6 +1072,7 @@
       controls.set_target(T[0], T[1], T[2]);
       setMirror(P, T);
       raycaster = new api.Raycaster(scene);
+      requestRender();
     }
 
     // Re-initialise the WebGPU renderer (fresh device + empty GPU caches). The
@@ -1110,6 +1116,7 @@
       controls.attach(els.gl);
       controls.set_target(T[0], T[1], T[2]);
       setMirror(P, T);
+      requestRender();
     }
     function captureRig() {
       return { position: mirrorCameraPos(), target: mirror.target.slice() };
@@ -1698,6 +1705,7 @@
         obj.material.color = v;
         if (obj.matHandle) obj.matHandle.set_color(v);
         inspRefs.colorHex.textContent = inspRefs.color.value.slice(1);
+        requestRender();
       });
       inspRefs.color.addEventListener('change', () => pushUndo('ins-color-' + obj.id));
       inspRefs.rough.addEventListener('input', () => {
@@ -1827,6 +1835,7 @@
         background = parseInt(inspRefs.bg.value.slice(1), 16);
         inspRefs.bgHex.textContent = inspRefs.bg.value.slice(1);
         if (scene) scene.set_background(background);
+        requestRender();
       });
       inspRefs.bg.addEventListener('change', () => pushUndo('bg'));
       inspRefs.grid.addEventListener('change', () => {
@@ -2168,12 +2177,14 @@
       pushUndo('grid');
       gridEnabled = !gridEnabled;
       setStatus('Grid ' + (gridEnabled ? 'on' : 'off'));
+      requestRender();
     }
 
     function setMode(m) {
       mode = m;
       document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
       gizmoDrag = null;
+      requestRender();
     }
 
     function installListeners() {
@@ -2279,10 +2290,11 @@
         mirrorLast = [e.clientX, e.clientY];
         mirror.yaw += dx * 0.006;
         mirror.pitch = clamp(mirror.pitch + dy * 0.006, -1.35, 1.35);
+        requestRender();
       });
 
       window.addEventListener('pointerup', (e) => {
-        if (gizmoDrag) { gizmoDrag = null; return; }
+        if (gizmoDrag) { gizmoDrag = null; requestRender(); return; }
         if (downInfo && e.button === 0 && e.target === els.gl) {
           const moved = Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y);
           if (moved < 5 && performance.now() - downInfo.t < 600) {
@@ -2370,6 +2382,7 @@
       });
       els.gl.addEventListener('wheel', (e) => {
         mirror.distance = clamp(mirror.distance * (1 + e.deltaY * 0.001), 2, 200);
+        requestRender();
       }, { passive: true });
     }
 
@@ -2393,6 +2406,7 @@
       } catch (e) {
         setStatus('resize failed: ' + (e && e.message ? e.message : e), 'err');
       }
+      requestRender();
     }
 
     // =========================================================================
@@ -2408,27 +2422,39 @@
         if (o.dirty) { o.dirty = false; anyDirty = true; }
       }
       if (anyDirty) scheduleRebuild(); // debounced full rebuild (material / light edits)
-      try {
-        renderer.render(scene, camera);
-      } catch (e) {
-        setStatus('render failed: ' + (e && e.message ? e.message : e), 'err');
-        return;
+      // Render on demand: an editor is idle most of the time; only draw when
+      // the camera, scene or selection changed. This also cuts the number of
+      // renderer.render() calls (the bridge renderer trips an intermittent
+      // wgpu/naga panic under software adapters).
+      const wantRender = needsRender;
+      if (wantRender) {
+        needsRender = false;
+        try {
+          renderer.render(scene, camera);
+        } catch (e) {
+          setStatus('render failed: ' + (e && e.message ? e.message : e), 'err');
+          return;
+        }
+        const ms = performance.now() - t0;
+        frameMs = frameMs * 0.9 + ms * 0.1;
+        frames++;
+        fpsFrames++;
       }
-      const ms = performance.now() - t0;
-      frameMs = frameMs * 0.9 + ms * 0.1;
-      frames++;
-      fpsFrames++;
       if (t - fpsStart >= 500) {
-        fps = Math.round((fpsFrames * 1000) / (t - fpsStart));
+        fps = fpsFrames > 0 ? Math.round((fpsFrames * 1000) / (t - fpsStart)) : 0;
         fpsStart = t;
         fpsFrames = 0;
         updateTelemetry();
       }
-      try {
-        drawOverlay();
-      } catch (e) { /* overlay is cosmetic */ }
+      if (wantRender || gizmoDrag) {
+        try {
+          drawOverlay();
+        } catch (e) { /* overlay is cosmetic */ }
+      }
       if (screenshotPending) {
         screenshotPending = false;
+        needsRender = false;
+        try { renderer.render(scene, camera); } catch (e) { /* noop */ }
         doCapture();
       }
     }
