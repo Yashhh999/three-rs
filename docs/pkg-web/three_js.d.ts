@@ -682,13 +682,13 @@ export class Object3D {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Adds a [`crate::PerspectiveCamera`] as a child of this node.
-     */
-    add_camera(child: PerspectiveCamera): void;
-    /**
      * Adds `child` (an `Object3D` or `Group`) as a child of this node.
      */
     add(child: Object3D): void;
+    /**
+     * Adds a [`crate::PerspectiveCamera`] as a child of this node.
+     */
+    add_camera(child: PerspectiveCamera): void;
     /**
      * Adds an [`crate::InstancedMesh`] as a child of this node.
      */
@@ -938,13 +938,13 @@ export class Scene {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Adds a [`PerspectiveCamera`].
-     */
-    add_camera(camera: PerspectiveCamera): void;
-    /**
      * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
      */
     add(mesh: Mesh): void;
+    /**
+     * Adds a [`PerspectiveCamera`].
+     */
+    add_camera(camera: PerspectiveCamera): void;
     /**
      * Adds a [`Group`] node to the scene root.
      */
@@ -1260,22 +1260,35 @@ export class WebGPURenderer {
      */
     present(): void;
     /**
+     * Renders `scene` with `camera` and presents to the canvas.
+     */
+    render(scene: Scene, camera: PerspectiveCamera): void;
+    /**
      * Renders `scene` through `composer` (post-processing) and presents the
      * composed frame to the canvas.
      */
     render_composed(scene: Scene, camera: PerspectiveCamera, composer: EffectComposer, delta: number): void;
     /**
-     * Renders `scene` with `camera` and presents to the canvas.
-     */
-    render(scene: Scene, camera: PerspectiveCamera): void;
-    /**
      * Sets the clear colour (`0xRRGGBB`) and alpha.
      */
     set_clear_color(hex: number, alpha: number): void;
     /**
+     * Sets the output colour space (`true` = sRGB, `false` = linear).
+     */
+    set_output_color_space(srgb: boolean): void;
+    /**
      * Resizes the drawing buffer (call on window resize).
      */
     set_size(width: number, height: number): void;
+    /**
+     * Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+     * `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+     */
+    set_tone_mapping(mode: number): void;
+    /**
+     * Sets the tone-mapping exposure multiplier.
+     */
+    set_tone_mapping_exposure(exposure: number): void;
     /**
      * The drawing-buffer width.
      */
@@ -1644,15 +1657,18 @@ export interface InitOutput {
     readonly webgpurenderer_render: (a: number, b: number, c: number) => [number, number];
     readonly webgpurenderer_render_composed: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly webgpurenderer_set_clear_color: (a: number, b: number, c: number) => void;
+    readonly webgpurenderer_set_output_color_space: (a: number, b: number) => void;
     readonly webgpurenderer_set_size: (a: number, b: number, c: number) => void;
+    readonly webgpurenderer_set_tone_mapping: (a: number, b: number) => void;
+    readonly webgpurenderer_set_tone_mapping_exposure: (a: number, b: number) => void;
     readonly webgpurenderer_width: (a: number) => number;
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___js_sys_9d7bf3dfddd2801___Function_fn_wasm_bindgen_83c7fe8d824aec2c___JsValue_____wasm_bindgen_83c7fe8d824aec2c___sys__Undefined___js_sys_9d7bf3dfddd2801___Function_fn_wasm_bindgen_83c7fe8d824aec2c___JsValue_____wasm_bindgen_83c7fe8d824aec2c___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__251: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___sys__JsNullable_wgpu_6f05936f30bbd48d___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_83c7fe8d824aec2c___JsError___true__252: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_83c7fe8d824aec2c___convert__closures_____invoke___wasm_bindgen_83c7fe8d824aec2c___JsValue______true__250: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___js_sys_cdf50150c5521ac0___Function_fn_wasm_bindgen_c333afe6b8851316___JsValue_____wasm_bindgen_c333afe6b8851316___sys__Undefined___js_sys_cdf50150c5521ac0___Function_fn_wasm_bindgen_c333afe6b8851316___JsValue_____wasm_bindgen_c333afe6b8851316___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__255: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuDevice__GpuDevice__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__253: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

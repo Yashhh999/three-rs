@@ -1,6 +1,6 @@
 {
   "name": "three-rs",
-  "version": "0.6.0",
+  "version": "0.9.0",
   "description": "A 1:1 Rust + wgpu port of Three.js — a drop-in WebGPU engine for JavaScript/TypeScript via wasm-bindgen. Full scene graph, materials, textures, lights, animation and post-processing; 100k instanced cubes in one draw call.",
   "type": "module",
   "main": "pkg/three_js.js",

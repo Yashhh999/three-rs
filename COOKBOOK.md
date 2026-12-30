@@ -937,7 +937,7 @@ itself.
 
 ### npm package (`packages/three-rs`)
 
-The npm package is `three-rs@0.6.0` (the version lives in
+The npm package is `three-rs@0.9.0` (the version lives in
 `packages/three-rs/package.json`). It is a `wasm-bindgen` build of
 `crates/three-js`:
 

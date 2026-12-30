@@ -282,28 +282,6 @@ export class BufferGeometry {
 }
 
 /**
- * Chroma subsampling format
- */
-export enum ChromaSampling {
-    /**
-     * Both vertically and horizontally subsampled.
-     */
-    Cs420 = 0,
-    /**
-     * Horizontally subsampled.
-     */
-    Cs422 = 1,
-    /**
-     * Not subsampled.
-     */
-    Cs444 = 2,
-    /**
-     * Monochrome.
-     */
-    Cs400 = 3,
-}
-
-/**
  * A cylinder geometry along the Y axis (extends [`BufferGeometry`]).
  */
 export class CylinderGeometry extends BufferGeometry {
@@ -704,13 +682,13 @@ export class Object3D {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Adds a [`crate::PerspectiveCamera`] as a child of this node.
-     */
-    add_camera(child: PerspectiveCamera): void;
-    /**
      * Adds `child` (an `Object3D` or `Group`) as a child of this node.
      */
     add(child: Object3D): void;
+    /**
+     * Adds a [`crate::PerspectiveCamera`] as a child of this node.
+     */
+    add_camera(child: PerspectiveCamera): void;
     /**
      * Adds an [`crate::InstancedMesh`] as a child of this node.
      */
@@ -960,13 +938,13 @@ export class Scene {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Adds a [`PerspectiveCamera`].
-     */
-    add_camera(camera: PerspectiveCamera): void;
-    /**
      * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
      */
     add(mesh: Mesh): void;
+    /**
+     * Adds a [`PerspectiveCamera`].
+     */
+    add_camera(camera: PerspectiveCamera): void;
     /**
      * Adds a [`Group`] node to the scene root.
      */
@@ -1282,14 +1260,14 @@ export class WebGPURenderer {
      */
     present(): void;
     /**
+     * Renders `scene` with `camera` and presents to the canvas.
+     */
+    render(scene: Scene, camera: PerspectiveCamera): void;
+    /**
      * Renders `scene` through `composer` (post-processing) and presents the
      * composed frame to the canvas.
      */
     render_composed(scene: Scene, camera: PerspectiveCamera, composer: EffectComposer, delta: number): void;
-    /**
-     * Renders `scene` with `camera` and presents to the canvas.
-     */
-    render(scene: Scene, camera: PerspectiveCamera): void;
     /**
      * Sets the clear colour (`0xRRGGBB`) and alpha.
      */
@@ -1303,14 +1281,14 @@ export class WebGPURenderer {
      */
     set_size(width: number, height: number): void;
     /**
-     * Sets the tone-mapping exposure multiplier.
-     */
-    set_tone_mapping_exposure(exposure: number): void;
-    /**
      * Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
      * `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
      */
     set_tone_mapping(mode: number): void;
+    /**
+     * Sets the tone-mapping exposure multiplier.
+     */
+    set_tone_mapping_exposure(exposure: number): void;
     /**
      * The drawing-buffer width.
      */

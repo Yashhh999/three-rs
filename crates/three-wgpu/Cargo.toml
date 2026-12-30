@@ -10,12 +10,12 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-three-math = { path = "../three-math", version = "0.6.0" }
-three-core = { path = "../three-core", version = "0.6.0" }
-three-geometries = { path = "../three-geometries", version = "0.6.0" }
-three-materials = { path = "../three-materials", version = "0.6.0" }
-three-lights = { path = "../three-lights", version = "0.6.0" }
-three-tsl = { path = "../three-tsl", version = "0.6.0" }
+three-math = { path = "../three-math", version = "0.9.0" }
+three-core = { path = "../three-core", version = "0.9.0" }
+three-geometries = { path = "../three-geometries", version = "0.9.0" }
+three-materials = { path = "../three-materials", version = "0.9.0" }
+three-lights = { path = "../three-lights", version = "0.9.0" }
+three-tsl = { path = "../three-tsl", version = "0.9.0" }
 wgpu = { workspace = true }
 naga = { workspace = true, features = ["wgsl-in"] }
 bytemuck = { workspace = true }
