@@ -473,7 +473,6 @@
     let camera = null;
     let controls = null;
     let raycaster = null;
-    let gridMeshes = [];
 
     let registry = [];         // editor objects (source of truth); kind: mesh | light | model
     let nextId = 1;
@@ -963,23 +962,43 @@
     // scene lifecycle
     // =========================================================================
 
-    function buildGrid() {
-      const minor = new api.MeshStandardMaterial(0x1c1e25, 0.95, 0.0);
-      const major = new api.MeshStandardMaterial(0x2b2e37, 0.95, 0.0);
-      const SPAN = 10, STEP = 1, y = -0.02;
-      for (let i = -SPAN; i <= SPAN; i += STEP) {
-        const mat = i % 5 === 0 ? major : minor;
-        gridLine([0, y, i], [SPAN * 2 + STEP, 0.012, 0.012], mat);
-        gridLine([i, y, 0], [0.012, 0.012, SPAN * 2 + STEP], mat);
+    // Projected grid (2D overlay): world-space lines at y = 0 projected through
+    // the mirrored camera and drawn on the overlay canvas. The grid lives on the
+    // overlay rather than as 3D meshes because the bridge renderer trips an
+    // intermittent wgpu/naga panic on the long thin grid boxes under software
+    // adapters — and 42 fewer draw calls is a win anyway.
+    const GRID_SPAN = 10, GRID_STEP = 1;
+    function drawGrid() {
+      if (!gridEnabled) return;
+      octx.lineWidth = 1;
+      for (let i = -GRID_SPAN; i <= GRID_SPAN; i += GRID_STEP) {
+        const major = i % 5 === 0;
+        // line along X at z = i (the z = 0 line is the X axis, dim red)
+        drawGridLine([-GRID_SPAN, 0, i], [GRID_SPAN, 0, i],
+          i === 0 ? 'rgba(217,138,138,0.40)' : major ? 'rgba(154,160,171,0.22)' : 'rgba(154,160,171,0.09)');
+        // line along Z at x = i (the x = 0 line is the Z axis, dim blue)
+        drawGridLine([i, 0, -GRID_SPAN], [i, 0, GRID_SPAN],
+          i === 0 ? 'rgba(106,169,224,0.40)' : major ? 'rgba(154,160,171,0.22)' : 'rgba(154,160,171,0.09)');
       }
     }
-    function gridLine(pos, size, mat) {
-      const geo = new api.BoxGeometry(size[0], size[1], size[2]);
-      const mesh = new api.Mesh(geo, mat);
-      scene.add(mesh);
-      mesh.set_position(pos[0], pos[1], pos[2]);
-      gridMeshes.push(mesh);
-      freeGeo(geo);
+    function drawGridLine(a, b, color) {
+      const N = 24;
+      let prev = null;
+      octx.strokeStyle = color;
+      octx.beginPath();
+      let any = false;
+      for (let k = 0; k <= N; k++) {
+        const t = k / N;
+        const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        const s = project(p);
+        if (s && prev) {
+          octx.moveTo(prev[0], prev[1]);
+          octx.lineTo(s[0], s[1]);
+          any = true;
+        }
+        prev = s;
+      }
+      if (any) octx.stroke();
     }
 
     // Rebuild the bridge scene from the registry.
@@ -1002,7 +1021,6 @@
       if (scene) { try { scene.dispose(); } catch (e) { /* noop */ } }
       sceneModelId = null;
       for (const o of registry) { o.meshes = []; o.lightHandle = null; o.matHandle = null; }
-      gridMeshes = [];
 
       let base = null;
       const modelEntry = registry.find((o) => o.kind === 'model');
@@ -1016,7 +1034,6 @@
       scene = base || new api.Scene();
       sceneModelId = base && modelEntry ? modelEntry.id : null;
       scene.set_background(background);
-      if (gridEnabled) buildGrid();
 
       for (const o of registry) {
         if (o.kind === 'mesh') {
@@ -1400,6 +1417,7 @@
 
     function drawOverlay() {
       octx.clearRect(0, 0, viewW, viewH);
+      drawGrid();
       const obj = selected();
       if (!obj) return;
       const box = obj.kind === 'model' ? obj.bounds : (obj.kind === 'mesh' ? objectWorldAABB(obj) : lightAABB(obj));
@@ -1811,10 +1829,9 @@
         if (scene) scene.set_background(background);
       });
       inspRefs.bg.addEventListener('change', () => pushUndo('bg'));
-      inspRefs.grid.addEventListener('change', async () => {
+      inspRefs.grid.addEventListener('change', () => {
         pushUndo('grid');
         gridEnabled = inspRefs.grid.checked;
-        await rebuildScene({ camera: captureRig() });
       });
     }
 
@@ -2147,10 +2164,9 @@
       els.hudFps.textContent = fps > 0 ? String(fps) : '—';
       els.hudMs.textContent = frameMs > 0 ? frameMs.toFixed(1) : '—';
     }
-    async function toggleGrid() {
+    function toggleGrid() {
       pushUndo('grid');
       gridEnabled = !gridEnabled;
-      await rebuildScene({ camera: captureRig() });
       setStatus('Grid ' + (gridEnabled ? 'on' : 'off'));
     }
 
