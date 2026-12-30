@@ -10,8 +10,8 @@
 //!    centre sits at the origin,
 //! 3. the perspective camera is placed on the orbit rig to fit the bounding
 //!    sphere (aspect-aware), and the shared key/fill/rim light rig is added,
-//! 4. the asset's first animation clip is kept for looping playback in the
-//!    model view (see [`AnimationState`]).
+//! 4. every animation clip is kept for looping playback in the model view
+//!    (see [`AnimationState`]); the inspector exposes them for selection.
 //!
 //! The mesh / triangle / material counts are returned for the HUD. Parsing is
 //! panic-free: malformed assets return a human-readable `Err` instead of
@@ -175,12 +175,14 @@ pub fn load_model(
     let camera = make_camera(&mut scene, &rig, aspect, MODEL_FOV);
 
     // --- animation -------------------------------------------------------
-    // Play the asset's first clip, looped, in the model view. Track targets
-    // are resolved to node handles now that the graph is final.
-    let animation = animations
-        .into_iter()
-        .next()
-        .map(|clip| AnimationState::new(clip, &scene));
+    // Keep every clip: the inspector exposes a clip selector and the model
+    // view plays the active one, looped. Track targets are resolved to node
+    // handles now that the graph is final.
+    let animation = if animations.is_empty() {
+        None
+    } else {
+        Some(AnimationState::new(animations, &scene))
+    };
 
     Ok((
         BuiltScene {

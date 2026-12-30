@@ -60,49 +60,127 @@ pub struct MorphState {
     pub target: Vec<f32>,
 }
 
-/// Looping playback state for the first animation clip of a loaded glTF asset.
+/// Looping playback state for the animation clips of a loaded glTF asset.
 ///
-/// The clip's tracks are resolved to scene-node handles once at load time
+/// Every clip's tracks are resolved to scene-node handles once at load time
 /// ([`AnimationState::new`]). Each frame [`AnimationState::advance`] moves the
-/// looping clock and [`apply_animation`] evaluates the tracks and writes the
-/// transforms into the scene graph.
+/// looping clock of the *active* clip and [`apply_animation`] evaluates the
+/// tracks and writes the transforms into the scene graph. The browser demo's
+/// inspector exposes the clip list plus play/pause/scrub controls
+/// ([`AnimationState::set_active_clip`], [`AnimationState::set_playing`],
+/// [`AnimationState::set_time`]).
 pub struct AnimationState {
-    /// The clip to play (the asset's first animation).
-    clip: AnimationClip,
-    /// Per-track target resolution, parallel to `clip.tracks`.
-    bindings: Vec<TrackBinding>,
-    /// Looping playback time in seconds, in `[0, clip.duration())`.
+    /// Every clip in the asset (the inspector's clip selector).
+    clips: Vec<AnimationClip>,
+    /// Per-clip track target resolution, parallel to `clips`.
+    bindings: Vec<Vec<TrackBinding>>,
+    /// Index of the active clip in `clips`.
+    active: usize,
+    /// Looping playback time in seconds, in `[0, duration()]`.
     time: f32,
+    /// Whether the playback clock advances (the inspector's play/pause).
+    playing: bool,
 }
 
 impl AnimationState {
-    /// Resolves every track's node name against `scene`.
+    /// Resolves every track of every clip against `scene`.
     ///
     /// Called once at load time, after the scene graph is final (the model is
     /// reparented under its `Model` group, which preserves node names).
-    pub fn new(clip: AnimationClip, scene: &Scene) -> Self {
-        let bindings = clip
-            .tracks
+    pub fn new(clips: Vec<AnimationClip>, scene: &Scene) -> Self {
+        let bindings = clips
             .iter()
-            .map(|track| {
-                let (name, property) = parse_track_target(track);
-                let node = name.and_then(|name| scene.get_object_by_name(&name));
-                TrackBinding { node, property }
+            .map(|clip| {
+                clip.tracks
+                    .iter()
+                    .map(|track| {
+                        let (name, property) = parse_track_target(track);
+                        let node = name.and_then(|name| scene.get_object_by_name(&name));
+                        TrackBinding { node, property }
+                    })
+                    .collect()
             })
             .collect();
         Self {
-            clip,
+            clips,
             bindings,
+            active: 0,
             time: 0.0,
+            playing: true,
         }
     }
 
-    /// Advances the looping playback clock by `dt` seconds.
+    /// Advances the looping playback clock by `dt` seconds (when playing).
     pub fn advance(&mut self, dt: f32) {
-        let duration = self.clip.duration();
+        if !self.playing {
+            return;
+        }
+        let duration = self.duration();
         if duration > 0.0 {
             self.time = (self.time + dt.max(0.0)) % duration;
         }
+    }
+
+    /// Number of clips in the asset.
+    #[must_use]
+    pub fn clip_count(&self) -> usize {
+        self.clips.len()
+    }
+
+    /// Name of clip `index`, or `None` when out of range.
+    #[must_use]
+    pub fn clip_name(&self, index: usize) -> Option<&str> {
+        self.clips.get(index).map(|clip| clip.name())
+    }
+
+    /// Duration of clip `index` in seconds, or `None` when out of range.
+    #[must_use]
+    pub fn clip_duration(&self, index: usize) -> Option<f32> {
+        self.clips.get(index).map(|clip| clip.duration())
+    }
+
+    /// Index of the active clip.
+    #[must_use]
+    pub fn active_clip(&self) -> usize {
+        self.active
+    }
+
+    /// Switches the active clip, resetting the playback clock to `0`.
+    pub fn set_active_clip(&mut self, index: usize) {
+        if index < self.clips.len() {
+            self.active = index;
+            self.time = 0.0;
+        }
+    }
+
+    /// Whether the playback clock is advancing.
+    #[must_use]
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Plays or pauses the playback clock.
+    pub fn set_playing(&mut self, playing: bool) {
+        self.playing = playing;
+    }
+
+    /// Current playback time in seconds.
+    #[must_use]
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    /// Duration of the active clip in seconds (`0` when there is no clip).
+    #[must_use]
+    pub fn duration(&self) -> f32 {
+        self.clips
+            .get(self.active)
+            .map_or(0.0, |clip| clip.duration())
+    }
+
+    /// Scrubs the playback clock to `time` (clamped to `[0, duration]`).
+    pub fn set_time(&mut self, time: f32) {
+        self.time = time.clamp(0.0, self.duration());
     }
 }
 
@@ -622,14 +700,21 @@ pub fn apply_morph(scene: &mut Scene, morph: &MorphState, influence: f32) {
 /// and applies the result to the resolved node — the same pattern as the
 /// `three-addons` `skinned_animation` example.
 pub fn apply_animation(scene: &mut Scene, animation: &AnimationState) {
-    if animation.clip.duration() <= 0.0 {
+    let Some(clip) = animation.clips.get(animation.active) else {
+        return;
+    };
+    if clip.duration() <= 0.0 {
         return;
     }
     let time = animation.time;
+    let bindings: &[TrackBinding] = animation
+        .bindings
+        .get(animation.active)
+        .map_or(&[], |bindings| bindings.as_slice());
     // Reusable scratch buffer: glTF tracks evaluate to VEC3 (position /
     // scale) or VEC4 (quaternion) values.
     let mut buffer = [0.0_f32; 4];
-    for (track, binding) in animation.clip.tracks.iter().zip(&animation.bindings) {
+    for (track, binding) in clip.tracks.iter().zip(bindings) {
         let Some(handle) = binding.node else {
             continue;
         };
