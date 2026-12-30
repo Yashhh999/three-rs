@@ -3286,7 +3286,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "three-rs"
+name = "three-rs-engine"
 version = "0.6.0"
 dependencies = [
  "three-addons",

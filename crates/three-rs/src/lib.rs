@@ -1,4 +1,4 @@
-//! # three-rs
+//! # three-rs-engine
 //!
 //! A high-performance, 1:1 Rust + `wgpu` rewrite of
 //! [Three.js](https://github.com/mrdoob/three.js) r188 — math, scene graph,
@@ -7,7 +7,7 @@
 //!
 //! This umbrella crate re-exports the complete public API of the individual
 //! `three-*` workspace crates, so downstream code can depend on a single
-//! `three-rs` crate:
+//! `three-rs-engine` crate:
 //!
 //! * [`three_math`] — vectors, matrices, quaternions, Euler angles, boxes,
 //!   spheres, frusta, rays, planes, triangles, spherical harmonics, colors
@@ -24,7 +24,7 @@
 //! * [`three_addons`] — official addons ported from `examples/jsm/*`
 //!
 //! ```
-//! use three_rs::Vector3;
+//! use three_rs_engine::Vector3;
 //!
 //! let v = Vector3::new(1.0, 2.0, 3.0);
 //! assert_eq!(v.x, 1.0);
