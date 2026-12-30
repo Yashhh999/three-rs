@@ -5,7 +5,7 @@ A Rust and `wgpu` implementation of [Three.js](https://github.com/mrdoob/three.j
 
 ![CI](https://github.com/Yashhh999/three-rs/actions/workflows/ci.yml/badge.svg)
 
-[Live Demo](https://yashhh999.github.io/three-rs/) · [Playground](https://yashhh999.github.io/three-rs/playground.html) · [Rust API Docs](https://yashhh999.github.io/three-rs/api/index.html) · [Cookbook](COOKBOOK.md) · [Benchmarks](BENCHMARKS.md) · [TypeScript Package](packages/three-rs)
+[Live Demo](https://yashhh999.github.io/three-rs/) · [Playground](https://yashhh999.github.io/three-rs/playground.html) · [Editor](https://yashhh999.github.io/three-rs/editor.html) · [Rust API Docs](https://yashhh999.github.io/three-rs/api/index.html) · [Cookbook](COOKBOOK.md) · [Migration Guide](MIGRATION.md) · [Benchmarks](BENCHMARKS.md) · [TypeScript Package](packages/three-rs)
 
 ![three-rs live WebGPU demo: 100k instanced cubes with a telemetry overlay](docs/screenshot.png)
 
