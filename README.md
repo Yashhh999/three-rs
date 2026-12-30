@@ -75,6 +75,13 @@ The live demo and npm package require WebGPU. Full runnable programs are in
 RTX 4050 Laptop (sm_89), 1920×1080, Vulkan, `--release`, headless. Methodology
 and hardware: [BENCHMARKS.md](BENCHMARKS.md).
 
+> **v0.6.0 deep-audit pass:** the renderer was rewritten (single-pass storage
+> prepass with `DrawPlan`s, state-sorted render list, cached material/geometry
+> state, frame-buffer pooling, dirty-subtree world-matrix propagation).
+> Paired before/after on the same GPU: 10k draws render throughput **3.77x**,
+> 10k frame pacing **4.05x**, 1-draw pacing **2.86x**. Full table:
+> [BENCHMARKS.md](BENCHMARKS.md) section 10.
+
 | Scene | three-rs | Three.js WebGL2 | Three.js WebGPU |
 | --- | ---: | ---: | ---: |
 | 100k instanced PBR cubes | 1,484 FPS | 274 FPS | 141 FPS |
