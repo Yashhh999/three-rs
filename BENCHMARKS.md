@@ -290,3 +290,40 @@ engine_bench <cpu|gpu|render|cuda|all> [--frames N] [--warmup N] [--width W] [--
 | Three.js bench app | `%TEMP%\opencode\three-bench\{index.html,run_bench.js}` |
 | Upstream reference | `%TEMP%\threejs-ref` (three r188, `build/three.{module,webgpu}.js`) |
 | CUDA runtime | `...\nvidia\cuda_nvrtc\bin\nvrtc64_120_0.dll` |
+
+---
+
+## 10. Deep Audit & Performance Pass (`perf/deep-audit-and-speedups`)
+
+Full report: `.three-rs/AUDIT_REPORT.md`.
+Paired baseline (`main` binary) and final branch run on the same RTX 4050
+session (initial baseline before edits: 10k render 94.8 FPS / 10.544 ms,
+10k pacing 75.7 FPS / 13.21 ms, 100k instanced 1,146.8 FPS).
+
+| Metric | Before (`main`, paired) | After | Speedup |
+| --- | ---: | ---: | ---: |
+| 10k draws render throughput | 68.6 FPS (14.569 ms) | **258.9 FPS (3.863 ms)** | **3.77x** |
+| 10k batched render throughput | 67.4 FPS (14.840 ms) | **262.9 FPS (3.804 ms)** | **3.90x** |
+| 10k unbatched render throughput | 26.6 FPS (37.647 ms) | **30.3 FPS (32.964 ms)** | 1.14x |
+| 10k draws frame pacing | 32.8 FPS (30.46 ms) | **132.9 FPS (7.52 ms)** | **4.05x** |
+| 1 draw frame pacing | 168.2 FPS (5.95 ms) | **481.2 FPS (2.08 ms)** | **2.86x** |
+| 1,000 draws frame pacing | 114.5 FPS (8.73 ms) | **350.4 FPS (2.85 ms)** | **3.06x** |
+| 100k true-instanced throughput | 1,176.6 FPS (0.850 ms) | **1,096.1 FPS (0.912 ms)** | 0.93x |
+| Hierarchy 100k first propagation | 12.99 ms | **7.98 ms** | 1.63x |
+| Hierarchy static-frame update | O(n) walk (0.76 ms 10k initial) | **O(1) (~0.002 ms)** | ~300x |
+
+Key levers: single-pass storage prepass with `DrawPlan`s (one contiguous
+`write_buffer` per array, no per-item heap allocations), state-sorted opaque
+render list with same-state depth fast path, cached material/geometry state,
+single-item instance-stream cache, geometry/texture cache version validation +
+pruning, frame-buffer pooling for 1080p readback, dirty-subtree world-matrix
+propagation, and negative-scale/mirror pipeline support.
+
+Correctness fixes and regression tests are listed in
+`.three-rs/AUDIT_REPORT.md` (math degeneracies, BVH stack allocation,
+geometry bounds/normal edge cases, animation zero-duration clips, loader
+overflow/OOM guards, WASM bridge dispose/ABA/Float32Array errors, TSL WGSL
+reserved type names, shadow depth bias, cache invalidation, multi-batch
+indirect data). Gates: `cargo test --workspace --all-targets` (3,610 passed,
+0 failed), `cargo clippy --workspace --all-targets -- -D warnings` (exit 0),
+wasm32 check for `three-wasm`/`three-js` (exit 0).

@@ -187,6 +187,7 @@ impl Object3D {
         self.matrix.premultiply(matrix);
         let local = self.matrix;
         local.decompose(&mut self.position, &mut self.quaternion, &mut self.scale);
+        self.matrix_world_needs_update = true;
     }
 
     /// Premultiplies the object's quaternion by `q`.
@@ -194,6 +195,7 @@ impl Object3D {
     /// Upstream `applyQuaternion(q)`.
     pub fn apply_quaternion(&mut self, q: &Quaternion) {
         self.quaternion.premultiply(q);
+        self.matrix_world_needs_update = true;
     }
 
     /// Sets the rotation from an axis/angle pair (axis assumed normalized).
@@ -201,6 +203,7 @@ impl Object3D {
     /// Upstream `setRotationFromAxisAngle(axis, angle)`.
     pub fn set_rotation_from_axis_angle(&mut self, axis: &Vector3, angle: f32) {
         self.quaternion.set_from_axis_angle(axis, angle);
+        self.matrix_world_needs_update = true;
     }
 
     /// Sets the rotation from Euler angles.
@@ -208,6 +211,7 @@ impl Object3D {
     /// Upstream `setRotationFromEuler(euler)`.
     pub fn set_rotation_from_euler(&mut self, euler: &Euler) {
         self.quaternion = euler.to_quaternion();
+        self.matrix_world_needs_update = true;
     }
 
     /// Sets the rotation from a rotation matrix (upper 3×3 must be a pure
@@ -216,6 +220,7 @@ impl Object3D {
     /// Upstream `setRotationFromMatrix(m)`.
     pub fn set_rotation_from_matrix(&mut self, m: &Matrix4) {
         self.quaternion.set_from_rotation_matrix(m);
+        self.matrix_world_needs_update = true;
     }
 
     /// Sets the rotation from a quaternion (assumed normalized).
@@ -223,6 +228,7 @@ impl Object3D {
     /// Upstream `setRotationFromQuaternion(q)`.
     pub fn set_rotation_from_quaternion(&mut self, q: &Quaternion) {
         self.quaternion = *q;
+        self.matrix_world_needs_update = true;
     }
 
     /// Rotates the object around `axis` in **local** space by `angle` radians.
@@ -232,6 +238,7 @@ impl Object3D {
         let mut q = Quaternion::identity();
         q.set_from_axis_angle(axis, angle);
         self.quaternion.multiply(&q);
+        self.matrix_world_needs_update = true;
     }
 
     /// Rotates the object around `axis` in **world** space by `angle` radians.
@@ -241,6 +248,7 @@ impl Object3D {
         let mut q = Quaternion::identity();
         q.set_from_axis_angle(axis, angle);
         self.quaternion.premultiply(&q);
+        self.matrix_world_needs_update = true;
     }
 
     /// Rotates the object around its local X axis.
@@ -272,6 +280,7 @@ impl Object3D {
             .apply_quaternion(&self.quaternion)
             .multiply_scalar(distance);
         self.position = self.position.add(&v);
+        self.matrix_world_needs_update = true;
     }
 
     /// Translates the object by `distance` along its local X axis.
@@ -336,6 +345,7 @@ impl Object3D {
             Matrix4::make_look_at(&target, &position, &self.up)
         };
         self.quaternion.set_from_rotation_matrix(&m);
+        self.matrix_world_needs_update = true;
 
         if let Some(parent_world) = parent_world {
             let mut rotation = Matrix4::identity();
@@ -450,16 +460,19 @@ impl Object3D {
     /// Sets `position` to `(x, y, z)`.
     pub fn set_position(&mut self, x: f32, y: f32, z: f32) {
         self.position = self.position.set(x, y, z);
+        self.matrix_world_needs_update = true;
     }
 
     /// Sets `quaternion` to `q`.
     pub fn set_quaternion(&mut self, q: &Quaternion) {
         self.quaternion = *q;
+        self.matrix_world_needs_update = true;
     }
 
     /// Sets `scale` to `(x, y, z)`.
     pub fn set_scale(&mut self, x: f32, y: f32, z: f32) {
         self.scale = self.scale.set(x, y, z);
+        self.matrix_world_needs_update = true;
     }
 
     /// Multiplies `scale` component-wise by `(x, y, z)`.
@@ -467,6 +480,7 @@ impl Object3D {
         self.scale.x *= x;
         self.scale.y *= y;
         self.scale.z *= z;
+        self.matrix_world_needs_update = true;
     }
 
     // ------------------------------------------------------------------

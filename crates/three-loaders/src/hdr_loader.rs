@@ -591,7 +591,15 @@ fn read_pixels_rle(buffer: &[u8], width: usize, height: usize) -> Result<Vec<u8>
         return Err(HdrError::Format("wrong scanline width".to_string()));
     }
 
-    let mut data_rgba = vec![0u8; 4 * scanline_width * height];
+    let len = 4usize
+        .checked_mul(scanline_width)
+        .and_then(|bytes| bytes.checked_mul(height))
+        .ok_or_else(|| HdrError::Memory("unable to allocate buffer space".to_string()))?;
+    let mut data_rgba: Vec<u8> = Vec::new();
+    data_rgba
+        .try_reserve_exact(len)
+        .map_err(|_| HdrError::Memory("unable to allocate buffer space".to_string()))?;
+    data_rgba.resize(len, 0);
     if data_rgba.is_empty() {
         return Err(HdrError::Memory(
             "unable to allocate buffer space".to_string(),
@@ -1177,5 +1185,18 @@ mod tests {
         assert_eq!(half[34], to_half_float(64.0 / 255.0));
         assert_eq!(half[35], to_half_float(1.0));
         assert_approx(doc.to_rgba_f32()[0], 1.0);
+    }
+
+    #[test]
+    fn test_hdr_huge_dimensions_return_memory_error() {
+        // RLE marker for width 0x7fff with an enormous height: the old
+        // `vec![0u8; 4 * width * height]` requested ~562 TB and could abort.
+        let mut buffer = header(0x7fff, u32::MAX).into_bytes();
+        buffer.extend_from_slice(&[2, 2, 0x7f, 0xff]);
+        match HdrLoader::new().parse(&buffer) {
+            Ok(doc) => assert_eq!(doc.width, 0x7fff),
+            Err(HdrError::Memory(_)) => {}
+            Err(other) => panic!("unexpected error: {other}"),
+        }
     }
 }

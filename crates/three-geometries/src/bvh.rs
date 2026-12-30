@@ -67,8 +67,11 @@ const SAH_BINS: usize = 16;
 /// Maximum number of triangles in a leaf node.
 const MAX_LEAF_TRIANGLES: usize = 4;
 
-/// Capacity of the allocation-free BVH traversal stack.
-const STACK_CAPACITY: usize = 128;
+/// Capacity of the inline BVH traversal stack.
+///
+/// A 64-entry stack covers trees with branching depth up to 64; deeper
+/// (pathological) trees spill into the overflow vector.
+const STACK_CAPACITY: usize = 64;
 
 /// Relative epsilon used to inflate node AABBs.
 ///
@@ -1099,6 +1102,255 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&count| count == 1));
+    }
+
+    #[test]
+    fn bvh_traversal_stack_spills_and_pops_in_lifo_order() {
+        let mut stack = TraversalStack::new();
+        assert_eq!(stack.pop(), None);
+        for node in 0..130u32 {
+            stack.push(node);
+        }
+        assert_eq!(stack.len, STACK_CAPACITY);
+        assert_eq!(stack.overflow.len(), 130 - STACK_CAPACITY);
+        for node in (0..130u32).rev() {
+            assert_eq!(stack.pop(), Some(node));
+        }
+        assert_eq!(stack.pop(), None);
+
+        // Interleaved pop/push across the fixed/overflow boundary preserves
+        // strict LIFO ordering.
+        let mut stack = TraversalStack::new();
+        for node in 0..70u32 {
+            stack.push(node);
+        }
+        for _ in 0..5 {
+            let _ = stack.pop();
+        }
+        stack.push(1000);
+        stack.push(1001);
+        assert_eq!(stack.pop(), Some(1001));
+        assert_eq!(stack.pop(), Some(1000));
+        assert_eq!(stack.pop(), Some(64));
+        for node in (0..64u32).rev() {
+            assert_eq!(stack.pop(), Some(node));
+        }
+        assert_eq!(stack.pop(), None);
+    }
+
+    #[test]
+    fn bvh_stress_matches_brute_force_on_deep_grid() {
+        let geometry = grid(30); // 1800 triangles
+        let bvh = Bvh::build(&geometry);
+        assert_eq!(bvh.triangle_count(), 1800);
+        let triangles = geometry_triangles(&geometry);
+
+        // Check the tree depth fits the inline traversal stack for this grid.
+        fn depth(nodes: &[BvhNode], index: usize) -> usize {
+            let node = &nodes[index];
+            if node.internal {
+                1 + depth(nodes, node.left as usize).max(depth(nodes, node.right as usize))
+            } else {
+                1
+            }
+        }
+        assert!(depth(&bvh.nodes, 0) <= STACK_CAPACITY);
+
+        for i in 0..60 {
+            let f = i as f32;
+            let ray = Ray::new(
+                Vector3::new(0.37 + f * 0.49, 0.61 + f * 0.23, 4.0),
+                Vector3::new(-0.13 + f * 0.01, -0.07, -1.0),
+            );
+            let expected = brute_force(&triangles, &ray);
+            let mut range = 0.0..f32::INFINITY;
+            let actual = bvh.intersect(&ray, &mut range);
+            assert_closest(&triangles, &ray, expected, actual, &format!("stress ray {i}"));
+        }
+    }
+
+    #[test]
+    fn bvh_degenerate_and_non_finite_inputs_do_not_panic() {
+        // Empty position attribute (0 vertices) produces an empty tree.
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute("position", Attribute::f32(Vec::new(), 3));
+        geometry.set_index_from_slice(&[]);
+        let bvh = Bvh::build(&geometry);
+        assert!(bvh.is_empty());
+        assert_eq!(bvh.triangle_count(), 0);
+
+        // Degenerate (zero-area, collinear) triangles never produce a hit.
+        let mut degenerate = BufferGeometry::new();
+        degenerate.set_attribute(
+            "position",
+            Attribute::f32(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], 3),
+        );
+        let bvh = Bvh::build(&degenerate);
+        assert_eq!(bvh.triangle_count(), 1);
+        let ray = Ray::new(Vector3::new(1.0, 1.0, 0.0), Vector3::NEG_UNIT_Z);
+        let mut range = 0.0..f32::INFINITY;
+        assert!(bvh.intersect(&ray, &mut range).is_none());
+
+        // NaN/Inf vertices, zero-length directions and invalid ranges return
+        // None without panicking.
+        let mut nan_geo = BufferGeometry::new();
+        nan_geo.set_attribute(
+            "position",
+            Attribute::f32(vec![f32::NAN, 0.0, 0.0, 1.0, f32::INFINITY, 0.0, 0.0, 1.0, 0.0], 3),
+        );
+        let nan_bvh = Bvh::build(&nan_geo);
+        for ray in [
+            Ray::new(Vector3::new(0.2, 0.2, 1.0), Vector3::ZERO),
+            Ray::new(Vector3::new(f32::NAN, 0.0, 0.0), Vector3::NEG_UNIT_Z),
+            Ray::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(f32::INFINITY, 0.0, 0.0)),
+        ] {
+            let mut range = 0.0..f32::INFINITY;
+            let _ = nan_bvh.intersect(&ray, &mut range);
+        }
+        let ray = Ray::new(Vector3::new(0.25, 0.25, 1.0), Vector3::NEG_UNIT_Z);
+        for mut range in [0.0..0.0, 0.0..f32::NAN, f32::INFINITY..0.0] {
+            let _ = bvh.intersect(&ray, &mut range);
+        }
+        // A ray with zero direction through a finite geometry must not hit.
+        let zero_ray = Ray::new(Vector3::new(0.25, 0.25, 0.0), Vector3::ZERO);
+        let mut range = 0.0..f32::INFINITY;
+        assert!(bvh.intersect(&zero_ray, &mut range).is_none());
+    }
+
+    /// A/B micro-benchmark: inline traversal stack vs a heap `Vec<u32>` stack
+    /// implementing the identical front-to-back traversal. Run with:
+    /// `cargo test -p three-geometries --release bvh_traversal_micro_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore = "micro-benchmark; run explicitly in release mode"]
+    fn bvh_traversal_micro_bench() {
+        use std::time::Instant;
+
+        fn vec_stack_intersect(bvh: &Bvh, ray: &Ray) -> Option<BoundsTreeHit> {
+            let root = bvh.nodes.first()?;
+            let near = 0.0f32;
+            let far = f32::INFINITY;
+            intersect_aabb(ray, &root.bounds, near, far)?;
+            let mut best_t = far;
+            let mut best = None;
+            let mut stack: Vec<u32> = Vec::new();
+            stack.push(0);
+            while let Some(node_index) = stack.pop() {
+                let Some(node) = bvh.nodes.get(node_index as usize) else {
+                    continue;
+                };
+                if node.internal {
+                    let (Some(left), Some(right)) = (
+                        bvh.nodes.get(node.left as usize),
+                        bvh.nodes.get(node.right as usize),
+                    ) else {
+                        continue;
+                    };
+                    let left_hit = intersect_aabb(ray, &left.bounds, near, best_t);
+                    let right_hit = intersect_aabb(ray, &right.bounds, near, best_t);
+                    match (left_hit, right_hit) {
+                        (Some((ln, _)), Some((rn, _))) => {
+                            if ln < rn {
+                                stack.push(node.right);
+                                stack.push(node.left);
+                            } else {
+                                stack.push(node.left);
+                                stack.push(node.right);
+                            }
+                        }
+                        (Some(_), None) => stack.push(node.left),
+                        (None, Some(_)) => stack.push(node.right),
+                        (None, None) => {}
+                    }
+                } else {
+                    let start = node.left as usize;
+                    let end = start.saturating_add(node.right as usize);
+                    for index in start..end.min(bvh.triangles.len()) {
+                        let Some(tri) = bvh.triangles.get(index) else {
+                            continue;
+                        };
+                        let (a, b, c) = (tri.positions[0], tri.positions[1], tri.positions[2]);
+                        let Some(point) =
+                            ray.intersect_triangle(&a, &b, &c, false)
+                        else {
+                            continue;
+                        };
+                        let d2 = ray.direction.dot(&ray.direction);
+                        let t = (point - ray.origin).dot(&ray.direction) / d2;
+                        if t < near || t > best_t {
+                            continue;
+                        }
+                        let Some(barycentric) = get_barycoord(&point, &a, &b, &c) else {
+                            continue;
+                        };
+                        best_t = t;
+                        best = Some(BoundsTreeHit {
+                            triangle: tri.triangle,
+                            vertices: tri.vertices,
+                            t,
+                            barycentric,
+                        });
+                    }
+                }
+            }
+            best
+        }
+
+        let geometry = grid(40); // 3200 triangles
+        let bvh = Bvh::build(&geometry);
+        let rays: Vec<Ray> = (0..2048)
+            .map(|i| {
+                let f = i as f32;
+                Ray::new(
+                    Vector3::new((f * 0.731).sin() * 20.0 + 20.0, (f * 0.317).cos() * 20.0 + 20.0, 30.0),
+                    Vector3::new((f * 0.13).sin() * 0.1, (f * 0.17).cos() * 0.1, -1.0),
+                )
+            })
+            .collect();
+
+        let mut hits = 0usize;
+        for ray in &rays {
+            let mut range = 0.0..f32::INFINITY;
+            if bvh.intersect(ray, &mut range).is_some() {
+                hits += 1;
+            }
+        }
+        assert!(hits > 0);
+
+        let rounds = 20;
+        let start = Instant::now();
+        let mut checksum = 0u32;
+        for _ in 0..rounds {
+            for ray in &rays {
+                let mut range = 0.0..f32::INFINITY;
+                if let Some(hit) = bvh.intersect(ray, &mut range) {
+                    checksum = checksum.wrapping_add(hit.triangle);
+                }
+            }
+        }
+        let inline = start.elapsed();
+
+        let start = Instant::now();
+        let mut checksum2 = 0u32;
+        for _ in 0..rounds {
+            for ray in &rays {
+                if let Some(hit) = vec_stack_intersect(&bvh, ray) {
+                    checksum2 = checksum2.wrapping_add(hit.triangle);
+                }
+            }
+        }
+        let heap = start.elapsed();
+        assert_eq!(checksum, checksum2);
+
+        let total = (rounds * rays.len()) as f64;
+        println!(
+            "BVH traversal micro-benchmark ({} rays/round x {} rounds, {} tris): inline={:.1} ns/ray heap_vec={:.1} ns/ray speedup={:.2}x",
+            rays.len(),
+            rounds,
+            3200,
+            inline.as_nanos() as f64 / total,
+            heap.as_nanos() as f64 / total,
+            heap.as_nanos() as f64 / inline.as_nanos().max(1) as f64,
+        );
     }
 
     #[test]

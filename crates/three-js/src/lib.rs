@@ -50,12 +50,64 @@ use three_materials::{MeshStandardMaterial as CoreMaterial, MeshStandardMaterial
 use three_math::{Color, Matrix4, Ray, Vector3};
 use three_wgpu::{RendererConfig, WebGpuRenderer};
 
+/// A link from a JS wrapper to the scene that owns its arena handle.
+///
+/// `handle_epoch` is compared against the scene's current epoch: `Scene::dispose`
+/// bumps the epoch and resets the arena, so stale wrappers can no longer touch
+/// a new object that happens to reuse the same dense arena index (ABA).
+#[derive(Clone)]
+struct SceneLink {
+    scene: Rc<RefCell<CoreScene>>,
+    epoch: Rc<Cell<u64>>,
+    handle_epoch: u64,
+}
+
+impl SceneLink {
+    fn is_current(&self) -> bool {
+        self.handle_epoch == self.epoch.get()
+    }
+}
+
+/// Returns the wrapper's scene link when its epoch still matches the scene.
+fn current_scene_link(slot: &RefCell<Option<SceneLink>>) -> Option<SceneLink> {
+    let link = slot.borrow().clone()?;
+    if link.is_current() {
+        Some(link)
+    } else {
+        None
+    }
+}
+
+/// Returns `count * 16` floats, or `None` when it overflows `usize`.
+fn instance_matrix_len(count: u32) -> Option<usize> {
+    (count as usize).checked_mul(16)
+}
+
+/// Copies a JS `Float32Array` into a Rust `Vec<f32>` with fallible allocation.
+///
+/// `js_sys::Float32Array::to_vec` uses `Vec::with_capacity`, which aborts on
+/// oversized inputs; `try_reserve_exact` lets callers return a clean `JsValue`
+/// error instead.
+fn copy_float32_array(data: &Float32Array, label: &str) -> Result<Vec<f32>, JsValue> {
+    let len = data.length() as usize;
+    let mut out: Vec<f32> = Vec::new();
+    out.try_reserve_exact(len).map_err(|error| {
+        JsValue::from_str(&format!("{label}: Float32Array length {len} is too large: {error}"))
+    })?;
+    out.resize(len, 0.0);
+    if len > 0 {
+        data.copy_to(&mut out);
+    }
+    Ok(out)
+}
+
 /// Shared, interior-mutable scene graph. Every wrapper that lives in a scene
 /// holds an `Rc<RefCell<CoreScene>>` so it can mutate its arena slot through a
 /// `&self` wasm-bindgen method.
 #[wasm_bindgen]
 pub struct Scene {
     inner: Rc<RefCell<CoreScene>>,
+    epoch: Rc<Cell<u64>>,
 }
 
 #[wasm_bindgen]
@@ -65,6 +117,15 @@ impl Scene {
     pub fn new() -> Scene {
         Scene {
             inner: Rc::new(RefCell::new(CoreScene::new())),
+            epoch: Rc::new(Cell::new(0)),
+        }
+    }
+
+    fn link(&self) -> SceneLink {
+        SceneLink {
+            scene: self.inner.clone(),
+            epoch: self.epoch.clone(),
+            handle_epoch: self.epoch.get(),
         }
     }
 
@@ -77,6 +138,7 @@ impl Scene {
 
     /// Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
     pub fn add(&self, mesh: &Mesh) {
+        let link = self.link();
         let mut scene = self.inner.borrow_mut();
         let geo = scene.world.insert_geometry(mesh.geometry.borrow().clone());
         let mat = scene
@@ -88,11 +150,12 @@ impl Scene {
             scene.mesh_mut(handle).instance_count = count;
         }
         *mesh.handle.borrow_mut() = Some(handle);
-        *mesh.scene.borrow_mut() = Some(self.inner.clone());
+        *mesh.scene.borrow_mut() = Some(link);
     }
 
     /// Adds an [`InstancedMesh`].
     pub fn add_instanced(&self, mesh: &InstancedMesh) {
+        let link = self.link();
         let mut scene = self.inner.borrow_mut();
         let base = mesh.base.borrow().clone();
         let mut instanced = InstancedBufferGeometry::from_buffer_geometry(base);
@@ -109,11 +172,12 @@ impl Scene {
         scene.mesh_mut(handle).instance_count = mesh.count.get();
         scene.object_mut(handle.into()).frustum_culled = false;
         *mesh.handle.borrow_mut() = Some(handle);
-        *mesh.scene.borrow_mut() = Some(self.inner.clone());
+        *mesh.scene.borrow_mut() = Some(link);
     }
 
     /// Adds a [`PerspectiveCamera`].
     pub fn add_camera(&self, camera: &PerspectiveCamera) {
+        let link = self.link();
         let mut scene = self.inner.borrow_mut();
         let handle = scene.create_camera();
         {
@@ -127,11 +191,12 @@ impl Scene {
         }
         scene.add(handle);
         *camera.handle.borrow_mut() = Some(handle);
-        *camera.scene.borrow_mut() = Some(self.inner.clone());
+        *camera.scene.borrow_mut() = Some(link);
     }
 
     /// Adds a [`DirectionalLight`].
     pub fn add_light(&self, light: &DirectionalLight) {
+        let link = self.link();
         let mut scene = self.inner.borrow_mut();
         let handle = scene.create_light();
         {
@@ -151,7 +216,7 @@ impl Scene {
         scene.look_at(handle, Vector3::new(0.0, 0.0, 0.0));
         scene.add(handle);
         *light.handle.borrow_mut() = Some(handle);
-        *light.scene.borrow_mut() = Some(self.inner.clone());
+        *light.scene.borrow_mut() = Some(link);
     }
 
     /// Creates a camera positioned to view the scene (a convenience).
@@ -166,13 +231,14 @@ impl Scene {
         }
     }
 
-    /// Number of meshes currently in the scene.
+    /// Number of live meshes currently in the scene.
     pub fn mesh_count(&self) -> u32 {
-        self.inner.borrow().world.meshes.slots_len() as u32
+        self.inner.borrow().world.meshes.len() as u32
     }
 
-    /// Frees the whole scene graph (all arena slots).
+    /// Frees the whole scene graph (all arena slots) and invalidates wrappers.
     pub fn dispose(&self) {
+        self.epoch.set(self.epoch.get().wrapping_add(1));
         *self.inner.borrow_mut() = CoreScene::new();
     }
 }
@@ -184,7 +250,7 @@ pub struct PerspectiveCamera {
     aspect: Cell<f32>,
     near: Cell<f32>,
     far: Cell<f32>,
-    scene: RefCell<Option<Rc<RefCell<CoreScene>>>>,
+    scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<CameraHandle>>,
 }
 
@@ -225,17 +291,17 @@ impl PerspectiveCamera {
     }
     /// Positions the camera at `(x, y, z)`.
     pub fn set_position(&self, x: f32, y: f32, z: f32) {
-        if let Some(scene) = self.scene() {
+        if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
-                scene.borrow_mut().set_position(h, x, y, z);
+                link.scene.borrow_mut().set_position(h, x, y, z);
             }
         }
     }
     /// Points the camera at `(x, y, z)`.
     pub fn look_at(&self, x: f32, y: f32, z: f32) {
-        if let Some(scene) = self.scene() {
+        if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
-                scene.borrow_mut().look_at(h, Vector3::new(x, y, z));
+                link.scene.borrow_mut().look_at(h, Vector3::new(x, y, z));
             }
         }
     }
@@ -243,21 +309,24 @@ impl PerspectiveCamera {
     pub fn update_projection_matrix(&self) {
         self.apply();
     }
-    /// Frees the camera's arena slot.
+    /// Frees the camera's arena slot. A second call is a safe no-op.
     pub fn dispose(&self) {
+        if let (Some(link), Some(h)) = (
+            current_scene_link(&self.scene),
+            self.handle.borrow_mut().take(),
+        ) {
+            let _ = link.scene.borrow_mut().world.remove_object(h.into());
+        }
         *self.handle.borrow_mut() = None;
         *self.scene.borrow_mut() = None;
     }
 }
 
 impl PerspectiveCamera {
-    fn scene(&self) -> Option<Rc<RefCell<CoreScene>>> {
-        self.scene.borrow().clone()
-    }
     fn apply(&self) {
-        if let Some(scene) = self.scene() {
+        if let Some(link) = current_scene_link(&self.scene) {
             if let Some(h) = *self.handle.borrow() {
-                let mut sc = scene.borrow_mut();
+                let mut sc = link.scene.borrow_mut();
                 let cam = sc.camera_mut(h);
                 cam.kind = CameraKind::Perspective {
                     fov: self.fov.get(),
@@ -367,7 +436,7 @@ pub struct Mesh {
     geometry: RefCell<BufferGeometry>,
     material: RefCell<CoreMaterial>,
     instance_count: Cell<Option<u32>>,
-    scene: RefCell<Option<Rc<RefCell<CoreScene>>>>,
+    scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<MeshHandle>>,
 }
 
@@ -390,31 +459,46 @@ impl Mesh {
     }
     /// Positions the mesh at `(x, y, z)`.
     pub fn set_position(&self, x: f32, y: f32, z: f32) {
-        if let Some(scene) = self.scene.borrow().clone() {
-            if let Some(h) = self.handle.borrow().clone() {
-                scene.borrow_mut().set_position(h, x, y, z);
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().set_position(h, x, y, z);
             }
         }
     }
     /// Sets a uniform scale.
     pub fn set_scale(&self, s: f32) {
-        if let Some(scene) = self.scene.borrow().clone() {
-            if let Some(h) = self.handle.borrow().clone() {
-                scene.borrow_mut().object_mut(h.into()).scale = Vector3::new(s, s, s);
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().object_mut(h.into()).scale = Vector3::new(s, s, s);
             }
         }
     }
     /// Rotates the mesh (Euler radians).
     pub fn set_rotation(&self, x: f32, y: f32, z: f32) {
-        if let Some(scene) = self.scene.borrow().clone() {
-            if let Some(h) = self.handle.borrow().clone() {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
                 let euler = three_math::Euler::new(x, y, z, three_math::EulerOrder::XYZ);
-                scene.borrow_mut().object_mut(h.into()).set_rotation_from_euler(&euler);
+                link.scene
+                    .borrow_mut()
+                    .object_mut(h.into())
+                    .set_rotation_from_euler(&euler);
             }
         }
     }
-    /// Frees the mesh's arena slot.
+    /// Frees the mesh's arena slot. A second call is a safe no-op.
     pub fn dispose(&self) {
+        if let (Some(link), Some(h)) = (
+            current_scene_link(&self.scene),
+            self.handle.borrow_mut().take(),
+        ) {
+            let mut sc = link.scene.borrow_mut();
+            let resources = sc.world.mesh(h).map(|m| (m.geometry, m.material));
+            let _ = sc.world.remove_object(h.into());
+            if let Some((geometry, material)) = resources {
+                let _ = sc.world.remove_geometry(geometry);
+                let _ = sc.world.remove_material(material);
+            }
+        }
         *self.handle.borrow_mut() = None;
         *self.scene.borrow_mut() = None;
     }
@@ -428,32 +512,52 @@ pub struct InstancedMesh {
     material: RefCell<CoreMaterial>,
     matrices: RefCell<Vec<f32>>,
     count: Cell<u32>,
-    scene: RefCell<Option<Rc<RefCell<CoreScene>>>>,
+    scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<MeshHandle>>,
 }
 
 #[wasm_bindgen]
 impl InstancedMesh {
     /// Creates an instanced mesh of `count` instances of `geometry`.
+    ///
+    /// Returns a `JsValue` error when `count * 16` does not fit in memory
+    /// instead of aborting the WASM module.
     #[wasm_bindgen(constructor)]
-    pub fn new(geometry: &BoxGeometry, material: &MeshStandardMaterial, count: u32) -> InstancedMesh {
-        InstancedMesh {
+    pub fn new(
+        geometry: &BoxGeometry,
+        material: &MeshStandardMaterial,
+        count: u32,
+    ) -> Result<InstancedMesh, JsValue> {
+        let len = instance_matrix_len(count)
+            .ok_or_else(|| JsValue::from_str(&format!("instance count {count} is too large")))?;
+        let mut matrices = Vec::new();
+        matrices.try_reserve_exact(len).map_err(|error| {
+            JsValue::from_str(&format!(
+                "instance count {count} needs {len} floats: {error}"
+            ))
+        })?;
+        matrices.resize(len, 0.0);
+        Ok(InstancedMesh {
             base: RefCell::new(geometry.inner.borrow().clone()),
             material: RefCell::new(material.inner.borrow().clone()),
-            matrices: RefCell::new(vec![0.0; count as usize * 16]),
+            matrices: RefCell::new(matrices),
             count: Cell::new(count),
             scene: RefCell::new(None),
             handle: RefCell::new(None),
-        }
+        })
     }
 
     /// **Zero-bottleneck:** uploads all instance matrices from a single
     /// `Float32Array` (16 floats per instance, column-major) in ONE copy.
-    pub fn set_matrices_from_float32_array(&self, data: &[f32]) {
-        let mut matrices = self.matrices.borrow_mut();
-        matrices.clear();
-        matrices.extend_from_slice(data);
-        self.count.set((data.len() / 16) as u32);
+    ///
+    /// Returns a `JsValue` error for oversized arrays instead of panicking WASM
+    /// memory; a trailing partial matrix is ignored by `count`.
+    pub fn set_matrices_from_float32_array(&self, data: &Float32Array) -> Result<(), JsValue> {
+        let values = copy_float32_array(data, "instance matrices")?;
+        let count = (values.len() / 16) as u32;
+        *self.matrices.borrow_mut() = values;
+        self.count.set(count);
+        Ok(())
     }
 
     /// Returns the instance count.
@@ -462,14 +566,26 @@ impl InstancedMesh {
     }
     /// Positions the whole instanced field.
     pub fn set_position(&self, x: f32, y: f32, z: f32) {
-        if let Some(scene) = self.scene.borrow().clone() {
-            if let Some(h) = self.handle.borrow().clone() {
-                scene.borrow_mut().set_position(h, x, y, z);
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().set_position(h, x, y, z);
             }
         }
     }
-    /// Frees the instanced mesh's arena slot.
+    /// Frees the instanced mesh's arena slot. A second call is a safe no-op.
     pub fn dispose(&self) {
+        if let (Some(link), Some(h)) = (
+            current_scene_link(&self.scene),
+            self.handle.borrow_mut().take(),
+        ) {
+            let mut sc = link.scene.borrow_mut();
+            let resources = sc.world.mesh(h).map(|m| (m.geometry, m.material));
+            let _ = sc.world.remove_object(h.into());
+            if let Some((geometry, material)) = resources {
+                let _ = sc.world.remove_geometry(geometry);
+                let _ = sc.world.remove_material(material);
+            }
+        }
         *self.handle.borrow_mut() = None;
         *self.scene.borrow_mut() = None;
     }
@@ -484,7 +600,7 @@ pub struct DirectionalLight {
     y: Cell<f32>,
     z: Cell<f32>,
     cast_shadow: Cell<bool>,
-    scene: RefCell<Option<Rc<RefCell<CoreScene>>>>,
+    scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<LightHandle>>,
 }
 
@@ -509,10 +625,11 @@ impl DirectionalLight {
         self.x.set(x);
         self.y.set(y);
         self.z.set(z);
-        if let Some(scene) = self.scene.borrow().clone() {
-            if let Some(h) = self.handle.borrow().clone() {
-                scene.borrow_mut().set_position(h, x, y, z);
-                scene.borrow_mut().look_at(h, Vector3::new(0.0, 0.0, 0.0));
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                let mut sc = link.scene.borrow_mut();
+                sc.set_position(h, x, y, z);
+                sc.look_at(h, Vector3::new(0.0, 0.0, 0.0));
             }
         }
     }
@@ -520,8 +637,14 @@ impl DirectionalLight {
     pub fn set_cast_shadow(&self, cast: bool) {
         self.cast_shadow.set(cast);
     }
-    /// Frees the light's arena slot.
+    /// Frees the light's arena slot. A second call is a safe no-op.
     pub fn dispose(&self) {
+        if let (Some(link), Some(h)) = (
+            current_scene_link(&self.scene),
+            self.handle.borrow_mut().take(),
+        ) {
+            let _ = link.scene.borrow_mut().world.remove_object(h.into());
+        }
         *self.handle.borrow_mut() = None;
         *self.scene.borrow_mut() = None;
     }
@@ -593,12 +716,15 @@ impl WebGPURenderer {
             .inner
             .as_mut()
             .ok_or_else(|| JsValue::from_str("renderer not initialised; call init(canvas)"))?;
+        let link = current_scene_link(&camera.scene)
+            .filter(|link| Rc::ptr_eq(&link.scene, &scene.inner))
+            .ok_or_else(|| JsValue::from_str("camera not added to this scene"))?;
         let handle = camera
             .handle
             .borrow()
             .clone()
             .ok_or_else(|| JsValue::from_str("camera not added to a scene"))?;
-        let mut sc = scene.inner.borrow_mut();
+        let mut sc = link.scene.borrow_mut();
         sc.update_matrix_world(true);
         let camera_world = sc.object(handle.into()).matrix_world;
         {
@@ -642,7 +768,7 @@ impl WebGPURenderer {
 
 /// Shared orbit rig state (mutated by the DOM closures).
 struct OrbitState {
-    scene: Rc<RefCell<CoreScene>>,
+    link: SceneLink,
     handle: CameraHandle,
     target: Vector3,
     yaw: f32,
@@ -655,11 +781,17 @@ struct OrbitState {
 
 impl OrbitState {
     fn apply(&mut self) {
+        if !self.link.is_current() {
+            return;
+        }
         let cos_pitch = self.pitch.cos();
         let x = self.target.x + self.distance * self.yaw.sin() * cos_pitch;
         let y = self.target.y + self.distance * self.pitch.sin();
         let z = self.target.z + self.distance * self.yaw.cos() * cos_pitch;
-        let mut sc = self.scene.borrow_mut();
+        let mut sc = self.link.scene.borrow_mut();
+        if sc.world.object(self.handle.into()).is_none() {
+            return;
+        }
         sc.set_position(self.handle, x, y, z);
         sc.look_at(self.handle, self.target);
     }
@@ -681,10 +813,16 @@ impl OrbitControls {
             .borrow()
             .clone()
             .ok_or_else(|| JsValue::from_str("camera not added to a scene"))?;
-        let scene_rc = scene.inner.clone();
+        let link = current_scene_link(&camera.scene)
+            .filter(|link| Rc::ptr_eq(&link.scene, &scene.inner))
+            .ok_or_else(|| JsValue::from_str("camera not added to this scene"))?;
         let (yaw, pitch, distance) = {
-            let sc = scene_rc.borrow();
-            let pos = sc.object(handle.into()).matrix_world.extract_position();
+            let mut sc = link.scene.borrow_mut();
+            sc.update_matrix_world(true);
+            let Some(object) = sc.world.object(handle.into()) else {
+                return Err(JsValue::from_str("camera not added to this scene"));
+            };
+            let pos = object.matrix_world.extract_position();
             let distance = pos.length().max(0.001);
             let yaw = pos.z.atan2(pos.x);
             let pitch = (pos.y / distance).clamp(-1.0, 1.0).asin();
@@ -692,7 +830,7 @@ impl OrbitControls {
         };
         Ok(OrbitControls {
             state: Rc::new(RefCell::new(OrbitState {
-                scene: scene_rc,
+                link,
                 handle,
                 target: Vector3::new(0.0, 0.0, 0.0),
                 yaw,
@@ -805,6 +943,7 @@ impl GLTFLoader {
         let scene = std::mem::take(&mut document.scenes[idx]);
         Ok(Scene {
             inner: Rc::new(RefCell::new(scene)),
+            epoch: Rc::new(Cell::new(0)),
         })
     }
 }
@@ -828,58 +967,131 @@ impl Raycaster {
     /// **Zero-bottleneck:** casts `origins.length/3` rays (origins + directions,
     /// flat `xyz`) against the scene's BVH and returns one nearest-hit distance
     /// per ray (`-1` = no hit), in a single WASM call.
-    pub fn intersect_batch(&self, origins: &[f32], dirs: &[f32]) -> Float32Array {
+    ///
+    /// Returns a `JsValue` error for oversized `Float32Array` inputs instead of
+    /// panicking WASM memory.
+    pub fn intersect_batch(
+        &self,
+        origins: &Float32Array,
+        dirs: &Float32Array,
+    ) -> Result<Float32Array, JsValue> {
+        let origins = copy_float32_array(origins, "origins")?;
+        let dirs = copy_float32_array(dirs, "directions")?;
         let n = (origins.len() / 3).min(dirs.len() / 3);
-        let mut out = vec![-1.0f32; n];
+        let mut out: Vec<f32> = Vec::new();
+        out.try_reserve_exact(n).map_err(|error| {
+            JsValue::from_str(&format!("raycast output of {n} rays is too large: {error}"))
+        })?;
+        out.resize(n, -1.0);
+
         // Build a BVH + inverse world matrix per mesh (local-space tests).
-        let sc = self.scene.borrow();
         let mut trees: Vec<(Bvh, Matrix4)> = Vec::new();
-        for (_idx, object) in sc.world.objects.iter() {
-            let three_core::ObjectKind::Mesh(mh) = object.kind else {
-                continue;
-            };
-            let Some(mesh) = sc.world.mesh(mh) else {
-                continue;
-            };
-            let Some(geo) = sc.world.geometry::<BufferGeometry>(mesh.geometry) else {
-                continue;
-            };
-            let bvh = Bvh::build(geo);
-            let mut inv = object.matrix_world.clone();
-            inv.invert();
-            trees.push((bvh, inv));
+        {
+            let mut sc = self.scene.borrow_mut();
+            sc.update_matrix_world(true);
+            for (_idx, object) in sc.world.objects.iter() {
+                let three_core::ObjectKind::Mesh(mh) = object.kind else {
+                    continue;
+                };
+                let Some(mesh) = sc.world.mesh(mh) else {
+                    continue;
+                };
+                let Some(geo) = sc.world.geometry::<BufferGeometry>(mesh.geometry) else {
+                    continue;
+                };
+                let bvh = Bvh::build(geo);
+                let mut inv = object.matrix_world;
+                inv.invert();
+                trees.push((bvh, inv));
+            }
         }
         for i in 0..n {
             let o = Vector3::new(origins[i * 3], origins[i * 3 + 1], origins[i * 3 + 2]);
             let d = Vector3::new(dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2]);
+            let d_len = d.length();
             let mut nearest = f32::INFINITY;
             for (bvh, inv) in &trees {
+                // Local ray with the unnormalized linear direction `L * d`:
+                // its parameter `t` equals the world-space parameter along `d`.
                 let lo = inv.apply_to_vector3(&o);
-                let ld = inv.transform_direction(&d);
+                let e = &inv.elements;
+                let ld = Vector3::new(
+                    e[0] * d.x + e[4] * d.y + e[8] * d.z,
+                    e[1] * d.x + e[5] * d.y + e[9] * d.z,
+                    e[2] * d.x + e[6] * d.y + e[10] * d.z,
+                );
                 let ray = Ray {
                     origin: lo,
                     direction: ld,
                 };
                 let mut t = 0.0..f32::INFINITY;
                 if bvh.intersect(&ray, &mut t).is_some() {
-                    // `intersect` shrinks `t.end` to the nearest hit distance
-                    // (bvh.rs: `ray_t.end = best_t`), so the hit is `t.end`.
-                    nearest = nearest.min(t.end);
+                    // `intersect` shrinks `t.end` to the closest hit parameter.
+                    let distance = t.end * d_len;
+                    if distance.is_finite() {
+                        nearest = nearest.min(distance);
+                    }
                 }
             }
             if nearest.is_finite() {
                 out[i] = nearest;
             }
         }
-        Float32Array::from(&out[..])
+        Ok(Float32Array::from(out.as_slice()))
     }
 
     /// Single-ray convenience: returns the nearest hit distance or `-1`.
-    pub fn intersect_ray(&self, origin: &[f32], dir: &[f32]) -> f32 {
-        let r = self.intersect_batch(origin, dir);
-        r.get_index(0)
+    pub fn intersect_ray(
+        &self,
+        origin: &Float32Array,
+        dir: &Float32Array,
+    ) -> Result<f32, JsValue> {
+        if origin.length() < 3 || dir.length() < 3 {
+            return Ok(-1.0);
+        }
+        let origin = Float32Array::subarray(origin, 0, 3);
+        let dir = Float32Array::subarray(dir, 0, 3);
+        let r = self.intersect_batch(&origin, &dir)?;
+        Ok(r.get_index(0))
     }
 
     /// Frees the raycaster.
     pub fn dispose(&self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_epoch_invalidates_stale_links() {
+        let scene = CoreScene::new();
+        let inner = Rc::new(RefCell::new(scene));
+        let epoch = Rc::new(Cell::new(0u64));
+        let link = SceneLink {
+            scene: inner.clone(),
+            epoch: epoch.clone(),
+            handle_epoch: epoch.get(),
+        };
+        assert!(link.is_current());
+        let slot = RefCell::new(Some(link));
+        assert!(current_scene_link(&slot).is_some());
+        epoch.set(1);
+        assert!(current_scene_link(&slot).is_none());
+        // A freshly attached wrapper is current again.
+        let fresh = SceneLink {
+            scene: inner,
+            epoch,
+            handle_epoch: 1,
+        };
+        assert!(fresh.is_current());
+    }
+
+    #[test]
+    fn instance_matrix_len_checks_overflow() {
+        assert_eq!(instance_matrix_len(0), Some(0));
+        assert_eq!(instance_matrix_len(10), Some(160));
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(instance_matrix_len(u32::MAX), None);
+    }
 }

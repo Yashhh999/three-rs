@@ -683,21 +683,21 @@ impl BufferGeometry {
             sphere.center = center;
             let mut max_radius_sq = 0.0f32;
             for i in 0..position.count() {
-                let dx = center.x - position.get_component(i, 0);
-                let dy = center.y - position.get_component(i, 1);
-                let dz = center.z - position.get_component(i, 2);
+                let dx = center.x - attribute_component(position, i, 0);
+                let dy = center.y - attribute_component(position, i, 1);
+                let dz = center.z - attribute_component(position, i, 2);
                 max_radius_sq = js_max(max_radius_sq, dx * dx + dy * dy + dz * dz);
             }
             if let Some(morphs) = self.morph_attributes.get("position") {
                 for morph in morphs {
                     for j in 0..morph.count() {
-                        let mut x = morph.get_component(j, 0);
-                        let mut y = morph.get_component(j, 1);
-                        let mut z = morph.get_component(j, 2);
+                        let mut x = attribute_component(morph, j, 0);
+                        let mut y = attribute_component(morph, j, 1);
+                        let mut z = attribute_component(morph, j, 2);
                         if self.morph_targets_relative {
-                            x += position.get_component(j, 0);
-                            y += position.get_component(j, 1);
-                            z += position.get_component(j, 2);
+                            x += attribute_component(position, j, 0);
+                            y += attribute_component(position, j, 1);
+                            z += attribute_component(position, j, 2);
                         }
                         let dx = center.x - x;
                         let dy = center.y - y;
@@ -755,14 +755,21 @@ impl BufferGeometry {
             }
         }
 
-        if let Some(index) = self.index.clone() {
-            let indices = index.to_vec();
+        // Take the index array out so the loop can borrow `self` mutably for
+        // normal accumulation without cloning the index buffer.
+        let index = self.index.take();
+        if let Some(index) = &index {
             let index_count = index.count();
             let mut i = 0;
             while i + 2 < index_count {
-                let v_a = indices[i as usize];
-                let v_b = indices[i as usize + 1];
-                let v_c = indices[i as usize + 2];
+                let v_a = index.get(i);
+                let v_b = index.get(i + 1);
+                let v_c = index.get(i + 2);
+                // Guard malformed index buffers that reference absent vertices.
+                if v_a >= position_count || v_b >= position_count || v_c >= position_count {
+                    i += 3;
+                    continue;
+                }
                 let (p_ax, p_ay, p_az) = self.position_xyz(v_a);
                 let (p_bx, p_by, p_bz) = self.position_xyz(v_b);
                 let (p_cx, p_cy, p_cz) = self.position_xyz(v_c);
@@ -802,6 +809,7 @@ impl BufferGeometry {
                 i += 3;
             }
         }
+        self.index = index;
 
         self.normalize_normals();
         if let Some(normal) = self.attributes.get_mut("normal") {
@@ -811,26 +819,15 @@ impl BufferGeometry {
 
     /// Normalizes every normal vector to unit length.
     pub fn normalize_normals(&mut self) {
-        let count = match self.attributes.get("normal") {
-            Some(normal) => normal.count(),
-            None => return,
+        let Some(normal) = self.attributes.get_mut("normal") else {
+            return;
         };
-        for i in 0..count {
-            let (x, y, z) = match self.attributes.get("normal") {
-                Some(normal) => (
-                    normal.get_component(i, 0),
-                    normal.get_component(i, 1),
-                    normal.get_component(i, 2),
-                ),
-                None => (0.0, 0.0, 0.0),
-            };
-            let mut n_x = x;
-            let mut n_y = y;
-            let mut n_z = z;
+        for i in 0..normal.count() {
+            let mut n_x = attribute_component(normal, i, 0);
+            let mut n_y = attribute_component(normal, i, 1);
+            let mut n_z = attribute_component(normal, i, 2);
             normalize_vec(&mut n_x, &mut n_y, &mut n_z);
-            if let Some(normal) = self.attributes.get_mut("normal") {
-                normal.set_xyz(i, n_x, n_y, n_z);
-            }
+            normal.set_xyz(i, n_x, n_y, n_z);
         }
     }
 
@@ -1184,7 +1181,6 @@ impl BufferGeometry {
         };
 
         if let Some(index) = &self.index {
-            let indices = index.to_vec();
             let index_count = index.count();
             let groups: Vec<Group> = if self.groups.is_empty() {
                 vec![Group::new(0, index_count, 0)]
@@ -1197,8 +1193,8 @@ impl BufferGeometry {
                 let mut i = start;
                 while i + 2 < end {
                     for j in 0..3 {
-                        let i1 = indices[(i + j) as usize];
-                        let i2 = indices[(i + (j + 1) % 3) as usize];
+                        let i1 = index.get(i + j);
+                        let i2 = index.get(i + (j + 1) % 3);
                         push_wireframe_edge(&mut vertices, &mut edges, position, i1, i2);
                     }
                     i += 3;
@@ -1288,9 +1284,9 @@ impl BufferGeometry {
     fn position_xyz(&self, index: u32) -> (f32, f32, f32) {
         match self.attributes.get("position") {
             Some(position) => (
-                position.get_component(index, 0),
-                position.get_component(index, 1),
-                position.get_component(index, 2),
+                attribute_component(position, index, 0),
+                attribute_component(position, index, 1),
+                attribute_component(position, index, 2),
             ),
             None => (0.0, 0.0, 0.0),
         }
@@ -1300,9 +1296,9 @@ impl BufferGeometry {
     fn normal_xyz(&self, index: u32) -> (f32, f32, f32) {
         match self.attributes.get("normal") {
             Some(normal) => (
-                normal.get_component(index, 0),
-                normal.get_component(index, 1),
-                normal.get_component(index, 2),
+                attribute_component(normal, index, 0),
+                attribute_component(normal, index, 1),
+                attribute_component(normal, index, 2),
             ),
             None => (0.0, 0.0, 0.0),
         }
@@ -1311,7 +1307,10 @@ impl BufferGeometry {
     /// Returns the `uv` attribute's xy at `index`.
     fn uv_xy(&self, index: u32) -> (f32, f32) {
         match self.attributes.get("uv") {
-            Some(uv) => (uv.get_component(index, 0), uv.get_component(index, 1)),
+            Some(uv) => (
+                attribute_component(uv, index, 0),
+                attribute_component(uv, index, 1),
+            ),
             None => (0.0, 0.0),
         }
     }
@@ -1362,9 +1361,9 @@ pub(crate) fn expand_box_point(box_: &mut Box3, point: &Vector3) {
 /// Expands `box_` to include every vertex of `attribute`.
 pub(crate) fn expand_box_by_attribute(box_: &mut Box3, attribute: &Attribute) {
     for i in 0..attribute.count() {
-        let x = attribute.get_component(i, 0);
-        let y = attribute.get_component(i, 1);
-        let z = attribute.get_component(i, 2);
+        let x = attribute_component(attribute, i, 0);
+        let y = attribute_component(attribute, i, 1);
+        let z = attribute_component(attribute, i, 2);
         box_.min.x = js_min(box_.min.x, x);
         box_.min.y = js_min(box_.min.y, y);
         box_.min.z = js_min(box_.min.z, z);
@@ -1372,6 +1371,16 @@ pub(crate) fn expand_box_by_attribute(box_: &mut Box3, attribute: &Attribute) {
         box_.max.y = js_max(box_.max.y, y);
         box_.max.z = js_max(box_.max.z, z);
     }
+}
+
+/// Reads `component` of vertex `index`, returning `0.0` for missing components
+/// or out-of-range vertices instead of panicking on undersized attributes.
+#[inline]
+pub(crate) fn attribute_component(attribute: &Attribute, index: u32, component: u32) -> f32 {
+    if index >= attribute.count() || component >= attribute.item_size() {
+        return 0.0;
+    }
+    attribute.get_component(index, component)
 }
 
 /// JavaScript `Math.min` (NaN-propagating, `-0`-aware).
@@ -1625,12 +1634,16 @@ fn push_wireframe_edge(
     a: u32,
     b: u32,
 ) {
-    let a_x = position.get_component(a, 0);
-    let a_y = position.get_component(a, 1);
-    let a_z = position.get_component(a, 2);
-    let b_x = position.get_component(b, 0);
-    let b_y = position.get_component(b, 1);
-    let b_z = position.get_component(b, 2);
+    let count = position.count();
+    if a >= count || b >= count {
+        return;
+    }
+    let a_x = attribute_component(position, a, 0);
+    let a_y = attribute_component(position, a, 1);
+    let a_z = attribute_component(position, a, 2);
+    let b_x = attribute_component(position, b, 0);
+    let b_y = attribute_component(position, b, 1);
+    let b_z = attribute_component(position, b, 2);
     let key1 = [
         a_x.to_bits(),
         a_y.to_bits(),
@@ -2289,5 +2302,85 @@ mod tests {
         let index = geometry.index().unwrap();
         assert_eq!(index.as_bytes().len(), 6 * 2);
         assert_eq!(bytemuck::bytes_of(&1.0f32).len(), 4);
+    }
+
+    #[test]
+    fn empty_geometry_bounds_normals_and_wireframe_are_safe() {
+        let mut empty = BufferGeometry::new();
+        empty.set_attribute("position", Attribute::f32(Vec::new(), 3));
+        empty.set_index_from_slice(&[]);
+        empty.compute_bounding_box();
+        assert!(box_is_empty(empty.bounding_box.as_ref().unwrap()));
+        empty.compute_bounding_sphere();
+        let sphere = empty.bounding_sphere.as_ref().unwrap();
+        assert_eq!(sphere.center, Vector3::ZERO);
+        assert_eq!(sphere.radius, 0.0);
+        empty.compute_vertex_normals();
+        assert_eq!(empty.get_attribute("normal").unwrap().count(), 0);
+        empty.normalize_normals();
+        let wire = empty.to_wireframe();
+        assert_eq!(wire.get_attribute("position").unwrap().count(), 0);
+        let tree = empty.compute_bounds_tree();
+        assert!(tree.is_empty());
+    }
+
+    #[test]
+    fn undersized_position_attribute_does_not_panic() {
+        // item_size 2 means the z component is absent; bounds/normals must
+        // treat it as zero instead of indexing past the array.
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute("position", Attribute::f32(vec![1.0, 2.0, 3.0, 4.0], 2));
+        geometry.compute_bounding_box();
+        let box_ = geometry.bounding_box.as_ref().unwrap();
+        assert_eq!(box_.min, Vector3::new(1.0, 2.0, 0.0));
+        assert_eq!(box_.max, Vector3::new(3.0, 4.0, 0.0));
+        geometry.compute_bounding_sphere();
+        assert!(geometry.bounding_sphere.as_ref().unwrap().radius.is_finite());
+        geometry.compute_vertex_normals();
+        geometry.normalize_normals();
+        let normals = geometry.get_attribute("normal").unwrap();
+        for i in 0..normals.count() {
+            assert!(normals.get_component(i, 2).is_finite());
+        }
+        let _ = geometry.to_wireframe();
+    }
+
+    #[test]
+    fn malformed_indices_do_not_panic_in_normals_or_wireframe() {
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute(
+            "position",
+            Attribute::f32(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], 3),
+        );
+        // 9 is out of range for a 3-vertex position attribute.
+        geometry.set_index_from_slice(&[0, 1, 9, 0, 1, 2]);
+        geometry.compute_vertex_normals();
+        let normal = geometry.get_attribute("normal").unwrap();
+        assert_eq!(normal.count(), 3);
+        // The valid triangle still contributes a +Z normal.
+        assert!((normal.get_component(0, 2) - 1.0).abs() < 1e-5);
+        // Out-of-range wireframe edges are skipped instead of panicking.
+        let wire = geometry.to_wireframe();
+        assert_eq!(wire.get_attribute("position").unwrap().count(), 6);
+        // Index is preserved by normal computation.
+        assert_eq!(geometry.index().unwrap().count(), 6);
+    }
+
+    #[test]
+    fn mirrored_transform_keeps_normals_oriented() {
+        let mut geometry = quad();
+        geometry.compute_vertex_normals();
+        geometry.compute_bounding_box();
+        geometry.compute_bounding_sphere();
+        geometry.apply_matrix4(&Matrix4::make_scale(-1.0, 1.0, 1.0));
+        let normal = geometry.get_attribute("normal").unwrap();
+        for i in 0..normal.count() {
+            assert!((normal.get_component(i, 0)).abs() < 1e-6);
+            assert!((normal.get_component(i, 1)).abs() < 1e-6);
+            assert!((normal.get_component(i, 2) - 1.0).abs() < 1e-6);
+        }
+        let box_ = geometry.bounding_box.as_ref().unwrap();
+        assert_eq!(box_.min, Vector3::new(-1.0, 0.0, 0.0));
+        assert_eq!(box_.max, Vector3::new(0.0, 1.0, 0.0));
     }
 }

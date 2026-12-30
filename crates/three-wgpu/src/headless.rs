@@ -293,6 +293,41 @@ pub struct Frame {
     pub timestamp_ns: u128,
 }
 
+/// Process-wide pool of reusable readback buffers. Reusing an already-touched
+/// `Vec` avoids re-faulting ~8 MB of freshly zeroed OS pages on every
+/// `capture_frame` call (the dominant cost of 1080p frame pacing).
+fn frame_buffer_pool() -> &'static std::sync::Mutex<Vec<Vec<u8>>> {
+    static POOL: std::sync::OnceLock<std::sync::Mutex<Vec<Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    POOL.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Pops a reusable readback buffer from the frame pool, or an empty `Vec` when
+/// the pool is empty.
+pub(crate) fn acquire_frame_buffer() -> Vec<u8> {
+    frame_buffer_pool()
+        .lock()
+        .ok()
+        .and_then(|mut pool| pool.pop())
+        .unwrap_or_default()
+}
+
+const FRAME_POOL_MAX_BUFFERS: usize = 4;
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        let buffer = std::mem::take(&mut self.rgba);
+        if buffer.capacity() < 256 * 1024 {
+            return;
+        }
+        if let Ok(mut pool) = frame_buffer_pool().lock()
+            && pool.len() < FRAME_POOL_MAX_BUFFERS
+        {
+            pool.push(buffer);
+        }
+    }
+}
+
 impl Frame {
     /// Constructs a frame, validating that `rgba` holds exactly
     /// `width * height * 4` bytes.

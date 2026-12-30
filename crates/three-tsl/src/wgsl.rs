@@ -3151,6 +3151,32 @@ mod tests {
     }
 
     #[test]
+    fn shader_reserved_uniform_names_compile() -> Result<()> {
+        let nodes = vec![
+            Node::Float(1.0),
+            Node::Float(2.0),
+            Node::Float(3.0),
+            Node::Add(NodeId(0), NodeId(1)),
+            Node::Mul(NodeId(3), NodeId(2)),
+        ];
+        let arena = arena_with(nodes);
+        let shader = Shader::new("test".to_string(), NodeId(4), NodeId(4), arena);
+        let mut builder = NodeBuilder::new(&shader.arena);
+        // Keywords plus predeclared type names must not be emitted verbatim as
+        // WGSL identifiers (`fn`, `array`, `f32`, `vec3`).
+        for (node, name) in [(0, "fn"), (1, "array"), (2, "f32")] {
+            builder
+                .context
+                .uniform_from_node(NodeId(node), UniformType::F32, Some(name))?;
+        }
+        let compiled = builder.build(&shader)?;
+        let emitted: Vec<&str> = compiled.uniforms.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(emitted, vec!["fn_1", "array_1", "f32_1"]);
+        validate_wgsl(&compiled.module);
+        Ok(())
+    }
+
+    #[test]
     fn shader_defines_and_layout() {
         let arena = arena_with(vec![Node::Float(1.0)]);
         let mut layout = VertexLayout::new();

@@ -1304,7 +1304,14 @@ fn depth_pipeline_descriptor<'a>(
             depth_write_enabled: Some(true),
             depth_compare: Some(CompareFunction::LessEqual),
             stencil: StencilState::default(),
-            bias: DepthBiasState::default(),
+            // Guard against shadow acne for default configs (`bias = 0` in
+            // `ShadowConfig`): a small slope-scaled rasterizer bias offsets
+            // the stored depth without changing the CPU shadow matrices.
+            bias: DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
         }),
         multisample: MultisampleState::default(),
         // Depth only: no fragment stage, no colour attachments.
@@ -1663,6 +1670,11 @@ mod tests {
         assert_eq!(depth.format, SHADOW_DEPTH_FORMAT);
         assert_eq!(depth.depth_write_enabled, Some(true));
         assert_eq!(depth.depth_compare, Some(CompareFunction::LessEqual));
+        assert!(
+            depth.bias.constant > 0 && depth.bias.slope_scale > 0.0,
+            "default depth bias must prevent shadow acne: {:?}",
+            depth.bias
+        );
         assert_eq!(descriptor.vertex.buffers.len(), 1);
         assert_eq!(descriptor.primitive.cull_mode, Some(Face::Back));
         assert_eq!(
