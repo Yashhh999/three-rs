@@ -36,6 +36,12 @@ tracing = { workspace = true }
 winit = { workspace = true }
 web-time = { workspace = true }
 
+# WebGL2 backend for the automatic browser fallback (wasm32 only). The native
+# [dependencies] wgpu entry above is unchanged; this target-specific entry adds
+# the `webgl` feature so `Backends::GL` enumerates WebGL2 adapters on wasm.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgl"] }
+
 [dev-dependencies]
 env_logger = { workspace = true }
 

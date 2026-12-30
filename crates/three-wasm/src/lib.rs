@@ -1,22 +1,24 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(missing_docs, reason = "native build is an empty stub; the wasm32 build carries the full docs"))]
 #![cfg(target_arch = "wasm32")]
-//! `three-wasm` — interactive WebGPU browser demo for three-rs.
+//! `three-wasm` — interactive browser demo for three-rs (WebGPU with WebGL2
+//! fallback).
 //!
 //! A single `wasm32-unknown-unknown` `cdylib` that mounts a live, orbitable
-//! WebGPU scene into an HTML `<canvas>`, with a real-time HUD (FPS, frame time,
-//! draw calls, triangles, adapter name) and a four-scene switcher. Everything
-//! is procedural — there are **zero external asset fetches**, so the demo works
-//! offline and on GitHub Pages.
+//! WebGPU / WebGL2 scene into an HTML `<canvas>`, with a real-time HUD (FPS,
+//! frame time, draw calls, triangles, adapter name, backend) and a four-scene
+//! switcher. Everything is procedural — there are **zero external asset
+//! fetches**, so the demo works offline and on GitHub Pages.
 //!
 //! # Entry point
 //!
 //! [`start`] is the `#[wasm_bindgen(start)]` entry. It installs the panic hook,
 //! then drives the async setup on the browser main thread (no blocking polls):
 //!
-//! 1. Probe `navigator.gpu`; if absent, show the friendly WebGPU fallback banner.
-//! 2. Create a `wgpu::Instance`, attach a surface to the `<canvas>`, and build a
-//!    [`WebGpuRenderer`] via the async `from_surface` constructor.
-//! 3. Build the scenes lazily, wire the scene switcher + pointer/wheel/resize
+//! 1. Create a `wgpu::Instance` with WebGPU detection, attach a surface to the
+//!    `<canvas>`, and build a [`WebGpuRenderer`] via the async `from_surface`
+//!    constructor. When WebGPU is unavailable the instance falls back to
+//!    WebGL2 automatically (see `three_wgpu::create_instance_async`).
+//! 2. Build the scenes lazily, wire the scene switcher + pointer/wheel/resize
 //!    handlers, and start a `requestAnimationFrame` render loop.
 
 // `Box::new(closure) as Box<dyn FnMut(..)>` is the canonical `wasm-bindgen`
@@ -71,6 +73,8 @@ struct App {
     draws_el: Element,
     tris_el: Element,
     adapter_el: Element,
+    /// HUD line for the active rendering backend ("WebGPU" / "WebGL2 fallback").
+    backend_el: Element,
     scene_el: Element,
     /// HUD line for the loaded model's mesh / triangle / material counts.
     model_el: Element,
@@ -124,6 +128,19 @@ pub fn start() {
     });
 }
 
+/// Returns the active rendering backend (`"WebGPU"` or `"WebGL2 fallback"`).
+///
+/// Exposed for HUD / smoke-test use; returns `"uninitialised"` before the
+/// renderer is created.
+#[wasm_bindgen]
+pub fn backend_name() -> String {
+    APP.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map_or_else(|| "uninitialised".to_string(), |app| app.renderer.device.backend_name())
+    })
+}
+
 /// Returns the current `window`.
 fn get_window() -> Result<web_sys::Window, JsValue> {
     web_sys::window().ok_or_else(|| JsValue::from_str("no window"))
@@ -143,20 +160,12 @@ fn now_ms() -> f64 {
         .map_or(0.0, |p| p.now())
 }
 
-/// Async setup: probe WebGPU, build the renderer, wire the UI, start the loop.
+/// Async setup: build the renderer, wire the UI, start the loop.
 async fn run() -> Result<(), JsValue> {
     let window = get_window()?;
     let document = window.document().ok_or_else(|| JsValue::from_str("no document"))?;
 
-    // 1. Probe WebGPU before touching wgpu (avoids a panic on unsupported browsers).
-    let navigator = window.navigator();
-    let gpu = js_sys::Reflect::get(&navigator, &JsValue::from_str("gpu"))?;
-    if gpu.is_undefined() || gpu.is_null() {
-        show_fallback(None);
-        return Ok(());
-    }
-
-    // 2. Find the canvas and size its drawing buffer to CSS size × DPR.
+    // 1. Find the canvas and size its drawing buffer to CSS size × DPR.
     let canvas = document
         .get_element_by_id("three-canvas")
         .ok_or_else(|| JsValue::from_str("missing #three-canvas"))?
@@ -172,12 +181,12 @@ async fn run() -> Result<(), JsValue> {
 
     set_loading(true);
 
-    // 3. Create the instance + canvas surface, then the async renderer.
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        flags: wgpu::InstanceFlags::default(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    // 2. Create the instance + canvas surface, then the async renderer.
+    //    `create_instance_async` probes WebGPU support on wasm32 and drops
+    //    `Backends::BROWSER_WEBGPU` when no WebGPU adapter can be created,
+    //    so the same code path yields a WebGL2 instance on browsers without
+    //    WebGPU (the `webgl` feature is enabled on wasm32).
+    let instance = three_wgpu::create_instance_async(wgpu::Backends::all()).await;
     let surface = instance
         .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
         .map_err(|error| JsValue::from_str(&format!("surface creation failed: {error:?}")))?;
@@ -195,7 +204,7 @@ async fn run() -> Result<(), JsValue> {
     };
     let renderer = WebGpuRenderer::from_surface(&instance, surface, config)
         .await
-        .map_err(|error| JsValue::from_str(&format!("WebGPU init failed: {error}")))?;
+        .map_err(|error| JsValue::from_str(&format!("renderer init failed: {error}")))?;
     let adapter_name = {
         let name = renderer.device.adapter_name().trim();
         if !name.is_empty() {
@@ -208,7 +217,7 @@ async fn run() -> Result<(), JsValue> {
         }
     };
 
-    // 4. Build the first scene and assemble the app state. The scene vector
+    // 3. Build the first scene and assemble the app state. The scene vector
     //    has one extra slot (`MODEL_INDEX`) for a dropped / picked glTF model.
     let first = scenes::build(0, draw_width, draw_height);
     // Capture each scene's initial (auto-framed) orbit distance so the Fit
@@ -224,6 +233,7 @@ async fn run() -> Result<(), JsValue> {
     let draws_el = get_element(&document, "hud-draws");
     let tris_el = get_element(&document, "hud-tris");
     let adapter_el = get_element(&document, "hud-adapter");
+    let backend_el = get_element(&document, "hud-backend");
     let scene_el = get_element(&document, "hud-scene");
     let model_el = get_element(&document, "hud-model");
 
@@ -236,6 +246,7 @@ async fn run() -> Result<(), JsValue> {
         draws_el,
         tris_el,
         adapter_el,
+        backend_el,
         scene_el,
         model_el,
         model_name: String::new(),
@@ -260,13 +271,14 @@ async fn run() -> Result<(), JsValue> {
     // v0.4.0: vsync OFF by default (uncapped) — the user asked for it.
     app.renderer.set_vsync(false);
     set_text(&app.adapter_el, &adapter_name);
+    set_text(&app.backend_el, &app.renderer.device.backend_name());
     set_text(&app.scene_el, SCENE_NAMES[0]);
     set_text(&app.model_el, "—");
     update_hud_static(&app);
 
     APP.with(|slot| *slot.borrow_mut() = Some(app));
 
-    // 5. Wire the UI (scene switcher, pointer/wheel orbit, resize,
+    // 4. Wire the UI (scene switcher, pointer/wheel orbit, resize,
     //    camera controls, settings panel, glTF drop-zone).
     wire_scene_switcher(&document);
     wire_pointer(&canvas, &window);
@@ -279,7 +291,7 @@ async fn run() -> Result<(), JsValue> {
     set_loading(false);
     hide_fallback();
 
-    // 6. Start the render loop.
+    // 5. Start the render loop.
     start_render_loop();
     Ok(())
 }
@@ -418,7 +430,8 @@ fn set_loading(show: bool) {
     }
 }
 
-/// Shows the WebGPU-unsupported fallback banner.
+/// Shows the renderer-unavailable fallback banner (neither WebGPU nor
+/// WebGL2 could be initialised).
 fn show_fallback(detail: Option<&str>) {
     if let Ok(window) = get_window() {
         if let Some(document) = window.document() {
@@ -435,7 +448,7 @@ fn show_fallback(detail: Option<&str>) {
     }
 }
 
-/// Hides the fallback banner (WebGPU is available).
+/// Hides the fallback banner (a renderer was created).
 fn hide_fallback() {
     if let Ok(window) = get_window() {
         if let Some(document) = window.document() {

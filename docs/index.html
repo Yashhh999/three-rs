@@ -215,6 +215,7 @@
     <div class="t-row"><span class="t-label">ms</span><span id="hud-ms" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">draws</span><span id="hud-draws" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">adapter</span><span id="hud-adapter" class="t-val small">—</span></div>
+    <div class="t-row"><span class="t-label">backend</span><span id="hud-backend" class="t-val small">—</span></div>
     <div class="t-sep"></div>
     <div class="t-row"><span class="t-label">tris</span><span id="hud-tris" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">scene</span><span id="hud-scene" class="t-val small">—</span></div>
@@ -262,15 +263,15 @@
   <div id="loading" class="overlay">
     <div style="text-align:center">
       <div class="spinner"></div>
-      <p>Initialising WebGPU…</p>
+      <p>Initialising renderer…</p>
     </div>
   </div>
 
-  <!-- WebGPU fallback -->
+  <!-- WebGPU / WebGL2 fallback -->
   <div id="fallback" class="overlay" style="display:none">
     <div class="card">
-      <h2>WebGPU is unavailable</h2>
-      <p>three-rs renders with WebGPU. Your browser either does not support it yet, or it is disabled behind a flag. Enable it and reload:</p>
+      <h2>WebGPU and WebGL2 are unavailable</h2>
+      <p>three-rs renders with WebGPU, falling back to WebGL2 when WebGPU is not available. Your browser supports neither, or both are disabled behind a flag. Enable one of them and reload:</p>
       <ul>
         <li><b>Chrome / Edge:</b> <code>chrome://flags</code> → enable <em>Unsafe WebGPU</em></li>
         <li><b>Firefox:</b> <code>about:config</code> → <code>dom.webgpu.enabled = true</code></li>
