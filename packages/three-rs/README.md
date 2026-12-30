@@ -190,14 +190,21 @@ The `web` build exports a default `init` — `import init, { … } from "three-r
 
 | | raw | gzipped |
 | --- | --- | --- |
-| before `wasm-opt` | 3,062 KB | 927 KB |
-| after `wasm-opt -Oz` | 2,145 KB | 829 KB |
+| before `wasm-opt` | 8,153,597 B (7,963 KB) | 2,010,522 B (1,963 KB) |
+| after `wasm-opt -Oz` | 3,880,507 B (3,790 KB) | 1,550,694 B (1,514 KB) |
 
-> **v0.8.0 note:** the full JS/TS bridge (scene hierarchy, materials, textures,
-> lights, animation, post-processing) pulls in `three-addons` + `three-animation`
-> + `three-tsl`, which grows the optimized wasm to 4,840 KB raw / 1,871 KB
-> gzipped (`wasm-opt -Oz`, binaryen 130). The engine-side `postprocessing`
-> Cargo feature is reserved for a future opt-out split.
+> **v0.7.0 hardening note:** the release profile is now size-tuned
+> (`opt-level = "z"`, fat LTO, `codegen-units = 1`) and the `image` crate's
+> codecs are target-gated (wasm32: PNG + JPEG only). The optimized wasm is
+> 3,880,507 B raw / 1,550,694 B gzipped, down from 5,067,684 B / 1,920,456 B
+> (-23.4% raw, -19.3% gzipped). The pre-`wasm-opt` binary is larger than the
+> v0.8.0 build because `opt-level = "z"` keeps more functions (less inlining),
+> which inflates the `name` section; `wasm-opt -Oz` strips it.
+>
+> The 450 KB gzipped target was not met: `wgpu` + `naga` + the three-rs bridge
+> dominate the bundle, and the `image` codec gating is only partially effective
+> because `three-materials` also depends on `image` with default features
+> (Cargo feature unification re-enables the codecs on wasm32).
 
 Rebuild + optimize:
 

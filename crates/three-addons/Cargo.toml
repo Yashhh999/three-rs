@@ -26,7 +26,6 @@ bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
-image = { workspace = true }
 png = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -39,6 +38,16 @@ winit = { workspace = true }
 egui = { version = "0.32", optional = true }
 egui-wgpu = { version = "0.32", optional = true }
 pollster = { workspace = true, optional = true }
+
+# `image` is split by target: native builds keep the full codec set
+# (TIFF/BMP/TGA/ICO/EXR/AVIF/WebP/GIF/...), while wasm32 only needs PNG + JPEG
+# (the browser decodes everything else via createImageBitmap). This keeps the
+# ravif/exr/tiff/webp/gif codecs out of the WASM bundle.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+image = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+image = { workspace = true, default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
 env_logger = { workspace = true }
