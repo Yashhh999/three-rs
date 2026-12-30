@@ -84,11 +84,19 @@ and hardware: [BENCHMARKS.md](BENCHMARKS.md).
 
 | Scene | three-rs | Three.js WebGL2 | Three.js WebGPU |
 | --- | ---: | ---: | ---: |
-| 100k instanced PBR cubes | 1,484 FPS | 274 FPS | 141 FPS |
-| 10k instanced PBR cubes | 3,094 FPS | 281 FPS | 141 FPS |
-| 10k individual draws (render) | 182 FPS | 127 FPS | 49 FPS |
-| 1 draw (render) | 4,009 FPS | 1,863 FPS | 144 FPS |
+| 100k instanced PBR cubes | 1,121 FPS | 274 FPS | 141 FPS |
+| 10k instanced PBR cubes | 3,039 FPS | 281 FPS | 141 FPS |
+| 10k individual draws (render) | 247 FPS | 127 FPS | 49 FPS |
+| 1 draw (render) | 4,425 FPS | 1,863 FPS | 144 FPS |
 | SAH BVH raycast (100k tris, 10k rays) | 3.36 ms | 7.78 s (brute) | — |
+
+> three-rs column re-measured 2026-12-30 on the v0.6.0 renderer (clean
+> sequential `engine_bench instanced|render` runs, 1920x1080, RTX 4050
+> Vulkan); Three.js r188 numbers are from the original paired session.
+> CPU-bound figures vary with laptop clock state; the GPU-bound rows are
+> stable across runs. The 100k-instanced row sits slightly below the v0.3.0
+> figure: the v0.6.0 renderer optimizes the multi-draw path, and the
+> single-draw instance stream is marginally slower (BENCHMARKS.md §10).
 
 ## Workspace crates
 

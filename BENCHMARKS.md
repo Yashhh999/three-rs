@@ -179,26 +179,28 @@ offscreen render + 1-pixel readback (matches three-rs `capture_frame`).
 ### 5b. Draw-call scaling (N **individual** draws — matches three-rs §3)
 | Draw calls | three-rs render | three-rs end-to-end | Three.js WebGL2 | Three.js WebGPU |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 211.3 FPS | 88.3 FPS | **1863.4 FPS** | 143.7 FPS |
-| 100 | 143.4 FPS | 64.5 FPS | **1102.9 FPS** | 143.8 FPS |
-| 1,000 | 41.3 FPS | 22.3 FPS | **398.4 FPS** | 128.8 FPS |
-| 10,000 | 5.6 FPS | 2.7 FPS | **126.9 FPS** | 48.5 FPS |
+| 1 | 4,424.6 FPS | 454.3 FPS | **1863.4 FPS** | 143.7 FPS |
+| 100 | 2,372.7 FPS | 419.3 FPS | **1102.9 FPS** | 143.8 FPS |
+| 1,000 | 1,779.1 FPS | 347.3 FPS | **398.4 FPS** | 128.8 FPS |
+| 10,000 | 247.3 FPS | 132.7 FPS | **126.9 FPS** | 48.5 FPS |
+
+> three-rs columns re-measured 2026-12-30 on the v0.6.0 renderer (clean
+> sequential `engine_bench render|gpu` runs). Three.js r188 columns are from
+> the original v0.2.0 paired session.
 
 ### 5c. Reading the comparison
-* **Three.js WebGL2 is the fastest** across the board (ANGLE/D3D11 path is
-  highly optimized; 1-draw readback ~0.5 ms vs three-rs ~11 ms).
+* **Three.js WebGL2 leads at low draw counts** (1 draw: 1,863 FPS vs three-rs
+  454 FPS end-to-end) — its ANGLE/D3D11 readback path is highly optimized.
+* **three-rs overtakes WebGL2 at 10k draws** (132.7 vs 126.9 FPS
+  end-to-end). The v0.6.0 renderer's single-pass storage prepass, state-sorted
+  render list, cached material/geometry state and frame-buffer pooling removed
+  the per-draw CPU overhead that dominated the v0.2.0 renderer.
 * **Three.js WebGPU** runs ~141 FPS small / ~49 FPS at 10k draws — Chrome's
   WebGPU readback (`readRenderTargetPixelsAsync`) is heavier than WebGL
   `readPixels`.
-* **three-rs** has the highest per-draw CPU overhead: even render-only (no
-  readback) it is ~5.6 FPS at 10k draws vs WebGL2 ~127 FPS. The gap is **per-draw
-  uniform upload + draw submission** in the v0.2.0 renderer (a first-pass
-  Lambertian pipeline), not GPU compute (GPU util <7%).
-* **Instancing** is the lever: Three.js renders 100k cubes in **1 draw**
-  (274 FPS); three-rs's renderer draws per-mesh, so 100k instances would be
-  100k draws. three-rs v0.2.0 has `instance_count` + multi-draw-indirect
-  plumbing but the headless main pass does not yet batch into a single
-  instanced draw.
+* **Instancing** is now first-class: three-rs renders 100k instanced cubes in
+  **1 draw** at 1,121 FPS (render throughput), versus Three.js WebGL2's 274 FPS
+  for the same scene.
 
 ---
 
