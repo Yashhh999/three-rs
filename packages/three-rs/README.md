@@ -131,8 +131,9 @@ wasm-pack build crates/three-js --target bundler --release --out-dir ../../packa
 ## Performance
 
 The engine behind this bridge was measured against [Three.js r188](https://github.com/Yashhh999/three-rs#-performance-vs-threejs-r188--direct-comparison):
-1,484 FPS at 100k instanced cubes (5.4× Three.js WebGL2), 2,313× BVH raycasting,
-and 22× device-resident CUDA. See the root [`BENCHMARKS.md`](../../BENCHMARKS.md)
+1,121 FPS at 100k instanced cubes (4.1x Three.js WebGL2), 247 FPS at 10k
+individual draws (1.9x WebGL2), 2,313x BVH raycasting, and 22x
+device-resident CUDA. See the root [`BENCHMARKS.md`](../../BENCHMARKS.md)
 for the full results.
 
 ---
