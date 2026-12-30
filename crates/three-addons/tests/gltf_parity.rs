@@ -254,6 +254,17 @@ fn samples_dir() -> PathBuf {
     std::env::temp_dir().join("gltf-samples")
 }
 
+/// True when the sample assets have been downloaded (local development).
+///
+/// CI runners do not have the models, so the suite skips rather than fails.
+fn assets_available() -> bool {
+    let dir = samples_dir();
+    dir.is_dir()
+        && std::fs::read_dir(&dir)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false)
+}
+
 /// Resolves the directory PNG screenshots are written to.
 fn output_dir() -> PathBuf {
     std::env::temp_dir().join("three-rs-gltf-parity")
@@ -563,6 +574,13 @@ fn run_model(name: &str) -> Result<ModelReport, String> {
 
 /// Runs one model, prints its report and fails the test on any error.
 fn run_model_test(name: &str) {
+    if !assets_available() {
+        eprintln!(
+            "SKIP {name}: sample assets not downloaded (set THREE_RS_GLTF_SAMPLES or download into {})",
+            samples_dir().display()
+        );
+        return;
+    }
     match run_model(name) {
         Ok(report) => {
             println!("{}", report.summary_line());
@@ -636,6 +654,13 @@ fn gltf_parity_model_table_is_non_empty() {
 /// Resolves the asset path without touching the GPU (fast precondition check).
 #[test]
 fn gltf_parity_all_assets_present() {
+    if !assets_available() {
+        eprintln!(
+            "SKIP: sample assets not downloaded (set THREE_RS_GLTF_SAMPLES or download into {})",
+            samples_dir().display()
+        );
+        return;
+    }
     let dir = samples_dir();
     let mut missing = Vec::new();
     for model in MODELS {
@@ -656,6 +681,10 @@ fn gltf_parity_all_assets_present() {
 /// skinning-specific or geometry-specific.
 #[test]
 fn gltf_diagnostic_skinned_vs_unskinned() {
+    if !assets_available() {
+        eprintln!("SKIP: sample assets not downloaded");
+        return;
+    }
     let Some(path) = resolve_asset("RiggedSimple") else {
         panic!("RiggedSimple asset missing");
     };
