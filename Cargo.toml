@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -176,8 +176,11 @@ opt-level = 1
 debug = 2
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+# Size-optimized release profile. `opt-level = "z"` + fat LTO + a single
+# codegen unit shrinks the wasm32 bundle (see "WASM bundle size" in README.md);
+# native release binaries use the same size-oriented pipeline.
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 # NOTE: no `strip` — wasm-bindgen needs the `target_features` custom section to

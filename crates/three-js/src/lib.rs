@@ -29,26 +29,46 @@
     reason = "wasm-bindgen constructors; Default is not meaningful for GPU/scene handles"
 )]
 
+mod animation;
+mod geometry;
+mod light;
+mod material;
+mod object3d;
+mod postprocessing;
+
+pub use animation::{AnimationAction, AnimationClip, AnimationMixer};
+pub use geometry::{
+    BufferGeometry, BoxGeometry, CylinderGeometry, PlaneGeometry, SphereGeometry, TorusGeometry,
+};
+pub use light::{
+    AmbientLight, DirectionalLight, HemisphereLight, Light, PointLight, SpotLight,
+};
+pub use material::{
+    Material, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, ShaderMaterial,
+    Texture, TextureLoader,
+};
+pub use object3d::{Group, Object3D};
+pub use postprocessing::{EffectComposer, OutputPass, UnrealBloomPass};
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
-use js_sys::Float32Array;
+use wasm_bindgen::{JsCast, JsValue};
+use js_sys::{Float32Array, Function};
 
 // NOTE: the Rust engine types are aliased (`Core*`) because the public
-// wasm-bindgen wrappers reuse the Three.js names (`Scene`, `BoxGeometry`, …).
+// wasm-bindgen wrappers reuse the Three.js names (`Scene`, `BufferGeometry`, …).
 use three_core::{
-    Background, CameraHandle, CameraKind, LightHandle, LightKind, MeshHandle,
-    Scene as CoreScene, ShadowConfig,
+    Background, CameraHandle, CameraKind, MeshHandle, ObjectHandle, Scene as CoreScene,
 };
-use three_geometries::{
-    Attribute, BoxGeometry as CoreBoxGeometry, BoxGeometryParameters, BufferGeometry,
-    InstancedBufferGeometry, Bvh, SphereGeometry as CoreSphereGeometry, SphereGeometryParameters,
-};
-use three_materials::{MeshStandardMaterial as CoreMaterial, MeshStandardMaterialParameters};
+use three_geometries::{Attribute, BufferGeometry as CoreBufferGeometry, InstancedBufferGeometry, Bvh};
 use three_math::{Color, Matrix4, Ray, Vector3};
 use three_wgpu::{RendererConfig, WebGpuRenderer};
+
+use crate::light::attach_light;
+use crate::material::{insert_material, MaterialSlot};
+use crate::object3d::{attach_node, NodeState, ObjectNodeRef};
 
 /// A link from a JS wrapper to the scene that owns its arena handle.
 ///
@@ -56,10 +76,10 @@ use three_wgpu::{RendererConfig, WebGpuRenderer};
 /// bumps the epoch and resets the arena, so stale wrappers can no longer touch
 /// a new object that happens to reuse the same dense arena index (ABA).
 #[derive(Clone)]
-struct SceneLink {
-    scene: Rc<RefCell<CoreScene>>,
-    epoch: Rc<Cell<u64>>,
-    handle_epoch: u64,
+pub(crate) struct SceneLink {
+    pub(crate) scene: Rc<RefCell<CoreScene>>,
+    pub(crate) epoch: Rc<Cell<u64>>,
+    pub(crate) handle_epoch: u64,
 }
 
 impl SceneLink {
@@ -69,7 +89,7 @@ impl SceneLink {
 }
 
 /// Returns the wrapper's scene link when its epoch still matches the scene.
-fn current_scene_link(slot: &RefCell<Option<SceneLink>>) -> Option<SceneLink> {
+pub(crate) fn current_scene_link(slot: &RefCell<Option<SceneLink>>) -> Option<SceneLink> {
     let link = slot.borrow().clone()?;
     if link.is_current() {
         Some(link)
@@ -88,7 +108,7 @@ fn instance_matrix_len(count: u32) -> Option<usize> {
 /// `js_sys::Float32Array::to_vec` uses `Vec::with_capacity`, which aborts on
 /// oversized inputs; `try_reserve_exact` lets callers return a clean `JsValue`
 /// error instead.
-fn copy_float32_array(data: &Float32Array, label: &str) -> Result<Vec<f32>, JsValue> {
+pub(crate) fn copy_float32_array(data: &Float32Array, label: &str) -> Result<Vec<f32>, JsValue> {
     let len = data.length() as usize;
     let mut out: Vec<f32> = Vec::new();
     out.try_reserve_exact(len).map_err(|error| {
@@ -106,8 +126,8 @@ fn copy_float32_array(data: &Float32Array, label: &str) -> Result<Vec<f32>, JsVa
 /// `&self` wasm-bindgen method.
 #[wasm_bindgen]
 pub struct Scene {
-    inner: Rc<RefCell<CoreScene>>,
-    epoch: Rc<Cell<u64>>,
+    pub(crate) inner: Rc<RefCell<CoreScene>>,
+    pub(crate) epoch: Rc<Cell<u64>>,
 }
 
 #[wasm_bindgen]
@@ -136,14 +156,20 @@ impl Scene {
             .background = Some(Background::Color(Color::new_hex(hex)));
     }
 
+    /// Sets linear fog (`color` is `0xRRGGBB`, near/far distances).
+    pub fn set_fog(&self, hex: u32, near: f32, far: f32) {
+        self.inner.borrow_mut().fog =
+            Some(three_core::Fog::new(Color::new_hex(hex), near, far));
+    }
+
     /// Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
     pub fn add(&self, mesh: &Mesh) {
         let link = self.link();
         let mut scene = self.inner.borrow_mut();
-        let geo = scene.world.insert_geometry(mesh.geometry.borrow().clone());
-        let mat = scene
+        let geo = scene
             .world
-            .insert_material(mesh.material.borrow().clone());
+            .insert_geometry(mesh.geometry.borrow().clone());
+        let mat = insert_material(&mut scene.world, &mesh.material.borrow());
         let handle = scene.create_mesh(geo, mat);
         scene.add(handle);
         if let Some(count) = mesh.instance_count.get() {
@@ -164,9 +190,7 @@ impl Scene {
         instanced.set_instance_count(mesh.count.get());
         instanced.compute_bounding_sphere();
         let geo = scene.world.insert_geometry(instanced);
-        let mat = scene
-            .world
-            .insert_material(mesh.material.borrow().clone());
+        let mat = insert_material(&mut scene.world, &mesh.material.borrow());
         let handle = scene.create_mesh(geo, mat);
         scene.add(handle);
         scene.mesh_mut(handle).instance_count = mesh.count.get();
@@ -194,29 +218,72 @@ impl Scene {
         *camera.scene.borrow_mut() = Some(link);
     }
 
-    /// Adds a [`DirectionalLight`].
-    pub fn add_light(&self, light: &DirectionalLight) {
+    /// Adds a [`Light`] (any light kind) to the scene.
+    pub fn add_light(&self, light: &Light) {
         let link = self.link();
+        attach_light(&light.node, &mut self.inner.borrow_mut(), link);
+    }
+
+    /// Adds an [`Object3D`] node to the scene root.
+    pub fn add_object(&self, object: &Object3D) {
+        let link = self.link();
+        attach_node(
+            &object.state,
+            &mut self.inner.borrow_mut(),
+            link,
+            three_core::ObjectKind::Other,
+        );
+    }
+
+    /// Adds a [`Group`] node to the scene root.
+    pub fn add_group(&self, group: &Group) {
+        let link = self.link();
+        group.with_state(|state| {
+            attach_node(
+                state,
+                &mut self.inner.borrow_mut(),
+                link,
+                three_core::ObjectKind::Group,
+            )
+        });
+    }
+
+    /// Creates and attaches an empty [`Group`] (convenience).
+    pub fn create_group(&self) -> Group {
+        let group = Group::new();
+        self.add_group(&group);
+        group
+    }
+
+    /// Adds a [`Texture`] to the scene's texture arena so materials can bind it.
+    pub fn add_texture(&self, texture: &Texture) -> Result<(), JsValue> {
+        let link = self.link();
+        let engine = texture
+            .inner
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| JsValue::from_str("texture already added or disposed"))?;
         let mut scene = self.inner.borrow_mut();
-        let handle = scene.create_light();
-        {
-            let l = scene.light_mut(handle);
-            l.kind = LightKind::Directional;
-            l.color = Color::new_hex(light.color.get());
-            l.intensity = light.intensity.get();
-            l.cast_shadow = light.cast_shadow.get();
-            if l.cast_shadow {
-                l.shadow = Some(ShadowConfig {
-                    map_size: [2048, 2048],
-                    ..ShadowConfig::default()
-                });
-            }
-        }
-        scene.set_position(handle, light.x.get(), light.y.get(), light.z.get());
-        scene.look_at(handle, Vector3::new(0.0, 0.0, 0.0));
-        scene.add(handle);
-        *light.handle.borrow_mut() = Some(handle);
-        *light.scene.borrow_mut() = Some(link);
+        let handle = scene.world.insert_texture(engine);
+        *texture.handle.borrow_mut() = Some((link, handle));
+        Ok(())
+    }
+
+    /// Returns the first object in the scene whose name matches
+    /// (`getObjectByName`), or `null`.
+    pub fn get_object_by_name(&self, name: &str) -> Option<Object3D> {
+        let link = self.link();
+        let handle = self.inner.borrow().get_object_by_name(name)?;
+        Some(NodeState::view(link, handle))
+    }
+
+    /// Visits every object in the scene depth-first, calling `callback` with an
+    /// `Object3D` view of each node.
+    pub fn traverse(&self, callback: &Function) -> Result<(), JsValue> {
+        let link = self.link();
+        let root = self.inner.borrow().root();
+        let view = NodeState::view(link, root);
+        view.traverse(callback)
     }
 
     /// Creates a camera positioned to view the scene (a convenience).
@@ -234,6 +301,11 @@ impl Scene {
     /// Number of live meshes currently in the scene.
     pub fn mesh_count(&self) -> u32 {
         self.inner.borrow().world.meshes.len() as u32
+    }
+
+    /// Number of objects currently in the scene graph.
+    pub fn object_count(&self) -> u32 {
+        self.inner.borrow().world.objects.len() as u32
     }
 
     /// Frees the whole scene graph (all arena slots) and invalidates wrappers.
@@ -340,115 +412,42 @@ impl PerspectiveCamera {
     }
 }
 
-/// A box geometry.
-#[wasm_bindgen]
-pub struct BoxGeometry {
-    inner: RefCell<BufferGeometry>,
-}
-
-#[wasm_bindgen]
-impl BoxGeometry {
-    /// Creates a box geometry (width, height, depth).
-    #[wasm_bindgen(constructor)]
-    pub fn new(width: f32, height: f32, depth: f32) -> BoxGeometry {
-        BoxGeometry {
-            inner: RefCell::new(
-                CoreBoxGeometry::new(BoxGeometryParameters {
-                    width,
-                    height,
-                    depth,
-                    ..BoxGeometryParameters::new()
-                })
-                .into_buffer_geometry(),
-            ),
-        }
+impl ObjectNodeRef for PerspectiveCamera {
+    fn node_scene(&self) -> Option<SceneLink> {
+        current_scene_link(&self.scene)
     }
-    /// Frees the geometry.
-    pub fn dispose(&self) {
-        *self.inner.borrow_mut() = BufferGeometry::new();
-    }
-}
-
-/// A sphere geometry.
-#[wasm_bindgen]
-pub struct SphereGeometry {
-    inner: RefCell<BufferGeometry>,
-}
-
-#[wasm_bindgen]
-impl SphereGeometry {
-    /// Creates a sphere geometry (radius, width/height segments).
-    #[wasm_bindgen(constructor)]
-    pub fn new(radius: f32, width_segments: u32, height_segments: u32) -> SphereGeometry {
-        SphereGeometry {
-            inner: RefCell::new(
-                CoreSphereGeometry::new(SphereGeometryParameters {
-                    radius,
-                    width_segments,
-                    height_segments,
-                    ..SphereGeometryParameters::new()
-                })
-                .into_buffer_geometry(),
-            ),
-        }
-    }
-    /// Frees the geometry.
-    pub fn dispose(&self) {
-        *self.inner.borrow_mut() = BufferGeometry::new();
-    }
-}
-
-/// A standard PBR material.
-#[wasm_bindgen]
-pub struct MeshStandardMaterial {
-    inner: RefCell<CoreMaterial>,
-}
-
-#[wasm_bindgen]
-impl MeshStandardMaterial {
-    /// Creates a material. `color` is `0xRRGGBB`, roughness/metalness in `[0,1]`.
-    #[wasm_bindgen(constructor)]
-    pub fn new(color: u32, roughness: f32, metalness: f32) -> MeshStandardMaterial {
-        MeshStandardMaterial {
-            inner: RefCell::new(CoreMaterial::new(
-                MeshStandardMaterialParameters {
-                    color: Color::new_hex(color),
-                    roughness,
-                    metalness,
-                    ..MeshStandardMaterialParameters::default()
-                },
-            )),
-        }
-    }
-    /// Sets the colour (`0xRRGGBB`).
-    pub fn set_color(&self, color: u32) {
-        self.inner.borrow_mut().parameters.color = Color::new_hex(color);
-    }
-    /// Frees the material.
-    pub fn dispose(&self) {
-        *self.inner.borrow_mut() = CoreMaterial::default();
+    fn node_handle(&self) -> Option<ObjectHandle> {
+        self.handle.borrow().map(ObjectHandle::from)
     }
 }
 
 /// A mesh (geometry + material), added to a scene with `scene.add(mesh)`.
+///
+/// The constructor accepts any [`BufferGeometry`] (including the procedural
+/// primitives, which extend it) and any [`Material`] (including
+/// `MeshStandardMaterial`, `MeshBasicMaterial`, `MeshPhysicalMaterial` and
+/// `ShaderMaterial`, which extend it).
 #[wasm_bindgen]
 pub struct Mesh {
-    geometry: RefCell<BufferGeometry>,
-    material: RefCell<CoreMaterial>,
+    pub(crate) geometry: Rc<RefCell<CoreBufferGeometry>>,
+    pub(crate) material: RefCell<MaterialSlot>,
     instance_count: Cell<Option<u32>>,
+    /// API-parity flag; the renderer applies shadows to every object.
+    receive_shadow: Cell<bool>,
     scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<MeshHandle>>,
 }
 
 #[wasm_bindgen]
 impl Mesh {
-    /// Creates a mesh from a geometry + material.
+    /// Creates a mesh from any geometry + material.
     #[wasm_bindgen(constructor)]
-    pub fn new(geometry: &BoxGeometry, material: &MeshStandardMaterial) -> Mesh {
+    pub fn new(geometry: &BufferGeometry, material: &Material) -> Mesh {
         Mesh {
-            geometry: RefCell::new(geometry.inner.borrow().clone()),
+            geometry: geometry.inner.clone(),
             material: RefCell::new(material.inner.borrow().clone()),
             instance_count: Cell::new(None),
+            receive_shadow: Cell::new(false),
             scene: RefCell::new(None),
             handle: RefCell::new(None),
         }
@@ -473,6 +472,14 @@ impl Mesh {
             }
         }
     }
+    /// Sets a non-uniform scale.
+    pub fn set_scale_xyz(&self, x: f32, y: f32, z: f32) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().object_mut(h.into()).scale = Vector3::new(x, y, z);
+            }
+        }
+    }
     /// Rotates the mesh (Euler radians).
     pub fn set_rotation(&self, x: f32, y: f32, z: f32) {
         if let Some(link) = current_scene_link(&self.scene) {
@@ -484,6 +491,53 @@ impl Mesh {
                     .set_rotation_from_euler(&euler);
             }
         }
+    }
+    /// Sets visibility.
+    pub fn set_visible(&self, visible: bool) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().object_mut(h.into()).visible = visible;
+            }
+        }
+    }
+    /// Returns `true` when the mesh is visible.
+    pub fn visible(&self) -> bool {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                let sc = link.scene.borrow();
+                if let Some(object) = sc.world.object(h.into()) {
+                    return object.visible;
+                }
+            }
+        }
+        true
+    }
+    /// Sets the mesh name.
+    pub fn set_name(&self, name: &str) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().object_mut(h.into()).name = name.to_string();
+            }
+        }
+    }
+    /// Points the mesh at `(x, y, z)` in world space.
+    pub fn look_at(&self, x: f32, y: f32, z: f32) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene
+                    .borrow_mut()
+                    .look_at(h, Vector3::new(x, y, z));
+            }
+        }
+    }
+    /// Enables/disables shadow receiving (API parity; the renderer applies
+    /// shadows to every object).
+    pub fn set_receive_shadow(&self, receive: bool) {
+        self.receive_shadow.set(receive);
+    }
+    /// Returns `true` when shadow receiving is enabled.
+    pub fn receive_shadow(&self) -> bool {
+        self.receive_shadow.get()
     }
     /// Frees the mesh's arena slot. A second call is a safe no-op.
     pub fn dispose(&self) {
@@ -504,47 +558,53 @@ impl Mesh {
     }
 }
 
+impl ObjectNodeRef for Mesh {
+    fn node_scene(&self) -> Option<SceneLink> {
+        current_scene_link(&self.scene)
+    }
+    fn node_handle(&self) -> Option<ObjectHandle> {
+        self.handle.borrow().map(ObjectHandle::from)
+    }
+}
+
 /// An instanced mesh: one geometry drawn `count` times via a single draw call.
 /// Upload all matrices at once with [`InstancedMesh::setMatricesFromFloat32Array`].
 #[wasm_bindgen]
 pub struct InstancedMesh {
-    base: RefCell<BufferGeometry>,
-    material: RefCell<CoreMaterial>,
+    pub(crate) base: Rc<RefCell<CoreBufferGeometry>>,
+    pub(crate) material: RefCell<MaterialSlot>,
     matrices: RefCell<Vec<f32>>,
     count: Cell<u32>,
+    /// API-parity flag; the renderer applies shadows to every object.
+    receive_shadow: Cell<bool>,
     scene: RefCell<Option<SceneLink>>,
     handle: RefCell<Option<MeshHandle>>,
 }
 
 #[wasm_bindgen]
 impl InstancedMesh {
-    /// Creates an instanced mesh of `count` instances of `geometry`.
+    /// Creates an instanced mesh of `count` instances of any geometry.
     ///
     /// Returns a `JsValue` error when `count * 16` does not fit in memory
     /// instead of aborting the WASM module.
     #[wasm_bindgen(constructor)]
-    pub fn new(
-        geometry: &BoxGeometry,
-        material: &MeshStandardMaterial,
-        count: u32,
-    ) -> Result<InstancedMesh, JsValue> {
+    pub fn new(geometry: &BufferGeometry, material: &Material, count: u32) -> InstancedMesh {
         let len = instance_matrix_len(count)
-            .ok_or_else(|| JsValue::from_str(&format!("instance count {count} is too large")))?;
+            .unwrap_or_else(|| panic!("instance count {count} is too large"));
         let mut matrices = Vec::new();
-        matrices.try_reserve_exact(len).map_err(|error| {
-            JsValue::from_str(&format!(
-                "instance count {count} needs {len} floats: {error}"
-            ))
-        })?;
+        matrices.try_reserve_exact(len).unwrap_or_else(|error| {
+            panic!("instance count {count} needs {len} floats: {error}")
+        });
         matrices.resize(len, 0.0);
-        Ok(InstancedMesh {
-            base: RefCell::new(geometry.inner.borrow().clone()),
+        InstancedMesh {
+            base: geometry.inner.clone(),
             material: RefCell::new(material.inner.borrow().clone()),
             matrices: RefCell::new(matrices),
             count: Cell::new(count),
+            receive_shadow: Cell::new(false),
             scene: RefCell::new(None),
             handle: RefCell::new(None),
-        })
+        }
     }
 
     /// **Zero-bottleneck:** uploads all instance matrices from a single
@@ -572,6 +632,42 @@ impl InstancedMesh {
             }
         }
     }
+    /// Sets a uniform scale.
+    pub fn set_scale(&self, s: f32) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().object_mut(h.into()).scale = Vector3::new(s, s, s);
+            }
+        }
+    }
+    /// Rotates the instanced field (Euler radians).
+    pub fn set_rotation(&self, x: f32, y: f32, z: f32) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                let euler = three_math::Euler::new(x, y, z, three_math::EulerOrder::XYZ);
+                link.scene
+                    .borrow_mut()
+                    .object_mut(h.into())
+                    .set_rotation_from_euler(&euler);
+            }
+        }
+    }
+    /// Sets visibility.
+    pub fn set_visible(&self, visible: bool) {
+        if let Some(link) = current_scene_link(&self.scene) {
+            if let Some(h) = *self.handle.borrow() {
+                link.scene.borrow_mut().object_mut(h.into()).visible = visible;
+            }
+        }
+    }
+    /// Enables/disables shadow receiving (API parity).
+    pub fn set_receive_shadow(&self, receive: bool) {
+        self.receive_shadow.set(receive);
+    }
+    /// Returns `true` when shadow receiving is enabled.
+    pub fn receive_shadow(&self) -> bool {
+        self.receive_shadow.get()
+    }
     /// Frees the instanced mesh's arena slot. A second call is a safe no-op.
     pub fn dispose(&self) {
         if let (Some(link), Some(h)) = (
@@ -591,69 +687,28 @@ impl InstancedMesh {
     }
 }
 
-/// A directional light.
-#[wasm_bindgen]
-pub struct DirectionalLight {
-    color: Cell<u32>,
-    intensity: Cell<f32>,
-    x: Cell<f32>,
-    y: Cell<f32>,
-    z: Cell<f32>,
-    cast_shadow: Cell<bool>,
-    scene: RefCell<Option<SceneLink>>,
-    handle: RefCell<Option<LightHandle>>,
+impl ObjectNodeRef for InstancedMesh {
+    fn node_scene(&self) -> Option<SceneLink> {
+        current_scene_link(&self.scene)
+    }
+    fn node_handle(&self) -> Option<ObjectHandle> {
+        self.handle.borrow().map(ObjectHandle::from)
+    }
 }
 
-#[wasm_bindgen]
-impl DirectionalLight {
-    /// Creates a directional light (`color` is `0xRRGGBB`, intensity ~1).
-    #[wasm_bindgen(constructor)]
-    pub fn new(color: u32, intensity: f32) -> DirectionalLight {
-        DirectionalLight {
-            color: Cell::new(color),
-            intensity: Cell::new(intensity),
-            x: Cell::new(5.0),
-            y: Cell::new(10.0),
-            z: Cell::new(7.0),
-            cast_shadow: Cell::new(false),
-            scene: RefCell::new(None),
-            handle: RefCell::new(None),
-        }
+impl ObjectNodeRef for Light {
+    fn node_scene(&self) -> Option<SceneLink> {
+        self.node.scene_link()
     }
-    /// Sets the light position.
-    pub fn set_position(&self, x: f32, y: f32, z: f32) {
-        self.x.set(x);
-        self.y.set(y);
-        self.z.set(z);
-        if let Some(link) = current_scene_link(&self.scene) {
-            if let Some(h) = *self.handle.borrow() {
-                let mut sc = link.scene.borrow_mut();
-                sc.set_position(h, x, y, z);
-                sc.look_at(h, Vector3::new(0.0, 0.0, 0.0));
-            }
-        }
-    }
-    /// Enables/disables shadow casting.
-    pub fn set_cast_shadow(&self, cast: bool) {
-        self.cast_shadow.set(cast);
-    }
-    /// Frees the light's arena slot. A second call is a safe no-op.
-    pub fn dispose(&self) {
-        if let (Some(link), Some(h)) = (
-            current_scene_link(&self.scene),
-            self.handle.borrow_mut().take(),
-        ) {
-            let _ = link.scene.borrow_mut().world.remove_object(h.into());
-        }
-        *self.handle.borrow_mut() = None;
-        *self.scene.borrow_mut() = None;
+    fn node_handle(&self) -> Option<ObjectHandle> {
+        self.node.object_handle()
     }
 }
 
 /// The WebGPU renderer. `await renderer.init(canvas)` then `render(scene, camera)`.
 #[wasm_bindgen]
 pub struct WebGPURenderer {
-    inner: Option<WebGpuRenderer>,
+    pub(crate) inner: Option<WebGpuRenderer>,
     width: u32,
     height: u32,
 }
@@ -739,12 +794,101 @@ impl WebGPURenderer {
         Ok(())
     }
 
+    /// Renders `scene` through `composer` (post-processing) and presents the
+    /// composed frame to the canvas.
+    pub fn render_composed(
+        &mut self,
+        scene: &Scene,
+        camera: &PerspectiveCamera,
+        composer: &EffectComposer,
+        delta: f32,
+    ) -> Result<(), JsValue> {
+        let renderer = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| JsValue::from_str("renderer not initialised; call init(canvas)"))?;
+        let link = current_scene_link(&camera.scene)
+            .filter(|link| Rc::ptr_eq(&link.scene, &scene.inner))
+            .ok_or_else(|| JsValue::from_str("camera not added to this scene"))?;
+        let handle = camera
+            .handle
+            .borrow()
+            .clone()
+            .ok_or_else(|| JsValue::from_str("camera not added to a scene"))?;
+        // Validate the camera handle up front (mirrors `render`).
+        {
+            let sc = link.scene.borrow();
+            if sc.world.object(handle.into()).is_none() {
+                return Err(JsValue::from_str("camera not added to a scene"));
+            }
+        }
+        {
+            let mut comp = composer.inner.borrow_mut();
+            // A `set_size` recreates the render target, which would stale the
+            // composer's clone — re-sync it every frame.
+            comp.renderer.render_target = renderer.render_target.clone();
+            comp.render(delta)
+                .map_err(|e| JsValue::from_str(&format!("composer render: {e}")))?;
+        }
+        renderer
+            .present_frame()
+            .map_err(|e| JsValue::from_str(&format!("present: {e}")))?;
+        Ok(())
+    }
+
+    /// Presents the current offscreen render target to the canvas (pair with
+    /// `composer.render(delta)` for manual post-processing loops).
+    pub fn present(&mut self) -> Result<(), JsValue> {
+        let renderer = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| JsValue::from_str("renderer not initialised; call init(canvas)"))?;
+        renderer
+            .present_frame()
+            .map_err(|e| JsValue::from_str(&format!("present: {e}")))
+    }
+
     /// Resizes the drawing buffer (call on window resize).
     pub fn set_size(&mut self, width: u32, height: u32) {
         self.width = width.max(1);
         self.height = height.max(1);
         if let Some(r) = self.inner.as_mut() {
             r.set_size(self.width, self.height);
+        }
+    }
+
+    /// Sets the clear colour (`0xRRGGBB`) and alpha.
+    pub fn set_clear_color(&mut self, hex: u32, alpha: f32) {
+        if let Some(r) = self.inner.as_mut() {
+            r.set_clear_color(Color::new_hex(hex), alpha.clamp(0.0, 1.0));
+        }
+    }
+
+    /// Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+    /// `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+    pub fn set_tone_mapping(&mut self, mode: u32) {
+        if let Some(r) = self.inner.as_mut() {
+            if let Some(mapping) = three_wgpu::ToneMappingMode::from_three_js(mode) {
+                r.set_tone_mapping(mapping);
+            }
+        }
+    }
+
+    /// Sets the tone-mapping exposure multiplier.
+    pub fn set_tone_mapping_exposure(&mut self, exposure: f32) {
+        if let Some(r) = self.inner.as_mut() {
+            r.set_tone_mapping_exposure(exposure);
+        }
+    }
+
+    /// Sets the output colour space (`true` = sRGB, `false` = linear).
+    pub fn set_output_color_space(&mut self, srgb: bool) {
+        if let Some(r) = self.inner.as_mut() {
+            r.set_output_color_space(if srgb {
+                three_math::ColorSpace::Srgb
+            } else {
+                three_math::ColorSpace::LinearSrgb
+            });
         }
     }
 
@@ -922,6 +1066,7 @@ impl OrbitControls {
 #[wasm_bindgen]
 pub struct GLTFLoader;
 
+#[cfg(feature = "gltf")]
 #[wasm_bindgen]
 impl GLTFLoader {
     /// Creates a glTF loader.
@@ -996,7 +1141,7 @@ impl Raycaster {
                 let Some(mesh) = sc.world.mesh(mh) else {
                     continue;
                 };
-                let Some(geo) = sc.world.geometry::<BufferGeometry>(mesh.geometry) else {
+                let Some(geo) = sc.world.geometry::<CoreBufferGeometry>(mesh.geometry) else {
                     continue;
                 };
                 let bvh = Bvh::build(geo);

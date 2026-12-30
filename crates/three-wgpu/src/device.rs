@@ -13,6 +13,14 @@
 //! requesting a *fallback* adapter Ã¢â‚¬â€ D3D12 WARP, Vulkan `llvmpipe` /
 //! `lavapipe`, or the OpenGL software rasteriser Ã¢â‚¬â€ in that order.
 //!
+//! On `wasm32` the instance is created with
+//! [`create_instance_async`], which probes WebGPU support before the
+//! instance exists (WebGPU support has to be decided at instance
+//! creation). When no WebGPU adapter can be created, the instance drops
+//! `Backends::BROWSER_WEBGPU` and provides WebGL2 adapters instead (the
+//! `webgl` feature is enabled on `wasm32`). The selected backend is
+//! reported by [`Device::backend_name`].
+//!
 //! ## Device bundle
 //!
 //! [`Device`] bundles the logical [`wgpu::Device`], its [`wgpu::Queue`],
@@ -101,6 +109,31 @@ pub type Adapter = wgpu::Adapter;
 /// the renderer (typically by leaking it or using an `'static` window).
 pub type Surface = wgpu::Surface<'static>;
 
+/// The rendering backend selected for a [`Device`].
+///
+/// Native targets always report [`Backend::WebGpu`]: the concrete wgpu
+/// backend (Vulkan, D3D12, Metal, OpenGL) is available through
+/// [`Device::backend`]. On `wasm32` the device may be backed by WebGL2
+/// when WebGPU is unavailable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// WebGPU (browser) or a native wgpu backend.
+    WebGpu,
+    /// WebGL2, used on `wasm32` when WebGPU is unavailable.
+    WebGl2,
+}
+
+impl Backend {
+    /// Returns the display name used by the browser HUD.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WebGpu => "WebGPU",
+            Self::WebGl2 => "WebGL2 fallback",
+        }
+    }
+}
+
 /// Creates a wgpu instance with the given backends.
 ///
 /// Mirrors `new GPUInstance(...)` in the browser. The instance is the
@@ -112,6 +145,46 @@ pub fn create_instance(backends: Backends) -> Instance {
         flags: wgpu::InstanceFlags::default(),
         ..InstanceDescriptor::new_without_display_handle()
     })
+}
+
+/// Creates a wgpu instance with the given backends, asynchronously.
+///
+/// On `wasm32` this probes WebGPU support before creating the instance
+/// ([`wgpu::util::new_instance_with_webgpu_detection`]): when no WebGPU
+/// adapter can be created, `Backends::BROWSER_WEBGPU` is dropped and the
+/// instance can provide WebGL2 adapters (the `webgl` feature is enabled
+/// on `wasm32`). On native targets this is equivalent to
+/// [`create_instance`].
+#[must_use]
+pub async fn create_instance_async(backends: Backends) -> Instance {
+    #[cfg(target_arch = "wasm32")]
+    {
+        wgpu::util::new_instance_with_webgpu_detection(InstanceDescriptor {
+            backends,
+            flags: wgpu::InstanceFlags::default(),
+            ..InstanceDescriptor::new_without_display_handle()
+        })
+        .await
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        create_instance(backends)
+    }
+}
+
+/// Returns a WebGL2-only instance for the `wasm32` fallback path.
+///
+/// WebGL2 adapter enumeration requires a compatible surface, so this is
+/// only useful to callers that also create a surface from the returned
+/// instance. Returns `None` when `backends` excludes GL.
+#[cfg(target_arch = "wasm32")]
+fn webgl2_instance(backends: Backends) -> Option<Instance> {
+    let gl = backends & Backends::GL;
+    if gl.is_empty() {
+        None
+    } else {
+        Some(create_instance(gl))
+    }
 }
 
 /// Returns the features supported by `adapter`, restricted to the
@@ -142,7 +215,8 @@ pub fn default_limits() -> Limits {
 ///
 /// The first attempt uses the requested [`PowerPreference`]; the second
 /// forces a fallback adapter (D3D12 WARP, Vulkan `llvmpipe` / `lavapipe`,
-/// or the OpenGL software rasteriser).
+/// or the OpenGL software rasteriser). On `wasm32` a final attempt uses a
+/// WebGL2-only instance when the WebGPU adapter request failed.
 pub fn request_adapter(
     instance: &Instance,
     backends: Backends,
@@ -194,6 +268,26 @@ pub fn request_adapter(
         return Ok(adapter);
     }
 
+    // On wasm32, retry with a WebGL2-only instance when the WebGPU adapter
+    // request failed. WebGL2 adapter enumeration requires a compatible
+    // surface; headless callers cannot use this path (the browser demo
+    // uses `create_instance_async`, which selects WebGL2 up front).
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(fallback) = webgl2_instance(backends) {
+            let options = RequestAdapterOptions {
+                power_preference,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            };
+            if let Ok(adapter) = pollster::block_on(fallback.request_adapter(&options)) {
+                log::warn!("WebGPU adapter unavailable; using the WebGL2 fallback");
+                return Ok(adapter);
+            }
+        }
+    }
+
     Err(RendererError::NotSupported(
         "no suitable graphics adapter found (tried hardware and fallback)".to_string(),
     ))
@@ -203,7 +297,9 @@ pub fn request_adapter(
 ///
 /// Mirrors the sync version's explicit device-type selection: on Optimus
 /// laptops `request_adapter(HighPerformance)` can return the integrated iGPU,
-/// so we enumerate and pick the discrete GPU for `HighPerformance`.
+/// so we enumerate and pick the discrete GPU for `HighPerformance`. On
+/// `wasm32` a final attempt uses a WebGL2-only instance when the WebGPU
+/// adapter request failed.
 pub async fn request_adapter_async(
     instance: &Instance,
     backends: Backends,
@@ -248,6 +344,26 @@ pub async fn request_adapter_async(
     };
     if let Ok(adapter) = instance.request_adapter(&options).await {
         return Ok(adapter);
+    }
+
+    // On wasm32, retry with a WebGL2-only instance when the WebGPU adapter
+    // request failed. WebGL2 adapter enumeration requires a compatible
+    // surface; headless callers cannot use this path (the browser demo
+    // uses `create_instance_async`, which selects WebGL2 up front).
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(fallback) = webgl2_instance(backends) {
+            let options = RequestAdapterOptions {
+                power_preference,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            };
+            if let Ok(adapter) = fallback.request_adapter(&options).await {
+                log::warn!("WebGPU adapter unavailable; using the WebGL2 fallback");
+                return Ok(adapter);
+            }
+        }
     }
 
     Err(RendererError::NotSupported(
@@ -375,12 +491,16 @@ impl Device {
     }
 
     /// Async variant of [`Device::new_with_backends`].
+    ///
+    /// On `wasm32` the instance is created with [`create_instance_async`],
+    /// so WebGPU is probed first and WebGL2 is used when no WebGPU adapter
+    /// can be created.
     pub async fn new_with_backends_async(
         backends: Backends,
         power_preference: PowerPreference,
         required_limits: Limits,
     ) -> Result<Self, RendererError> {
-        let instance = create_instance(backends);
+        let instance = create_instance_async(backends).await;
         let adapter = request_adapter_async(&instance, backends, power_preference).await?;
         let features = supported_features(&adapter);
         let (inner, queue) =
@@ -459,6 +579,29 @@ impl Device {
     #[must_use]
     pub fn backend(&self) -> wgpu::Backend {
         self.info.backend
+    }
+
+    /// Returns the selected rendering backend.
+    ///
+    /// On `wasm32` this distinguishes WebGPU from the WebGL2 fallback; on
+    /// native targets it is always [`Backend::WebGpu`] (the concrete wgpu
+    /// backend is available through [`Device::backend`]).
+    #[must_use]
+    pub fn backend_kind(&self) -> Backend {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.info.backend == wgpu::Backend::Gl {
+                return Backend::WebGl2;
+            }
+        }
+        Backend::WebGpu
+    }
+
+    /// Returns the display name of the selected rendering backend
+    /// (`"WebGPU"` or `"WebGL2 fallback"`).
+    #[must_use]
+    pub fn backend_name(&self) -> String {
+        self.backend_kind().as_str().to_string()
     }
 
     /// Returns `true` if the adapter is a software rasteriser.

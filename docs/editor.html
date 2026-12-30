@@ -1,0 +1,2657 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="three-rs scene editor — a minimalist dark-mode WebGPU scene editor powered by the three-rs JS bridge: transform gizmos, SAH BVH picking, PBR inspector, glTF import, JSON / PNG export." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230b0c0e'/%3E%3Cpath d='M50 20 80 50 50 80 20 50Z' fill='none' stroke='%239aa0ab' stroke-width='6'/%3E%3C/svg%3E" />
+  <title>three-rs scene editor</title>
+  <style>
+    :root {
+      --bg: #0b0c0e;
+      --panel: #121316;
+      --panel-2: #17181c;
+      --panel-3: #1c1e23;
+      --border: #26282e;
+      --border-2: #31343c;
+      --text: #e7e9ee;
+      --muted: #9aa0ab;
+      --dim: #5c616b;
+      --accent: #6aa9e0;
+      --good: #6fbf8f;
+      --bad: #d98a8a;
+      --axis-x: #d98a8a;
+      --axis-y: #6fbf8f;
+      --axis-z: #6aa9e0;
+      --mono: ui-monospace, "Cascadia Code", "SF Mono", "JetBrains Mono", Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      background: var(--bg); color: var(--text); font-family: var(--sans);
+      font-size: 12px; -webkit-font-smoothing: antialiased; user-select: none;
+    }
+    button { font-family: inherit; }
+    ::-webkit-scrollbar { width: 9px; height: 9px; }
+    ::-webkit-scrollbar-track { background: var(--panel); }
+    ::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 5px; border: 2px solid var(--panel); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--dim); }
+
+    /* --- top bar --- */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      height: 46px; display: flex; align-items: center; gap: 16px;
+      padding: 0 14px; background: rgba(18, 19, 22, 0.94);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+    .brand .name { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
+    .brand .sub { font-size: 10.5px; color: var(--muted); font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
+
+    .modes { display: flex; align-items: center; gap: 3px; padding: 3px; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; }
+    .mode-btn {
+      appearance: none; border: 1px solid transparent; cursor: pointer; background: transparent;
+      color: var(--muted); font-size: 11.5px; font-weight: 500; padding: 4px 11px; border-radius: 5px;
+      transition: background 0.14s ease, color 0.14s ease; white-space: nowrap;
+    }
+    .mode-btn:hover { color: var(--text); }
+    .mode-btn.active { background: var(--panel-3); border-color: var(--border-2); color: var(--text); }
+    .mode-btn .kbd { font-family: var(--mono); font-size: 9.5px; color: var(--dim); margin-left: 5px; }
+    .mode-btn.active .kbd { color: var(--muted); }
+    .snap-check { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--border); color: var(--muted); font-size: 11px; cursor: pointer; }
+    .snap-check input { accent-color: var(--accent); cursor: pointer; }
+
+    .actions { margin-left: auto; display: flex; align-items: center; gap: 5px; }
+    .tbtn {
+      appearance: none; cursor: pointer; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text); font-size: 11.5px; font-weight: 500;
+      padding: 5px 10px; transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+      white-space: nowrap;
+    }
+    .tbtn:hover { border-color: var(--accent); }
+    .tbtn:active { background: rgba(106, 169, 224, 0.14); }
+    .tbtn:disabled { opacity: 0.35; cursor: default; }
+    .tbtn:disabled:hover { border-color: var(--border); }
+    .tbtn.primary { border-color: rgba(106, 169, 224, 0.45); color: var(--accent); }
+    .sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+    .toplink {
+      color: var(--muted); text-decoration: none; font-size: 11.5px; font-weight: 500;
+      padding: 5px 8px; border-radius: 6px; transition: color 0.14s ease, background 0.14s ease; white-space: nowrap;
+    }
+    .toplink:hover { color: var(--text); background: var(--panel-2); }
+
+    /* --- workbench layout --- */
+    .workbench { position: fixed; top: 46px; bottom: 27px; left: 0; right: 0; display: flex; }
+    .panel { display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+    .panel.left { flex: 0 0 250px; border-right: 1px solid var(--border); }
+    .panel.right { flex: 0 0 292px; border-left: 1px solid var(--border); }
+    .panel-head {
+      flex: none; height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--panel-2);
+      font-family: var(--mono);
+    }
+    .panel-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--text); }
+    .panel-count, .panel-kind { font-size: 10px; color: var(--muted); }
+
+    /* --- add bar --- */
+    .addbar {
+      flex: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
+      padding: 8px 10px; border-bottom: 1px solid var(--border);
+    }
+    .add-btn {
+      appearance: none; cursor: pointer; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 5px; color: var(--muted); font-family: var(--mono); font-size: 10px; font-weight: 500;
+      padding: 6px 2px; text-align: center; transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .add-btn:hover { color: var(--text); border-color: var(--accent); background: var(--panel-3); }
+    .add-btn.wide { grid-column: span 3; }
+
+    /* --- hierarchy tree --- */
+    .tree { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 6px; }
+    .tree-row {
+      display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 7px;
+      border-radius: 5px; cursor: pointer; border: 1px solid transparent; color: var(--muted);
+      transition: background 0.1s ease, color 0.1s ease;
+    }
+    .tree-row:hover { background: var(--panel-2); color: var(--text); }
+    .tree-row.selected { background: rgba(106, 169, 224, 0.13); border-color: rgba(106, 169, 224, 0.35); color: var(--text); }
+    .tree-icon { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--dim); }
+    .tree-icon svg { width: 14px; height: 14px; }
+    .tree-row.selected .tree-icon { color: var(--accent); }
+    .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    .tree-kind { flex: none; font-family: var(--mono); font-size: 9px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.05em; }
+    .tree-actions { flex: none; display: none; gap: 2px; }
+    .tree-row:hover .tree-actions, .tree-row.selected .tree-actions { display: inline-flex; }
+    .tree-actions button {
+      appearance: none; cursor: pointer; background: transparent; border: 1px solid var(--border);
+      border-radius: 4px; color: var(--muted); width: 18px; height: 18px; padding: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .tree-actions button:hover { color: var(--text); border-color: var(--accent); }
+    .tree-actions button svg { width: 10px; height: 10px; }
+    .tree-empty { padding: 14px 10px; color: var(--dim); font-size: 11px; line-height: 1.7; text-align: center; }
+    .tree-rename {
+      flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px;
+      color: var(--text); font-family: var(--sans); font-size: 12px; padding: 2px 5px; outline: none;
+    }
+    .panel-foot {
+      flex: none; display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border);
+    }
+    .panel-foot .tbtn { flex: 1; text-align: center; }
+
+    /* --- viewport --- */
+    .viewport { flex: 1; position: relative; min-width: 0; background: var(--bg); overflow: hidden; }
+    .viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #gl { cursor: default; }
+    #overlay { pointer-events: none; }
+    .viewport-hud {
+      position: absolute; top: 10px; left: 12px; z-index: 5; pointer-events: none;
+      font-family: var(--mono); font-size: 10.5px; color: var(--dim); letter-spacing: 0.02em;
+    }
+    .viewport-hud b { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .viewport-corner {
+      position: absolute; bottom: 10px; right: 12px; z-index: 5; pointer-events: none;
+      font-family: var(--mono); font-size: 9.5px; color: var(--dim); max-width: 60%;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .drop-hint {
+      position: absolute; inset: 10px; z-index: 8; display: flex; align-items: center; justify-content: center;
+      border: 1.5px dashed var(--accent); border-radius: 10px; background: rgba(11, 12, 14, 0.82);
+      color: var(--accent); font-family: var(--mono); font-size: 13px; letter-spacing: 0.04em;
+      pointer-events: none; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+    }
+    .drop-hint[hidden] { display: none; }
+
+    /* --- inspector --- */
+    .inspector { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 18px; }
+    .ins-section { margin-bottom: 14px; }
+    .ins-title {
+      font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.09em;
+      color: var(--dim); padding-bottom: 5px; margin-bottom: 7px; border-bottom: 1px solid var(--border);
+    }
+    .ins-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 22px; }
+    .ins-row > label { flex: 0 0 64px; color: var(--muted); font-size: 11px; }
+    .ins-row .grow { flex: 1; min-width: 0; }
+    .vec3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; flex: 1; }
+    .vec3 .num::before { content: attr(data-axis); }
+    .num-wrap { position: relative; }
+    .num-wrap .axis-tag {
+      position: absolute; left: 5px; top: 50%; transform: translateY(-50%);
+      font-family: var(--mono); font-size: 9px; color: var(--dim); pointer-events: none;
+    }
+    .num-wrap .axis-tag.x { color: var(--axis-x); }
+    .num-wrap .axis-tag.y { color: var(--axis-y); }
+    .num-wrap .axis-tag.z { color: var(--axis-z); }
+    input.text, input.num {
+      width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+      color: var(--text); font-family: var(--mono); font-size: 11px; padding: 4px 6px; outline: none;
+      transition: border-color 0.12s ease;
+    }
+    input.num { padding-left: 16px; text-align: right; font-variant-numeric: tabular-nums; }
+    input.text:focus, input.num:focus { border-color: var(--accent); }
+    input[type="number"]::-webkit-inner-spin-button { opacity: 0.4; }
+    input[type="range"] { flex: 1; min-width: 0; height: 14px; accent-color: var(--accent); cursor: pointer; background: transparent; }
+    input[type="color"] {
+      flex: none; width: 34px; height: 22px; padding: 0; border: 1px solid var(--border);
+      border-radius: 4px; background: var(--bg); cursor: pointer;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+    input[type="color"]::-webkit-color-swatch { border: none; border-radius: 2px; }
+    input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; width: 13px; height: 13px; }
+    .mono { font-family: var(--mono); font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .val { flex: 0 0 40px; text-align: right; }
+    .ins-note {
+      margin-top: 8px; padding: 7px 9px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 5px; color: var(--dim); font-size: 10.5px; line-height: 1.6;
+    }
+    .ins-empty { color: var(--dim); font-size: 11.5px; line-height: 1.8; padding: 6px 2px; }
+    .ins-empty b { color: var(--muted); font-weight: 500; }
+    .ins-stat { display: flex; justify-content: space-between; padding: 3px 0; font-family: var(--mono); font-size: 11px; }
+    .ins-stat span { color: var(--muted); }
+    .ins-stat b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+    /* --- status bar --- */
+    .statusbar {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
+      height: 27px; display: flex; align-items: center; gap: 14px; padding: 0 12px;
+      background: rgba(18, 19, 22, 0.94); border-top: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      font-family: var(--mono); font-size: 10.5px; color: var(--muted);
+    }
+    .status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .status.ok { color: var(--good); }
+    .status.err { color: var(--bad); }
+    .bar-actions { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+    .hint { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .t-item { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+    .t-item .t-label { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+    .t-item b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+    /* --- overlays --- */
+    .overlay {
+      position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+      background: rgba(11, 12, 14, 0.92);
+    }
+    .overlay .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 26px 30px; max-width: 460px; text-align: center;
+    }
+    .overlay h2 { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
+    .overlay p { color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+    .overlay ul { text-align: left; margin: 12px 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+    .overlay ul b { color: var(--text); }
+    .overlay .detail { margin-top: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--bad); word-break: break-word; }
+    .spinner {
+      width: 32px; height: 32px; margin: 0 auto 14px; border-radius: 50%;
+      border: 2px solid var(--border); border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 1240px) {
+      .brand .sub { display: none; }
+      .tbtn { padding: 5px 8px; }
+      .hint { display: none; }
+    }
+    @media (max-width: 1000px) {
+      .panel.left { flex-basis: 200px; }
+      .panel.right { flex-basis: 240px; }
+      .toplink { display: none; }
+    }
+    @media (max-width: 780px) {
+      .panel.left { flex-basis: 168px; }
+      .panel.right { flex-basis: 208px; }
+      .addbar { grid-template-columns: repeat(3, 1fr); }
+      .add-btn.wide { grid-column: span 3; }
+      .modes .mode-btn .kbd { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="name">three-rs</span>
+      <span class="sub">scene editor</span>
+    </div>
+    <nav class="modes" aria-label="Transform mode">
+      <button class="mode-btn active" data-mode="translate" title="Translate mode (W)">Translate<span class="kbd">W</span></button>
+      <button class="mode-btn" data-mode="rotate" title="Rotate mode (E)">Rotate<span class="kbd">E</span></button>
+      <button class="mode-btn" data-mode="scale" title="Scale mode (R)">Scale<span class="kbd">R</span></button>
+      <label class="snap-check" title="Snap translations to the 0.5 grid"><input type="checkbox" id="snap-toggle" /> Snap</label>
+    </nav>
+    <div class="actions">
+      <button id="undo-btn" class="tbtn" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="redo-btn" class="tbtn" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
+      <span class="sep"></span>
+      <button id="import-gltf-btn" class="tbtn" title="Import a .glb / .gltf model">Import glTF</button>
+      <button id="load-json-btn" class="tbtn" title="Load a scene .json exported by this editor">Load JSON</button>
+      <span class="sep"></span>
+      <button id="export-json-btn" class="tbtn" title="Export the scene as JSON (Ctrl+S)">Export JSON</button>
+      <button id="png-btn" class="tbtn primary" title="Export the viewport as PNG (Ctrl+Shift+S)">PNG</button>
+      <button id="reset-view-btn" class="tbtn" title="Reset the camera">Reset View</button>
+      <span class="sep"></span>
+      <a class="toplink" href="./index.html">Demo</a>
+      <a class="toplink" href="./playground.html">Playground</a>
+    </div>
+  </header>
+
+  <main class="workbench">
+    <aside class="panel left" aria-label="Scene hierarchy">
+      <div class="panel-head">
+        <span class="panel-title">Scene</span>
+        <span class="panel-count" id="obj-count">0 objects</span>
+      </div>
+      <div class="addbar" role="toolbar" aria-label="Add object">
+        <button class="add-btn" data-add="box" title="Add a box primitive">Box</button>
+        <button class="add-btn" data-add="sphere" title="Add a sphere primitive">Sph</button>
+        <button class="add-btn" data-add="cylinder" title="Add a cylinder primitive">Cyl</button>
+        <button class="add-btn" data-add="torus" title="Add a torus primitive">Tor</button>
+        <button class="add-btn" data-add="plane" title="Add a plane primitive">Plane</button>
+        <button class="add-btn" data-add="light" title="Add a directional light">Light</button>
+        <button class="add-btn wide" data-add="gltf" title="Import a .glb / .gltf model">+ glTF</button>
+        <button class="add-btn wide" data-add="json" title="Load a scene .json">+ JSON</button>
+      </div>
+      <div class="tree" id="tree" role="tree" aria-label="Object hierarchy"></div>
+      <div class="panel-foot">
+        <button id="dup-btn" class="tbtn" title="Duplicate selection (Ctrl+D)" disabled>Duplicate</button>
+        <button id="del-btn" class="tbtn" title="Delete selection (Del)" disabled>Delete</button>
+      </div>
+    </aside>
+
+    <section class="viewport" id="viewport" aria-label="3D viewport">
+      <canvas id="gl"></canvas>
+      <canvas id="overlay"></canvas>
+      <div class="viewport-hud">
+        <b id="hud-fps">—</b> fps · <b id="hud-ms">—</b> ms · <b id="hud-objs">0</b> objects · <b id="hud-meshes">0</b> meshes
+      </div>
+      <div class="viewport-corner" id="build-label">loading bridge…</div>
+      <div class="drop-hint" id="drop-hint" hidden>Drop .glb / .gltf / .json to import</div>
+    </section>
+
+    <aside class="panel right" aria-label="Inspector">
+      <div class="panel-head">
+        <span class="panel-title">Inspector</span>
+        <span class="panel-kind" id="insp-kind">scene</span>
+      </div>
+      <div class="inspector" id="inspector"></div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status" class="status" role="status" aria-live="polite">initialising…</span>
+    <div class="bar-actions">
+      <span class="hint">drag orbit · wheel zoom · click select · W/E/R mode · F frame · Del delete · Ctrl+D duplicate · Ctrl+Z undo</span>
+      <span class="t-item"><span class="t-label">fps</span><b id="t-fps">—</b></span>
+      <span class="t-item"><span class="t-label">ms</span><b id="t-ms">—</b></span>
+      <span class="t-item"><span class="t-label">objects</span><b id="t-objs">0</b></span>
+    </div>
+  </footer>
+
+  <div id="boot" class="overlay">
+    <div style="text-align:center">
+      <div class="spinner"></div>
+      <p>Initialising three-rs WebGPU…</p>
+    </div>
+  </div>
+
+  <div id="fallback" class="overlay" style="display:none">
+    <div class="card">
+      <h2>WebGPU is unavailable</h2>
+      <p>three-rs renders with WebGPU. Your browser either does not support it yet, or it is disabled behind a flag. Enable it and reload:</p>
+      <ul>
+        <li><b>Chrome / Edge:</b> <code>chrome://flags</code> → enable <em>Unsafe WebGPU</em></li>
+        <li><b>Firefox:</b> <code>about:config</code> → <code>dom.webgpu.enabled = true</code></li>
+        <li><b>Safari:</b> WebGPU is on by default in recent versions</li>
+      </ul>
+      <p class="detail" id="fallback-detail"></p>
+    </div>
+  </div>
+
+  <input id="file-input" type="file" accept=".glb,.gltf,.json" hidden />
+
+  <script type="module">
+    // three-rs scene editor.
+    //
+    // A minimalist dark-mode scene editor on the three-rs JS bridge. The bridge
+    // (crates/three-js) exposes Scene / WebGPURenderer / PerspectiveCamera /
+    // OrbitControls / BoxGeometry / SphereGeometry / MeshStandardMaterial /
+    // DirectionalLight / GLTFLoader / Raycaster. Everything the editor needs
+    // beyond that is implemented inline here:
+    //
+    //  * Transform gizmos (translate / rotate / scale) drawn on a 2D overlay,
+    //    projected with a JS mirror of the Rust OrbitControls rig math.
+    //  * SAH-BVH click picking: Raycaster.intersect_ray returns the exact hit
+    //    distance; the owning object is identified by local-space AABB
+    //    containment of the hit point.
+    //  * Cylinder / torus primitives are polygonal assemblies of real box meshes
+    //    (the bridge has no CylinderGeometry / TorusGeometry yet). Native bridge
+    //    classes are feature-detected and used when a newer build provides them.
+    //  * SphereGeometry (and any future native geometry) is instantiated through
+    //    the raw wasm export + an Object.create(BoxGeometry.prototype) wrapper,
+    //    because the bridge's Mesh constructor type-checks `instanceof BoxGeometry`.
+    //  * glTF import: GLTFLoader.parse returns its own Scene, which becomes the
+    //    editor's base scene (the bridge cannot merge scenes); registry objects
+    //    are rebuilt into it. One imported model at a time.
+
+    const $ = (id) => document.getElementById(id);
+
+    const els = {
+      viewport: $('viewport'),
+      gl: $('gl'),
+      overlay: $('overlay'),
+      tree: $('tree'),
+      inspector: $('inspector'),
+      objCount: $('obj-count'),
+      inspKind: $('insp-kind'),
+      status: $('status'),
+      boot: $('boot'),
+      fallback: $('fallback'),
+      fallbackDetail: $('fallback-detail'),
+      dropHint: $('drop-hint'),
+      buildLabel: $('build-label'),
+      fileInput: $('file-input'),
+      undo: $('undo-btn'),
+      redo: $('redo-btn'),
+      dup: $('dup-btn'),
+      del: $('del-btn'),
+      snap: $('snap-toggle'),
+      hudFps: $('hud-fps'),
+      hudMs: $('hud-ms'),
+      hudObjs: $('hud-objs'),
+      hudMeshes: $('hud-meshes'),
+      tFps: $('t-fps'),
+      tMs: $('t-ms'),
+      tObjs: $('t-objs'),
+    };
+    const octx = els.overlay.getContext('2d');
+
+    // Web-target wasm builds to try, in order; the first module exporting the
+    // three-rs class API wins. Only paths guaranteed to exist are requested —
+    // a 404 logs a console error. `./pkg-web/three_js.js` is the full class API
+    // build; `../packages/three-rs/pkg-web/three_js.js` is the in-tree fallback
+    // when the repo root is served (this page lives under /docs/).
+    const BUILD_CANDIDATES = (() => {
+      const list = ['./pkg-web/three_js.js'];
+      if (location.pathname.includes('/docs/')) list.push('../packages/three-rs/pkg-web/three_js.js');
+      return list;
+    })();
+
+    const API_CLASSES = [
+      'Scene', 'WebGPURenderer', 'PerspectiveCamera', 'OrbitControls',
+      'BoxGeometry', 'SphereGeometry', 'Mesh', 'MeshStandardMaterial',
+      'DirectionalLight', 'GLTFLoader', 'Raycaster',
+    ];
+
+    // --- constants ---
+    const FOV = 50, NEAR = 0.1, FAR = 500;
+    const DEFAULT_P = [7.5, 5.5, 9.5];
+    const DEFAULT_T = [0, 0.6, 0];
+    const UP = [0, 1, 0];
+    const AXIS_VECS = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const AXIS_COLORS = ['#d98a8a', '#6fbf8f', '#6aa9e0'];
+    const AXIS_LABELS = ['X', 'Y', 'Z'];
+    const AXIS_BASES = [
+      [[0, 1, 0], [0, 0, 1]],   // X ring: u=Y v=Z
+      [[0, 0, 1], [1, 0, 0]],   // Y ring: u=Z v=X
+      [[1, 0, 0], [0, 1, 0]],   // Z ring: u=X v=Y
+    ];
+    const DEG = Math.PI / 180;
+    const SHAPE_LABELS = { box: 'Box', sphere: 'Sphere', cylinder: 'Cylinder', torus: 'Torus', plane: 'Plane', light: 'Light', model: 'Model' };
+
+    // --- state ---
+    let api = null;            // loaded wasm module (classes + default init)
+    let wasmExports = null;    // raw wasm exports (init() return value)
+    let buildPath = null;
+    let ready = false;
+
+    let scene = null;          // active bridge Scene (a parsed glTF scene when a model is imported)
+    let sceneModelId = null;   // id of the model baked into the current scene (null = plain scene)
+    let renderer = null;
+    let camera = null;
+    let controls = null;
+    let raycaster = null;
+
+    let registry = [];         // editor objects (source of truth); kind: mesh | light | model
+    let nextId = 1;
+    let counts = {};
+    let selectedId = null;
+    let mode = 'translate';    // translate | rotate | scale
+    let snapEnabled = false;
+    let gridEnabled = true;
+    let background = 0x0b0c0e;
+    let undoStack = [];
+    let redoStack = [];
+    let lastPush = { tag: null, t: 0 };
+
+    // JS mirror of the Rust OrbitControls rig (yaw / pitch / distance / target).
+    // The Rust closures mutate private state we cannot read, so pointer/wheel
+    // events are replicated here with the exact same math to recover the camera
+    // pose for ray generation and gizmo projection.
+    const mirror = { target: DEFAULT_T.slice(), yaw: 0, pitch: 0, distance: 12 };
+    let mirrorDragging = false;
+    let mirrorLast = [0, 0];
+
+    let gizmoDrag = null;      // active gizmo drag descriptor
+    let downInfo = null;       // click-vs-drag discrimination
+    let screenshotPending = false;
+
+    let viewW = 1, viewH = 1;
+    let raf = 0;
+    let recreating = false;   // renderer re-initialisation in progress (frame loop skips)
+    let booted = false;       // first scene built; later scene swaps need a fresh renderer
+    let rebuildTimer = 0;     // debounced full rebuild (material / light edits)
+    let needsRender = true;   // render-on-demand flag
+
+    function requestRender() { needsRender = true; }
+
+    // Schedule a debounced full scene rebuild. Material and light edits need a
+    // rebuild (the bridge only exposes live position / colour updates); a full
+    // rebuild avoids the ghost objects that individual mesh disposal leaves.
+    function scheduleRebuild() {
+      clearTimeout(rebuildTimer);
+      rebuildTimer = setTimeout(() => {
+        rebuildScene({ camera: captureRig() }).catch((e) => setStatus('rebuild failed: ' + (e && e.message ? e.message : e), 'err'));
+      }, 140);
+    }
+    let lastT = 0, fps = 0, frameMs = 0, fpsFrames = 0, fpsStart = 0, frames = 0;
+    let statusTimer = 0;
+    let inspRefs = {};
+
+    // Feature detection: native geometry constructors the bridge may grow.
+    // (Another agent is expanding crates/three-js concurrently; when the build
+    // provides them we use the raw export, else the inline fallback.)
+    let NATIVE = { plane: false, cylinder: false, torus: false };
+    let NEW_BRIDGE = false;   // new bridge API (BufferGeometry/Material base classes)
+
+    // =========================================================================
+    // math helpers (three.js conventions: column-major mat4, Euler XYZ)
+    // =========================================================================
+
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    const vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const vmul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+    const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const vlen = (a) => Math.hypot(a[0], a[1], a[2]);
+    const vnorm = (a) => { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+    // Column-major 4x4 (three.js .elements layout) from Euler XYZ.
+    function rotMat3(e) {
+      const x = e[0], y = e[1], z = e[2];
+      const a = Math.cos(x), b = Math.sin(x), c = Math.cos(y), d = Math.sin(y);
+      const ee = Math.cos(z), f = Math.sin(z);
+      const ae = a * ee, af = a * f, be = b * ee, bf = b * f;
+      const m = new Array(16).fill(0);
+      m[0] = c * ee; m[4] = -c * f; m[8] = d;
+      m[1] = af + be * d; m[5] = ae - bf * d; m[9] = -b * c;
+      m[2] = bf - ae * d; m[6] = be + af * d; m[10] = a * c;
+      m[15] = 1;
+      return m;
+    }
+    function mat3Mul(a, b) {
+      const o = new Array(16).fill(0);
+      o[15] = 1;
+      for (let c = 0; c < 3; c++) {
+        for (let r = 0; r < 3; r++) {
+          o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2];
+        }
+      }
+      return o;
+    }
+    // R * v
+    function rotVec(m, v) {
+      return [
+        m[0] * v[0] + m[4] * v[1] + m[8] * v[2],
+        m[1] * v[0] + m[5] * v[1] + m[9] * v[2],
+        m[2] * v[0] + m[6] * v[1] + m[10] * v[2],
+      ];
+    }
+    // R^T * v
+    function transRotVec(m, v) {
+      return [
+        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+        m[4] * v[0] + m[5] * v[1] + m[6] * v[2],
+        m[8] * v[0] + m[9] * v[1] + m[10] * v[2],
+      ];
+    }
+    // three.js Euler.setFromRotationMatrix, order XYZ (upper 3x3 must be a pure rotation).
+    function extractEuler(m) {
+      const m13 = m[8];
+      const y = Math.asin(clamp(m13, -1, 1));
+      let x, z;
+      if (Math.abs(m13) < 0.9999999) {
+        x = Math.atan2(-m[9], m[10]);
+        z = Math.atan2(-m[4], m[0]);
+      } else {
+        x = Math.atan2(m[6], m[5]);
+        z = 0;
+      }
+      return [x, y, z];
+    }
+
+    // --- camera mirror ---
+    function mirrorCameraPos() {
+      const cp = Math.cos(mirror.pitch);
+      return [
+        mirror.target[0] + mirror.distance * Math.sin(mirror.yaw) * cp,
+        mirror.target[1] + mirror.distance * Math.sin(mirror.pitch),
+        mirror.target[2] + mirror.distance * Math.cos(mirror.yaw) * cp,
+      ];
+    }
+    function setMirror(P, T) {
+      mirror.target = T.slice();
+      const off = vsub(P, T);
+      mirror.distance = Math.max(0.001, vlen(off));
+      mirror.yaw = Math.atan2(off[2], off[0]);
+      mirror.pitch = Math.asin(clamp(off[1] / mirror.distance, -1, 1));
+    }
+    function camBasis() {
+      const P = mirrorCameraPos();
+      const f = vnorm(vsub(mirror.target, P));
+      const r = vnorm(vcross(f, UP));
+      const u = vcross(r, f);
+      return { P, f, r, u };
+    }
+    function project(p) {
+      const { P, f, r, u } = camBasis();
+      const q = vsub(p, P);
+      const cz = vdot(q, f);
+      if (cz <= 0.05) return null;
+      const fh = 1 / Math.tan(FOV * DEG / 2);
+      const aspect = viewW / viewH;
+      const ndcX = (fh / aspect) * vdot(q, r) / cz;
+      const ndcY = fh * vdot(q, u) / cz;
+      return [(ndcX * 0.5 + 0.5) * viewW, (0.5 - ndcY * 0.5) * viewH];
+    }
+    function screenRay(sx, sy) {
+      const { P, f, r, u } = camBasis();
+      const fh = 1 / Math.tan(FOV * DEG / 2);
+      const aspect = viewW / viewH;
+      const ndcX = (sx / viewW) * 2 - 1;
+      const ndcY = 1 - (sy / viewH) * 2;
+      const dir = vnorm(vadd(vadd(vmul(r, ndcX * aspect / fh), vmul(u, ndcY / fh)), f));
+      return { o: P, d: dir };
+    }
+
+    // =========================================================================
+    // bridge geometry construction
+    // =========================================================================
+
+    // Wrap a raw geometry pointer as a BoxGeometry instance. The bridge's Mesh
+    // constructor type-checks `instanceof BoxGeometry`; BoxGeometry and the other
+    // geometry structs are layout-identical ({ inner: RefCell<BufferGeometry> }),
+    // so the raw pointer is ABI-safe. The wrapper is NOT registered with the
+    // wasm FinalizationRegistry, so it must be freed explicitly (freeGeo).
+    function wrapGeo(ptr) {
+      const g = Object.create(api.BoxGeometry.prototype);
+      g.__wbg_ptr = ptr;
+      return g;
+    }
+    function freeGeo(geo) {
+      try { geo.free(); } catch (e) { /* already freed */ }
+    }
+
+    // Bridge generation detection. The old bridge's Mesh type-checks
+    // `instanceof BoxGeometry` (rejecting SphereGeometry), so non-box geometries
+    // are built through the raw wasm export + an Object.create(BoxGeometry)
+    // wrapper. The new bridge's Mesh accepts any BufferGeometry subclass
+    // (BoxGeometry extends BufferGeometry), so the normal constructors work and
+    // the raw-pointer wrapper is unnecessary (and ABI-unsafe).
+    function buildGeometry(geo) {
+      if (NEW_BRIDGE) {
+        switch (geo.kind) {
+          case 'box': return new api.BoxGeometry(geo.w, geo.h, geo.d);
+          case 'sphere': return new api.SphereGeometry(geo.r, geo.ws, geo.hs);
+          case 'plane':
+            if (typeof api.PlaneGeometry === 'function') return new api.PlaneGeometry(geo.w, geo.h, 1, 1);
+            return new api.BoxGeometry(geo.w, geo.h, 0.02);
+          case 'cylinder':
+            if (typeof api.CylinderGeometry === 'function') return new api.CylinderGeometry(geo.r, geo.r, geo.h, geo.seg || 16);
+            return null;
+          case 'torus':
+            if (typeof api.TorusGeometry === 'function') return new api.TorusGeometry(geo.R, geo.tube, geo.rs || 12, geo.ts || 24);
+            return null;
+        }
+        return null;
+      }
+      switch (geo.kind) {
+        case 'box':
+          return new api.BoxGeometry(geo.w, geo.h, geo.d);
+        case 'sphere':
+          if (typeof wasmExports.spheregeometry_new === 'function') {
+            return wrapGeo(wasmExports.spheregeometry_new(geo.r, geo.ws, geo.hs));
+          }
+          return new api.BoxGeometry(geo.r * 2, geo.r * 2, geo.r * 2);
+        case 'plane':
+          if (NATIVE.plane && typeof wasmExports.planegeometry_new === 'function') {
+            try { return wrapGeo(wasmExports.planegeometry_new(geo.w, geo.h, 1, 1)); } catch (e) { /* fall through */ }
+          }
+          // inline fallback: a flat plane is a thin box
+          return new api.BoxGeometry(geo.w, geo.h, 0.02);
+        case 'cylinder':
+          if (NATIVE.cylinder && typeof wasmExports.cylindergeometry_new === 'function') {
+            try { return wrapGeo(wasmExports.cylindergeometry_new(geo.r, geo.r, geo.h, geo.seg || 16)); } catch (e) { /* fall through */ }
+          }
+          return null; // handled as an assembly
+        case 'torus':
+          if (NATIVE.torus && typeof wasmExports.torusgeometry_new === 'function') {
+            try { return wrapGeo(wasmExports.torusgeometry_new(geo.R, geo.tube, geo.rs || 12, geo.ts || 24)); } catch (e) { /* fall through */ }
+          }
+          return null; // handled as an assembly
+      }
+      return null;
+    }
+
+    function geoHalf(geo) {
+      switch (geo.kind) {
+        case 'box': return [geo.w / 2, geo.h / 2, geo.d / 2];
+        case 'sphere': return [geo.r, geo.r, geo.r];
+        case 'plane': return [geo.w / 2, geo.h / 2, 0.02];
+        case 'cylinder': return [geo.r, geo.h / 2, geo.r];
+        case 'torus': return [geo.R + geo.tube, geo.R + geo.tube, geo.tube];
+      }
+      return [0.5, 0.5, 0.5];
+    }
+    function mkSub(geo, offset, rot) {
+      return { geo, offset: offset || [0, 0, 0], rot: rot || [0, 0, 0], half: geoHalf(geo) };
+    }
+
+    // Derive the sub-mesh list for a primitive. Single native geometry when the
+    // bridge provides it; otherwise a polygonal assembly of real box meshes so
+    // the SAH BVH, shadows and picking all work on genuine geometry.
+    function buildSubs(shape, p) {
+      if (shape === 'box') return [mkSub({ kind: 'box', w: p.w, h: p.h, d: p.d })];
+      if (shape === 'sphere') return [mkSub({ kind: 'sphere', r: p.r, ws: p.ws, hs: p.hs })];
+      if (shape === 'plane') {
+        if (NATIVE.plane) return [mkSub({ kind: 'plane', w: p.w, h: p.h })];
+        return [mkSub({ kind: 'box', w: p.w, h: p.h, d: 0.02 })];
+      }
+      if (shape === 'cylinder') {
+        if (NATIVE.cylinder) return [mkSub({ kind: 'cylinder', r: p.r, h: p.h, seg: p.seg })];
+        const N = p.seg || 18, r = p.r, h = p.h;
+        const chord = 2 * r * Math.sin(Math.PI / N) * 1.06;
+        const wall = Math.max(0.05, r * 0.32);
+        const subs = [];
+        for (let i = 0; i < N; i++) {
+          const th = (i / N) * Math.PI * 2;
+          // local Z is the tangent, local X the radial wall thickness
+          subs.push(mkSub({ kind: 'box', w: wall, h: h, d: chord }, [r * Math.cos(th), 0, r * Math.sin(th)], [0, -th, 0]));
+        }
+        const capT = Math.max(0.03, h * 0.05);
+        const capS = r * 1.41; // inscribed square of the cap disc
+        subs.push(mkSub({ kind: 'box', w: capS, h: capT, d: capS }, [0, h / 2, 0]));
+        subs.push(mkSub({ kind: 'box', w: capS, h: capT, d: capS }, [0, -h / 2, 0]));
+        return subs;
+      }
+      if (shape === 'torus') {
+        if (NATIVE.torus) return [mkSub({ kind: 'torus', R: p.R, tube: p.tube, rs: p.rs, ts: p.ts })];
+        const N = p.seg || 24, R = p.R, t = p.tube;
+        const chord = 2 * R * Math.sin(Math.PI / N) * 1.08;
+        const subs = [];
+        for (let i = 0; i < N; i++) {
+          const th = (i / N) * Math.PI * 2;
+          // three.js TorusGeometry convention: ring in the XY plane
+          subs.push(mkSub({ kind: 'box', w: chord, h: 2 * t, d: 2 * t }, [R * Math.cos(th), R * Math.sin(th), 0], [0, 0, th]));
+        }
+        return subs;
+      }
+      return [];
+    }
+
+    // =========================================================================
+    // object registry
+    // =========================================================================
+
+    function defaultParams(shape) {
+      switch (shape) {
+        case 'box': return { w: 1, h: 1, d: 1 };
+        case 'sphere': return { r: 0.5, ws: 32, hs: 24 };
+        case 'cylinder': return { r: 0.5, h: 1.2, seg: 18 };
+        case 'torus': return { R: 0.7, tube: 0.24, seg: 24 };
+        case 'plane': return { w: 4, h: 4 };
+      }
+      return {};
+    }
+    function defaultMaterial(shape) {
+      const palette = { box: 0x6aa9e0, sphere: 0xccd6e8, cylinder: 0x9aa0ab, torus: 0xd98a8a, plane: 0x191b21 };
+      return { color: palette[shape] || 0x9aa0ab, roughness: 0.45, metalness: 0.15 };
+    }
+    function defaultRotation(shape) {
+      if (shape === 'plane' || shape === 'torus') return [-Math.PI / 2, 0, 0];
+      return [0, 0, 0];
+    }
+    function spawnHalfY(shape, p) {
+      switch (shape) {
+        case 'box': return p.h / 2;
+        case 'sphere': return p.r;
+        case 'cylinder': return p.h / 2;
+        case 'torus': return p.tube;
+        case 'plane': return 0.02;
+      }
+      return 0.5;
+    }
+    function uniqueName(kind) {
+      counts[kind] = (counts[kind] || 0) + 1;
+      return (SHAPE_LABELS[kind] || 'Object') + ' ' + counts[kind];
+    }
+    function spawnPosition(shape, p) {
+      const y = spawnHalfY(shape, p);
+      let x = 0, z = 0;
+      const ray = screenRay(viewW / 2, viewH / 2);
+      if (Math.abs(ray.d[1]) > 1e-4) {
+        const t = -ray.o[1] / ray.d[1];
+        if (t > 0 && t < 120) {
+          x = ray.o[0] + ray.d[0] * t;
+          z = ray.o[2] + ray.d[2] * t;
+        }
+      }
+      x += (Math.random() - 0.5) * 0.4;
+      z += (Math.random() - 0.5) * 0.4;
+      return [x, y, z];
+    }
+
+    function computeLocalAABB(o) {
+      let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (const s of o.subs) {
+        const SR = rotMat3(s.rot);
+        const hx = Math.abs(SR[0]) * s.half[0] + Math.abs(SR[4]) * s.half[1] + Math.abs(SR[8]) * s.half[2];
+        const hy = Math.abs(SR[1]) * s.half[0] + Math.abs(SR[5]) * s.half[1] + Math.abs(SR[9]) * s.half[2];
+        const hz = Math.abs(SR[2]) * s.half[0] + Math.abs(SR[6]) * s.half[1] + Math.abs(SR[10]) * s.half[2];
+        for (let k = 0; k < 3; k++) {
+          min[k] = Math.min(min[k], s.offset[k] - [hx, hy, hz][k]);
+          max[k] = Math.max(max[k], s.offset[k] + [hx, hy, hz][k]);
+        }
+      }
+      if (!isFinite(min[0])) { min = [-0.5, -0.5, -0.5]; max = [0.5, 0.5, 0.5]; }
+      o.localAABB = { min, max };
+      o.localVol = Math.max(1e-6, (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2]));
+    }
+
+    function addObject(shape) {
+      pushUndo();
+      const params = defaultParams(shape);
+      const obj = {
+        id: nextId++, kind: shape === 'light' ? 'light' : 'mesh',
+        name: uniqueName(shape), shape, params,
+        position: spawnPosition(shape, params),
+        rotation: defaultRotation(shape),
+        scale: 1,
+        material: shape === 'light' ? null : defaultMaterial(shape),
+        light: shape === 'light' ? { color: 0xfff2e0, intensity: 1.3, castShadow: false } : null,
+        subs: [], meshes: [], matHandle: null, lightHandle: null,
+        aabbDirty: true, localAABB: null, localVol: 1,
+      };
+      registry.push(obj);
+      if (obj.kind === 'mesh') {
+        obj.subs = buildSubs(shape, params);
+        computeLocalAABB(obj);
+        buildObjectMeshes(obj);
+      } else {
+        buildLight(obj);
+      }
+      select(obj.id);
+      syncSceneUI();
+      setStatus('Added ' + obj.name, 'ok');
+    }
+
+    async function deleteSelected() {
+      const obj = selected();
+      if (!obj) return;
+      pushUndo();
+      registry = registry.filter((o) => o !== obj);
+      select(null);
+      await rebuildScene(); // full rebuild: the bridge's Mesh.dispose leaves ghosts
+      syncSceneUI();
+      setStatus('Deleted ' + obj.name);
+    }
+
+    function duplicateSelected() {
+      const obj = selected();
+      if (!obj || obj.kind === 'model') return;
+      pushUndo();
+      const copy = {
+        id: nextId++, kind: obj.kind, name: uniqueName(obj.shape || 'light'),
+        shape: obj.shape, params: JSON.parse(JSON.stringify(obj.params || {})),
+        position: obj.position.slice(), rotation: obj.rotation.slice(), scale: obj.scale,
+        material: obj.material ? { ...obj.material } : null,
+        light: obj.light ? { ...obj.light } : null,
+        subs: [], meshes: [], matHandle: null, lightHandle: null,
+        aabbDirty: true, localAABB: null, localVol: 1,
+      };
+      copy.position[0] += 0.6;
+      registry.push(copy);
+      if (copy.kind === 'mesh') {
+        copy.subs = buildSubs(copy.shape, copy.params);
+        computeLocalAABB(copy);
+        buildObjectMeshes(copy);
+      } else {
+        buildLight(copy);
+      }
+      select(copy.id);
+      syncSceneUI();
+      setStatus('Duplicated ' + obj.name, 'ok');
+    }
+
+    function selected() {
+      return registry.find((o) => o.id === selectedId) || null;
+    }
+    function select(id) {
+      selectedId = id;
+      renderTree();
+      renderInspector();
+      updateActionButtons();
+      requestRender();
+    }
+
+    // =========================================================================
+    // bridge object construction
+    // =========================================================================
+
+    function buildObjectMeshes(obj) {
+      const mat = new api.MeshStandardMaterial(obj.material.color, obj.material.roughness, obj.material.metalness);
+      obj.matHandle = mat;
+      for (const s of obj.subs) {
+        const geo = buildGeometry(s.geo);
+        if (!geo) continue;
+        const mesh = new api.Mesh(geo, mat);
+        freeGeo(geo); // Mesh deep-clones the geometry at construction
+        scene.add(mesh);
+        obj.meshes.push(mesh);
+      }
+      applyTransform(obj);
+    }
+
+    function buildLight(obj) {
+      const l = new api.DirectionalLight(obj.light.color, obj.light.intensity);
+      l.set_cast_shadow(!!obj.light.castShadow); // read by add_light; must precede it
+      l.set_position(obj.position[0], obj.position[1], obj.position[2]);
+      scene.add_light(l);
+      obj.lightHandle = l;
+    }
+
+    function applyTransform(obj) {
+      requestRender();
+      if (obj.kind === 'light') {
+        if (obj.lightHandle) obj.lightHandle.set_position(obj.position[0], obj.position[1], obj.position[2]);
+        return;
+      }
+      if (obj.kind !== 'mesh') return;
+      if (obj.subs.length === 1) {
+        const m = obj.meshes[0];
+        if (m) {
+          m.set_position(obj.position[0], obj.position[1], obj.position[2]);
+          m.set_rotation(obj.rotation[0], obj.rotation[1], obj.rotation[2]);
+          m.set_scale(obj.scale);
+        }
+      } else {
+        const R = rotMat3(obj.rotation);
+        for (let i = 0; i < obj.subs.length; i++) {
+          const m = obj.meshes[i];
+          if (!m) continue;
+          const s = obj.subs[i];
+          const wp = vadd(obj.position, vmul(rotVec(R, s.offset), obj.scale));
+          const we = extractEuler(mat3Mul(R, rotMat3(s.rot)));
+          m.set_position(wp[0], wp[1], wp[2]);
+          m.set_rotation(we[0], we[1], we[2]);
+          m.set_scale(obj.scale);
+        }
+      }
+      obj.aabbDirty = true;
+    }
+
+    // =========================================================================
+    // scene lifecycle
+    // =========================================================================
+
+    // Projected grid (2D overlay): world-space lines at y = 0 projected through
+    // the mirrored camera and drawn on the overlay canvas. The grid lives on the
+    // overlay rather than as 3D meshes because the bridge renderer trips an
+    // intermittent wgpu/naga panic on the long thin grid boxes under software
+    // adapters — and 42 fewer draw calls is a win anyway.
+    const GRID_SPAN = 10, GRID_STEP = 1;
+    function drawGrid() {
+      if (!gridEnabled) return;
+      octx.lineWidth = 1;
+      for (let i = -GRID_SPAN; i <= GRID_SPAN; i += GRID_STEP) {
+        const major = i % 5 === 0;
+        // line along X at z = i (the z = 0 line is the X axis, dim red)
+        drawGridLine([-GRID_SPAN, 0, i], [GRID_SPAN, 0, i],
+          i === 0 ? 'rgba(217,138,138,0.40)' : major ? 'rgba(154,160,171,0.22)' : 'rgba(154,160,171,0.09)');
+        // line along Z at x = i (the x = 0 line is the Z axis, dim blue)
+        drawGridLine([i, 0, -GRID_SPAN], [i, 0, GRID_SPAN],
+          i === 0 ? 'rgba(106,169,224,0.40)' : major ? 'rgba(154,160,171,0.22)' : 'rgba(154,160,171,0.09)');
+      }
+    }
+    function drawGridLine(a, b, color) {
+      const N = 24;
+      let prev = null;
+      octx.strokeStyle = color;
+      octx.beginPath();
+      let any = false;
+      for (let k = 0; k <= N; k++) {
+        const t = k / N;
+        const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        const s = project(p);
+        if (s && prev) {
+          octx.moveTo(prev[0], prev[1]);
+          octx.lineTo(s[0], s[1]);
+          any = true;
+        }
+        prev = s;
+      }
+      if (any) octx.stroke();
+    }
+
+    // Rebuild the bridge scene from the registry.
+    //
+    // Every rebuild is a FULL scene swap: the old Scene is disposed and a fresh
+    // one is built. The bridge's Mesh.dispose is unreliable in the built wasm
+    // (it leaves the object in the world — a ghost that keeps rendering and
+    // raycasting), so individual object disposal cannot be trusted.
+    //
+    // A scene swap also collides with the renderer's persistent GPU cache: the
+    // fresh scene's arena handles restart at generation 0, which collides with
+    // the old scene's cached buffers (the bridge exposes no clear_scene_caches).
+    // The renderer is therefore re-initialised (fresh device + empty caches) on
+    // every rebuild after the first.
+    //
+    // When a model is imported, GLTFLoader.parse returns its own Scene which
+    // becomes the base scene (the bridge cannot merge scenes).
+    async function rebuildScene(opts) {
+      opts = opts || {};
+      if (scene) { try { scene.dispose(); } catch (e) { /* noop */ } }
+      sceneModelId = null;
+      for (const o of registry) { o.meshes = []; o.lightHandle = null; o.matHandle = null; }
+
+      let base = null;
+      const modelEntry = registry.find((o) => o.kind === 'model');
+      if (modelEntry) {
+        try {
+          base = new api.GLTFLoader().parse(modelEntry.bytes);
+        } catch (e) {
+          setStatus('glTF parse failed: ' + (e && e.message ? e.message : e), 'err');
+        }
+      }
+      scene = base || new api.Scene();
+      sceneModelId = base && modelEntry ? modelEntry.id : null;
+      scene.set_background(background);
+
+      for (const o of registry) {
+        if (o.kind === 'mesh') {
+          o.subs = buildSubs(o.shape, o.params);
+          computeLocalAABB(o);
+          buildObjectMeshes(o);
+        } else if (o.kind === 'light') {
+          buildLight(o);
+        }
+      }
+
+      const aspect = Math.max(0.1, viewW / viewH);
+      camera = new api.PerspectiveCamera(FOV, aspect, NEAR, FAR);
+      scene.add_camera(camera);
+      const P = opts.camera ? opts.camera.position : DEFAULT_P.slice();
+      const T = opts.camera ? opts.camera.target : DEFAULT_T.slice();
+      // OrbitControls derives its rig from the camera position relative to the
+      // origin, then set_target shifts it: seed the offset so the final pose is P/T.
+      camera.set_position(P[0] - T[0], P[1] - T[1], P[2] - T[2]);
+      // Re-initialise the renderer (fresh GPU caches) before the first render of
+      // the new scene; see the comment above.
+      if (booted) await recreateRenderer();
+      // Force world-matrix propagation before OrbitControls reads the camera.
+      // In the built wasm, OrbitControls::new's internal update_matrix_world
+      // leaves the camera matrix stale, so the rig would derive from the origin
+      // (distance ~0) and every set_target would snap the camera onto the target.
+      // A render uploads the matrices; the rig then derives correctly.
+      try { renderer.render(scene, camera); } catch (e) { /* renderer not ready */ }
+      controls = new api.OrbitControls(scene, camera);
+      controls.attach(els.gl);
+      controls.set_target(T[0], T[1], T[2]);
+      setMirror(P, T);
+      raycaster = new api.Raycaster(scene);
+      requestRender();
+    }
+
+    // Re-initialise the WebGPU renderer (fresh device + empty GPU caches). The
+    // frame loop skips rendering while this runs; the canvas keeps its last
+    // presented frame until the next rebuild render.
+    //
+    // The canvas element is REPLACED rather than reconfiguring the existing
+    // WebGPU context: wgpu reconfiguring a context that already belongs to a
+    // dropped device trips a panic on some backends (SwiftShader). A fresh
+    // canvas gets a fresh context, and the old controls' leaked listeners die
+    // with the detached canvas.
+    async function recreateRenderer() {
+      recreating = true;
+      try {
+        try { renderer.dispose(); } catch (e) { /* noop */ }
+        const old = els.gl;
+        const fresh = document.createElement('canvas');
+        fresh.id = 'gl';
+        if (old && old.parentNode) old.parentNode.replaceChild(fresh, old);
+        else els.viewport.insertBefore(fresh, els.viewport.firstChild);
+        els.gl = fresh;
+        renderer = new api.WebGPURenderer();
+        await renderer.init(fresh);
+        attachCanvasListeners();
+        onResize();
+      } catch (e) {
+        setStatus('renderer re-init failed: ' + (e && e.message ? e.message : e), 'err');
+      }
+      recreating = false;
+    }
+
+    function recreateCamera(P, T) {
+      try { camera.dispose(); } catch (e) { /* noop */ }
+      const aspect = Math.max(0.1, viewW / viewH);
+      camera = new api.PerspectiveCamera(FOV, aspect, NEAR, FAR);
+      scene.add_camera(camera);
+      camera.set_position(P[0] - T[0], P[1] - T[1], P[2] - T[2]);
+      // See rebuildScene: propagate world matrices before OrbitControls reads them.
+      try { renderer.render(scene, camera); } catch (e) { /* noop */ }
+      controls = new api.OrbitControls(scene, camera);
+      controls.attach(els.gl);
+      controls.set_target(T[0], T[1], T[2]);
+      setMirror(P, T);
+      requestRender();
+    }
+    function captureRig() {
+      return { position: mirrorCameraPos(), target: mirror.target.slice() };
+    }
+    function frameSelection() {
+      const obj = selected();
+      if (!obj) return;
+      const box = obj.kind === 'model' ? obj.bounds : (obj.kind === 'mesh' ? objectWorldAABB(obj) : lightAABB(obj));
+      if (!box) return;
+      const center = [0, 1, 2].map((k) => (box.min[k] + box.max[k]) / 2);
+      const size = Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2], 0.5);
+      const dist = Math.max(2, (size * 0.5) / Math.tan(FOV * DEG / 2) * 1.7);
+      const P = mirrorCameraPos();
+      const dir = vnorm(vsub(P, mirror.target));
+      recreateCamera(vadd(center, vmul(dir, dist)), center);
+      setStatus('Framed ' + obj.name);
+    }
+    function resetView() {
+      recreateCamera(DEFAULT_P.slice(), DEFAULT_T.slice());
+      setStatus('Camera reset');
+    }
+    function zoomBy(factor) {
+      // Drive the bridge OrbitControls wheel handler with a synthetic event; the
+      // JS mirror receives the same event and stays in sync.
+      els.gl.dispatchEvent(new WheelEvent('wheel', { deltaY: (factor - 1) * 1000, bubbles: true, cancelable: true }));
+    }
+
+    // =========================================================================
+    // picking (SAH BVH)
+    // =========================================================================
+
+    function worldToLocal(o, p) {
+      const q = vsub(p, o.position);
+      const l = transRotVec(rotMat3(o.rotation), q);
+      const inv = 1 / Math.max(1e-6, o.scale);
+      return [l[0] * inv, l[1] * inv, l[2] * inv];
+    }
+    function insideObject(o, loc) {
+      const eps = 0.002;
+      for (const s of o.subs) {
+        const ql = transRotVec(rotMat3(s.rot), vsub(loc, s.offset));
+        if (Math.abs(ql[0]) <= s.half[0] + eps && Math.abs(ql[1]) <= s.half[1] + eps && Math.abs(ql[2]) <= s.half[2] + eps) return true;
+      }
+      return false;
+    }
+    // Slab ray-AABB test. Returns the entry distance (>= 0) or null.
+    function rayAABB(o, d, box) {
+      let tmin = -Infinity, tmax = Infinity;
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(d[i]) < 1e-8) {
+          if (o[i] < box.min[i] || o[i] > box.max[i]) return null;
+        } else {
+          let t1 = (box.min[i] - o[i]) / d[i];
+          let t2 = (box.max[i] - o[i]) / d[i];
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) return null;
+        }
+      }
+      if (tmax < 0) return null;
+      return tmin >= 0 ? tmin : 0;
+    }
+
+    function pickAt(clientX, clientY) {
+      // The built wasm only propagates world matrices on render: a freshly
+      // added / transformed object keeps a stale matrix_world until the next
+      // frame, and Raycaster.intersect_batch's internal update_matrix_world
+      // does not flush it. Force one render so picking sees current transforms
+      // (clicks are rare; one extra render is negligible).
+      try { renderer.render(scene, camera); } catch (e) { /* noop */ }
+      const rect = els.gl.getBoundingClientRect();
+      const sx = clientX - rect.left, sy = clientY - rect.top;
+      const ray = screenRay(sx, sy);
+      let t = null;
+      try {
+        t = raycaster.intersect_ray(new Float32Array(ray.o), new Float32Array(ray.d));
+      } catch (e) {
+        t = null;
+      }
+      const bvhHit = t != null && t >= 0 && isFinite(t);
+      if (bvhHit) {
+        const P = [ray.o[0] + ray.d[0] * t, ray.o[1] + ray.d[1] * t, ray.o[2] + ray.d[2] * t];
+        let best = null, bestVol = Infinity;
+        for (const o of registry) {
+          if (o.kind !== 'mesh') continue;
+          if (insideObject(o, worldToLocal(o, P))) {
+            const v = o.localVol || 1;
+            if (v < bestVol) { bestVol = v; best = o; }
+          }
+        }
+        if (best) return best;
+      }
+      // Parsed glTF scenes: the bridge's BVH reports a hit point whose transform
+      // does not match the rendered model in the built wasm, so identify the
+      // model with a JS ray-AABB test against its parsed bounds instead.
+      const me = registry.find((o) => o.kind === 'model');
+      if (me && me.bounds && rayAABB(ray.o, ray.d, me.bounds) != null) return me;
+      return null;
+    }
+
+    function objectWorldAABB(o) {
+      if (o._aabb && !o.aabbDirty) return o._aabb;
+      const R = rotMat3(o.rotation);
+      const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (const s of o.subs) {
+        const SR = rotMat3(s.rot);
+        for (let cx = -1; cx <= 1; cx += 2) {
+          for (let cy = -1; cy <= 1; cy += 2) {
+            for (let cz = -1; cz <= 1; cz += 2) {
+              const corner = [cx * s.half[0], cy * s.half[1], cz * s.half[2]];
+              const lc = vadd(rotVec(SR, corner), s.offset);
+              const wc = vadd(o.position, vmul(rotVec(R, lc), o.scale));
+              for (let k = 0; k < 3; k++) {
+                if (wc[k] < min[k]) min[k] = wc[k];
+                if (wc[k] > max[k]) max[k] = wc[k];
+              }
+            }
+          }
+        }
+      }
+      o._aabb = { min, max };
+      o.aabbDirty = false;
+      return o._aabb;
+    }
+    function lightAABB(o) {
+      const r = 0.35;
+      return { min: [o.position[0] - r, o.position[1] - r, o.position[2] - r], max: [o.position[0] + r, o.position[1] + r, o.position[2] + r] };
+    }
+
+    // =========================================================================
+    // transform gizmos (2D overlay, projected from the mirrored camera)
+    // =========================================================================
+
+    function computeGizmo(obj) {
+      const O = project(obj.position);
+      if (!O) return null;
+      const P = mirrorCameraPos();
+      const dist = Math.max(0.5, vlen(vsub(P, obj.position)));
+      const L = Math.max(0.12, dist * 0.16);
+      const axes = [];
+      for (let i = 0; i < 3; i++) {
+        const tip = project(vadd(obj.position, vmul(AXIS_VECS[i], L)));
+        if (!tip) continue;
+        axes.push({ axisIndex: i, a: AXIS_VECS[i], color: AXIS_COLORS[i], label: AXIS_LABELS[i], p0: O, p1: tip, L });
+      }
+      const rings = [];
+      if (mode === 'rotate') {
+        const RL = L * 0.85;
+        for (let i = 0; i < 3; i++) {
+          const [u, v] = AXIS_BASES[i];
+          const pts = [];
+          let ok = true;
+          for (let k = 0; k <= 48; k++) {
+            const th = (k / 48) * Math.PI * 2;
+            const p3 = vadd(obj.position, vadd(vmul(u, Math.cos(th) * RL), vmul(v, Math.sin(th) * RL)));
+            const p = project(p3);
+            if (!p) { ok = false; break; }
+            pts.push(p);
+          }
+          if (ok && pts.length > 1) rings.push({ axisIndex: i, color: AXIS_COLORS[i], label: AXIS_LABELS[i], pts, u, v });
+        }
+      }
+      return { O, L, axes, rings };
+    }
+
+    function distToSegment(px, py, ax, ay, bx, by) {
+      const dx = bx - ax, dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      let t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+      t = clamp(t, 0, 1);
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+    function distToPolyline(px, py, pts) {
+      let best = Infinity;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const d = distToSegment(px, py, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+    function hitGizmo(g, sx, sy) {
+      let best = null, bestD = 9;
+      if (mode === 'rotate') {
+        for (const rg of g.rings) {
+          const d = distToPolyline(sx, sy, rg.pts);
+          if (d < bestD) { bestD = d; best = { type: 'ring', axis: rg.axisIndex }; }
+        }
+      } else {
+        for (const ax of g.axes) {
+          const d = distToSegment(sx, sy, ax.p0[0], ax.p0[1], ax.p1[0], ax.p1[1]);
+          if (d < bestD) { bestD = d; best = { type: 'axis', axis: ax.axisIndex }; }
+        }
+        if (mode === 'scale') {
+          const d = Math.hypot(sx - g.O[0], sy - g.O[1]);
+          if (d < 7 && d < bestD) best = { type: 'center', axis: 0 };
+        }
+      }
+      return best;
+    }
+
+    function planeAngle(axis, point, ray, P) {
+      const [u, v] = AXIS_BASES[axis];
+      const n = AXIS_VECS[axis];
+      const denom = vdot(ray.d, n);
+      if (Math.abs(denom) < 1e-6) return null;
+      const t = vdot(vsub(point, ray.o), n) / denom;
+      const Q = vadd(ray.o, vmul(ray.d, t));
+      const rel = vsub(Q, P);
+      return Math.atan2(vdot(rel, v), vdot(rel, u));
+    }
+
+    function startGizmoDrag(hit, obj, e) {
+      const rect = els.gl.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const g = computeGizmo(obj);
+      if (!g) return null;
+      if (hit.type === 'axis') {
+        const ax = g.axes.find((a) => a.axisIndex === hit.axis);
+        if (!ax) return null;
+        const sv = vsub(ax.p1, ax.p0);
+        return {
+          mode, axis: hit.axis, obj,
+          startPos: obj.position.slice(), startRot: obj.rotation.slice(), startScale: obj.scale,
+          sv, svLen2: Math.max(1e-6, sv[0] * sv[0] + sv[1] * sv[1]),
+          down: [sx, sy], mouse: [sx, sy], gizmoLen: g.L, origin: g.O, readout: null,
+        };
+      }
+      if (hit.type === 'ring') {
+        const ray = screenRay(sx, sy);
+        const angle0 = planeAngle(hit.axis, obj.position, ray, obj.position);
+        return {
+          mode: 'rotate', axis: hit.axis, obj, startRot: obj.rotation.slice(),
+          angle0, mouse: [sx, sy], origin: g.O, readout: null,
+        };
+      }
+      // scale center
+      return {
+        mode: 'scale', center: true, axis: 0, obj, startScale: obj.scale,
+        down: [sx, sy], mouse: [sx, sy], origin: g.O,
+        downDist: Math.max(1e-3, Math.hypot(sx - g.O[0], sy - g.O[1])), readout: null,
+      };
+    }
+
+    function moveGizmoDrag(e) {
+      const d = gizmoDrag;
+      if (!d) return;
+      const rect = els.gl.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      d.mouse = [sx, sy];
+      const obj = d.obj;
+      if (d.mode === 'translate') {
+        const md = [sx - d.down[0], sy - d.down[1]];
+        const t = (md[0] * d.sv[0] + md[1] * d.sv[1]) / d.svLen2;
+        const pos = d.startPos.slice();
+        pos[d.axis] += t * d.gizmoLen;
+        if (snapEnabled) pos[d.axis] = Math.round(pos[d.axis] * 2) / 2;
+        obj.position = pos;
+        d.readout = AXIS_LABELS[d.axis] + ' ' + pos[d.axis].toFixed(2);
+      } else if (d.mode === 'rotate') {
+        const ray = screenRay(sx, sy);
+        const ang = planeAngle(d.axis, obj.position, ray, obj.position);
+        if (ang != null && d.angle0 != null) {
+          let delta = ang - d.angle0;
+          while (delta > Math.PI) delta -= Math.PI * 2;
+          while (delta < -Math.PI) delta += Math.PI * 2;
+          const rot = d.startRot.slice();
+          rot[d.axis] += delta;
+          obj.rotation = rot;
+          d.readout = AXIS_LABELS[d.axis] + ' ' + (rot[d.axis] / DEG).toFixed(1) + ' deg';
+        }
+      } else if (d.mode === 'scale') {
+        let ratio;
+        if (d.center) {
+          const dist = Math.hypot(sx - d.origin[0], sy - d.origin[1]);
+          ratio = dist / d.downDist;
+        } else {
+          const ax = gizmoAxisScreenVec(d);
+          if (!ax) return;
+          const s0 = (d.down[0] - d.origin[0]) * ax[0] + (d.down[1] - d.origin[1]) * ax[1];
+          const s1 = (sx - d.origin[0]) * ax[0] + (sy - d.origin[1]) * ax[1];
+          ratio = s1 / Math.max(1e-3, s0);
+        }
+        ratio = clamp(ratio, 0.05, 20);
+        const s = clamp(d.startScale * ratio, 0.05, 100);
+        obj.scale = s;
+        d.readout = 'scale ' + s.toFixed(2) + 'x';
+      }
+      applyTransform(obj);
+      syncInspectorValues();
+    }
+    function gizmoAxisScreenVec(d) {
+      const g = computeGizmo(d.obj);
+      if (!g) return null;
+      const ax = g.axes.find((a) => a.axisIndex === d.axis);
+      if (!ax) return null;
+      const sv = vsub(ax.p1, ax.p0);
+      const l = Math.hypot(sv[0], sv[1]) || 1;
+      return [sv[0] / l, sv[1] / l];
+    }
+
+    // =========================================================================
+    // overlay drawing
+    // =========================================================================
+
+    function drawOverlay() {
+      octx.clearRect(0, 0, viewW, viewH);
+      drawGrid();
+      const obj = selected();
+      if (!obj) return;
+      const box = obj.kind === 'model' ? obj.bounds : (obj.kind === 'mesh' ? objectWorldAABB(obj) : lightAABB(obj));
+      if (box) drawBoxEdges(box, 'rgba(106,169,224,0.9)', 1);
+      if (obj.kind !== 'mesh') return;
+      const g = computeGizmo(obj);
+      if (!g) return;
+      if (mode === 'rotate') {
+        for (const rg of g.rings) {
+          octx.beginPath();
+          octx.moveTo(rg.pts[0][0], rg.pts[0][1]);
+          for (let i = 1; i < rg.pts.length; i++) octx.lineTo(rg.pts[i][0], rg.pts[i][1]);
+          octx.strokeStyle = rg.color;
+          octx.lineWidth = 1.5;
+          octx.stroke();
+          const mid = rg.pts[Math.floor(rg.pts.length / 8)];
+          octx.font = '10px ' + MONO;
+          octx.fillStyle = rg.color;
+          octx.fillText(rg.label, mid[0] + 5, mid[1] - 4);
+        }
+      } else {
+        for (const ax of g.axes) {
+          octx.beginPath();
+          octx.moveTo(ax.p0[0], ax.p0[1]);
+          octx.lineTo(ax.p1[0], ax.p1[1]);
+          octx.strokeStyle = ax.color;
+          octx.lineWidth = 2;
+          octx.stroke();
+          octx.beginPath();
+          octx.arc(ax.p1[0], ax.p1[1], 3, 0, Math.PI * 2);
+          octx.fillStyle = ax.color;
+          octx.fill();
+          octx.font = '10px ' + MONO;
+          octx.fillStyle = ax.color;
+          octx.fillText(ax.label, ax.p1[0] + 7, ax.p1[1] + 3);
+        }
+        if (mode === 'scale') {
+          octx.strokeStyle = '#e7e9ee';
+          octx.lineWidth = 1.5;
+          octx.strokeRect(g.O[0] - 4.5, g.O[1] - 4.5, 9, 9);
+        }
+      }
+      if (gizmoDrag && gizmoDrag.readout && gizmoDrag.mouse) {
+        const [mx, my] = gizmoDrag.mouse;
+        const text = gizmoDrag.readout;
+        octx.font = '11px ' + MONO;
+        const w = octx.measureText(text).width + 12;
+        octx.fillStyle = 'rgba(18,19,22,0.92)';
+        octx.strokeStyle = '#31343c';
+        octx.lineWidth = 1;
+        octx.beginPath();
+        octx.roundRect(mx + 14, my + 12, w, 20, 4);
+        octx.fill();
+        octx.stroke();
+        octx.fillStyle = '#e7e9ee';
+        octx.fillText(text, mx + 20, my + 26);
+      }
+    }
+    const MONO = 'ui-monospace, "Cascadia Code", Consolas, monospace';
+
+    function drawBoxEdges(box, color, width) {
+      const c = [];
+      for (let x = 0; x < 2; x++) {
+        for (let y = 0; y < 2; y++) {
+          for (let z = 0; z < 2; z++) {
+            c.push(project([x ? box.max[0] : box.min[0], y ? box.max[1] : box.min[1], z ? box.max[2] : box.min[2]]));
+          }
+        }
+      }
+      // corner index: x*4 + y*2 + z
+      const edges = [
+        [0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3],
+        [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7],
+      ];
+      octx.strokeStyle = color;
+      octx.lineWidth = width;
+      octx.beginPath();
+      let any = false;
+      for (const [a, b] of edges) {
+        if (!c[a] || !c[b]) continue;
+        octx.moveTo(c[a][0], c[a][1]);
+        octx.lineTo(c[b][0], c[b][1]);
+        any = true;
+      }
+      if (any) octx.stroke();
+    }
+
+    // =========================================================================
+    // hierarchy panel
+    // =========================================================================
+
+    const ICONS = {
+      box: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M8 1.5 14 4.75v6.5L8 14.5 2 11.25v-6.5Z"/><path d="M2 4.75 8 8l6-3.25M8 8v6.5"/></svg>',
+      sphere: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="6" ry="2.4"/></svg>',
+      cylinder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><ellipse cx="8" cy="3.6" rx="5" ry="2"/><path d="M3 3.6v8.8c0 1.1 2.24 2 5 2s5-.9 5-2V3.6"/></svg>',
+      torus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.4"/></svg>',
+      plane: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="4" width="12" height="8"/><path d="M2 8h12M8 4v8" opacity="0.45"/></svg>',
+      light: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="2.6"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.2 3.2l1.4 1.4M11.4 11.4l1.4 1.4M12.8 3.2l-1.4 1.4M4.6 11.4l-1.4 1.4"/></svg>',
+      model: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M8 1.5 14 4.75v6.5L8 14.5 2 11.25v-6.5Z"/><path d="M2 4.75 8 8l6-3.25M8 8v6.5" opacity="0.5"/></svg>',
+      scene: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M2 6h12" opacity="0.5"/></svg>',
+    };
+    const ICON_DUP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M11 3H4a1 1 0 0 0-1 1v7"/></svg>';
+    const ICON_DEL = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9h5.6l.7-9M6.5 7v4M9.5 7v4"/></svg>';
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function renderTree() {
+      els.tree.innerHTML = '';
+      const root = document.createElement('div');
+      root.className = 'tree-row';
+      root.innerHTML = '<span class="tree-icon">' + ICONS.scene + '</span><span class="tree-name">Scene</span><span class="tree-kind">root</span>';
+      root.addEventListener('click', () => select(null));
+      els.tree.appendChild(root);
+
+      if (!registry.length) {
+        const empty = document.createElement('div');
+        empty.className = 'tree-empty';
+        empty.textContent = 'Empty scene. Add a primitive or import a model.';
+        els.tree.appendChild(empty);
+      }
+      for (const obj of registry) {
+        const row = document.createElement('div');
+        row.className = 'tree-row' + (obj.id === selectedId ? ' selected' : '');
+        row.setAttribute('role', 'treeitem');
+        row.innerHTML =
+          '<span class="tree-icon">' + (ICONS[obj.kind] || ICONS.box) + '</span>' +
+          '<span class="tree-name">' + escapeHtml(obj.name) + '</span>' +
+          '<span class="tree-kind">' + escapeHtml(obj.kind) + '</span>' +
+          '<span class="tree-actions">' +
+          '<button data-act="dup" title="Duplicate">' + ICON_DUP + '</button>' +
+          '<button data-act="del" title="Delete">' + ICON_DEL + '</button>' +
+          '</span>';
+        row.addEventListener('click', (e) => {
+          const act = e.target.closest('button[data-act]');
+          if (act) {
+            e.stopPropagation();
+            select(obj.id);
+            if (act.dataset.act === 'dup') duplicateSelected();
+            else deleteSelected();
+            return;
+          }
+          select(obj.id);
+        });
+        row.addEventListener('dblclick', (e) => {
+          if (e.target.closest('button')) return;
+          startRename(obj, row);
+        });
+        els.tree.appendChild(row);
+      }
+    }
+
+    function startRename(obj, row) {
+      const nameEl = row.querySelector('.tree-name');
+      if (!nameEl) return;
+      const input = document.createElement('input');
+      input.className = 'tree-rename';
+      input.value = obj.name;
+      input.spellcheck = false;
+      nameEl.replaceWith(input);
+      input.focus();
+      input.select();
+      let done = false;
+      const commit = () => {
+        if (done) return;
+        done = true;
+        const v = input.value.trim();
+        if (v && v !== obj.name) {
+          pushUndo('rename');
+          obj.name = v;
+          setStatus('Renamed to ' + v);
+        }
+        renderTree();
+        renderInspector();
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape') { done = true; renderTree(); }
+        e.stopPropagation();
+      });
+      input.addEventListener('blur', commit);
+      input.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    function updateActionButtons() {
+      const obj = selected();
+      const can = !!obj;
+      els.dup.disabled = !can || obj.kind === 'model';
+      els.del.disabled = !can;
+    }
+
+    // =========================================================================
+    // inspector
+    // =========================================================================
+
+    function renderInspector() {
+      const el = els.inspector;
+      const obj = selected();
+      els.inspKind.textContent = obj ? obj.kind : 'scene';
+      inspRefs = {};
+      el.innerHTML = '';
+      if (!obj) { renderSceneInspector(el); return; }
+      if (obj.kind === 'mesh') renderMeshInspector(el, obj);
+      else if (obj.kind === 'light') renderLightInspector(el, obj);
+      else renderModelInspector(el, obj);
+    }
+
+    function insRow(label, inner) {
+      return '<div class="ins-row"><label>' + label + '</label>' + inner + '</div>';
+    }
+    function numWrap(axis, value, step, min, max, tag) {
+      const cls = axis ? ' ' + axis : '';
+      return '<span class="num-wrap"><span class="axis-tag' + cls + '">' + (axis || '') + '</span>' +
+        '<input class="num" type="number" step="' + step + '"' + (min != null ? ' min="' + min + '"' : '') +
+        (max != null ? ' max="' + max + '"' : '') + ' value="' + value + '" data-tag="' + tag + '"></span>';
+    }
+
+    function renderMeshInspector(el, obj) {
+      const p = obj.params;
+      let html = '';
+      html += '<div class="ins-section">' + insRow('Name', '<input id="ins-name" class="text grow" type="text" value="' + escapeHtml(obj.name) + '" spellcheck="false">') + '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Transform</div>';
+      html += insRow('Position', '<div class="vec3">' + numWrap('x', obj.position[0].toFixed(2), 0.1, null, null, 'px') + numWrap('y', obj.position[1].toFixed(2), 0.1, null, null, 'py') + numWrap('z', obj.position[2].toFixed(2), 0.1, null, null, 'pz') + '</div>');
+      html += insRow('Rotation', '<div class="vec3">' + numWrap('x', (obj.rotation[0] / DEG).toFixed(1), 1, null, null, 'rx') + numWrap('y', (obj.rotation[1] / DEG).toFixed(1), 1, null, null, 'ry') + numWrap('z', (obj.rotation[2] / DEG).toFixed(1), 1, null, null, 'rz') + '</div>');
+      html += insRow('Scale', '<div class="vec3" style="grid-template-columns:1fr">' + numWrap('', obj.scale.toFixed(2), 0.05, 0.05, 100, 's') + '</div>');
+      html += '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Material</div>';
+      const hex = '#' + obj.material.color.toString(16).padStart(6, '0');
+      html += insRow('Color', '<input id="ins-color" type="color" value="' + hex + '"><span class="mono grow" id="ins-color-hex">' + hex.slice(1) + '</span>');
+      html += insRow('Roughness', '<input id="ins-rough" type="range" min="0" max="1" step="0.01" value="' + obj.material.roughness + '"><span class="mono val" id="ins-rough-val">' + obj.material.roughness.toFixed(2) + '</span>');
+      html += insRow('Metalness', '<input id="ins-metal" type="range" min="0" max="1" step="0.01" value="' + obj.material.metalness + '"><span class="mono val" id="ins-metal-val">' + obj.material.metalness.toFixed(2) + '</span>');
+      html += '<div class="ins-note">PBR material. Roughness / metalness rebuild the material live. Mesh-level shadow flags are not exposed by the wasm bridge; use the key light&#39;s shadow toggle.</div>';
+      html += '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Primitive</div>';
+      html += '<div class="ins-stat"><span>shape</span><b>' + escapeHtml(obj.shape) + '</b></div>';
+      html += '<div class="ins-stat"><span>sub-meshes</span><b>' + obj.subs.length + '</b></div>';
+      html += '<div class="ins-stat"><span>triangles (approx)</span><b>' + (obj.subs.length * 12) + '</b></div>';
+      html += '</div>';
+      el.innerHTML = html;
+
+      inspRefs = {
+        name: el.querySelector('#ins-name'),
+        color: el.querySelector('#ins-color'),
+        colorHex: el.querySelector('#ins-color-hex'),
+        rough: el.querySelector('#ins-rough'),
+        roughVal: el.querySelector('#ins-rough-val'),
+        metal: el.querySelector('#ins-metal'),
+        metalVal: el.querySelector('#ins-metal-val'),
+        nums: {},
+      };
+      el.querySelectorAll('input.num').forEach((input) => { inspRefs.nums[input.dataset.tag] = input; });
+
+      inspRefs.name.addEventListener('input', () => {
+        obj.name = inspRefs.name.value || obj.name;
+        renderTree();
+      });
+      inspRefs.name.addEventListener('change', () => pushUndo('rename'));
+      const wireNum = (tag, apply) => {
+        const input = inspRefs.nums[tag];
+        if (!input) return;
+        input.addEventListener('input', () => {
+          const v = parseFloat(input.value);
+          if (Number.isNaN(v)) return;
+          pushUndo('ins-' + tag + '-' + obj.id);
+          apply(v);
+        });
+      };
+      wireNum('px', (v) => { obj.position[0] = v; applyTransform(obj); });
+      wireNum('py', (v) => { obj.position[1] = v; applyTransform(obj); });
+      wireNum('pz', (v) => { obj.position[2] = v; applyTransform(obj); });
+      wireNum('rx', (v) => { obj.rotation[0] = v * DEG; applyTransform(obj); });
+      wireNum('ry', (v) => { obj.rotation[1] = v * DEG; applyTransform(obj); });
+      wireNum('rz', (v) => { obj.rotation[2] = v * DEG; applyTransform(obj); });
+      wireNum('s', (v) => { obj.scale = clamp(v, 0.05, 100); applyTransform(obj); });
+      inspRefs.color.addEventListener('input', () => {
+        const v = parseInt(inspRefs.color.value.slice(1), 16);
+        obj.material.color = v;
+        if (obj.matHandle) obj.matHandle.set_color(v);
+        inspRefs.colorHex.textContent = inspRefs.color.value.slice(1);
+        requestRender();
+      });
+      inspRefs.color.addEventListener('change', () => pushUndo('ins-color-' + obj.id));
+      inspRefs.rough.addEventListener('input', () => {
+        obj.material.roughness = parseFloat(inspRefs.rough.value);
+        inspRefs.roughVal.textContent = obj.material.roughness.toFixed(2);
+        obj.dirty = true;
+      });
+      inspRefs.rough.addEventListener('change', () => pushUndo('ins-rough-' + obj.id));
+      inspRefs.metal.addEventListener('input', () => {
+        obj.material.metalness = parseFloat(inspRefs.metal.value);
+        inspRefs.metalVal.textContent = obj.material.metalness.toFixed(2);
+        obj.dirty = true;
+      });
+      inspRefs.metal.addEventListener('change', () => pushUndo('ins-metal-' + obj.id));
+    }
+
+    function renderLightInspector(el, obj) {
+      let html = '';
+      html += '<div class="ins-section">' + insRow('Name', '<input id="ins-name" class="text grow" type="text" value="' + escapeHtml(obj.name) + '" spellcheck="false">') + '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Directional Light</div>';
+      const hex = '#' + obj.light.color.toString(16).padStart(6, '0');
+      html += insRow('Color', '<input id="ins-color" type="color" value="' + hex + '"><span class="mono grow" id="ins-color-hex">' + hex.slice(1) + '</span>');
+      html += insRow('Intensity', '<input id="ins-intensity" type="range" min="0" max="4" step="0.05" value="' + obj.light.intensity + '"><span class="mono val" id="ins-intensity-val">' + obj.light.intensity.toFixed(2) + '</span>');
+      html += insRow('Position', '<div class="vec3">' + numWrap('x', obj.position[0].toFixed(2), 0.1, null, null, 'px') + numWrap('y', obj.position[1].toFixed(2), 0.1, null, null, 'py') + numWrap('z', obj.position[2].toFixed(2), 0.1, null, null, 'pz') + '</div>');
+      html += insRow('Shadows', '<label class="snap-check" style="margin:0;padding:0;border:0"><input id="ins-shadow" type="checkbox"' + (obj.light.castShadow ? ' checked' : '') + '> Cast shadows</label>');
+      html += '<div class="ins-note">Color, intensity and shadow changes rebuild the light (the bridge only exposes live position updates). The light always points at the origin.</div>';
+      html += '</div>';
+      el.innerHTML = html;
+
+      inspRefs = {
+        name: el.querySelector('#ins-name'),
+        color: el.querySelector('#ins-color'),
+        colorHex: el.querySelector('#ins-color-hex'),
+        intensity: el.querySelector('#ins-intensity'),
+        intensityVal: el.querySelector('#ins-intensity-val'),
+        shadow: el.querySelector('#ins-shadow'),
+        nums: {},
+      };
+      el.querySelectorAll('input.num').forEach((input) => { inspRefs.nums[input.dataset.tag] = input; });
+      inspRefs.name.addEventListener('input', () => { obj.name = inspRefs.name.value || obj.name; renderTree(); });
+      inspRefs.name.addEventListener('change', () => pushUndo('rename'));
+      inspRefs.color.addEventListener('input', () => {
+        obj.light.color = parseInt(inspRefs.color.value.slice(1), 16);
+        inspRefs.colorHex.textContent = inspRefs.color.value.slice(1);
+        obj.dirty = true;
+      });
+      inspRefs.color.addEventListener('change', () => pushUndo('ins-lcolor-' + obj.id));
+      inspRefs.intensity.addEventListener('input', () => {
+        obj.light.intensity = parseFloat(inspRefs.intensity.value);
+        inspRefs.intensityVal.textContent = obj.light.intensity.toFixed(2);
+        obj.dirty = true;
+      });
+      inspRefs.intensity.addEventListener('change', () => pushUndo('ins-lint-' + obj.id));
+      inspRefs.shadow.addEventListener('change', () => {
+        pushUndo('ins-lshadow-' + obj.id);
+        obj.light.castShadow = inspRefs.shadow.checked;
+        obj.dirty = true;
+        setStatus(obj.name + ' shadows ' + (obj.light.castShadow ? 'on' : 'off'));
+      });
+      const wireNum = (tag, apply) => {
+        const input = inspRefs.nums[tag];
+        if (!input) return;
+        input.addEventListener('input', () => {
+          const v = parseFloat(input.value);
+          if (Number.isNaN(v)) return;
+          pushUndo('ins-' + tag + '-' + obj.id);
+          apply(v);
+        });
+      };
+      wireNum('px', (v) => { obj.position[0] = v; applyTransform(obj); });
+      wireNum('py', (v) => { obj.position[1] = v; applyTransform(obj); });
+      wireNum('pz', (v) => { obj.position[2] = v; applyTransform(obj); });
+    }
+
+    function renderModelInspector(el, obj) {
+      let html = '';
+      html += '<div class="ins-section">' + insRow('Name', '<input id="ins-name" class="text grow" type="text" value="' + escapeHtml(obj.name) + '" spellcheck="false">') + '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Imported Model</div>';
+      html += '<div class="ins-stat"><span>source</span><b>' + escapeHtml(obj.fileName || obj.name) + '</b></div>';
+      if (obj.bounds) {
+        html += '<div class="ins-stat"><span>bounds min</span><b>' + obj.bounds.min.map((v) => v.toFixed(2)).join(', ') + '</b></div>';
+        html += '<div class="ins-stat"><span>bounds max</span><b>' + obj.bounds.max.map((v) => v.toFixed(2)).join(', ') + '</b></div>';
+      } else {
+        html += '<div class="ins-stat"><span>bounds</span><b>unavailable</b></div>';
+      }
+      html += '<div class="ins-note">The glTF scene is rendered natively by the bridge. The wasm API cannot iterate or transform a parsed model&#39;s nodes, so transforms, materials and duplication are disabled for models. Press F to frame it.</div>';
+      html += '</div>';
+      el.innerHTML = html;
+      inspRefs = { name: el.querySelector('#ins-name') };
+      inspRefs.name.addEventListener('input', () => { obj.name = inspRefs.name.value || obj.name; renderTree(); });
+      inspRefs.name.addEventListener('change', () => pushUndo('rename'));
+    }
+
+    function renderSceneInspector(el) {
+      const meshCount = registry.reduce((n, o) => n + (o.kind === 'mesh' ? o.subs.length : 0), 0);
+      const lightCount = registry.filter((o) => o.kind === 'light').length;
+      let html = '';
+      html += '<div class="ins-empty">Nothing selected. Click an object in the viewport or the hierarchy, or add a primitive.</div>';
+      html += '<div class="ins-section"><div class="ins-title">Scene</div>';
+      const hex = '#' + background.toString(16).padStart(6, '0');
+      html += insRow('Background', '<input id="ins-bg" type="color" value="' + hex + '"><span class="mono grow" id="ins-bg-hex">' + hex.slice(1) + '</span>');
+      html += insRow('Grid', '<label class="snap-check" style="margin:0;padding:0;border:0"><input id="ins-grid" type="checkbox"' + (gridEnabled ? ' checked' : '') + '> Show grid</label>');
+      html += '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Stats</div>';
+      html += '<div class="ins-stat"><span>objects</span><b>' + registry.length + '</b></div>';
+      html += '<div class="ins-stat"><span>mesh parts</span><b>' + meshCount + '</b></div>';
+      html += '<div class="ins-stat"><span>lights</span><b>' + lightCount + '</b></div>';
+      html += '<div class="ins-stat"><span>bridge</span><b>' + escapeHtml(buildPath || '—') + '</b></div>';
+      html += '</div>';
+      html += '<div class="ins-section"><div class="ins-title">Shortcuts</div>' +
+        '<div class="ins-empty" style="font-size:10.5px;line-height:2">' +
+        '<b>W / E / R</b> translate / rotate / scale<br>' +
+        '<b>F</b> frame selection · <b>G</b> toggle grid<br>' +
+        '<b>Del</b> delete · <b>Ctrl+D</b> duplicate<br>' +
+        '<b>Ctrl+Z / Ctrl+Shift+Z</b> undo / redo<br>' +
+        '<b>Ctrl+S / Ctrl+Shift+S</b> export JSON / PNG<br>' +
+        '<b>Arrows</b> nudge (Shift = x10)<br>' +
+        '<b>Esc</b> deselect' +
+        '</div></div>';
+      el.innerHTML = html;
+      inspRefs = {
+        bg: el.querySelector('#ins-bg'),
+        bgHex: el.querySelector('#ins-bg-hex'),
+        grid: el.querySelector('#ins-grid'),
+      };
+      inspRefs.bg.addEventListener('input', () => {
+        background = parseInt(inspRefs.bg.value.slice(1), 16);
+        inspRefs.bgHex.textContent = inspRefs.bg.value.slice(1);
+        if (scene) scene.set_background(background);
+        requestRender();
+      });
+      inspRefs.bg.addEventListener('change', () => pushUndo('bg'));
+      inspRefs.grid.addEventListener('change', () => {
+        pushUndo('grid');
+        gridEnabled = inspRefs.grid.checked;
+      });
+    }
+
+    // Live-update inspector inputs while a gizmo drag mutates the object.
+    function syncInspectorValues() {
+      const obj = selected();
+      if (!obj || !inspRefs.nums) return;
+      const set = (tag, v) => {
+        const el = inspRefs.nums[tag];
+        if (el && document.activeElement !== el) el.value = v;
+      };
+      if (obj.kind === 'mesh' || obj.kind === 'light') {
+        set('px', obj.position[0].toFixed(2));
+        set('py', obj.position[1].toFixed(2));
+        set('pz', obj.position[2].toFixed(2));
+      }
+      if (obj.kind === 'mesh') {
+        set('rx', (obj.rotation[0] / DEG).toFixed(1));
+        set('ry', (obj.rotation[1] / DEG).toFixed(1));
+        set('rz', (obj.rotation[2] / DEG).toFixed(1));
+        set('s', obj.scale.toFixed(2));
+      }
+    }
+
+    // =========================================================================
+    // undo / redo + (de)serialization
+    // =========================================================================
+
+    function u8ToB64(u8) {
+      let s = '';
+      const CH = 0x8000;
+      for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+      return btoa(s);
+    }
+    function b64ToU8(b64) {
+      const s = atob(b64);
+      const u8 = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+      return u8;
+    }
+
+    function serializeObj(o) {
+      if (o.kind === 'mesh') {
+        return { id: o.id, kind: 'mesh', name: o.name, shape: o.shape, params: o.params, position: o.position, rotation: o.rotation, scale: o.scale, material: o.material };
+      }
+      if (o.kind === 'light') {
+        return { id: o.id, kind: 'light', name: o.name, position: o.position, light: o.light };
+      }
+      return { id: o.id, kind: 'model', name: o.name, fileName: o.fileName, bytes: u8ToB64(o.bytes), bounds: o.bounds };
+    }
+    function deserializeObj(d) {
+      const o = {
+        id: d.id, kind: d.kind, name: d.name,
+        position: (d.position || [0, 0, 0]).slice(),
+        rotation: (d.rotation || [0, 0, 0]).slice(),
+        scale: d.scale != null ? d.scale : 1,
+        shape: d.shape || null, params: d.params ? JSON.parse(JSON.stringify(d.params)) : {},
+        material: d.material ? { ...d.material } : null,
+        light: d.light ? { ...d.light } : null,
+        fileName: d.fileName || null,
+        bytes: d.bytes ? b64ToU8(d.bytes) : null,
+        bounds: d.bounds || null,
+        subs: [], meshes: [], matHandle: null, lightHandle: null,
+        aabbDirty: true, localAABB: null, localVol: 1,
+      };
+      return o;
+    }
+
+    function snapshot() {
+      return {
+        objects: registry.map(serializeObj),
+        nextId, counts: { ...counts },
+        background, gridEnabled,
+        camera: captureRig(),
+      };
+    }
+    function pushUndo(tag) {
+      const now = performance.now();
+      if (tag && tag === lastPush.tag && now - lastPush.t < 800) { lastPush.t = now; return; }
+      undoStack.push(snapshot());
+      if (undoStack.length > 60) undoStack.shift();
+      redoStack.length = 0;
+      lastPush = { tag: tag || null, t: now };
+      updateUndoButtons();
+    }
+    function updateUndoButtons() {
+      els.undo.disabled = !undoStack.length;
+      els.redo.disabled = !redoStack.length;
+    }
+    async function restore(snap) {
+      const prevSel = selectedId;
+      registry = (snap.objects || []).map(deserializeObj);
+      nextId = snap.nextId || (registry.reduce((m, o) => Math.max(m, o.id), 0) + 1);
+      counts = snap.counts || {};
+      background = snap.background != null ? snap.background : 0x0b0c0e;
+      gridEnabled = snap.gridEnabled !== false;
+      await rebuildScene({ camera: snap.camera });
+      select(registry.some((o) => o.id === prevSel) ? prevSel : null);
+      syncSceneUI();
+    }
+    async function undo() {
+      if (!undoStack.length) return;
+      redoStack.push(snapshot());
+      await restore(undoStack.pop());
+      updateUndoButtons();
+      setStatus('Undo');
+    }
+    async function redo() {
+      if (!redoStack.length) return;
+      undoStack.push(snapshot());
+      await restore(redoStack.pop());
+      updateUndoButtons();
+      setStatus('Redo');
+    }
+
+    // =========================================================================
+    // import / export
+    // =========================================================================
+
+    function downloadBlob(blob, name) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+
+    function exportJSON() {
+      const data = {
+        format: 'three-rs-editor',
+        version: 1,
+        exported: new Date().toISOString(),
+        background, gridEnabled,
+        camera: captureRig(),
+        nextId, counts,
+        objects: registry.map(serializeObj),
+      };
+      downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'three-rs-editor-scene.json');
+      setStatus('Exported scene JSON (' + registry.length + ' objects)', 'ok');
+    }
+
+    async function importGlTF(file) {
+      setStatus('Importing ' + file.name + '…');
+      try {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        pushUndo();
+        const name = file.name.replace(/\.(glb|gltf)$/i, '');
+        const bounds = gltfBounds(buf);
+        registry = registry.filter((o) => o.kind !== 'model');
+        const entry = {
+          id: nextId++, kind: 'model', name, fileName: file.name,
+          bytes: buf, bounds, subs: [], meshes: [], matHandle: null, lightHandle: null,
+          position: [0, 0, 0], rotation: [0, 0, 0], scale: 1, aabbDirty: true,
+        };
+        registry.push(entry);
+        await rebuildScene();
+        select(entry.id);
+        syncSceneUI();
+        setStatus('Imported ' + file.name + (bounds ? '' : ' (bounds unavailable)'), 'ok');
+      } catch (e) {
+        setStatus('Import failed: ' + (e && e.message ? e.message : e), 'err');
+      }
+    }
+
+    async function loadJSONFile(file) {
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        if (data.format !== 'three-rs-editor') throw new Error('not a three-rs editor scene JSON');
+        pushUndo();
+        background = data.background != null ? data.background : 0x0b0c0e;
+        gridEnabled = data.gridEnabled !== false;
+        registry = (data.objects || []).map(deserializeObj);
+        nextId = data.nextId || (registry.reduce((m, o) => Math.max(m, o.id), 0) + 1);
+        counts = data.counts || {};
+        await rebuildScene({ camera: data.camera });
+        select(null);
+        syncSceneUI();
+        setStatus('Loaded ' + file.name + ' (' + registry.length + ' objects)', 'ok');
+      } catch (e) {
+        setStatus('Load failed: ' + (e && e.message ? e.message : e), 'err');
+      }
+    }
+
+    function doCapture() {
+      try {
+        const c2 = document.createElement('canvas');
+        c2.width = els.gl.width;
+        c2.height = els.gl.height;
+        const ctx = c2.getContext('2d');
+        ctx.drawImage(els.gl, 0, 0);
+        c2.toBlob((blob) => {
+          if (!blob) { setStatus('PNG capture failed (empty blob)', 'err'); return; }
+          downloadBlob(blob, 'three-rs-editor-viewport.png');
+          setStatus('PNG exported · ' + c2.width + 'x' + c2.height, 'ok');
+        }, 'image/png');
+      } catch (e) {
+        setStatus('PNG capture failed: ' + (e && e.message ? e.message : e), 'err');
+      }
+    }
+
+    // =========================================================================
+    // glTF bounds (JSON chunk parse: POSITION accessor min/max × node transforms)
+    // =========================================================================
+
+    function gltfQuatMat(t, q, s) {
+      const [x, y, z, w] = q;
+      const x2 = x + x, y2 = y + y, z2 = z + z;
+      const xx = x * x2, xy = x * y2, xz = x * z2;
+      const yy = y * y2, yz = y * z2, zz = z * z2;
+      const wx = w * x2, wy = w * y2, wz = w * z2;
+      const m = new Array(16);
+      m[0] = (1 - (yy + zz)) * s[0]; m[1] = (xy + wz) * s[0]; m[2] = (xz - wy) * s[0]; m[3] = 0;
+      m[4] = (xy - wz) * s[1]; m[5] = (1 - (xx + zz)) * s[1]; m[6] = (yz + wx) * s[1]; m[7] = 0;
+      m[8] = (xz + wy) * s[2]; m[9] = (yz - wx) * s[2]; m[10] = (1 - (xx + yy)) * s[2]; m[11] = 0;
+      m[12] = t[0]; m[13] = t[1]; m[14] = t[2]; m[15] = 1;
+      return m;
+    }
+    function gltfMul4(a, b) {
+      const o = new Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+        }
+      }
+      return o;
+    }
+    function gltfXform(m, p) {
+      const [x, y, z] = p;
+      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const iw = w || 1;
+      return [
+        (m[0] * x + m[4] * y + m[8] * z + m[12]) / iw,
+        (m[1] * x + m[5] * y + m[9] * z + m[13]) / iw,
+        (m[2] * x + m[6] * y + m[10] * z + m[14]) / iw,
+      ];
+    }
+    function gltfBounds(bytes) {
+      try {
+        return gltfBoundsInner(bytes);
+      } catch (e) {
+        return null;
+      }
+    }
+    function gltfBoundsInner(bytes) {
+      let json = null;
+        const isGLB = bytes.length >= 20 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46;
+        if (isGLB) {
+          const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          const chunkLen = dv.getUint32(12, true);
+          const chunkType = dv.getUint32(16, true);
+          if (chunkType !== 0x4e4f534a) return null; // first chunk must be JSON
+          json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + chunkLen)));
+        } else {
+          json = JSON.parse(new TextDecoder().decode(bytes));
+        }
+        if (!json || !json.nodes || !json.accessors || !json.meshes) return null;
+        const n = json.nodes.length;
+        const world = new Array(n).fill(null);
+        const visited = new Array(n).fill(false);
+        const localMat = (node) => {
+          if (node.matrix) return node.matrix.slice();
+          return gltfQuatMat(node.translation || [0, 0, 0], node.rotation || [0, 0, 0, 1], node.scale || [1, 1, 1]);
+        };
+        const walk = (idx, parent) => {
+          if (visited[idx]) return;
+          visited[idx] = true;
+          const m = gltfMul4(parent, localMat(json.nodes[idx]));
+          world[idx] = m;
+          for (const c of json.nodes[idx].children || []) walk(c, m);
+        };
+        const I = new Array(16).fill(0); I[0] = I[5] = I[10] = I[15] = 1;
+        const roots = new Set();
+        for (const s of json.scenes || []) for (const r of s.nodes || []) roots.add(r);
+        if (!roots.size) for (let i = 0; i < n; i++) roots.add(i);
+        for (const r of roots) walk(r, I);
+        for (let i = 0; i < n; i++) if (!visited[i]) walk(i, I);
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        let found = false;
+        for (let i = 0; i < n; i++) {
+          const node = json.nodes[i];
+          if (node.mesh == null || !world[i]) continue;
+          const mesh = json.meshes[node.mesh];
+          if (!mesh || !mesh.primitives) continue;
+          for (const prim of mesh.primitives) {
+            const acc = json.accessors[prim.attributes && prim.attributes.POSITION];
+            if (!acc || !acc.min || !acc.max || acc.min.length < 3 || acc.max.length < 3) continue;
+            found = true;
+            for (let cx = 0; cx < 2; cx++) {
+              for (let cy = 0; cy < 2; cy++) {
+                for (let cz = 0; cz < 2; cz++) {
+                  const p = gltfXform(world[i], [cx ? acc.max[0] : acc.min[0], cy ? acc.max[1] : acc.min[1], cz ? acc.max[2] : acc.min[2]]);
+                  for (let k = 0; k < 3; k++) {
+                    if (p[k] < min[k]) min[k] = p[k];
+                    if (p[k] > max[k]) max[k] = p[k];
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (!found) return null;
+        return { min, max };
+    }
+
+    // =========================================================================
+    // UI wiring
+    // =========================================================================
+
+    function setStatus(text, mode) {
+      els.status.textContent = text;
+      els.status.className = 'status' + (mode ? ' ' + mode : '');
+    }
+    function syncSceneUI() {
+      renderTree();
+      renderInspector();
+      updateActionButtons();
+      updateTelemetry();
+    }
+    function updateTelemetry() {
+      const meshCount = registry.reduce((n, o) => n + (o.kind === 'mesh' ? o.subs.length : 0), 0);
+      els.objCount.textContent = registry.length + ' object' + (registry.length === 1 ? '' : 's');
+      els.hudObjs.textContent = String(registry.length);
+      els.hudMeshes.textContent = String(meshCount);
+      els.tObjs.textContent = String(registry.length);
+      els.tFps.textContent = fps > 0 ? String(fps) : '—';
+      els.tMs.textContent = frameMs > 0 ? frameMs.toFixed(1) : '—';
+      els.hudFps.textContent = fps > 0 ? String(fps) : '—';
+      els.hudMs.textContent = frameMs > 0 ? frameMs.toFixed(1) : '—';
+    }
+    function toggleGrid() {
+      pushUndo('grid');
+      gridEnabled = !gridEnabled;
+      setStatus('Grid ' + (gridEnabled ? 'on' : 'off'));
+      requestRender();
+    }
+
+    function setMode(m) {
+      mode = m;
+      document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
+      gizmoDrag = null;
+      requestRender();
+    }
+
+    function installListeners() {
+      // transform mode
+      document.querySelectorAll('.mode-btn').forEach((b) => {
+        b.addEventListener('click', () => setMode(b.dataset.mode));
+      });
+      els.snap.addEventListener('change', () => { snapEnabled = els.snap.checked; });
+
+      // add bar
+      document.querySelectorAll('.add-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          const kind = b.dataset.add;
+          if (kind === 'gltf' || kind === 'json') {
+            els.fileInput.setAttribute('accept', kind === 'json' ? '.json' : '.glb,.gltf');
+            els.fileInput.click();
+          } else {
+            addObject(kind);
+          }
+        });
+      });
+
+      // top bar
+      $('import-gltf-btn').addEventListener('click', () => { els.fileInput.setAttribute('accept', '.glb,.gltf'); els.fileInput.click(); });
+      $('load-json-btn').addEventListener('click', () => { els.fileInput.setAttribute('accept', '.json'); els.fileInput.click(); });
+      $('export-json-btn').addEventListener('click', exportJSON);
+      $('png-btn').addEventListener('click', () => { screenshotPending = true; });
+      $('reset-view-btn').addEventListener('click', resetView);
+      els.undo.addEventListener('click', undo);
+      els.redo.addEventListener('click', redo);
+      els.dup.addEventListener('click', duplicateSelected);
+      els.del.addEventListener('click', deleteSelected);
+
+      // file input
+      els.fileInput.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.json')) await loadJSONFile(file);
+        else if (lower.endsWith('.glb') || lower.endsWith('.gltf')) await importGlTF(file);
+        else setStatus('Unsupported file: ' + file.name, 'err');
+      });
+
+      // drag & drop import
+      let dragDepth = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+          dragDepth++;
+          els.dropHint.hidden = false;
+        }
+      });
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) els.dropHint.hidden = true;
+      });
+      window.addEventListener('dragover', (e) => { e.preventDefault(); });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        els.dropHint.hidden = true;
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.json')) loadJSONFile(file);
+        else if (lower.endsWith('.glb') || lower.endsWith('.gltf')) importGlTF(file);
+        else setStatus('Unsupported file: ' + file.name, 'err');
+      });
+
+      // context menu suppression + camera mirror (canvas-level; re-attached
+      // whenever the canvas element is replaced by recreateRenderer)
+      attachCanvasListeners();
+
+      // --- pointer: gizmo interception (window capture, before OrbitControls) ---
+      window.addEventListener('pointerdown', (e) => {
+        if (e.target !== els.gl || e.button !== 0) return;
+        downInfo = { x: e.clientX, y: e.clientY, t: performance.now() };
+        const obj = selected();
+        if (!obj || obj.kind !== 'mesh') return;
+        const rect = els.gl.getBoundingClientRect();
+        const g = computeGizmo(obj);
+        if (!g) return;
+        const hit = hitGizmo(g, e.clientX - rect.left, e.clientY - rect.top);
+        if (!hit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        downInfo = null;
+        pushUndo();
+        gizmoDrag = startGizmoDrag(hit, obj, e);
+      }, true);
+
+      window.addEventListener('pointermove', (e) => {
+        if (gizmoDrag) {
+          moveGizmoDrag(e);
+          return;
+        }
+        // camera mirror (replicates the Rust OrbitControls closures)
+        if (!mirrorDragging) return;
+        const dx = e.clientX - mirrorLast[0];
+        const dy = e.clientY - mirrorLast[1];
+        mirrorLast = [e.clientX, e.clientY];
+        mirror.yaw += dx * 0.006;
+        mirror.pitch = clamp(mirror.pitch + dy * 0.006, -1.35, 1.35);
+        requestRender();
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (gizmoDrag) { gizmoDrag = null; requestRender(); return; }
+        if (downInfo && e.button === 0 && e.target === els.gl) {
+          const moved = Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y);
+          if (moved < 5 && performance.now() - downInfo.t < 600) {
+            const obj = pickAt(e.clientX, e.clientY);
+            select(obj ? obj.id : null);
+          }
+        }
+        downInfo = null;
+      });
+
+      // camera mirror listeners (the Rust closures own the real rig)
+      window.addEventListener('pointerup', () => { mirrorDragging = false; });
+
+      // --- keyboard ---
+      window.addEventListener('keydown', (e) => {
+        const t = e.target;
+        const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+        if (typing) return;
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (ctrl && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) redo(); else undo();
+          return;
+        }
+        if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+        if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
+        if (ctrl && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          if (e.shiftKey) screenshotPending = true; else exportJSON();
+          return;
+        }
+        if (ctrl) return;
+        switch (e.key) {
+          case 'w': case 'W': setMode('translate'); break;
+          case 'e': case 'E': setMode('rotate'); break;
+          case 'r': case 'R': setMode('scale'); break;
+          case 'f': case 'F': frameSelection(); break;
+          case 'g': case 'G':
+            toggleGrid();
+            break;
+          case 'Delete': case 'Backspace':
+            e.preventDefault();
+            deleteSelected();
+            break;
+          case 'Escape': select(null); break;
+          case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': {
+            const obj = selected();
+            if (!obj || obj.kind === 'model') break;
+            e.preventDefault();
+            pushUndo('nudge');
+            const step = (e.shiftKey ? 1.0 : 0.1) * (e.altKey ? -1 : 1);
+            if (e.key === 'ArrowUp') obj.position[1] += step;
+            else if (e.key === 'ArrowDown') obj.position[1] -= step;
+            else if (e.key === 'ArrowLeft') obj.position[0] -= step;
+            else if (e.key === 'ArrowRight') obj.position[0] += step;
+            applyTransform(obj);
+            syncInspectorValues();
+            break;
+          }
+        }
+      });
+
+      // resize
+      let resizeTimer = 0;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(onResize, 120);
+      });
+
+      window.addEventListener('beforeunload', () => {
+        try { if (controls) controls.dispose(); } catch (e) { /* noop */ }
+        try { if (scene) scene.dispose(); } catch (e) { /* noop */ }
+        try { if (renderer) renderer.dispose(); } catch (e) { /* noop */ }
+      });
+    }
+
+    // Canvas-level listeners (context menu, camera mirror). Re-attached after
+    // recreateRenderer swaps the canvas element.
+    function attachCanvasListeners() {
+      els.gl.addEventListener('contextmenu', (e) => e.preventDefault());
+      els.gl.addEventListener('pointerdown', (e) => {
+        if (gizmoDrag) return;
+        mirrorDragging = true;
+        mirrorLast = [e.clientX, e.clientY];
+      });
+      els.gl.addEventListener('wheel', (e) => {
+        mirror.distance = clamp(mirror.distance * (1 + e.deltaY * 0.001), 2, 200);
+        requestRender();
+      }, { passive: true });
+    }
+
+    function onResize() {
+      const w = Math.max(1, els.viewport.clientWidth);
+      const h = Math.max(1, els.viewport.clientHeight);
+      viewW = w; viewH = h;
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const dw = Math.round(w * dpr), dh = Math.round(h * dpr);
+      els.gl.width = dw;
+      els.gl.height = dh;
+      els.overlay.width = dw;
+      els.overlay.height = dh;
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      try {
+        renderer.set_size(dw, dh);
+        if (camera) {
+          camera.set_aspect(w / h);
+          camera.update_projection_matrix();
+        }
+      } catch (e) {
+        setStatus('resize failed: ' + (e && e.message ? e.message : e), 'err');
+      }
+      requestRender();
+    }
+
+    // =========================================================================
+    // render loop
+    // =========================================================================
+
+    function frame(t) {
+      raf = requestAnimationFrame(frame);
+      if (recreating) return; // renderer re-init in progress; keep the last frame
+      const t0 = performance.now();
+      let anyDirty = false;
+      for (const o of registry) {
+        if (o.dirty) { o.dirty = false; anyDirty = true; }
+      }
+      if (anyDirty) scheduleRebuild(); // debounced full rebuild (material / light edits)
+      // Render on demand: an editor is idle most of the time; only draw when
+      // the camera, scene or selection changed. This also cuts the number of
+      // renderer.render() calls (the bridge renderer trips an intermittent
+      // wgpu/naga panic under software adapters).
+      const wantRender = needsRender;
+      if (wantRender) {
+        needsRender = false;
+        try {
+          renderer.render(scene, camera);
+        } catch (e) {
+          setStatus('render failed: ' + (e && e.message ? e.message : e), 'err');
+          return;
+        }
+        const ms = performance.now() - t0;
+        frameMs = frameMs * 0.9 + ms * 0.1;
+        frames++;
+        fpsFrames++;
+      }
+      if (t - fpsStart >= 500) {
+        fps = fpsFrames > 0 ? Math.round((fpsFrames * 1000) / (t - fpsStart)) : 0;
+        fpsStart = t;
+        fpsFrames = 0;
+        updateTelemetry();
+      }
+      if (wantRender || gizmoDrag) {
+        try {
+          drawOverlay();
+        } catch (e) { /* overlay is cosmetic */ }
+      }
+      if (screenshotPending) {
+        screenshotPending = false;
+        needsRender = false;
+        try { renderer.render(scene, camera); } catch (e) { /* noop */ }
+        doCapture();
+      }
+    }
+
+    // =========================================================================
+    // boot
+    // =========================================================================
+
+    function seedDemoScene() {
+      registry = [];
+      nextId = 1;
+      counts = {};
+      const seed = (kind, name, params, position, rotation, material) => {
+        const obj = {
+          id: nextId++, kind: 'mesh', name, shape: kind, params,
+          position, rotation, scale: 1, material,
+          subs: [], meshes: [], matHandle: null, lightHandle: null,
+          aabbDirty: true, localAABB: null, localVol: 1,
+        };
+        registry.push(obj);
+        counts[kind] = (counts[kind] || 0) + 1;
+      };
+      seed('plane', 'Ground', { w: 12, h: 12 }, [0, 0, 0], [-Math.PI / 2, 0, 0], { color: 0x191b21, roughness: 0.95, metalness: 0.0 });
+      seed('box', 'Box', { w: 1.2, h: 1.2, d: 1.2 }, [-2.2, 0.6, 0.4], [0, 0.4, 0], { color: 0x6aa9e0, roughness: 0.35, metalness: 0.15 });
+      seed('sphere', 'Sphere', { r: 0.7, ws: 32, hs: 24 }, [0, 0.7, -1.8], [0, 0, 0], { color: 0xccd6e8, roughness: 0.3, metalness: 0.4 });
+      seed('cylinder', 'Cylinder', { r: 0.5, h: 1.4, seg: 18 }, [2.2, 0.7, 0.2], [0, 0, 0], { color: 0x9aa0ab, roughness: 0.5, metalness: 0.2 });
+      seed('torus', 'Torus', { R: 0.8, tube: 0.26, seg: 24 }, [0.2, 1.1, 2.2], [-Math.PI / 2, 0, 0], { color: 0xd98a8a, roughness: 0.45, metalness: 0.3 });
+      counts.plane = 1; counts.box = 1; counts.sphere = 1; counts.cylinder = 1; counts.torus = 1;
+      const light = (name, position, l) => {
+        registry.push({
+          id: nextId++, kind: 'light', name, shape: 'light', params: {},
+          position, rotation: [0, 0, 0], scale: 1, material: null, light: l,
+          subs: [], meshes: [], matHandle: null, lightHandle: null,
+          aabbDirty: true, localAABB: null, localVol: 1,
+        });
+        counts.light = (counts.light || 0) + 1;
+      };
+      light('Key', [6, 10, 5], { color: 0xfff2e0, intensity: 1.4, castShadow: true });
+      light('Fill', [-7, 5, -6], { color: 0x9aa0ab, intensity: 0.5, castShadow: false });
+    }
+
+    function showFallback(detail) {
+      els.boot.style.display = 'none';
+      if (detail) els.fallbackDetail.textContent = detail;
+      els.fallback.style.display = '';
+    }
+
+    async function boot() {
+      if (!navigator.gpu) {
+        showFallback('navigator.gpu is undefined. Enable Unsafe WebGPU (chrome://flags on Chrome/Edge) and reload.');
+        return;
+      }
+      const tried = [];
+      for (const spec of BUILD_CANDIDATES) {
+        try {
+          const mod = await import(spec);
+          const ok = mod && typeof mod.default === 'function' && API_CLASSES.every((k) => typeof mod[k] === 'function');
+          if (!ok) { tried.push(spec + ' (no class API)'); continue; }
+          setStatus('Initialising WebGPU…');
+          wasmExports = await mod.default();
+          api = mod;
+          buildPath = spec;
+          break;
+        } catch (err) {
+          tried.push(spec + ' (' + (err && err.message ? err.message : err) + ')');
+        }
+      }
+      if (!api) {
+        showFallback('three-rs web build not found. Tried:\n' + tried.join('\n') +
+          '\n\nServe the repo root and open /docs/editor.html, or rebuild:\n' +
+          '  wasm-pack build crates/three-js --target web --out-dir docs/pkg-web');
+        return;
+      }
+      els.buildLabel.textContent = buildPath;
+
+      // Bridge generation: the new API exposes BufferGeometry / Material base
+      // classes and BufferGeometry-subclass geometries (Mesh accepts them
+      // directly); the old API only has BoxGeometry / SphereGeometry and a
+      // Mesh that type-checks instanceof BoxGeometry.
+      NEW_BRIDGE = typeof api.BufferGeometry === 'function' && typeof api.Material === 'function';
+      // feature-detect native geometry constructors (bridge may grow them)
+      NATIVE.plane = NEW_BRIDGE ? typeof api.PlaneGeometry === 'function' : typeof wasmExports.planegeometry_new === 'function';
+      NATIVE.cylinder = NEW_BRIDGE ? typeof api.CylinderGeometry === 'function' : typeof wasmExports.cylindergeometry_new === 'function';
+      NATIVE.torus = NEW_BRIDGE ? typeof api.TorusGeometry === 'function' : typeof wasmExports.torusgeometry_new === 'function';
+
+      try {
+        renderer = new api.WebGPURenderer();
+        await renderer.init(els.gl);
+      } catch (err) {
+        showFallback('WebGPU init failed: ' + (err && err.message ? err.message : err));
+        return;
+      }
+
+      viewW = Math.max(1, els.viewport.clientWidth);
+      viewH = Math.max(1, els.viewport.clientHeight);
+      seedDemoScene();
+      await rebuildScene();
+      booted = true;
+      onResize();
+      installListeners();
+      ready = true;
+      els.boot.style.display = 'none';
+      setStatus('ready · ' + buildPath + ' · WebGPU', 'ok');
+      updateTelemetry();
+      lastT = performance.now();
+      fpsStart = lastT;
+      raf = requestAnimationFrame(frame);
+    }
+
+    // --- smoke-test hook (used by the headless verification harness) ---
+    window.__editor = {
+      getState: () => ({
+        ready, buildPath,
+        objects: registry.length,
+        meshes: registry.reduce((n, o) => n + (o.kind === 'mesh' ? o.subs.length : 0), 0),
+        selected: selectedId,
+        mode, snapEnabled, gridEnabled,
+        fps, frameMs, frames,
+        status: els.status.textContent,
+        statusClass: els.status.className,
+        bootVisible: els.boot.style.display !== 'none',
+        fallbackVisible: els.fallback.style.display !== 'none',
+        webgpu: !!navigator.gpu,
+        nativeGeo: { ...NATIVE },
+        newBridge: NEW_BRIDGE,
+        undoDepth: undoStack.length,
+        redoDepth: redoStack.length,
+      }),
+      add: (shape) => addObject(shape),
+      select: (id) => select(id),
+      deleteSelected, duplicateSelected, undo, redo,
+      setMode, frameSelection, resetView, zoomBy,
+      exportJSON,
+      registry: () => registry.map(serializeObj),
+      sceneStats: () => {
+        let meshes = 0;
+        try { meshes = scene ? scene.mesh_count() : 0; } catch (e) { meshes = -1; }
+        return { bridgeMeshes: meshes, registryObjects: registry.length };
+      },
+      pick: (clientX, clientY) => {
+        const o = pickAt(clientX, clientY);
+        return o ? { id: o.id, name: o.name, kind: o.kind } : null;
+      },
+      project: (x, y, z) => project([x, y, z]),
+      cameraPos: () => mirrorCameraPos(),
+      // current gizmo screen geometry (for headless interaction tests)
+      gizmo: () => {
+        const o = selected();
+        if (!o || o.kind !== 'mesh') return null;
+        const g = computeGizmo(o);
+        if (!g) return null;
+        return {
+          O: g.O, L: g.L,
+          axes: g.axes.map((a) => ({ axis: a.axisIndex, p0: a.p0, p1: a.p1 })),
+          rings: g.rings.map((r) => ({ axis: r.axisIndex, pts: r.pts })),
+        };
+      },
+      selectedObj: () => {
+        const o = selected();
+        return o ? { id: o.id, name: o.name, kind: o.kind, position: o.position, rotation: o.rotation, scale: o.scale } : null;
+      },
+      // synchronous PNG dataURL of the WebGPU canvas (drawn through a 2D canvas)
+      capturePNGDataURL: () => {
+        renderer.render(scene, camera);
+        const c2 = document.createElement('canvas');
+        c2.width = els.gl.width;
+        c2.height = els.gl.height;
+        c2.getContext('2d').drawImage(els.gl, 0, 0);
+        return c2.toDataURL('image/png');
+      },
+      // pixel statistics of the WebGPU canvas (non-blank check). A fresh render
+      // is issued first: the WebGPU drawing buffer is cleared after compositing,
+      // so drawImage only sees content in the same task as a render.
+      pixelStats: () => {
+        renderer.render(scene, camera);
+        const c2 = document.createElement('canvas');
+        c2.width = els.gl.width;
+        c2.height = els.gl.height;
+        const ctx = c2.getContext('2d');
+        ctx.drawImage(els.gl, 0, 0);
+        const d = ctx.getImageData(0, 0, c2.width, c2.height).data;
+        let min = 255, max = 0, sum = 0, n = 0;
+        const colors = new Set();
+        for (let i = 0; i < d.length; i += 4) {
+          const v = d[i];
+          if (v < min) min = v;
+          if (v > max) max = v;
+          sum += v; n++;
+          if (colors.size < 2000) colors.add(d[i] + ',' + d[i + 1] + ',' + d[i + 2]);
+        }
+        return { w: c2.width, h: c2.height, min, max, mean: sum / Math.max(1, n), colors: colors.size };
+      },
+    };
+
+    boot();
+  </script>
+</body>
+</html>
+
+

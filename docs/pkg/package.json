@@ -2,7 +2,7 @@
   "name": "three-wasm",
   "type": "module",
   "description": "Interactive WebGPU browser demo (wasm32): 100k instanced cubes, PBR+IBL, cascaded shadows, morph targets, live HUD",
-  "version": "0.2.0",
+  "version": "0.9.0",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -23,7 +23,6 @@
     "graphics",
     "wgpu",
     "threejs",
-    "rendering",
     "webgpu"
   ]
 }

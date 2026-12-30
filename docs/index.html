@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="three-rs — a Rust and wgpu implementation of Three.js (r188). Live WebGPU demo: four procedural scenes and a drag-and-drop glTF viewer." />
+  <meta name="description" content="three-rs — a Rust and wgpu implementation of Three.js (r188). Live WebGPU demo: four procedural scenes, a glTF Inspector Studio with five render modes, and a drag-and-drop glTF viewer." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230b0c0e'/%3E%3Cpath d='M50 20 80 50 50 80 20 50Z' fill='none' stroke='%239aa0ab' stroke-width='6'/%3E%3C/svg%3E" />
-  <title>three-rs — live WebGPU demo</title>
+  <title>three-rs — WebGPU Inspector Studio</title>
   <style>
     :root {
       --bg: #0b0c0e;
       --panel: #121316;
       --panel-2: #17181c;
+      --panel-3: #1c1e23;
       --border: #26282e;
+      --border-2: #31343c;
       --text: #e7e9ee;
       --muted: #9aa0ab;
+      --dim: #5c616b;
       --accent: #6aa9e0;
       --good: #6fbf8f;
       --bad: #d98a8a;
@@ -25,6 +28,11 @@
     body { background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
     #three-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; cursor: grab; }
     #three-canvas:active { cursor: grabbing; }
+    button { font-family: inherit; }
+    ::-webkit-scrollbar { width: 9px; height: 9px; }
+    ::-webkit-scrollbar-track { background: var(--panel); }
+    ::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 5px; border: 2px solid var(--panel); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--dim); }
 
     /* shared class the wasm adds to the drop-zone / status; intentionally unstyled here */
     .hud { }
@@ -68,20 +76,140 @@
       padding: 5px 8px; border-radius: 6px; transition: color 0.14s ease, background 0.14s ease; white-space: nowrap;
     }
     .toplink:hover { color: var(--text); background: var(--panel-2); }
+    .toplink.active { color: var(--accent); background: var(--panel-2); }
+
+    /* --- render-mode toolbar (left) --- */
+    .render-modes {
+      position: fixed; top: 62px; left: 16px; z-index: 12;
+      display: grid; gap: 2px; width: 148px; padding: 6px;
+      background: rgba(18, 19, 22, 0.92); border: 1px solid var(--border); border-radius: 8px;
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .rm-label {
+      font-family: var(--mono); font-size: 9px; text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--dim); padding: 2px 8px 5px;
+    }
+    .mode-btn {
+      appearance: none; border: 1px solid transparent; cursor: pointer; background: transparent;
+      color: var(--muted); font-family: var(--sans); font-size: 11.5px; font-weight: 500;
+      display: flex; align-items: center; gap: 8px; text-align: left;
+      padding: 6px 8px; border-radius: 6px; transition: background 0.14s ease, color 0.14s ease;
+      white-space: nowrap;
+    }
+    .mode-btn:hover { background: var(--panel-2); color: var(--text); }
+    .mode-btn.active { background: var(--panel-3); border-color: var(--border-2); color: var(--text); }
+    .mode-btn .mode-icon { flex: none; width: 15px; height: 15px; display: inline-flex; color: var(--dim); }
+    .mode-btn.active .mode-icon { color: var(--accent); }
+    .mode-btn .mode-icon svg { width: 15px; height: 15px; }
+    .mode-btn .mode-kbd { margin-left: auto; font-family: var(--mono); font-size: 9px; color: var(--dim); }
+    .mode-btn.active .mode-kbd { color: var(--muted); }
 
     /* --- telemetry (monospace, minimal) --- */
     .telemetry {
       position: fixed; top: 62px; right: 16px; z-index: 10;
       min-width: 176px; padding: 10px 12px; display: grid; gap: 5px;
       background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-      font-family: var(--mono);
+      font-family: var(--mono); transition: right 0.18s ease;
     }
+    body.inspector-open .telemetry { right: 340px; }
     .t-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
     .t-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
     .t-val { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
-    .t-val.small { font-size: 11px; color: var(--muted); text-align: right; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .t-val.small { font-size: 11px; color: var(--muted); text-align: right; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .t-row:first-child .t-val { color: var(--good); font-size: 16px; }
     .t-sep { border-top: 1px solid var(--border); margin: 2px 0; }
+
+    /* --- inspector drawer (right) --- */
+    .inspector {
+      position: fixed; top: 48px; bottom: 40px; right: 0; z-index: 14;
+      width: 324px; display: flex; flex-direction: column;
+      background: rgba(18, 19, 22, 0.97); border-left: 1px solid var(--border);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      transform: translateX(100%); transition: transform 0.18s ease; pointer-events: none;
+    }
+    .inspector.open { transform: translateX(0); pointer-events: auto; }
+    .inspector-head {
+      flex: none; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+      border-bottom: 1px solid var(--border); background: var(--panel-2);
+    }
+    .panel-title { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--text); }
+    .inspector-sub { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+    .inspector-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 16px; }
+    .inspector-foot {
+      flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+      border-top: 1px solid var(--border); background: var(--panel-2);
+    }
+    .inspector-foot[hidden] { display: none; }
+    .ins-select {
+      flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+      color: var(--text); font-family: var(--mono); font-size: 10.5px; padding: 4px 6px; outline: none; cursor: pointer;
+    }
+    .ins-select:focus { border-color: var(--accent); }
+    .ins-scrub { flex: 1; min-width: 0; height: 14px; accent-color: var(--accent); cursor: pointer; background: transparent; }
+    .ins-time { flex: none; font-family: var(--mono); font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .ins-section { margin-bottom: 14px; }
+    .ins-title {
+      font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.09em;
+      color: var(--dim); padding-bottom: 5px; margin-bottom: 7px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    }
+    .ins-title .ins-count { color: var(--muted); letter-spacing: 0; text-transform: none; }
+    .ins-section[hidden] { display: none; }
+
+    .ins-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; }
+    .stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 0; font-family: var(--mono); font-size: 10.5px; }
+    .stat-row span { color: var(--muted); }
+    .stat-row b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+    /* --- hierarchy tree --- */
+    .tree { display: grid; gap: 1px; max-height: 300px; overflow-y: auto; overflow-x: hidden; }
+    .tree-row {
+      display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px;
+      border-radius: 5px; cursor: pointer; border: 1px solid transparent; color: var(--muted);
+      transition: background 0.1s ease, color 0.1s ease; font-size: 11.5px;
+    }
+    .tree-row:hover { background: var(--panel-2); color: var(--text); }
+    .tree-row.selected { background: rgba(106, 169, 224, 0.13); border-color: rgba(106, 169, 224, 0.35); color: var(--text); }
+    .tree-kind {
+      flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center;
+      font-family: var(--mono); font-size: 8.5px; font-weight: 600; color: var(--dim);
+      background: var(--panel-3); border: 1px solid var(--border); border-radius: 3px;
+    }
+    .tree-row.selected .tree-kind { color: var(--accent); border-color: rgba(106, 169, 224, 0.4); }
+    .tree-kind.mesh { color: var(--good); }
+    .tree-kind.light { color: #d9c27a; }
+    .tree-kind.camera { color: var(--accent); }
+    .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-tris { flex: none; font-family: var(--mono); font-size: 9px; color: var(--dim); font-variant-numeric: tabular-nums; }
+    .tree-empty { padding: 10px 6px; color: var(--dim); font-size: 11px; line-height: 1.6; }
+    .tree-detail {
+      margin-top: 6px; padding: 7px 9px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 5px; font-family: var(--mono); font-size: 10px; color: var(--muted); line-height: 1.7;
+    }
+    .tree-detail b { color: var(--text); font-weight: 500; }
+
+    /* --- materials --- */
+    .mat-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; }
+    .mat-row {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+    }
+    .mat-swatch {
+      flex: none; width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--border-2);
+      background: #ffffff; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+    }
+    .mat-info { flex: 1; min-width: 0; }
+    .mat-name { font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mat-type { font-family: var(--mono); font-size: 9px; color: var(--dim); margin-left: 5px; }
+    .mat-tex { font-family: var(--mono); font-size: 9px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mat-none { padding: 8px 6px; color: var(--dim); font-size: 11px; }
+
+    /* --- animation --- */
+    .anim-rows { display: grid; gap: 6px; }
+    .anim-row { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+    .anim-row b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .anim-empty { padding: 6px 2px; color: var(--dim); font-size: 11px; line-height: 1.6; }
 
     /* --- bottom bar --- */
     .bottombar {
@@ -98,12 +226,15 @@
       background: var(--panel-2); color: var(--muted);
       font-family: var(--mono); font-size: 10.5px; font-weight: 500;
       padding: 3px 9px; border-radius: 6px; transition: color 0.14s ease, border-color 0.14s ease;
+      white-space: nowrap;
     }
     .vsync-btn:hover { color: var(--text); border-color: var(--accent); }
-    .vsync-btn.off { color: var(--muted); }
+    .vsync-btn.off { color: var(--dim); }
+    .vsync-btn.primary { color: var(--accent); border-color: rgba(106, 169, 224, 0.45); }
 
     /* --- bottom-bar action cluster (zoom / fit / settings) --- */
-    .bar-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+    .bar-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+    .bar-actions::-webkit-scrollbar { display: none; }
 
     /* --- collapsible settings panel (minimalist, monospace) --- */
     .settings {
@@ -113,6 +244,7 @@
       font-family: var(--mono); font-size: 11px; color: var(--muted);
       backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
     }
+    body.inspector-open .settings { right: 340px; }
     .settings.open { display: grid; gap: 10px; }
     .settings-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text); }
     .settings-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; }
@@ -167,6 +299,9 @@
       .scenes { overflow-x: auto; }
       .dropzone .dz-hint { display: none; }
       .telemetry { min-width: 150px; }
+      body.inspector-open .telemetry { display: none; }
+      .render-modes { width: 128px; }
+      .mode-btn .mode-kbd { display: none; }
     }
     @media (max-width: 640px) {
       .brand .name { font-size: 13px; }
@@ -177,6 +312,10 @@
       .bar-actions { gap: 4px; }
       .bar-actions .vsync-btn { padding: 3px 6px; font-size: 10px; }
       .settings { right: 10px; bottom: 48px; width: 210px; }
+      .render-modes { top: 56px; left: 10px; width: 116px; padding: 4px; }
+      .mode-btn { font-size: 10.5px; padding: 5px 6px; }
+      .inspector { width: min(324px, 88vw); }
+      body.inspector-open .settings { right: 10px; }
     }
   </style>
 </head>
@@ -200,7 +339,9 @@
       <div id="dropzone" class="hud dropzone" aria-label="Load a glTF model" role="button" tabindex="0">
         <span>Load .glb</span><span class="dz-hint">drop or click</span>
       </div>
+      <button id="inspector-toggle" class="toplink" aria-expanded="false" aria-controls="inspector" title="Toggle the inspector drawer (I)">Inspector</button>
       <a class="toplink" href="./playground.html">Playground</a>
+      <a class="toplink" href="./editor.html">Editor</a>
       <a class="toplink" href="./threejs.html">Compare: Three.js</a>
       <a class="toplink" href="https://github.com/Yashhh999/three-rs" target="_blank" rel="noopener">GitHub</a>
       <a class="toplink" href="./api/index.html">API Docs</a>
@@ -209,17 +350,78 @@
   <input id="glb-input" type="file" accept=".glb,.gltf" hidden />
   <div id="drop-status" class="hud drop-status" style="display:none" role="status" aria-live="polite"></div>
 
+  <!-- Render-mode toolbar -->
+  <nav class="render-modes" aria-label="Render mode">
+    <span class="rm-label">Render</span>
+    <button class="mode-btn active" data-mode="0" title="Lit PBR — original materials under the key/fill rig (1)">
+      <span class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16" fill="currentColor" stroke="none" opacity="0.35"/></svg></span>
+      Lit PBR<span class="mode-kbd">1</span>
+    </button>
+    <button class="mode-btn" data-mode="1" title="Wireframe — dark silhouette + de-duplicated edge lines (2)">
+      <span class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5z"/><path d="M12 22V12"/><path d="M21 7l-9 5-9-5"/></svg></span>
+      Wireframe<span class="mode-kbd">2</span>
+    </button>
+    <button class="mode-btn" data-mode="2" title="Normals — world-space normals mapped to RGB (3)">
+      <span class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 12V5"/><path d="M12 12l5.5 5.5"/><path d="M12 12l-5.5 5.5"/><path d="M12 5l-1.5 2M12 5l1.5 2"/></svg></span>
+      Normals<span class="mode-kbd">3</span>
+    </button>
+    <button class="mode-btn" data-mode="3" title="UV Checker — procedural checker texture, unlit (4)">
+      <span class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 12h18M12 3v18"/><rect x="4" y="4" width="7" height="7" fill="currentColor" stroke="none" opacity="0.35"/><rect x="13" y="13" width="7" height="7" fill="currentColor" stroke="none" opacity="0.35"/></svg></span>
+      UV Checker<span class="mode-kbd">4</span>
+    </button>
+    <button class="mode-btn" data-mode="4" title="Base Color — base color + base map only, unlit (5)">
+      <span class="mode-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 7.5a4.5 4.5 0 0 1 4.5 4.5c0 2.2-2.2 3.2-2.2 5.5h-4.6c0-2.3-2.2-3.3-2.2-5.5A4.5 4.5 0 0 1 12 7.5z" fill="currentColor" stroke="none" opacity="0.4"/></svg></span>
+      Base Color<span class="mode-kbd">5</span>
+    </button>
+  </nav>
+
   <!-- Telemetry -->
   <div class="telemetry" aria-label="Telemetry">
     <div class="t-row"><span class="t-label">FPS</span><span id="hud-fps" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">ms</span><span id="hud-ms" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">draws</span><span id="hud-draws" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">adapter</span><span id="hud-adapter" class="t-val small">—</span></div>
+    <div class="t-row"><span class="t-label">backend</span><span id="hud-backend" class="t-val small">—</span></div>
     <div class="t-sep"></div>
     <div class="t-row"><span class="t-label">tris</span><span id="hud-tris" class="t-val">—</span></div>
     <div class="t-row"><span class="t-label">scene</span><span id="hud-scene" class="t-val small">—</span></div>
+    <div class="t-row"><span class="t-label">mode</span><span id="hud-mode" class="t-val small">Lit PBR</span></div>
     <div class="t-row"><span class="t-label">model</span><span id="hud-model" class="t-val small">—</span></div>
   </div>
+
+  <!-- Inspector drawer -->
+  <aside class="inspector" id="inspector" aria-label="Inspector">
+    <div class="inspector-head">
+      <span class="panel-title">Inspector</span>
+      <span class="inspector-sub" id="insp-sub">—</span>
+      <button id="inspector-close" class="vsync-btn" title="Close inspector (I)">Close</button>
+    </div>
+    <div class="inspector-body" id="inspector-body">
+      <section class="ins-section">
+        <div class="ins-title">Scene</div>
+        <div class="ins-stats" id="insp-stats"></div>
+      </section>
+      <section class="ins-section">
+        <div class="ins-title">Hierarchy <span class="ins-count" id="insp-node-count"></span></div>
+        <div class="tree" id="insp-tree" role="tree" aria-label="Node hierarchy"></div>
+        <div class="tree-detail" id="insp-detail" hidden></div>
+      </section>
+      <section class="ins-section">
+        <div class="ins-title">Materials <span class="ins-count" id="insp-mat-count"></span></div>
+        <div class="mat-list" id="insp-materials"></div>
+      </section>
+      <section class="ins-section" id="insp-anim-section" hidden>
+        <div class="ins-title">Animation <span class="ins-count" id="insp-anim-count"></span></div>
+        <div class="anim-rows" id="insp-anim"></div>
+      </section>
+    </div>
+    <div class="inspector-foot" id="inspector-foot" hidden>
+      <select id="anim-clip" class="ins-select" title="Animation clip" aria-label="Animation clip"></select>
+      <button id="anim-play" class="vsync-btn" title="Play / pause (Space)">Pause</button>
+      <input id="anim-scrub" class="ins-scrub" type="range" min="0" max="1" step="0.001" value="0" title="Scrub the active clip" aria-label="Animation time" />
+      <span id="anim-time" class="ins-time">0.00 / 0.00s</span>
+    </div>
+  </aside>
 
   <!-- Settings (collapsible; collapsed by default) -->
   <div id="settings-panel" class="settings" aria-label="Settings">
@@ -239,20 +441,29 @@
       <span id="light-fill-val" class="settings-val">0.30</span>
       <input id="light-fill" type="range" min="0" max="1" step="0.01" value="0.3" />
     </div>
+    <div class="settings-row">
+      <label for="light-exposure">Exposure</label>
+      <span id="light-exposure-val" class="settings-val">1.00</span>
+      <input id="light-exposure" type="range" min="0.1" max="3" step="0.01" value="1" title="Tone-mapping exposure (renderer.toneMappingExposure)" />
+    </div>
     <div class="settings-check">
-      <label for="auto-orbit">Auto-orbit</label>
+      <label for="auto-orbit">Auto-rotate</label>
       <input id="auto-orbit" type="checkbox" checked />
     </div>
-    <button id="settings-reset" class="vsync-btn" title="Restore default lighting and auto-orbit">Reset</button>
+    <button id="settings-reset" class="vsync-btn" title="Restore default lighting, exposure and auto-rotate">Reset</button>
   </div>
 
   <!-- Bottom bar -->
   <footer class="bottombar">
-    <span class="hint-text"><b>drag</b> to orbit · <b>scroll</b> to zoom</span>
+    <span class="hint-text"><b>drag</b> orbit · <b>scroll</b> zoom · <b>R</b> reset · <b>1–5</b> modes · <b>G</b> grid · <b>I</b> inspector</span>
     <div class="bar-actions">
       <button id="zoom-in" class="vsync-btn" title="Zoom in (closer)">Zoom +</button>
       <button id="zoom-out" class="vsync-btn" title="Zoom out (farther)">Zoom −</button>
       <button id="fit" class="vsync-btn" title="Re-frame the current scene / model">Fit</button>
+      <button id="grid-toggle" class="vsync-btn off" title="Toggle the grid floor (G)">Grid: Off</button>
+      <button id="orbit-toggle" class="vsync-btn" title="Toggle auto-rotate">Orbit: On</button>
+      <button id="reset-view" class="vsync-btn" title="Reset the camera to the initial framing (R)">Reset</button>
+      <button id="png-btn" class="vsync-btn primary" title="Export the current frame as PNG">PNG</button>
       <button id="loop-toggle" class="vsync-btn off" title="Toggle render loop: Uncapped (max FPS, benchmark) vs Smooth (rAF-paced, low CPU)">Loop: Smooth</button>
       <button id="settings-toggle" class="vsync-btn" aria-expanded="false" aria-controls="settings-panel" title="Lighting and auto-orbit settings">Settings</button>
     </div>
@@ -262,15 +473,15 @@
   <div id="loading" class="overlay">
     <div style="text-align:center">
       <div class="spinner"></div>
-      <p>Initialising WebGPU…</p>
+      <p>Initialising renderer…</p>
     </div>
   </div>
 
-  <!-- WebGPU fallback -->
+  <!-- WebGPU / WebGL2 fallback -->
   <div id="fallback" class="overlay" style="display:none">
     <div class="card">
-      <h2>WebGPU is unavailable</h2>
-      <p>three-rs renders with WebGPU. Your browser either does not support it yet, or it is disabled behind a flag. Enable it and reload:</p>
+      <h2>WebGPU and WebGL2 are unavailable</h2>
+      <p>three-rs renders with WebGPU, falling back to WebGL2 when WebGPU is not available. Your browser supports neither, or both are disabled behind a flag. Enable one of them and reload:</p>
       <ul>
         <li><b>Chrome / Edge:</b> <code>chrome://flags</code> → enable <em>Unsafe WebGPU</em></li>
         <li><b>Firefox:</b> <code>about:config</code> → <code>dom.webgpu.enabled = true</code></li>
@@ -282,12 +493,390 @@
 
   <script type="module">
     // `init()` instantiates the wasm module; the crate's `#[wasm_bindgen(start)]`
-    // entry then probes WebGPU, builds the renderer, wires the glTF drop-zone
-    // and starts the render loop. `load_glb_file(bytes)` is exposed on `window`
-    // for programmatic / smoke-test use.
-    import init, { load_glb_file } from './pkg/three_wasm.js';
-    window.threeLoadGlb = load_glb_file;
-    init().catch((error) => {
+    // entry then probes WebGPU, builds the renderer, wires the glTF drop-zone,
+    // the scene switcher and the render-mode toolbar, and starts the render
+    // loop. This script owns the DOM-side inspector drawer (hierarchy tree,
+    // material list, animation scrubber), the keyboard shortcuts and the PNG
+    // encoder. `load_glb_file(bytes)` and the studio controls are exposed on
+    // `window` for programmatic / smoke-test use.
+    import init, * as three from './pkg/three_wasm.js';
+    window.threeLoadGlb = three.load_glb_file;
+    window.three = three;
+
+    const $ = (id) => document.getElementById(id);
+    const MODE_NAMES = ['Lit PBR', 'Wireframe', 'Normals', 'UV Checker', 'Base Color'];
+    const KIND_LETTERS = { mesh: 'M', group: 'G', camera: 'C', perspective: 'C', orthographic: 'C', array: 'C', cube: 'C', light: 'L', ambient: 'L', hemisphere: 'L', directional: 'L', point: 'L', spot: 'L', rectarea: 'L', probe: 'L', bone: 'B', skeleton: 'S', object: 'O' };
+
+    const state = {
+      inspectorOpen: false,
+      mode: 0,
+      selectedNode: null,
+      treeSig: '',
+      matSig: '',
+      statSig: '',
+      clipSig: '',
+      anim: { count: 0, clips: [], active: 0, playing: true, time: 0, duration: 0 },
+      scrubbing: false,
+      pollTimer: 0,
+      statusTimer: 0,
+    };
+
+    // --- drop status (shared with the wasm drop-zone messages) ---
+    function showStatus(message, isError, autoHide) {
+      const el = $('drop-status');
+      if (!el) return;
+      el.textContent = message;
+      el.className = 'hud drop-status ' + (isError ? 'error' : 'ok');
+      el.style.display = '';
+      clearTimeout(state.statusTimer);
+      if (autoHide) {
+        state.statusTimer = setTimeout(() => { el.style.display = 'none'; }, 4200);
+      }
+    }
+
+    // --- render modes ---
+    function setMode(mode) {
+      if (mode < 0 || mode > 4) return;
+      state.mode = mode;
+      three.set_render_mode(mode);
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.mode) === mode);
+      });
+      const label = MODE_NAMES[mode] || 'Lit PBR';
+      const hud = $('hud-mode');
+      if (hud) hud.textContent = label;
+      state.treeSig = '';
+      refreshInspector();
+    }
+
+    // --- grid / orbit / reset ---
+    function toggleGrid() {
+      three.set_grid(!three.grid_enabled());
+    }
+    function toggleOrbit() {
+      three.set_auto_orbit(!three.auto_orbit());
+    }
+
+    // --- inspector drawer ---
+    function openInspector() {
+      state.inspectorOpen = true;
+      document.body.classList.add('inspector-open');
+      $('inspector').classList.add('open');
+      const toggle = $('inspector-toggle');
+      toggle.classList.add('active');
+      toggle.setAttribute('aria-expanded', 'true');
+      refreshInspector();
+      clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(refreshInspector, 250);
+    }
+    function closeInspector() {
+      state.inspectorOpen = false;
+      document.body.classList.remove('inspector-open');
+      $('inspector').classList.remove('open');
+      const toggle = $('inspector-toggle');
+      toggle.classList.remove('active');
+      toggle.setAttribute('aria-expanded', 'false');
+      clearInterval(state.pollTimer);
+      state.pollTimer = 0;
+    }
+    function toggleInspector() {
+      if (state.inspectorOpen) closeInspector(); else openInspector();
+    }
+
+    function refreshInspector() {
+      if (!state.inspectorOpen) return;
+      let data;
+      try {
+        data = JSON.parse(three.inspector_json());
+      } catch (error) {
+        return;
+      }
+      if (!data || !data.stats) return;
+      lastInspector = data;
+      renderSub(data);
+      renderStats(data);
+      renderTree(data);
+      renderMaterials(data);
+      renderAnimation(data);
+    }
+
+    function renderSub(data) {
+      const el = $('insp-sub');
+      if (el) el.textContent = (data.model || data.scene || '—') + ' · ' + (data.mode || '');
+    }
+
+    function renderStats(data) {
+      const s = data.stats;
+      const sig = [s.nodes, s.meshes, s.triangles, s.materials, s.drawCalls, s.frameTriangles, s.geometries, s.textures, s.programs].join(':');
+      if (sig === state.statSig) return;
+      state.statSig = sig;
+      const rows = [
+        ['nodes', s.nodes], ['meshes', s.meshes], ['triangles', fmtNum(s.triangles)],
+        ['draw calls', s.drawCalls], ['frame tris', fmtNum(s.frameTriangles)], ['materials', s.materials],
+        ['geometries', s.geometries], ['textures', s.textures], ['programs', s.programs],
+      ];
+      $('insp-stats').innerHTML = rows
+        .map(([label, value]) => '<div class="stat-row"><span>' + label + '</span><b>' + value + '</b></div>')
+        .join('');
+    }
+
+    function renderTree(data) {
+      const nodes = data.nodes || [];
+      const sig = nodes.length + ':' + data.stats.meshes + ':' + (data.scene || '') + (data.model || '');
+      if (sig === state.treeSig) return;
+      state.treeSig = sig;
+      const tree = $('insp-tree');
+      const count = $('insp-node-count');
+      if (count) count.textContent = nodes.length + ' nodes';
+      if (!nodes.length) {
+        tree.innerHTML = '<div class="tree-empty">No nodes in the active scene.</div>';
+        return;
+      }
+      const byIndex = new Map();
+      nodes.forEach((n) => byIndex.set(n.i, n));
+      const children = new Map();
+      nodes.forEach((n) => {
+        if (!children.has(n.p)) children.set(n.p, []);
+        children.get(n.p).push(n);
+      });
+      const rows = [];
+      const walk = (parent, depth) => {
+        const list = children.get(parent) || [];
+        list.forEach((n) => {
+          const kind = n.k || 'object';
+          const letter = KIND_LETTERS[kind] || 'O';
+          const kindClass = kind === 'mesh' ? 'mesh' : (kind === 'light' || ['ambient', 'hemisphere', 'directional', 'point', 'spot', 'rectarea', 'probe'].includes(kind) ? 'light' : (['camera', 'perspective', 'orthographic', 'array', 'cube'].includes(kind) ? 'camera' : ''));
+          const selected = state.selectedNode === n.i ? ' selected' : '';
+          const tris = n.t ? '<span class="tree-tris">' + fmtNum(n.t) + '</span>' : '';
+          rows.push(
+            '<div class="tree-row' + selected + '" role="treeitem" data-i="' + n.i + '" style="padding-left:' + (6 + depth * 12) + 'px">' +
+            '<span class="tree-kind ' + kindClass + '">' + letter + '</span>' +
+            '<span class="tree-name">' + escapeHtml(n.n) + '</span>' + tris + '</div>'
+          );
+          walk(n.i, depth + 1);
+        });
+      };
+      walk(null, 0);
+      tree.innerHTML = rows.join('');
+      tree.querySelectorAll('.tree-row').forEach((row) => {
+        row.addEventListener('click', () => selectNode(Number(row.dataset.i), byIndex));
+      });
+      if (state.selectedNode !== null && byIndex.has(state.selectedNode)) {
+        showNodeDetail(byIndex.get(state.selectedNode), data);
+      } else {
+        state.selectedNode = null;
+        $('insp-detail').hidden = true;
+      }
+    }
+
+    function selectNode(index, byIndex) {
+      state.selectedNode = state.selectedNode === index ? null : index;
+      document.querySelectorAll('#insp-tree .tree-row').forEach((row) => {
+        row.classList.toggle('selected', Number(row.dataset.i) === state.selectedNode);
+      });
+      const detail = $('insp-detail');
+      if (state.selectedNode !== null && byIndex.has(state.selectedNode)) {
+        showNodeDetail(byIndex.get(state.selectedNode), lastInspector);
+      } else {
+        detail.hidden = true;
+      }
+    }
+
+    let lastInspector = null;
+    function showNodeDetail(node, data) {
+      const detail = $('insp-detail');
+      if (!detail || !node || !data) return;
+      const mat = node.m !== null && data.materials && data.materials[node.m] ? data.materials[node.m] : null;
+      const lines = [
+        '<b>' + escapeHtml(node.n) + '</b>',
+        'kind: ' + node.k + (node.v ? '' : ' · hidden'),
+        node.t ? 'triangles: ' + fmtNum(node.t) : '',
+        mat ? 'material: ' + escapeHtml(mat.name || mat.type) + ' (' + mat.type + ')' : '',
+        mat && mat.color ? 'base color: ' + mat.color : '',
+      ].filter(Boolean);
+      detail.innerHTML = lines.join('<br>');
+      detail.hidden = false;
+    }
+
+    function renderMaterials(data) {
+      const materials = data.materials || [];
+      const sig = materials.length + ':' + materials.map((m) => m.type + m.color + (m.textures || []).length).join(',');
+      if (sig === state.matSig) return;
+      state.matSig = sig;
+      const list = $('insp-materials');
+      const count = $('insp-mat-count');
+      if (count) count.textContent = materials.length + ' materials';
+      if (!materials.length) {
+        list.innerHTML = '<div class="mat-none">No materials in the active scene.</div>';
+        return;
+      }
+      list.innerHTML = materials
+        .map((m) => {
+          const tex = (m.textures || []).map((t) => t.slot + ' ' + t.width + '×' + t.height).join(' · ');
+          return '<div class="mat-row">' +
+            '<span class="mat-swatch" style="background:' + m.color + '" title="' + m.color + '"></span>' +
+            '<div class="mat-info"><div class="mat-name">' + escapeHtml(m.name || m.type) +
+            '<span class="mat-type">' + escapeHtml(m.type) + '</span></div>' +
+            (tex ? '<div class="mat-tex">' + escapeHtml(tex) + '</div>' : '') +
+            '</div></div>';
+        })
+        .join('');
+    }
+
+    function renderAnimation(data) {
+      const anim = data.animations;
+      const section = $('insp-anim-section');
+      const foot = $('inspector-foot');
+      if (!anim || !anim.count) {
+        if (section) section.hidden = true;
+        if (foot) foot.hidden = true;
+        state.anim = { count: 0, clips: [], active: 0, playing: true, time: 0, duration: 0 };
+        return;
+      }
+      if (section) section.hidden = false;
+      if (foot) foot.hidden = false;
+      state.anim = {
+        count: anim.count,
+        clips: anim.clips || [],
+        active: anim.active,
+        playing: anim.playing,
+        time: anim.time,
+        duration: anim.duration,
+      };
+      const count = $('insp-anim-count');
+      if (count) count.textContent = anim.count + ' clips';
+      const rows = [
+        ['clip', escapeHtml((anim.clips[anim.active] || {}).name || '—')],
+        ['state', anim.playing ? 'playing' : 'paused'],
+        ['time', anim.time.toFixed(2) + 's / ' + anim.duration.toFixed(2) + 's'],
+      ];
+      $('insp-anim').innerHTML = rows
+        .map(([label, value]) => '<div class="anim-row"><span>' + label + '</span><b>' + value + '</b></div>')
+        .join('');
+      // Clip selector (rebuild only when the clip list changes).
+      const clipSig = anim.clips.map((c) => c.name).join('|');
+      if (clipSig !== state.clipSig) {
+        state.clipSig = clipSig;
+        const select = $('anim-clip');
+        select.innerHTML = anim.clips
+          .map((c, i) => '<option value="' + i + '">' + escapeHtml(c.name) + ' (' + c.duration.toFixed(2) + 's)</option>')
+          .join('');
+        select.value = String(anim.active);
+      } else if ($('anim-clip').value !== String(anim.active)) {
+        $('anim-clip').value = String(anim.active);
+      }
+      // Scrubber (skip while the user is dragging it).
+      const scrub = $('anim-scrub');
+      scrub.max = String(Math.max(0.001, anim.duration));
+      if (!state.scrubbing) scrub.value = String(anim.time);
+      $('anim-time').textContent = anim.time.toFixed(2) + ' / ' + anim.duration.toFixed(2) + 's';
+      $('anim-play').textContent = anim.playing ? 'Pause' : 'Play';
+    }
+
+    function fmtNum(value) {
+      if (value >= 1e6) return (value / 1e6).toFixed(1) + 'M';
+      if (value >= 1e3) return (value / 1e3).toFixed(1) + 'k';
+      return String(value);
+    }
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // --- PNG export ---
+    async function exportPng() {
+      let shot;
+      try {
+        shot = await three.screenshot();
+      } catch (error) {
+        showStatus('PNG export failed: ' + error, true, true);
+        return;
+      }
+      if (!shot) {
+        showStatus('PNG export failed: readback returned null', true, true);
+        return;
+      }
+      const width = shot.width;
+      const height = shot.height;
+      const data = shot.data;
+      if (!width || !height || !data) {
+        showStatus('PNG export failed: empty frame', true, true);
+        return;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      const img = new ImageData(new Uint8ClampedArray(data), width, height);
+      ctx.putImageData(img, 0, 0);
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showStatus('PNG export failed: encode returned null', true, true);
+          return;
+        }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'three-rs-inspector.png';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        showStatus('PNG exported — ' + width + '×' + height, false, true);
+      }, 'image/png');
+    }
+
+    // --- wiring ---
+    document.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setMode(Number(btn.dataset.mode)));
+    });
+    $('inspector-toggle').addEventListener('click', toggleInspector);
+    $('inspector-close').addEventListener('click', closeInspector);
+    $('grid-toggle').addEventListener('click', toggleGrid);
+    $('orbit-toggle').addEventListener('click', toggleOrbit);
+    $('reset-view').addEventListener('click', () => three.reset_camera());
+    $('png-btn').addEventListener('click', exportPng);
+
+    $('anim-clip').addEventListener('change', (event) => {
+      three.set_active_clip(Number(event.target.value));
+      refreshInspector();
+    });
+    $('anim-play').addEventListener('click', () => {
+      three.set_animation_playing(!state.anim.playing);
+      refreshInspector();
+    });
+    $('anim-scrub').addEventListener('input', (event) => {
+      state.scrubbing = true;
+      three.set_animation_time(Number(event.target.value));
+      $('anim-time').textContent = Number(event.target.value).toFixed(2) + ' / ' + state.anim.duration.toFixed(2) + 's';
+    });
+    $('anim-scrub').addEventListener('change', () => {
+      state.scrubbing = false;
+      refreshInspector();
+    });
+
+    window.addEventListener('keydown', (event) => {
+      const tag = (event.target && event.target.tagName ? event.target.tagName : '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.repeat) return;
+      switch (event.key) {
+        case 'r': case 'R': three.reset_camera(); break;
+        case 'g': case 'G': toggleGrid(); break;
+        case 'i': case 'I': toggleInspector(); break;
+        case '1': case '2': case '3': case '4': case '5': setMode(Number(event.key) - 1); break;
+        case ' ':
+          if (state.anim.count) {
+            event.preventDefault();
+            three.set_animation_playing(!state.anim.playing);
+            refreshInspector();
+          }
+          break;
+        default: break;
+      }
+    });
+
+    // Sync the HUD mode label with the wasm state once the module is up.
+    // (Calling the exports before init() resolves throws — the wasm heap is
+    // not instantiated yet.)
+    init().then(() => {
+      setMode(Number(three.render_mode()) || 0);
+    }).catch((error) => {
       console.error('three-rs failed to start:', error);
       const detail = document.getElementById('fallback-detail');
       if (detail) detail.textContent = String(error);

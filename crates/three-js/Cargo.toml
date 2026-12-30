@@ -16,13 +16,16 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # Cross-platform engine deps (the source is `#![cfg(target_arch = "wasm32")]`,
 # so on native this is an empty stub and the native workspace gates stay green).
-three-math = { path = "../three-math", version = "0.6.0" }
-three-core = { path = "../three-core", version = "0.6.0" }
-three-geometries = { path = "../three-geometries", version = "0.6.0" }
-three-materials = { path = "../three-materials", version = "0.6.0" }
-three-lights = { path = "../three-lights", version = "0.6.0" }
-three-wgpu = { path = "../three-wgpu", version = "0.6.0" }
-three-loaders = { path = "../three-loaders", version = "0.6.0" }
+three-math = { path = "../three-math", version = "0.9.0" }
+three-core = { path = "../three-core", version = "0.9.0" }
+three-geometries = { path = "../three-geometries", version = "0.9.0" }
+three-materials = { path = "../three-materials", version = "0.9.0" }
+three-lights = { path = "../three-lights", version = "0.9.0" }
+three-animation = { path = "../three-animation", version = "0.9.0" }
+three-addons = { path = "../three-addons", version = "0.9.0" }
+three-tsl = { path = "../three-tsl", version = "0.9.0" }
+three-wgpu = { path = "../three-wgpu", version = "0.9.0" }
+three-loaders = { path = "../three-loaders", version = "0.9.0" }
 wgpu = { workspace = true }
 
 # Browser-only deps — built solely for wasm32.
@@ -40,6 +43,11 @@ web-sys = { workspace = true, features = [
     "PointerEvent",
     "WheelEvent",
     "Performance",
+    # TextureLoader URL async load (fetch -> Response -> ArrayBuffer).
+    "Response",
+    "Request",
+    "Headers",
+    "console",
 ] }
 
 [features]

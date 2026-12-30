@@ -792,3 +792,179 @@ scratch crate depending on the workspace crates) and `cargo run`. The headless
 variants need no display server; the windowed variant needs a GPU adapter
 (Vulkan / DX12 / Metal, or a software fallback). The TSL recipe is pure CPU —
 `validate_wgsl` runs naga in-process.
+
+---
+
+## Publishing
+
+The workspace publishes eleven crates to crates.io in dependency order, plus the
+`three-rs` npm package. The whole pipeline is driven by
+[`scripts/publish_crates.py`](./scripts/publish_crates.py) (Python 3.11+,
+standard library only, no third-party packages).
+
+### The publish set and the order
+
+| # | Crate | Directory | Internal dependencies |
+| ---: | --- | --- | --- |
+| 1 | `three-math` | `crates/three-math` | - |
+| 2 | `three-core` | `crates/three-core` | `three-math` |
+| 3 | `three-geometries` | `crates/three-geometries` | `three-math`, `three-core` |
+| 4 | `three-materials` | `crates/three-materials` | `three-math`, `three-core` |
+| 5 | `three-lights` | `crates/three-lights` | `three-math`, `three-core` |
+| 6 | `three-animation` | `crates/three-animation` | `three-math`, `three-core` |
+| 7 | `three-tsl` | `crates/three-tsl` | `three-math` |
+| 8 | `three-wgpu` | `crates/three-wgpu` | `three-math`, `three-core`, `three-geometries`, `three-materials`, `three-lights`, `three-tsl` |
+| 9 | `three-loaders` | `crates/three-loaders` | `three-math`, `three-core`, `three-geometries`, `three-materials`, `three-lights`, `three-animation`, `three-tsl` |
+| 10 | `three-addons` | `crates/three-addons` | the seven above plus `three-wgpu`, `three-loaders`, `three-cuda` |
+| 11 | `three-rs-engine` | `crates/three-rs` | all ten crates above |
+
+`three-wasm` and `three-js` are `publish = false` (they are `wasm-bindgen`
+output) and are skipped. `three-cuda` is an optional NVIDIA CUDA accelerator
+that is published out-of-band; the script verifies that a compatible version
+already exists on crates.io before publishing `three-addons`. Pass
+`--include-external` to publish it in the same topological run.
+
+The order is a topological sort of the internal path dependencies, with ties
+broken by the order of `[workspace.members]`. It is the same order as the
+`publish-crates` job in `.github/workflows/release.yml`, minus `three-cuda`.
+
+### Dry run
+
+```bash
+python scripts/publish_crates.py --dry-run
+```
+
+The dry run reads the workspace manifest and every crate manifest, validates the
+dependency graph and prints the resolved order, each crate's name, version and
+path, its internal dependencies and the exact `cargo publish` command it would
+run. It never contacts the registry and publishes nothing. Exit code 0 means the
+plan is valid; 1 means it is not.
+
+### Publish
+
+```bash
+python scripts/publish_crates.py --execute --yes
+```
+
+`--execute` requires the explicit `--yes` confirmation. For each crate in order
+the script:
+
+1. checks `https://crates.io/api/v1/crates/<name>/<version>` and skips the crate
+   when that version is already published (idempotent; a yanked version aborts
+   instead, because crates.io does not allow re-uploading a yanked version);
+2. runs `cargo publish -p <crate> --no-verify` from the workspace root;
+3. verifies that the version is visible on crates.io after the upload.
+
+The first failure stops the run with exit code 3 and the full `cargo publish`
+output. Re-running after a failure resumes where it stopped: crates that were
+already published are skipped.
+
+Useful flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `--yes` | required with `--execute` |
+| `--include-external` | also publish `three-cuda` in the same topological run |
+| `--allow-dirty` | pass `--allow-dirty` to `cargo publish` (the working tree must otherwise be clean) |
+| `--rate-limit wait\|abort` | HTTP 429 policy (default `wait`) |
+| `--max-rate-limit-wait SECONDS` | abort if the server asks to wait longer (default 300) |
+| `--max-rate-limit-attempts N` | maximum 429 retries per request (default 5) |
+| `--timeout SECONDS` | HTTP timeout (default 30) |
+| `--registry URL` | registry root (default `https://crates.io`) |
+| `--self-test` | run the internal unit tests and exit |
+
+Exit codes: 0 valid/success, 1 invalid plan or publish failure, 2 usage error.
+
+### What the script validates
+
+* every workspace member is at `[workspace.package] version` (read from the
+  manifest, never hardcoded);
+* every internal path dependency carries a version requirement that the target
+  crate's version satisfies (caret, tilde, exact, comparison, wildcard and
+  hyphen-range requirements are understood);
+* no published crate depends on a `publish = false` crate, or on a workspace
+  member that is neither in the publish set nor an external prerequisite;
+* every crate has the metadata `cargo publish` requires (`description` and
+  `license` or `license-file`);
+* the resolved order is a valid topological sort (Kahn's algorithm plus an
+  explicit edge-by-edge check; cycles are reported).
+
+### Secrets
+
+crates.io:
+
+* Create an API token at <https://crates.io/settings/tokens> with permission to
+  publish the `three-*` crates.
+* Either run `cargo login <token>` once (it stores the token in
+  `%USERPROFILE%\.cargo\credentials.toml`) or set the environment variable
+  `CARGO_REGISTRY_TOKEN=<token>` for the publish run.
+* The token is never written to the repository. `.github/workflows/release.yml`
+  reads it from the `CARGO_REGISTRY_TOKEN` repository secret.
+
+npm:
+
+* Create an automation token at <https://www.npmjs.com/access/tokens>.
+* Either run `npm login` in `packages/three-rs`, or set
+  `NPM_TOKEN=<token>` (and let `setup-node` write it to `.npmrc` as
+  `NODE_AUTH_TOKEN`) for the publish run.
+* `.github/workflows/release.yml` reads it from the `NPM_TOKEN` repository
+  secret.
+
+### Rate limits
+
+crates.io answers HTTP 429 when a client publishes too quickly. The script
+parses the retry delay from the `Retry-After` header (seconds or an HTTP date)
+or from the response body (`try again after <timestamp>` or `retry after N
+seconds`). With the default `--rate-limit wait` it sleeps for that long and
+retries, up to `--max-rate-limit-attempts`; if the server asks for more than
+`--max-rate-limit-wait` seconds it aborts with a clear message. Pass
+`--rate-limit abort` to abort on the first 429 instead. The same handling
+applies to the crates.io API checks and to a 429 returned by `cargo publish`
+itself.
+
+### Version bump workflow
+
+1. Bump `[workspace.package] version` in the root `Cargo.toml` (every crate
+   inherits it with `version.workspace = true`).
+2. Update the internal path dependency requirements: in this workspace they are
+   literal `version = "x.y.z"` strings, not `workspace = true`, so a version
+   bump must touch every internal dependency. The dry run validates this.
+3. Run `python scripts/publish_crates.py --dry-run` and fix any validation
+   error.
+4. Run `python scripts/publish_crates.py --execute --yes`.
+5. Tag and push. `.github/workflows/release.yml` publishes again (idempotently)
+   and publishes the npm package.
+
+### npm package (`packages/three-rs`)
+
+The npm package is `three-rs@0.9.0` (the version lives in
+`packages/three-rs/package.json`). It is a `wasm-bindgen` build of
+`crates/three-js`:
+
+```bash
+cd packages/three-rs
+npm pack --dry-run          # inspect the tarball
+npx tsc --noEmit            # typecheck the examples against pkg/*.d.ts
+npm publish --access public
+```
+
+Rebuild the wasm bridge before packing:
+
+```bash
+wasm-pack build crates/three-js --target bundler --release --no-opt --out-dir ../../packages/three-rs/pkg
+wasm-opt -Oz packages/three-rs/pkg/three_js_bg.wasm -o packages/three-rs/pkg/three_js_bg.wasm
+```
+
+> Note: `packages/three-rs/pkg/.gitignore` contains `*` (the wasm build is not
+> committed). npm's packer honours nested `.gitignore` files, so
+> `npm pack --dry-run` currently lists only `README.md`, `package.json` and the
+> four `examples/*.ts` files - `pkg/` (the `main` and `types` entry points) is
+> omitted. Add a `.npmignore` that overrides it, or force-include `pkg/`, before
+> publishing; `npm pack --dry-run` is the check for this.
+
+### CI
+
+`.github/workflows/release.yml` runs the same publish loop on a `v*` tag (or
+manually) with the `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` repository secrets.
+The local script is the verified, idempotent equivalent for publishing from a
+workstation.

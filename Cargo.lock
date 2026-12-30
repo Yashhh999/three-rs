@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "three-addons"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3127,7 +3127,7 @@ dependencies = [
 
 [[package]]
 name = "three-animation"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "three-core"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3162,7 +3162,7 @@ dependencies = [
 
 [[package]]
 name = "three-cuda"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "three-geometries"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3195,15 +3195,18 @@ dependencies = [
 
 [[package]]
 name = "three-js"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "js-sys",
+ "three-addons",
+ "three-animation",
  "three-core",
  "three-geometries",
  "three-lights",
  "three-loaders",
  "three-materials",
  "three-math",
+ "three-tsl",
  "three-wgpu",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3213,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "three-lights"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3228,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "three-loaders"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "draco-core",
@@ -3256,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "three-materials"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3274,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "three-math"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3287,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "three-rs-engine"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "three-addons",
  "three-animation",
@@ -3303,7 +3306,7 @@ dependencies = [
 
 [[package]]
 name = "three-tsl"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3318,10 +3321,12 @@ dependencies = [
 
 [[package]]
 name = "three-wasm"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
+ "bytemuck",
  "console_error_panic_hook",
  "js-sys",
+ "serde_json",
  "three-animation",
  "three-core",
  "three-geometries",
@@ -3339,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "three-wgpu"
-version = "0.6.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3897,6 +3902,7 @@ dependencies = [
  "wgpu-core-deps-apple 31.0.1",
  "wgpu-core-deps-emscripten 31.0.1",
  "wgpu-core-deps-linux-android-bsd",
+ "wgpu-core-deps-wasm",
  "wgpu-core-deps-windows",
  "wgpu-hal 31.0.1",
  "wgpu-naga-bridge",
@@ -3945,6 +3951,15 @@ name = "wgpu-core-deps-linux-android-bsd"
 version = "31.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6678f1b473c26671bcf09fe0e751e56e99a474292e5db391d4fbd459840c520b"
+dependencies = [
+ "wgpu-hal 31.0.1",
+]
+
+[[package]]
+name = "wgpu-core-deps-wasm"
+version = "31.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87cd8f624ff9d4f905655470cce53738d745f59d68ed8da1909ffbe4e4ae39d7"
 dependencies = [
  "wgpu-hal 31.0.1",
 ]

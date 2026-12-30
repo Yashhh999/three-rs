@@ -10,17 +10,16 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-three-math = { path = "../three-math", version = "0.6.0" }
-three-core = { path = "../three-core", version = "0.6.0" }
-three-geometries = { path = "../three-geometries", version = "0.6.0" }
-three-materials = { path = "../three-materials", version = "0.6.0" }
-three-lights = { path = "../three-lights", version = "0.6.0" }
-three-animation = { path = "../three-animation", version = "0.6.0" }
-three-tsl = { path = "../three-tsl", version = "0.6.0" }
+three-math = { path = "../three-math", version = "0.9.0" }
+three-core = { path = "../three-core", version = "0.9.0" }
+three-geometries = { path = "../three-geometries", version = "0.9.0" }
+three-materials = { path = "../three-materials", version = "0.9.0" }
+three-lights = { path = "../three-lights", version = "0.9.0" }
+three-animation = { path = "../three-animation", version = "0.9.0" }
+three-tsl = { path = "../three-tsl", version = "0.9.0" }
 gltf = { workspace = true }
 meshopt-pure = { workspace = true, optional = true }
 draco-core = { workspace = true, optional = true }
-image = { workspace = true }
 exr = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -31,6 +30,16 @@ png = { workspace = true }
 rayon = { workspace = true }
 log = { workspace = true }
 smallvec = { workspace = true }
+
+# `image` is split by target: native builds keep the full codec set
+# (TIFF/BMP/TGA/ICO/EXR/AVIF/WebP/GIF/...), while wasm32 only needs PNG + JPEG
+# (the browser decodes everything else via createImageBitmap). This keeps the
+# ravif/exr/tiff/webp/gif codecs out of the WASM bundle.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+image = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+image = { workspace = true, default-features = false, features = ["png", "jpeg"] }
 
 [features]
 # v0.5.0: modular format loaders. The glTF loader + the shared core (loader,

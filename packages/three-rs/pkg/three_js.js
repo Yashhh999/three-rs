@@ -5,5 +5,5 @@ import { __wbg_set_wasm } from "./three_js_bg.js";
 __wbg_set_wasm(wasm);
 wasm.__wbindgen_start();
 export {
-    BoxGeometry, DirectionalLight, GLTFLoader, InstancedMesh, Mesh, MeshStandardMaterial, OrbitControls, PerspectiveCamera, Raycaster, Scene, SphereGeometry, WebGPURenderer
+    AnimationAction, AnimationClip, AnimationMixer, BufferGeometry, CylinderGeometry, EffectComposer, GLTFLoader, InstancedMesh, Light, Material, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, OrbitControls, OutputPass, PerspectiveCamera, PlaneGeometry, PointLight, Raycaster, Scene, ShaderMaterial, SphereGeometry, SpotLight, Texture, TextureLoader, TorusGeometry, UnrealBloomPass, WebGPURenderer, AmbientLight, BoxGeometry, DirectionalLight, Group, HemisphereLight
 } from "./three_js_bg.js";

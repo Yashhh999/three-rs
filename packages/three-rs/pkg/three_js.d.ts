@@ -2,43 +2,359 @@
 /* eslint-disable */
 
 /**
- * A box geometry.
+ * A handle to one action inside an [`AnimationMixer`] (Three.js
+ * `AnimationAction`). Mutations write through to the mixer's authoritative
+ * copy.
  */
-export class BoxGeometry {
+export class AnimationAction {
+    private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Returns `true` when playback clamps on the last frame.
+     */
+    clamp_when_finished(): boolean;
+    /**
+     * Frees the action handle (the mixer keeps the authoritative copy until
+     * `dispose`).
+     */
+    dispose(): void;
+    /**
+     * Returns `true` when the action is enabled.
+     */
+    enabled(): boolean;
+    /**
+     * Starts a fade-in over `duration` seconds.
+     */
+    fade_in(duration: number): void;
+    /**
+     * Starts a fade-out over `duration` seconds.
+     */
+    fade_out(duration: number): void;
+    /**
+     * Returns `true` when the action is running.
+     */
+    is_running(): boolean;
+    /**
+     * Returns `true` when the action is scheduled on a mixer.
+     */
+    is_scheduled(): boolean;
+    /**
+     * The loop mode as a numeric constant.
+     */
+    loop_mode(): number;
+    /**
+     * Returns `true` when the action is paused.
+     */
+    paused(): boolean;
+    /**
+     * Starts the action.
+     */
+    play(): void;
+    /**
+     * The number of repetitions.
+     */
+    repetitions(): number;
+    /**
+     * Resets the action to its initial state.
+     */
+    reset(): void;
+    /**
+     * Sets whether playback pauses on the last frame.
+     */
+    set_clamp_when_finished(clamp: boolean): void;
+    /**
+     * Sets the effective time scale.
+     */
+    set_effective_time_scale(time_scale: number): void;
+    /**
+     * Sets the effective weight in `[0, 1]`.
+     */
+    set_effective_weight(weight: number): void;
+    /**
+     * Sets the enabled flag.
+     */
+    set_enabled(enabled: boolean): void;
+    /**
+     * Sets the loop mode (`2200` once, `2201` repeat, `2202` ping-pong).
+     */
+    set_loop(mode: number, repetitions: number): void;
+    /**
+     * Sets the paused flag.
+     */
+    set_paused(paused: boolean): void;
+    /**
+     * Sets the local action time.
+     */
+    set_time(time: number): void;
+    /**
+     * Stops the action.
+     */
+    stop(): void;
+    /**
+     * The local action time in seconds.
+     */
+    time(): number;
+    /**
+     * The effective time scale.
+     */
+    time_scale(): number;
+    /**
+     * The effective weight.
+     */
+    weight(): number;
+}
+
+/**
+ * A reusable set of keyframe tracks (Three.js `AnimationClip`).
+ */
+export class AnimationClip {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Appends a keyframe track. `value_size` is 1 (number), 3 (color/vector),
+     * 4 (quaternion) or any other vector width.
+     */
+    add_track(name: string, times: Float32Array, values: Float32Array, value_size: number): void;
+    /**
+     * Frees the clip.
+     */
+    dispose(): void;
+    /**
+     * The clip duration in seconds.
+     */
+    duration(): number;
+    /**
+     * The clip name.
+     */
+    name(): string;
+    /**
+     * Creates an empty clip with the given name.
+     */
+    constructor(name: string);
+    /**
+     * The number of tracks.
+     */
+    track_count(): number;
+    /**
+     * The clip UUID (hex string).
+     */
+    uuid(): string;
+}
+
+/**
+ * A player for animations on a scene object (Three.js `AnimationMixer`).
+ */
+export class AnimationMixer {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The number of actions ever created.
+     */
+    action_count(): number;
+    /**
+     * Returns (or creates) the action for `clip`, activated eagerly.
+     */
+    clip_action(clip: AnimationClip): AnimationAction;
+    /**
+     * Frees the mixer (actions are dropped with it).
+     */
+    dispose(): void;
+    /**
+     * Creates a mixer with a null root.
+     */
+    constructor();
+    /**
+     * Sets the global mixer to a specific time.
+     */
+    set_time(time: number): void;
+    /**
+     * Sets the global time scale.
+     */
+    set_time_scale(time_scale: number): void;
+    /**
+     * Deactivates all scheduled actions.
+     */
+    stop_all_action(): void;
+    /**
+     * The global mixer time in seconds.
+     */
+    time(): number;
+    /**
+     * The global time scale.
+     */
+    time_scale(): number;
+    /**
+     * Advances the global mixer time and updates the animation.
+     */
+    update(delta_time: number): void;
+    /**
+     * Creates a mixer rooted at an attached node (the property binding root).
+     */
+    static with_root(root: Object3D): AnimationMixer;
+}
+
+/**
+ * A custom buffer geometry: upload your own attributes and index buffers.
+ *
+ * ```ts
+ * const geo = new BufferGeometry();
+ * geo.set_attribute_f32("position", new Float32Array([...]), 3);
+ * geo.set_index_u32(new Uint32Array([0, 1, 2]));
+ * geo.compute_vertex_normals();
+ * ```
+ */
+export class BufferGeometry {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Adds a draw group (multi-material rendering).
+     */
+    add_group(start: number, count: number, material_index: number): void;
+    /**
+     * Centres the geometry on the origin.
+     */
+    center(): void;
+    /**
+     * Recomputes the bounding box.
+     */
+    compute_bounding_box(): void;
+    /**
+     * Recomputes the bounding sphere.
+     */
+    compute_bounding_sphere(): void;
+    /**
+     * Recomputes vertex normals from the position + index attributes.
+     */
+    compute_vertex_normals(): void;
     /**
      * Frees the geometry.
      */
     dispose(): void;
     /**
-     * Creates a box geometry (width, height, depth).
+     * The number of indices (0 when non-indexed).
      */
-    constructor(width: number, height: number, depth: number);
+    index_count(): number;
+    /**
+     * Creates an empty buffer geometry.
+     */
+    constructor();
+    /**
+     * Rotates the geometry around X by `angle` radians.
+     */
+    rotate_x(angle: number): void;
+    /**
+     * Scales the geometry.
+     */
+    scale(x: number, y: number, z: number): void;
+    /**
+     * Sets a `float32` vertex attribute (`item_size` components per vertex).
+     */
+    set_attribute_f32(name: string, data: Float32Array, item_size: number): void;
+    /**
+     * Sets a `uint16` vertex attribute.
+     */
+    set_attribute_u16(name: string, data: Uint16Array, item_size: number): void;
+    /**
+     * Sets a `uint32` vertex attribute.
+     */
+    set_attribute_u32(name: string, data: Uint32Array, item_size: number): void;
+    /**
+     * Sets the draw range (`count == u32::MAX` means "draw all").
+     */
+    set_draw_range(start: number, count: number): void;
+    /**
+     * Sets the index buffer from a `Uint16Array`.
+     */
+    set_index_u16(data: Uint16Array): void;
+    /**
+     * Sets the index buffer from a `Uint32Array` (u16/u32 chosen automatically).
+     */
+    set_index_u32(data: Uint32Array): void;
+    /**
+     * Translates the geometry by `(x, y, z)`.
+     */
+    translate(x: number, y: number, z: number): void;
+    /**
+     * The number of vertices.
+     */
+    vertex_count(): number;
 }
 
 /**
- * A directional light.
+ * A cylinder geometry along the Y axis (extends [`BufferGeometry`]).
  */
-export class DirectionalLight {
+export class CylinderGeometry extends BufferGeometry {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Frees the light's arena slot.
+     * Creates a cylinder (radiusTop, radiusBottom, height, radialSegments,
+     * heightSegments, openEnded, thetaStart, thetaLength).
+     *
+     * Every argument is optional (Three.js defaults: 1, 1, 1, 32, 1, false,
+     * 0, 2π).
+     */
+    constructor(radius_top?: number | null, radius_bottom?: number | null, height?: number | null, radial_segments?: number | null, height_segments?: number | null, open_ended?: boolean | null, theta_start?: number | null, theta_length?: number | null);
+}
+
+/**
+ * A post-processing chain: scene render pass + bloom + output
+ * (Three.js `EffectComposer`).
+ *
+ * ```ts
+ * const composer = new EffectComposer(renderer, scene, camera);
+ * composer.addBloomPass(0.8, 0.4, 0.85);
+ * composer.addOutputPass();
+ * renderer.renderComposed(scene, camera, composer, delta);
+ * ```
+ */
+export class EffectComposer {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Appends an Unreal bloom pass and returns its index.
+     */
+    add_bloom_pass(strength: number, radius: number, threshold: number): number;
+    /**
+     * Appends an output (tone mapping + colour space) pass and returns its index.
+     */
+    add_output_pass(): number;
+    /**
+     * Frees the composer GPU resources.
      */
     dispose(): void;
     /**
-     * Creates a directional light (`color` is `0xRRGGBB`, intensity ~1).
+     * Creates a composer for `renderer`, rendering `scene` with `camera`.
+     *
+     * The scene render pass is inserted at index 0; add bloom / output passes
+     * with [`EffectComposer::add_bloom_pass`] / [`EffectComposer::add_output_pass`].
      */
-    constructor(color: number, intensity: number);
+    constructor(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera);
     /**
-     * Enables/disables shadow casting.
+     * The number of passes in the chain.
      */
-    set_cast_shadow(cast: boolean): void;
+    pass_count(): number;
     /**
-     * Sets the light position.
+     * Removes the pass at `index`.
      */
-    set_position(x: number, y: number, z: number): void;
+    remove_pass(index: number): void;
+    /**
+     * Runs the pass chain (does not present; use
+     * `renderer.renderComposed` for a full frame).
+     */
+    render(delta: number): void;
+    /**
+     * Enables/disables the pass at `index`.
+     */
+    set_pass_enabled(index: number, enabled: boolean): void;
+    /**
+     * Sets the device pixel ratio and resizes.
+     */
+    set_pixel_ratio(pixel_ratio: number): void;
+    /**
+     * Resizes the ping-pong buffers and every pass.
+     */
+    set_size(width: number, height: number): void;
 }
 
 /**
@@ -69,46 +385,165 @@ export class InstancedMesh {
      */
     count(): number;
     /**
-     * Frees the instanced mesh's arena slot.
+     * Frees the instanced mesh's arena slot. A second call is a safe no-op.
      */
     dispose(): void;
     /**
-     * Creates an instanced mesh of `count` instances of `geometry`.
+     * Creates an instanced mesh of `count` instances of any geometry.
+     *
+     * Returns a `JsValue` error when `count * 16` does not fit in memory
+     * instead of aborting the WASM module.
      */
-    constructor(geometry: BoxGeometry, material: MeshStandardMaterial, count: number);
+    constructor(geometry: BufferGeometry, material: Material, count: number);
+    /**
+     * Returns `true` when shadow receiving is enabled.
+     */
+    receive_shadow(): boolean;
     /**
      * **Zero-bottleneck:** uploads all instance matrices from a single
      * `Float32Array` (16 floats per instance, column-major) in ONE copy.
+     *
+     * Returns a `JsValue` error for oversized arrays instead of panicking WASM
+     * memory; a trailing partial matrix is ignored by `count`.
      */
-    set_matrices_from_float32_array(data: Float32Array | number[]): void;
+    set_matrices_from_float32_array(data: Float32Array): void;
     /**
      * Positions the whole instanced field.
+     */
+    set_position(x: number, y: number, z: number): void;
+    /**
+     * Enables/disables shadow receiving (API parity).
+     */
+    set_receive_shadow(receive: boolean): void;
+    /**
+     * Rotates the instanced field (Euler radians).
+     */
+    set_rotation(x: number, y: number, z: number): void;
+    /**
+     * Sets a uniform scale.
+     */
+    set_scale(s: number): void;
+    /**
+     * Sets visibility.
+     */
+    set_visible(visible: boolean): void;
+}
+
+/**
+ * The light base class (Three.js `Light`).
+ *
+ * Holds the shared [`LightNode`]; the concrete lights extend it and add their
+ * typed parameters.
+ */
+export class Light {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Returns `true` when the light casts shadows.
+     */
+    cast_shadow(): boolean;
+    /**
+     * Frees the light's arena slot. A second call is a safe no-op.
+     */
+    dispose(): void;
+    /**
+     * Creates a default (white ambient) light.
+     */
+    constructor();
+    /**
+     * Enables/disables shadow casting.
+     */
+    set_cast_shadow(cast: boolean): void;
+    /**
+     * Sets the light colour (`0xRRGGBB`).
+     */
+    set_color(color: number): void;
+    /**
+     * Sets the light intensity.
+     */
+    set_intensity(intensity: number): void;
+    /**
+     * Sets the light position.
      */
     set_position(x: number, y: number, z: number): void;
 }
 
 /**
+ * The material base class (Three.js `Material`).
+ *
+ * Holds the concrete engine material; the subclasses (`MeshStandardMaterial`,
+ * `MeshBasicMaterial`, `MeshPhysicalMaterial`, `ShaderMaterial`) extend it and
+ * add their typed setters.
+ */
+export class Material {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Frees the material.
+     */
+    dispose(): void;
+    /**
+     * Creates a default (white standard) material.
+     */
+    constructor();
+    /**
+     * Binds a colour map (must be added to the scene first).
+     */
+    set_map(texture: Texture): void;
+    /**
+     * Sets opacity in `[0, 1]` (enables transparency when `< 1`).
+     */
+    set_opacity(opacity: number): void;
+    /**
+     * Sets wireframe rendering.
+     */
+    set_wireframe(wireframe: boolean): void;
+}
+
+/**
  * A mesh (geometry + material), added to a scene with `scene.add(mesh)`.
+ *
+ * The constructor accepts any [`BufferGeometry`] (including the procedural
+ * primitives, which extend it) and any [`Material`] (including
+ * `MeshStandardMaterial`, `MeshBasicMaterial`, `MeshPhysicalMaterial` and
+ * `ShaderMaterial`, which extend it).
  */
 export class Mesh {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Frees the mesh's arena slot.
+     * Frees the mesh's arena slot. A second call is a safe no-op.
      */
     dispose(): void;
     /**
-     * Creates a mesh from a geometry + material.
+     * Points the mesh at `(x, y, z)` in world space.
      */
-    constructor(geometry: BoxGeometry, material: MeshStandardMaterial);
+    look_at(x: number, y: number, z: number): void;
+    /**
+     * Creates a mesh from any geometry + material.
+     */
+    constructor(geometry: BufferGeometry, material: Material);
+    /**
+     * Returns `true` when shadow receiving is enabled.
+     */
+    receive_shadow(): boolean;
     /**
      * Sets the instance count (for instanced rendering).
      */
     set_instance_count(count: number): void;
     /**
+     * Sets the mesh name.
+     */
+    set_name(name: string): void;
+    /**
      * Positions the mesh at `(x, y, z)`.
      */
     set_position(x: number, y: number, z: number): void;
+    /**
+     * Enables/disables shadow receiving (API parity; the renderer applies
+     * shadows to every object).
+     */
+    set_receive_shadow(receive: boolean): void;
     /**
      * Rotates the mesh (Euler radians).
      */
@@ -117,18 +552,99 @@ export class Mesh {
      * Sets a uniform scale.
      */
     set_scale(s: number): void;
+    /**
+     * Sets a non-uniform scale.
+     */
+    set_scale_xyz(x: number, y: number, z: number): void;
+    /**
+     * Sets visibility.
+     */
+    set_visible(visible: boolean): void;
+    /**
+     * Returns `true` when the mesh is visible.
+     */
+    visible(): boolean;
 }
 
 /**
- * A standard PBR material.
+ * An unlit material (extends [`Material`], Three.js `MeshBasicMaterial`).
  */
-export class MeshStandardMaterial {
+export class MeshBasicMaterial extends Material {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Frees the material.
+     * Creates a basic material (`color` is `0xRRGGBB`).
      */
-    dispose(): void;
+    constructor(color: number);
+    /**
+     * Sets the colour (`0xRRGGBB`).
+     */
+    set_color(color: number): void;
+}
+
+/**
+ * A physically based material with clearcoat / transmission / sheen (extends
+ * [`Material`], Three.js `MeshPhysicalMaterial`).
+ */
+export class MeshPhysicalMaterial extends Material {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a physical material (`color` is `0xRRGGBB`).
+     */
+    constructor(color: number, roughness: number, metalness: number);
+    /**
+     * Sets the clearcoat layer intensity in `[0, 1]`.
+     */
+    set_clearcoat(clearcoat: number): void;
+    /**
+     * Sets the clearcoat roughness.
+     */
+    set_clearcoat_roughness(roughness: number): void;
+    /**
+     * Sets the colour (`0xRRGGBB`).
+     */
+    set_color(color: number): void;
+    /**
+     * Sets the emissive colour (`0xRRGGBB`).
+     */
+    set_emissive(color: number): void;
+    /**
+     * Sets the emissive intensity.
+     */
+    set_emissive_intensity(intensity: number): void;
+    /**
+     * Sets the index of refraction.
+     */
+    set_ior(ior: number): void;
+    /**
+     * Sets metalness in `[0, 1]`.
+     */
+    set_metalness(metalness: number): void;
+    /**
+     * Sets roughness in `[0, 1]`.
+     */
+    set_roughness(roughness: number): void;
+    /**
+     * Sets the sheen intensity in `[0, 1]`.
+     */
+    set_sheen(sheen: number): void;
+    /**
+     * Sets the volume thickness for transmission.
+     */
+    set_thickness(thickness: number): void;
+    /**
+     * Sets optical transmission in `[0, 1]` (glass).
+     */
+    set_transmission(transmission: number): void;
+}
+
+/**
+ * A standard PBR material (extends [`Material`]).
+ */
+export class MeshStandardMaterial extends Material {
+    free(): void;
+    [Symbol.dispose](): void;
     /**
      * Creates a material. `color` is `0xRRGGBB`, roughness/metalness in `[0,1]`.
      */
@@ -137,6 +653,115 @@ export class MeshStandardMaterial {
      * Sets the colour (`0xRRGGBB`).
      */
     set_color(color: number): void;
+    /**
+     * Sets the emissive colour (`0xRRGGBB`).
+     */
+    set_emissive(color: number): void;
+    /**
+     * Sets the emissive intensity.
+     */
+    set_emissive_intensity(intensity: number): void;
+    /**
+     * Sets metalness in `[0, 1]`.
+     */
+    set_metalness(metalness: number): void;
+    /**
+     * Sets roughness in `[0, 1]`.
+     */
+    set_roughness(roughness: number): void;
+}
+
+/**
+ * A plain scene-graph node (Three.js `Object3D`).
+ *
+ * The transform / hierarchy surface is shared with [`Group`] (which extends
+ * this class). Children that are not `Object3D`s (meshes, cameras, lights) are
+ * added with the typed `addMesh` / `addCamera` / `addLight` methods.
+ */
+export class Object3D {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Adds `child` (an `Object3D` or `Group`) as a child of this node.
+     */
+    add(child: Object3D): void;
+    /**
+     * Adds a [`crate::PerspectiveCamera`] as a child of this node.
+     */
+    add_camera(child: PerspectiveCamera): void;
+    /**
+     * Adds an [`crate::InstancedMesh`] as a child of this node.
+     */
+    add_instanced_mesh(child: InstancedMesh): void;
+    /**
+     * Adds a [`crate::Light`] (any light kind) as a child of this node.
+     */
+    add_light(child: Light): void;
+    /**
+     * Adds a [`crate::Mesh`] as a child of this node.
+     */
+    add_mesh(child: Mesh): void;
+    /**
+     * Returns the number of children.
+     */
+    child_count(): number;
+    /**
+     * Frees the node's arena slot. A second call is a safe no-op.
+     */
+    dispose(): void;
+    /**
+     * Points the node at `(x, y, z)` in world space.
+     */
+    look_at(x: number, y: number, z: number): void;
+    /**
+     * Returns the node name.
+     */
+    name(): string;
+    /**
+     * Creates an unattached node; add it with `scene.addObject(node)`.
+     */
+    constructor();
+    /**
+     * Removes this node from its parent (the subtree stays intact).
+     */
+    remove(): void;
+    /**
+     * Sets the node name (usable with `scene.getObjectByName`).
+     */
+    set_name(name: string): void;
+    /**
+     * Sets the local position.
+     */
+    set_position(x: number, y: number, z: number): void;
+    /**
+     * Sets the local Euler rotation (radians, XYZ order).
+     */
+    set_rotation(x: number, y: number, z: number): void;
+    /**
+     * Sets a non-uniform local scale.
+     */
+    set_scale(x: number, y: number, z: number): void;
+    /**
+     * Sets a uniform local scale.
+     */
+    set_scale_uniform(s: number): void;
+    /**
+     * Sets visibility.
+     */
+    set_visible(visible: boolean): void;
+    /**
+     * Visits this node and every descendant depth-first, calling `callback`
+     * with an `Object3D` view of each node (Three.js `traverse`).
+     */
+    traverse(callback: Function): void;
+    /**
+     * Returns `true` when the node is visible.
+     */
+    visible(): boolean;
+    /**
+     * Returns the world position as `[x, y, z]`.
+     */
+    world_position(): Float32Array;
 }
 
 /**
@@ -168,13 +793,43 @@ export class OrbitControls {
 }
 
 /**
+ * An output pass (Three.js `OutputPass`): tone mapping + colour-space
+ * conversion, usually the last pass in the chain.
+ */
+export class OutputPass {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Frees the pass.
+     */
+    dispose(): void;
+    /**
+     * Creates an output pass (no tone mapping, sRGB output, exposure 1).
+     */
+    constructor();
+    /**
+     * Sets the tone-mapping exposure multiplier.
+     */
+    set_exposure(exposure: number): void;
+    /**
+     * Sets the output colour space (`true` = sRGB, `false` = linear).
+     */
+    set_output_color_space(srgb: boolean): void;
+    /**
+     * Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+     * `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+     */
+    set_tone_mapping(mode: number): void;
+}
+
+/**
  * A perspective camera.
  */
 export class PerspectiveCamera {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Frees the camera's arena slot.
+     * Frees the camera's arena slot. A second call is a safe no-op.
      */
     dispose(): void;
     /**
@@ -212,6 +867,40 @@ export class PerspectiveCamera {
 }
 
 /**
+ * A plane geometry facing +Z (extends [`BufferGeometry`]).
+ */
+export class PlaneGeometry extends BufferGeometry {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a plane geometry (width, height, width/height segments).
+     *
+     * Segment counts default to `1` (Three.js parity).
+     */
+    constructor(width: number, height: number, width_segments?: number | null, height_segments?: number | null);
+}
+
+/**
+ * A point light (radiates in all directions from a position).
+ */
+export class PointLight extends Light {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a point light (`color` is `0xRRGGBB`, intensity ~1).
+     */
+    constructor(color: number, intensity: number, distance: number, decay: number);
+    /**
+     * Sets the decay exponent.
+     */
+    set_decay(decay: number): void;
+    /**
+     * Sets the distance falloff (0 = no cutoff).
+     */
+    set_distance(distance: number): void;
+}
+
+/**
  * A raycaster with batched BVH intersection.
  */
 export class Raycaster {
@@ -225,12 +914,15 @@ export class Raycaster {
      * **Zero-bottleneck:** casts `origins.length/3` rays (origins + directions,
      * flat `xyz`) against the scene's BVH and returns one nearest-hit distance
      * per ray (`-1` = no hit), in a single WASM call.
+     *
+     * Returns a `JsValue` error for oversized `Float32Array` inputs instead of
+     * panicking WASM memory.
      */
-    intersect_batch(origins: Float32Array | number[], dirs: Float32Array | number[]): Float32Array;
+    intersect_batch(origins: Float32Array, dirs: Float32Array): Float32Array;
     /**
      * Single-ray convenience: returns the nearest hit distance or `-1`.
      */
-    intersect_ray(origin: Float32Array | number[], dir: Float32Array | number[]): number;
+    intersect_ray(origin: Float32Array, dir: Float32Array): number;
     /**
      * Creates a raycaster for `scene`.
      */
@@ -246,31 +938,52 @@ export class Scene {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
+     */
+    add(mesh: Mesh): void;
+    /**
      * Adds a [`PerspectiveCamera`].
      */
     add_camera(camera: PerspectiveCamera): void;
     /**
-     * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
+     * Adds a [`Group`] node to the scene root.
      */
-    add(mesh: Mesh): void;
+    add_group(group: Group): void;
     /**
      * Adds an [`InstancedMesh`].
      */
     add_instanced(mesh: InstancedMesh): void;
     /**
-     * Adds a [`DirectionalLight`].
+     * Adds a [`Light`] (any light kind) to the scene.
      */
-    add_light(light: DirectionalLight): void;
+    add_light(light: Light): void;
+    /**
+     * Adds an [`Object3D`] node to the scene root.
+     */
+    add_object(object: Object3D): void;
+    /**
+     * Adds a [`Texture`] to the scene's texture arena so materials can bind it.
+     */
+    add_texture(texture: Texture): void;
     /**
      * Creates a camera positioned to view the scene (a convenience).
      */
     create_camera(fov: number, aspect: number, near: number, far: number): PerspectiveCamera;
     /**
-     * Frees the whole scene graph (all arena slots).
+     * Creates and attaches an empty [`Group`] (convenience).
+     */
+    create_group(): Group;
+    /**
+     * Frees the whole scene graph (all arena slots) and invalidates wrappers.
      */
     dispose(): void;
     /**
-     * Number of meshes currently in the scene.
+     * Returns the first object in the scene whose name matches
+     * (`getObjectByName`), or `null`.
+     */
+    get_object_by_name(name: string): Object3D | undefined;
+    /**
+     * Number of live meshes currently in the scene.
      */
     mesh_count(): number;
     /**
@@ -278,25 +991,244 @@ export class Scene {
      */
     constructor();
     /**
+     * Number of objects currently in the scene graph.
+     */
+    object_count(): number;
+    /**
      * Sets the background colour (`0xRRGGBB`).
      */
     set_background(hex: number): void;
+    /**
+     * Sets linear fog (`color` is `0xRRGGBB`, near/far distances).
+     */
+    set_fog(hex: number, near: number, far: number): void;
+    /**
+     * Visits every object in the scene depth-first, calling `callback` with an
+     * `Object3D` view of each node.
+     */
+    traverse(callback: Function): void;
 }
 
 /**
- * A sphere geometry.
+ * A custom-shader material (extends [`Material`], Three.js `ShaderMaterial`).
+ *
+ * Shaders are **WGSL** source strings (the engine has no GLSL frontend);
+ * `projectionMatrix` / `modelViewMatrix` are prepended automatically.
  */
-export class SphereGeometry {
+export class ShaderMaterial extends Material {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Frees the geometry.
+     * Creates a shader material from WGSL vertex + fragment sources.
      */
-    dispose(): void;
+    constructor(vertex_shader: string, fragment_shader: string);
+    /**
+     * Adds (or replaces) a `#define` directive.
+     */
+    set_define(name: string, value: string): void;
+    /**
+     * Replaces the fragment shader source.
+     */
+    set_fragment_shader(source: string): void;
+    /**
+     * Sets a `bool` uniform.
+     */
+    set_uniform_bool(name: string, value: boolean): void;
+    /**
+     * Sets a colour uniform (`0xRRGGBB`).
+     */
+    set_uniform_color(name: string, color: number): void;
+    /**
+     * Sets a `float` uniform (creating it when absent).
+     */
+    set_uniform_float(name: string, value: number): void;
+    /**
+     * Sets an `int` uniform.
+     */
+    set_uniform_int(name: string, value: number): void;
+    /**
+     * Sets a `mat4` uniform from 16 column-major floats.
+     */
+    set_uniform_mat4(name: string, data: Float32Array): void;
+    /**
+     * Sets a `vec3` uniform.
+     */
+    set_uniform_vec3(name: string, x: number, y: number, z: number): void;
+    /**
+     * Sets a `vec4` uniform.
+     */
+    set_uniform_vec4(name: string, x: number, y: number, z: number, w: number): void;
+    /**
+     * Replaces the vertex shader source.
+     */
+    set_vertex_shader(source: string): void;
+}
+
+/**
+ * A sphere geometry (extends [`BufferGeometry`]).
+ */
+export class SphereGeometry extends BufferGeometry {
+    free(): void;
+    [Symbol.dispose](): void;
     /**
      * Creates a sphere geometry (radius, width/height segments).
      */
     constructor(radius: number, width_segments: number, height_segments: number);
+}
+
+/**
+ * A spotlight (a directional cone from a position).
+ */
+export class SpotLight extends Light {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a spotlight (`color` is `0xRRGGBB`, intensity ~1,
+     * `angle` in radians, `penumbra` in `[0, 1]`).
+     */
+    constructor(color: number, intensity: number, angle: number, penumbra: number, distance: number, decay: number);
+    /**
+     * Sets the cone half-angle in radians.
+     */
+    set_angle(angle: number): void;
+    /**
+     * Sets the decay exponent.
+     */
+    set_decay(decay: number): void;
+    /**
+     * Sets the distance falloff (0 = no cutoff).
+     */
+    set_distance(distance: number): void;
+    /**
+     * Sets the edge softness in `[0, 1]`.
+     */
+    set_penumbra(penumbra: number): void;
+}
+
+/**
+ * A GPU texture resource. Add it to a scene with `scene.addTexture(texture)`
+ * before binding it to a material.
+ */
+export class Texture {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Frees the texture (and detaches it from its scene).
+     */
+    dispose(): void;
+    /**
+     * Returns the texture name.
+     */
+    name(): string;
+    /**
+     * Creates an empty texture (no pixel data).
+     */
+    constructor();
+    /**
+     * Marks the texture as sRGB (colour maps) or linear (data maps).
+     */
+    set_color_space(srgb: boolean): void;
+    /**
+     * Sets the vertical flip flag.
+     */
+    set_flip_y(flip: boolean): void;
+    /**
+     * Sets the texture name.
+     */
+    set_name(name: string): void;
+    /**
+     * Flags the texture for re-upload (call after mutating pixel data).
+     */
+    set_needs_update(): void;
+    /**
+     * Sets the UV offset.
+     */
+    set_offset(x: number, y: number): void;
+    /**
+     * Sets the repeat factors.
+     */
+    set_repeat(x: number, y: number): void;
+    /**
+     * Sets the UV rotation in radians.
+     */
+    set_rotation(angle: number): void;
+    /**
+     * Sets clamp-to-edge wrapping on both axes.
+     */
+    set_wrap_clamp(): void;
+    /**
+     * Sets repeat wrapping on both axes.
+     */
+    set_wrap_repeat(): void;
+}
+
+/**
+ * Loads image bytes / URLs into [`Texture`] resources (Three.js `TextureLoader`).
+ */
+export class TextureLoader {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Frees the loader.
+     */
+    dispose(): void;
+    /**
+     * Decodes image bytes (PNG / JPEG / ...) into a texture.
+     */
+    load_from_bytes(data: Uint8Array | number[]): Texture;
+    /**
+     * Fetches `url` and decodes it into a texture (async).
+     */
+    load_from_url(url: string): Promise<Texture>;
+    /**
+     * Creates a texture loader.
+     */
+    constructor();
+}
+
+/**
+ * A torus geometry (extends [`BufferGeometry`]).
+ */
+export class TorusGeometry extends BufferGeometry {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a torus (radius, tube, radialSegments, tubularSegments, arc).
+     *
+     * Every argument is optional (Three.js defaults: 1, 0.4, 12, 48, 2π).
+     */
+    constructor(radius?: number | null, tube?: number | null, radial_segments?: number | null, tubular_segments?: number | null, arc?: number | null);
+}
+
+/**
+ * A bloom pass (Three.js `UnrealBloomPass`). Add it to an
+ * [`EffectComposer`] with `composer.addPass(pass)` or use
+ * `composer.addBloomPass(...)`.
+ */
+export class UnrealBloomPass {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Frees the pass.
+     */
+    dispose(): void;
+    /**
+     * Creates a bloom pass (`strength` ~1, `radius` in `[0, 1]`,
+     * `threshold` is the luminance cutoff).
+     */
+    constructor(strength: number, radius: number, threshold: number);
+    /**
+     * Sets the bloom radius in `[0, 1]`.
+     */
+    set_radius(radius: number): void;
+    /**
+     * Sets the bloom strength.
+     */
+    set_strength(strength: number): void;
+    /**
+     * Sets the luminance threshold.
+     */
+    set_threshold(threshold: number): void;
 }
 
 /**
@@ -323,15 +1255,106 @@ export class WebGPURenderer {
      */
     constructor();
     /**
+     * Presents the current offscreen render target to the canvas (pair with
+     * `composer.render(delta)` for manual post-processing loops).
+     */
+    present(): void;
+    /**
      * Renders `scene` with `camera` and presents to the canvas.
      */
     render(scene: Scene, camera: PerspectiveCamera): void;
+    /**
+     * Renders `scene` through `composer` (post-processing) and presents the
+     * composed frame to the canvas.
+     */
+    render_composed(scene: Scene, camera: PerspectiveCamera, composer: EffectComposer, delta: number): void;
+    /**
+     * Sets the clear colour (`0xRRGGBB`) and alpha.
+     */
+    set_clear_color(hex: number, alpha: number): void;
+    /**
+     * Sets the output colour space (`true` = sRGB, `false` = linear).
+     */
+    set_output_color_space(srgb: boolean): void;
     /**
      * Resizes the drawing buffer (call on window resize).
      */
     set_size(width: number, height: number): void;
     /**
+     * Sets the tone-mapping operator (`0` none, `1` linear, `2` Reinhard,
+     * `3` Cineon, `4` ACES filmic, `6` AgX, `7` Neutral).
+     */
+    set_tone_mapping(mode: number): void;
+    /**
+     * Sets the tone-mapping exposure multiplier.
+     */
+    set_tone_mapping_exposure(exposure: number): void;
+    /**
      * The drawing-buffer width.
      */
     width(): number;
+}
+
+/**
+ * An ambient light (uniform, unlit fill).
+ */
+export class AmbientLight extends Light {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates an ambient light (`color` is `0xRRGGBB`, intensity ~1).
+     */
+    constructor(color: number, intensity: number);
+}
+
+/**
+ * A box geometry (extends [`BufferGeometry`]).
+ */
+export class BoxGeometry extends BufferGeometry {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a box geometry (width, height, depth).
+     */
+    constructor(width: number, height: number, depth: number);
+}
+
+/**
+ * A directional light (parallel rays from a direction).
+ */
+export class DirectionalLight extends Light {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a directional light (`color` is `0xRRGGBB`, intensity ~1).
+     */
+    constructor(color: number, intensity: number);
+}
+
+/**
+ * A grouping node (Three.js `Group`, extends [`Object3D`]).
+ */
+export class Group extends Object3D {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates an unattached group; add it with `scene.addGroup(group)`.
+     */
+    constructor();
+}
+
+/**
+ * A hemisphere light (sky / ground gradient).
+ */
+export class HemisphereLight extends Light {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Creates a hemisphere light (`sky_color` / `ground_color` are `0xRRGGBB`).
+     */
+    constructor(sky_color: number, ground_color: number, intensity: number);
+    /**
+     * Sets the ground colour (`0xRRGGBB`).
+     */
+    set_ground_color(color: number): void;
 }
