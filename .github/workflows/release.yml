@@ -39,7 +39,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           set -e
-          for crate in three-math three-core three-geometries three-materials three-lights three-animation three-tsl three-cuda three-wgpu three-loaders three-addons three-rs; do
+          for crate in three-math three-core three-geometries three-materials three-lights three-animation three-tsl three-cuda three-wgpu three-loaders three-addons three-rs-engine; do
             echo "::group::Publishing $crate"
             cargo publish -p "$crate" --no-verify
             echo "::endgroup::"

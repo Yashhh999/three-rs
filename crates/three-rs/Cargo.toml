@@ -1,5 +1,5 @@
 [package]
-name = "three-rs"
+name = "three-rs-engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
