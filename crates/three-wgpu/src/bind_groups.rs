@@ -1003,20 +1003,23 @@ impl ObjectUniform {
     pub const SIZE: usize = 224;
 }
 
-/// CPU mirror of the WGSL `MaterialUniform` struct (CONTRACTS.md §9.4).
+/// CPU mirror of the WGSL `MaterialUniform` struct.
 ///
 /// ```wgsl
 /// struct MaterialUniform {
-///   color: vec4<f32>,               // 16
-///   emissive: vec4<f32>,            // 16
-///   roughness_metalness: vec2<f32>, // 8
-///   opacity_alpha_test: vec2<f32>,  // 8
-///   _pad: vec2<f32>,                // 8
-///   // + 8 bytes of WGSL alignment rounding => 64 bytes
+///   color: vec4<f32>,               // 16  rgb = base colour, a = opacity
+///   emissive: vec4<f32>,            // 16  rgb = emissive radiance (already * intensity)
+///   roughness_metalness: vec2<f32>, // 8   x = roughness, y = metalness
+///   opacity_alpha_test: vec2<f32>,  // 8   x = opacity, y = alpha test
+///   shading: vec4<f32>,             // 16  x = unlit flag, y = env map intensity, z/w = 0
+///   // => 64 bytes
 /// }
 /// ```
 ///
-/// See [`CameraUniform`] for the contract-size discrepancy.
+/// The metallic-roughness shading parameters replace the historical
+/// `_pad` / `pad2` fields (CONTRACTS.md §9.4); the 64-byte size and 16-byte
+/// alignment are unchanged. See [`CameraUniform`] for the contract-size
+/// discrepancy on the other uniforms.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MaterialUniform {
@@ -1028,11 +1031,9 @@ pub struct MaterialUniform {
     pub roughness_metalness: Vector2,
     /// `opacity_alpha_test` — opacity (x) and alpha test (y).
     pub opacity_alpha_test: Vector2,
-    /// `_pad` — the contract's explicit padding (48..56).
-    pub pad: Vector2,
-    /// `pad2` — WGSL alignment rounding (56..64). Not in the contract's field
-    /// list; required because 56 is not a multiple of 16.
-    pub pad2: Vector2,
+    /// `shading` — x = unlit flag (1 = `MeshBasicMaterial`), y = environment
+    /// map intensity, z/w reserved (0).
+    pub shading: Vector4,
 }
 
 impl MaterialUniform {
@@ -1677,7 +1678,7 @@ struct MaterialUniform {
     emissive: vec4<f32>,
     roughness_metalness: vec2<f32>,
     opacity_alpha_test: vec2<f32>,
-    _pad: vec2<f32>,
+    shading: vec4<f32>,
 }
 ";
         let module = naga::front::wgsl::parse_str(source).expect("parse §9.4 structs");
@@ -1741,7 +1742,7 @@ struct MaterialUniform {
         assert_eq!(bytemuck::offset_of!(ObjectUniform, pad), 208);
         assert_eq!(bytemuck::offset_of!(ObjectUniform, pad2), 216);
 
-        // MaterialUniform: color@0, emissive@16, roughness_metalness@32, opacity_alpha_test@40, pad@48, pad2@56.
+        // MaterialUniform: color@0, emissive@16, roughness_metalness@32, opacity_alpha_test@40, shading@48.
         assert_eq!(bytemuck::offset_of!(MaterialUniform, color), 0);
         assert_eq!(bytemuck::offset_of!(MaterialUniform, emissive), 16);
         assert_eq!(
@@ -1752,8 +1753,7 @@ struct MaterialUniform {
             bytemuck::offset_of!(MaterialUniform, opacity_alpha_test),
             40
         );
-        assert_eq!(bytemuck::offset_of!(MaterialUniform, pad), 48);
-        assert_eq!(bytemuck::offset_of!(MaterialUniform, pad2), 56);
+        assert_eq!(bytemuck::offset_of!(MaterialUniform, shading), 48);
     }
 
     #[test]
@@ -1794,7 +1794,7 @@ struct MaterialUniform {
         let material = MaterialUniform::default();
         assert_eq!(material.color, Vector4::default());
         assert_eq!(material.emissive, Vector4::default());
-        assert_eq!(material.pad2, Vector2::default());
+        assert_eq!(material.shading, Vector4::default());
     }
 
     #[test]
