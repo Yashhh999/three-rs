@@ -1193,6 +1193,14 @@ pub struct WebGpuRenderer {
     profile_render: bool,
     /// Number of draw calls recorded in the current frame (profiling only).
     draw_call_count: u32,
+    /// Per-phase millisecond breakdown of the last rendered frame
+    /// (build, stage, shadow, pass_encode, finish, submit, total), for the
+    /// JS-exposed profiler. Zero when profiling is off.
+    last_profile_ms: [f64; 7],
+    /// Number of wgpu render-pass calls issued in the last frame (profiling
+    /// only): set_pipeline + set_bind_group + set_vertex_buffer +
+    /// set_index_buffer + draw*.
+    draw_path_calls: u32,
     // --- HDR output (tone mapping) state ---
     hdr_target: Option<RenderTarget>,
     hdr_pipeline: Option<RenderPipeline>,
@@ -1569,6 +1577,8 @@ impl WebGpuRenderer {
             disposed: false,
             profile_render: false,
             draw_call_count: 0,
+            last_profile_ms: [0.0; 7],
+            draw_path_calls: 0,
             tone_mapping: ToneMappingMode::None,
             tone_mapping_exposure: 1.0,
             output_color_space: ColorSpace::Srgb,
@@ -1745,6 +1755,7 @@ impl WebGpuRenderer {
         let prof = self.profile_render;
         let t_start = Instant::now();
         self.draw_call_count = 0;
+        self.draw_path_calls = 0;
         if self.disposed {
             return Err(RendererError::InvalidState(
                 "renderer has been disposed".to_string(),
@@ -1968,16 +1979,17 @@ impl WebGpuRenderer {
 
         if prof {
             let ms = |a: Instant, b: Instant| a.duration_since(b).as_secs_f64() * 1000.0;
+            let build = ms(t_build, t_start);
+            let stage = ms(t_stage, t_build);
+            let shadow = ms(t_shadow, t_stage);
+            let pass_encode = ms(t_main, t_shadow);
+            let finish = ms(t_finish, t_main);
+            let submit = ms(t_submit, t_finish);
+            let total = ms(t_submit, t_start);
+            self.last_profile_ms = [build, stage, shadow, pass_encode, finish, submit, total];
             eprintln!(
-                "[profile] items={total_slots} draws={} build={:.3} stage={:.3} shadow={:.3} pass_encode={:.3} finish={:.3} submit={:.3} total={:.3} ms",
-                self.draw_call_count,
-                ms(t_build, t_start),
-                ms(t_stage, t_build),
-                ms(t_shadow, t_stage),
-                ms(t_main, t_shadow),
-                ms(t_finish, t_main),
-                ms(t_submit, t_finish),
-                ms(t_submit, t_start)
+                "[profile] items={total_slots} draws={} build={build:.3} stage={stage:.3} shadow={shadow:.3} pass_encode={pass_encode:.3} finish={finish:.3} submit={submit:.3} total={total:.3} ms",
+                self.draw_call_count
             );
         }
 
@@ -2538,6 +2550,21 @@ impl WebGpuRenderer {
     /// printed to stderr on every `render()` call).
     pub fn set_profile_render(&mut self, enabled: bool) {
         self.profile_render = enabled;
+    }
+
+    /// Returns the per-phase millisecond breakdown of the last rendered frame
+    /// (`build, stage, shadow, pass_encode, finish, submit, total`). All zero
+    /// unless [`WebGpuRenderer::set_profile_render`] was enabled for that frame.
+    #[must_use]
+    pub const fn last_profile_ms(&self) -> [f64; 7] {
+        self.last_profile_ms
+    }
+
+    /// Returns the number of wgpu render-pass calls issued in the last frame
+    /// (profiling only).
+    #[must_use]
+    pub const fn draw_path_calls(&self) -> u32 {
+        self.draw_path_calls
     }
 
     /// Returns the adapter name, backend, device type and driver version —
@@ -4213,6 +4240,7 @@ impl WebGpuRenderer {
                 } else {
                     render_pass.draw(plan.start..end, instances);
                 }
+                self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
             }
             self.draw_call_count = self.draw_call_count.wrapping_add(1);
         }
@@ -4337,12 +4365,16 @@ impl WebGpuRenderer {
         // pipeline, so the storage pipeline is only selected via `use_storage`.
         let texture_group = if use_storage { 2 } else { 1 };
         render_pass.set_pipeline(&pipeline);
+        self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
         self.set_uniform_bind_group(render_pass, uniform_slot)?;
         let texture_bind_group = self.base_color_bind_group(&scene.world, mesh.material)?;
         render_pass.set_bind_group(texture_group, &texture_bind_group, &[]);
+        self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
         render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+        self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
         if let Some(index_buffer) = gpu.index_buffer.clone() {
             render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
+            self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
         }
         self.bind_morph_vertex_buffer(render_pass, gpu.morph_buffer.as_ref(), gpu.vertex_count)?;
 
@@ -4367,6 +4399,7 @@ impl WebGpuRenderer {
             } else {
                 render_pass.draw(start..start.saturating_add(count), 0..item.instance_count);
             }
+            self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
             self.draw_call_count += 1;
         } else if gpu.index_buffer.is_some() {
             // Legacy: singletons draw once; when storage is unavailable an
@@ -4374,11 +4407,13 @@ impl WebGpuRenderer {
             for _ in 0..item.instance_count {
                 render_pass.draw_indexed(start..start.saturating_add(count), 0, 0..1);
             }
+            self.draw_path_calls = self.draw_path_calls.wrapping_add(item.instance_count);
             self.draw_call_count += item.instance_count;
         } else {
             for _ in 0..item.instance_count {
                 render_pass.draw(start..start.saturating_add(count), 0..1);
             }
+            self.draw_path_calls = self.draw_path_calls.wrapping_add(item.instance_count);
             self.draw_call_count += item.instance_count;
         }
 
@@ -5134,6 +5169,7 @@ impl WebGpuRenderer {
                 render_pass.set_vertex_buffer(1, buffer.slice(..));
             }
         }
+        self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
         Ok(())
     }
 

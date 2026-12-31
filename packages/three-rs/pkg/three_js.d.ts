@@ -1357,6 +1357,11 @@ export class WebGPURenderer {
      */
     dispose(): void;
     /**
+     * Returns the number of wgpu render-pass calls issued in the last frame
+     * (profiling only).
+     */
+    draw_path_calls(): number;
+    /**
      * The drawing-buffer height.
      */
     height(): number;
@@ -1370,6 +1375,12 @@ export class WebGPURenderer {
      * the renderer. Must be awaited before `render`.
      */
     init(canvas: HTMLCanvasElement): Promise<void>;
+    /**
+     * Returns the per-phase millisecond breakdown of the last rendered frame
+     * (`[build, stage, shadow, pass_encode, finish, submit, total]`). All
+     * zero unless profiling was enabled for that frame.
+     */
+    last_profile_ms(): Array<any>;
     /**
      * Creates a renderer (call `await init(canvas)` before rendering).
      */
@@ -1414,6 +1425,11 @@ export class WebGPURenderer {
      * Sets the output colour space (`true` = sRGB, `false` = linear).
      */
     set_output_color_space(srgb: boolean): void;
+    /**
+     * Enables/disables per-frame profiling (prints `[profile] ...` timing
+     * lines to the console). Diagnostic helper.
+     */
+    set_profile_render(enabled: boolean): void;
     /**
      * Enables/disables the shadow pass (Three.js `renderer.shadowMap.enabled`).
      */

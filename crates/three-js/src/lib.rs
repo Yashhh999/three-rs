@@ -1056,6 +1056,33 @@ impl WebGPURenderer {
         obj.into()
     }
 
+    /// Enables/disables per-frame profiling (prints `[profile] ...` timing
+    /// lines to the console). Diagnostic helper.
+    pub fn set_profile_render(&mut self, enabled: bool) {
+        if let Some(renderer) = self.inner.as_mut() {
+            renderer.set_profile_render(enabled);
+        }
+    }
+
+    /// Returns the per-phase millisecond breakdown of the last rendered frame
+    /// (`[build, stage, shadow, pass_encode, finish, submit, total]`). All
+    /// zero unless profiling was enabled for that frame.
+    pub fn last_profile_ms(&self) -> js_sys::Array {
+        let arr = js_sys::Array::new();
+        if let Some(renderer) = &self.inner {
+            for value in renderer.last_profile_ms() {
+                arr.push(&JsValue::from_f64(value));
+            }
+        }
+        arr
+    }
+
+    /// Returns the number of wgpu render-pass calls issued in the last frame
+    /// (profiling only).
+    pub fn draw_path_calls(&self) -> u32 {
+        self.inner.as_ref().map_or(0, |renderer| renderer.draw_path_calls())
+    }
+
     /// Reads back the framebuffer as RGBA8 — forces a GPU sync (Three.js
     /// `readRenderTargetPixels` parity). Use for screenshots and benchmarks.
     ///
