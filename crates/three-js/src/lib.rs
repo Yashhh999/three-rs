@@ -1000,15 +1000,39 @@ impl WebGPURenderer {
 
     /// Reads back the framebuffer as RGBA8 — forces a GPU sync (Three.js
     /// `readRenderTargetPixels` parity). Use for screenshots and benchmarks.
+    ///
+    /// **Wasm:** the synchronous readback deadlocks the single-threaded wasm
+    /// main thread (blocking `device.poll`), so this method returns an error
+    /// on wasm. Use [`WebGPURenderer::read_pixels_async`] instead.
     pub fn read_pixels(&mut self) -> Result<js_sys::Uint8Array, JsValue> {
-        let renderer = self
-            .inner
-            .as_mut()
-            .ok_or_else(|| JsValue::from_str("renderer not initialised; call init(canvas)"))?;
-        let data = renderer
-            .read_pixels()
-            .map_err(|e| JsValue::from_str(&format!("read_pixels: {e}")))?;
-        Ok(js_sys::Uint8Array::from(data.as_slice()))
+        let _ = &self.inner;
+        Err(JsValue::from_str(
+            "read_pixels() is synchronous and deadlocks the wasm main thread; use read_pixels_async()",
+        ))
+    }
+
+    /// Async readback of the framebuffer as RGBA8 (Three.js
+    /// `readRenderTargetPixelsAsync` parity). Resolves a `Promise<Uint8Array>`.
+    ///
+    /// The wasm main thread cannot block on the GPU, so the returned promise
+    /// polls the device and yields to the JS event loop until the buffer
+    /// mapping completes.
+    pub fn read_pixels_async(&mut self) -> js_sys::Promise {
+        let renderer = match self.inner.as_mut() {
+            Some(renderer) => renderer,
+            None => {
+                return js_sys::Promise::reject(&JsValue::from_str(
+                    "renderer not initialised; call init(canvas)",
+                ));
+            }
+        };
+        let future = renderer.read_pixels_async();
+        wasm_bindgen_futures::future_to_promise(async move {
+            match future.await {
+                Ok(data) => Ok(js_sys::Uint8Array::from(data.as_slice()).into()),
+                Err(error) => Err(JsValue::from_str(&format!("read_pixels_async: {error}"))),
+            }
+        })
     }
 
     /// Enables/disables the shadow pass (Three.js `renderer.shadowMap.enabled`).
@@ -1020,7 +1044,7 @@ impl WebGPURenderer {
 
     /// Returns `true` when the shadow pass is enabled.
     pub fn shadows_enabled(&self) -> bool {
-        self.inner.as_ref().map_or(true, |renderer| renderer.enable_shadows)
+        self.inner.as_ref().is_none_or(|renderer| renderer.enable_shadows)
     }
 
     /// Resizes the drawing buffer (call on window resize).

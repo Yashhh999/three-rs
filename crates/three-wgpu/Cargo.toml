@@ -48,6 +48,13 @@ image = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 image = { workspace = true, default-features = false, features = ["png", "jpeg"] }
 wgpu = { workspace = true, features = ["webgl"] }
+# Async GPU readback (`WebGpuRenderer::read_pixels_async`): the wasm main
+# thread cannot block on `device.poll`, so the future yields to the JS event
+# loop until the buffer mapping completes.
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true }
 
 [dev-dependencies]
 env_logger = { workspace = true }

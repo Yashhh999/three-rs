@@ -1804,7 +1804,169 @@ impl WebGpuRenderer {
         }
         // The buffer handle is owned by the 3-slot ring (next_readback_buffer
         // returned a clone); it is reused on the next capture.
+        if self.colour_format == TextureFormat::Bgra8Unorm {
+            // Browser canvases prefer BGRA8; Three.js `readRenderTargetPixels`
+            // returns RGBA8, so swap the R/B channels for parity.
+            Self::bgra_to_rgba(out);
+        }
         Ok(())
+    }
+
+    /// Swaps the R and B channels of a tightly-packed BGRA8 buffer in place.
+    fn bgra_to_rgba(pixels: &mut [u8]) {
+        for chunk in pixels.chunks_exact_mut(4) {
+            chunk.swap(0, 2);
+        }
+    }
+
+    /// Yields to the JS event loop with a macrotask (`setTimeout(0)`).
+    ///
+    /// A microtask yield (`Promise.resolve().then`) would starve the browser's
+    /// task queue, so the WebGPU completion notification that resolves the
+    /// buffer mapping would never be delivered. A macrotask yield lets the
+    /// browser process both the GPU completion and the timeout.
+    #[cfg(target_arch = "wasm32")]
+    async fn yield_to_js_event_loop() {
+        use wasm_bindgen::JsCast;
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            let resolve = (*resolve).clone().unchecked_into::<js_sys::Function>();
+            let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
+                let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
+            })
+            .unchecked_into::<js_sys::Function>();
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&callback, 0);
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    }
+
+    /// Asynchronous readback of the colour buffer as tightly-packed RGBA8 bytes.
+    ///
+    /// On `wasm32` the synchronous [`WebGpuRenderer::read_pixels`] deadlocks:
+    /// the single-threaded wasm main thread cannot block in
+    /// `device.poll(wait_indefinitely)`. This future instead encodes the
+    /// copy, submits it, and polls the device with `Maintain::Poll` while
+    /// yielding to the JS event loop until the buffer mapping completes
+    /// (Three.js `readRenderTargetPixelsAsync` parity). The returned future
+    /// owns cloned wgpu handles, so it is `'static` and does not borrow the
+    /// renderer.
+    ///
+    /// Await it before issuing another readback that reuses the same 3-slot
+    /// staging-ring buffer.
+    #[cfg(target_arch = "wasm32")]
+    pub fn read_pixels_async(
+        &mut self,
+    ) -> impl Future<Output = Result<Vec<u8>, RendererError>> + 'static {
+        let width = self.render_target.width;
+        let height = self.render_target.height;
+        let row_bytes = u64::from(width) * 4;
+        // `bytes_per_row` must be a multiple of 256 (COPY_BUFFER_ALIGNMENT).
+        let bytes_per_row = row_bytes.div_ceil(256) * 256;
+        let buffer_size = bytes_per_row * u64::from(height);
+        let buffer = self.next_readback_buffer(buffer_size);
+        // Resolve the readback texture (the single-sample resolve target when
+        // MSAA is active, otherwise the colour texture itself).
+        let readback_texture = self
+            .render_target
+            .resolve_target
+            .as_ref()
+            .map_or_else(|| self.render_target.texture.clone(), |view| view.texture().clone());
+        let device = self.device.inner.clone();
+        let queue = self.device.queue.clone();
+        let bgra = self.colour_format == TextureFormat::Bgra8Unorm;
+        async move {
+            let buffer = buffer.map_err(|error| {
+                RendererError::Gpu(format!("readback buffer allocation failed: {error}"))
+            })?;
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("three-rs async readback"),
+            });
+            encoder.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    texture: &readback_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(u32::try_from(bytes_per_row).unwrap_or(0)),
+                        rows_per_image: Some(height),
+                    },
+                },
+                Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(encoder.finish()));
+
+            let buffer_slice = buffer.slice(..);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+            // Pump the device and yield to the JS event loop until the mapping
+            // callback fires. `Maintain::Wait` would park the only wasm thread
+            // and deadlock. The yield must be a *macrotask* (`setTimeout`): a
+            // microtask-only loop would starve the browser's task queue, so the
+            // WebGPU completion notification that resolves the mapping would
+            // never be delivered.
+            loop {
+                let _ = device.poll(wgpu::PollType::Poll);
+                match receiver.try_recv() {
+                    Ok(Ok(())) => break,
+                    Ok(Err(error)) => {
+                        return Err(RendererError::Gpu(format!("buffer map failed: {error}")));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        Self::yield_to_js_event_loop().await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        return Err(RendererError::Gpu(
+                            "map callback channel closed".to_string(),
+                        ));
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            {
+                let view = buffer_slice
+                    .get_mapped_range()
+                    .map_err(|error| RendererError::Gpu(format!("buffer map failed: {error}")))?;
+                let source = view.as_ref();
+                let tight_len = (row_bytes * u64::from(height)) as usize;
+                if bytes_per_row == row_bytes {
+                    out.extend_from_slice(source.get(..tight_len).unwrap_or(source));
+                } else {
+                    for row in 0..height {
+                        let src_start = (u64::from(row) * bytes_per_row) as usize;
+                        let src_end = src_start + row_bytes as usize;
+                        if src_end <= source.len() {
+                            out.extend_from_slice(&source[src_start..src_end]);
+                        }
+                    }
+                }
+            }
+            buffer.unmap();
+            if bgra {
+                Self::bgra_to_rgba(&mut out);
+            }
+            Ok(out)
+        }
+    }
+
+    /// Native convenience wrapper around [`WebGpuRenderer::read_pixels`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_pixels_async(
+        &mut self,
+    ) -> impl Future<Output = Result<Vec<u8>, RendererError>> + 'static {
+        std::future::ready(self.read_pixels())
     }
 
     /// Presents the current offscreen render target to the configured surface.
@@ -6660,6 +6822,15 @@ mod tests {
         renderer.render(&scene, camera).expect("render");
         let pixels = renderer.read_pixels().expect("read pixels");
         assert_eq!(pixels.len(), 64 * 64 * 4);
+    }
+
+    #[test]
+    fn renderer_bgra_to_rgba_swaps_channels() {
+        // Browser canvases prefer BGRA8; the readback must return RGBA8 for
+        // Three.js `readRenderTargetPixels` parity.
+        let mut pixels = vec![96u8, 64, 32, 255, 10, 20, 30, 40];
+        WebGpuRenderer::bgra_to_rgba(&mut pixels);
+        assert_eq!(pixels, vec![32u8, 64, 96, 255, 30, 20, 10, 40]);
     }
 
     #[test]

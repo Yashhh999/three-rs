@@ -167,6 +167,14 @@ renderer.render_composed(scene, camera, composer, delta);
   the scene's SAH BVH in one WASM call, returning a `Float32Array` of
   nearest-hit distances.
 
+### Readback
+
+* `renderer.read_pixels_async()` — returns a `Promise<Uint8Array>` of
+  tightly-packed RGBA8 pixels (Three.js `readRenderTargetPixelsAsync` parity).
+  The single-threaded wasm main thread cannot block on the GPU, so the
+  synchronous `read_pixels()` returns an error on wasm; use the async form for
+  screenshots and benchmarks. Native `read_pixels()` is unchanged.
+
 ### Memory
 
 Every wrapper exposes `dispose()` (and `[Symbol.dispose]()` for
