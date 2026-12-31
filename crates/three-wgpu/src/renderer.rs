@@ -67,7 +67,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use std::mem::align_of;
 
 use three_core::{
-    Camera, GeometryHandle, MaterialHandle, Scene, TextureHandle, World,
+    Camera, GeometryHandle, LightKind, MaterialHandle, ObjectKind, Scene, TextureHandle, World,
 };
 use three_geometries::{Attribute, BufferGeometry, InstancedBufferGeometry};
 use three_materials::{
@@ -1395,6 +1395,8 @@ impl WebGpuRenderer {
 
         self.ensure_pipeline();
         self.ensure_bind_group()?;
+        // Three.js parity: the scene lights drive the global light uniform.
+        self.sync_light_uniform_from_scene(scene);
         // Upload the global light uniform if a setter changed it since the
         // last frame (16 bytes, one write_buffer).
         self.upload_light_uniform();
@@ -2047,6 +2049,54 @@ impl WebGpuRenderer {
     pub fn set_fill_intensity(&mut self, value: f32) {
         self.light_uniform.fill_intensity = value;
         self.light_dirty = true;
+    }
+
+    /// Derives the global light intensities from the scene's lights (Three.js
+    /// parity: the scene lights drive the lighting, not renderer defaults).
+    ///
+    /// Ambient lights sum into the ambient term, hemisphere lights split between
+    /// ambient and fill, and the strongest directional light sets the key term.
+    /// When the scene has no ambient / hemisphere / directional lights the
+    /// current uniform is left untouched, so the historical defaults and
+    /// `set_ambient` keep working for unlit or point/spot-only scenes (the
+    /// simplified main-pass model has no per-light direction or colour).
+    fn sync_light_uniform_from_scene(&mut self, scene: &Scene) {
+        let mut ambient = 0.0f32;
+        let mut key = 0.0f32;
+        let mut fill = 0.0f32;
+        let mut found = false;
+        // Iterate the object graph (not the lights arena, which is padded to
+        // object indices and would yield default padding lights).
+        for (_, object) in scene.world.objects.iter() {
+            let ObjectKind::Light(handle) = object.kind else {
+                continue;
+            };
+            let Some(light) = scene.world.light(handle) else {
+                continue;
+            };
+            match light.kind {
+                LightKind::Ambient => {
+                    ambient += light.intensity;
+                    found = true;
+                }
+                LightKind::Hemisphere => {
+                    ambient += light.intensity * 0.5;
+                    fill += light.intensity * 0.5;
+                    found = true;
+                }
+                LightKind::Directional => {
+                    key = key.max(light.intensity);
+                    found = true;
+                }
+                LightKind::Point | LightKind::Spot | LightKind::RectArea | LightKind::LightProbe => {}
+            }
+        }
+        if found {
+            self.light_uniform.ambient = ambient;
+            self.light_uniform.key_intensity = key;
+            self.light_uniform.fill_intensity = fill;
+            self.light_dirty = true;
+        }
     }
 
     /// Returns the current global light intensities.
@@ -5436,7 +5486,7 @@ mod tests {
         let box_geometry = three_geometries::BoxGeometry::new(
             three_geometries::BoxGeometryParameters::default(),
         );
-        let mut instanced = three_geometries::InstancedBufferGeometry::from_buffer_geometry(
+        let mut instanced = InstancedBufferGeometry::from_buffer_geometry(
             box_geometry.geometry.clone(),
         );
         let mut matrices = vec![0.0f32; count as usize * 16];
@@ -5514,6 +5564,50 @@ mod tests {
             renderer.info.render.calls,
             renderer.info.render.draw_calls
         );
+    }
+
+    /// The scene lights drive the global light uniform (Three.js parity).
+    #[test]
+    fn test_light_uniform_syncs_from_scene_lights() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_test_scene();
+        let amb = scene.create_light();
+        {
+            let light = scene.world.light_mut(amb).unwrap();
+            light.kind = LightKind::Ambient;
+            light.intensity = 0.5;
+        }
+        scene.add(amb);
+        let dir = scene.create_light();
+        {
+            let light = scene.world.light_mut(dir).unwrap();
+            light.kind = LightKind::Directional;
+            light.intensity = 1.2;
+        }
+        scene.add(dir);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let uniform = renderer.light_uniform();
+        assert_eq!(uniform.ambient, 0.5, "ambient from the scene AmbientLight");
+        assert_eq!(uniform.key_intensity, 1.2, "key from the scene DirectionalLight");
+        assert_eq!(uniform.fill_intensity, 0.0, "no fill without a hemisphere light");
+    }
+
+    /// Without scene lights the historical defaults are preserved.
+    #[test]
+    fn test_light_uniform_keeps_defaults_without_scene_lights() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_test_scene();
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let uniform = renderer.light_uniform();
+        assert_eq!(uniform.ambient, 0.45);
+        assert_eq!(uniform.key_intensity, 0.75);
+        assert_eq!(uniform.fill_intensity, 0.3);
     }
 
     /// Builds a full-viewport quad scene (perspective camera, quad at z = 0).
