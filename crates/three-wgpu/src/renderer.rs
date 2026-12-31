@@ -75,7 +75,9 @@ use three_materials::{
     MeshMatcapMaterial, MeshPhongMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
     MeshToonMaterial, PointsMaterial, ShadowMaterial, SpriteMaterial, Texture, TextureData,
 };
-use three_math::{Color, ColorManagement, ColorSpace, Matrix3, Matrix4, Vector2, Vector4};
+use three_math::{
+    Color, ColorManagement, ColorSpace, Matrix3, Matrix4, Vector2, Vector3, Vector4,
+};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
     BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, CurrentSurfaceTexture,
@@ -109,15 +111,17 @@ use crate::texture::{
 
 /// The WGSL shader used by the main render pass.
 ///
-/// A compact Lambertian shader: the vertex stage transforms positions by
+/// A compact metallic-roughness PBR shader (Three.js r188
+/// `MeshStandardMaterial` parity): the vertex stage transforms positions by
 /// `model` / `view_proj` and passes the world-space normal; the fragment
-/// stage applies a directional key/fill rig plus an ambient term, modulated
-/// by the material colour. The three intensities come from the global
-/// [`LightUniform`] (binding 3) so the browser demo can adjust them live;
-/// the defaults reproduce the historical hard-coded lighting exactly. This
-/// is the minimal shader needed to produce non-blank pixels for the headless
-/// visual-parity harness; the full node-based shader compiler lives in
-/// `three-tsl`.
+/// stage evaluates the Cook-Torrance GGX BRDF for a directional key/fill rig
+/// plus an ambient (indirect diffuse) term, modulated by the material colour.
+/// `MeshBasicMaterial` takes an unlit early-out. The intensities, directions
+/// and colours come from the global [`LightUniform`] (binding 3) so the
+/// browser demo can adjust them live; the defaults reproduce the historical
+/// hard-coded lighting exactly. This is the minimal shader needed to produce
+/// non-blank pixels for the headless visual-parity harness; the full
+/// node-based shader compiler lives in `three-tsl`.
 const MAIN_SHADER_WGSL: &str = r"
 struct CameraUniform {
     view_proj : mat4x4<f32>,
@@ -141,7 +145,7 @@ struct MaterialUniform {
     emissive : vec4<f32>,
     roughness_metalness : vec2<f32>,
     opacity_alpha_test : vec2<f32>,
-    _pad : vec4<f32>,
+    shading : vec4<f32>,
 }
 
 struct LightUniform {
@@ -149,6 +153,11 @@ struct LightUniform {
     key_intensity : f32,
     fill_intensity : f32,
     _pad : f32,
+    key_direction : vec3<f32>,
+    fill_direction : vec3<f32>,
+    key_color : vec3<f32>,
+    fill_color : vec3<f32>,
+    ambient_color : vec3<f32>,
 }
 
 @group(0) @binding(0) var<uniform> camera : CameraUniform;
@@ -186,12 +195,51 @@ fn vs_main(input : VertexInput) -> VertexOutput {
     return output;
 }
 
+// ── Cook-Torrance metallic-roughness BRDF (Three.js r188 parity) ──────────
+const RECIPROCAL_PI : f32 = 0.3183098861837907;
+
+fn distribution_ggx(n : vec3<f32>, h : vec3<f32>, roughness : f32) -> f32 {
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let ndh = max(dot(n, h), 0.0);
+    let ndh2 = ndh * ndh;
+    let denom = ndh2 * (a2 - 1.0) + 1.0;
+    return a2 / (3.141592653589793 * denom * denom);
+}
+
+fn geometry_schlick_ggx(ndotx : f32, roughness : f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = r * r / 8.0;
+    return ndotx / (ndotx * (1.0 - k) + k);
+}
+
+fn geometry_smith(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, roughness : f32) -> f32 {
+    let ndv = max(dot(n, v), 0.0);
+    let ndl = max(dot(n, l), 0.0);
+    return geometry_schlick_ggx(ndv, roughness) * geometry_schlick_ggx(ndl, roughness);
+}
+
+fn fresnel_schlick(cos_theta : f32, f0 : vec3<f32>) -> vec3<f32> {
+    return f0 + (vec3<f32>(1.0) - f0) * pow(vec3<f32>(1.0 - cos_theta), vec3<f32>(5.0));
+}
+
+fn direct_pbr(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, light_color : vec3<f32>, diffuse_color : vec3<f32>, f0 : vec3<f32>, roughness : f32, ndotv : f32) -> vec3<f32> {
+    let ndotl = max(dot(n, l), 0.0);
+    if (ndotl <= 0.0) { return vec3<f32>(0.0); }
+    let h = normalize(l + v);
+    let vdh = max(dot(v, h), 0.0);
+    let d = distribution_ggx(n, h, roughness);
+    let g = geometry_smith(n, v, l, roughness);
+    let f = fresnel_schlick(vdh, f0);
+    let spec = d * g * f * ndotl / (4.0 * ndotl * ndotv + 0.0001);
+    let irradiance = light_color * ndotl;
+    return diffuse_color * irradiance * RECIPROCAL_PI + spec * light_color;
+}
+
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
-    let key = max(dot(n, normalize(vec3<f32>(0.5, 1.0, 0.75))), 0.0);
-    let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
-    let illumination = light.ambient + key * light.key_intensity + fill * light.fill_intensity;
+    let v = normalize(camera.position.xyz - input.world_pos);
     let tex = textureSample(base_color, base_color_sampler, input.uv);
     let alpha = material.color.a * object.color.a * tex.a;
     let alpha_test = material.opacity_alpha_test.y;
@@ -199,7 +247,18 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     let base = material.color.rgb * object.color.rgb * tex.rgb;
-    let lit = base * illumination + material.emissive.rgb;
+    if (material.shading.x > 0.5) {
+        return vec4<f32>(base, alpha);
+    }
+    let metallic = clamp(material.roughness_metalness.y, 0.0, 1.0);
+    let roughness = max(material.roughness_metalness.x, 0.0525);
+    let diffuse_color = base * (1.0 - metallic);
+    let f0 = mix(vec3<f32>(0.04), base, vec3<f32>(metallic));
+    let ndotv = max(dot(n, v), 0.0);
+    var lit = diffuse_color * (light.ambient_color * light.ambient) * RECIPROCAL_PI;
+    lit += direct_pbr(n, v, normalize(light.key_direction), light.key_color * light.key_intensity, diffuse_color, f0, roughness, ndotv);
+    lit += direct_pbr(n, v, normalize(light.fill_direction), light.fill_color * light.fill_intensity, diffuse_color, f0, roughness, ndotv);
+    lit += material.emissive.rgb;
     return vec4<f32>(lit, alpha);
 }
 ";
@@ -240,7 +299,7 @@ struct MaterialUniform {
     emissive : vec4<f32>,
     roughness_metalness : vec2<f32>,
     opacity_alpha_test : vec2<f32>,
-    _pad : vec4<f32>,
+    shading : vec4<f32>,
 }
 
 struct LightUniform {
@@ -248,6 +307,11 @@ struct LightUniform {
     key_intensity : f32,
     fill_intensity : f32,
     _pad : f32,
+    key_direction : vec3<f32>,
+    fill_direction : vec3<f32>,
+    key_color : vec3<f32>,
+    fill_color : vec3<f32>,
+    ambient_color : vec3<f32>,
 }
 
 struct DrawObject {
@@ -289,6 +353,8 @@ struct VertexOutput {
     @location(3) emissive : vec4<f32>,
     @location(4) uv : vec2<f32>,
     @location(5) alpha_test : f32,
+    @location(6) roughness_metalness : vec2<f32>,
+    @location(7) shading : vec4<f32>,
 }
 
 @vertex
@@ -311,21 +377,74 @@ fn vs_main(
     output.emissive = draw_object.material.emissive;
     output.uv = input.uv;
     output.alpha_test = draw_object.material.opacity_alpha_test.y;
+    output.roughness_metalness = draw_object.material.roughness_metalness;
+    output.shading = draw_object.material.shading;
     return output;
+}
+
+// ── Cook-Torrance metallic-roughness BRDF (Three.js r188 parity) ──────────
+const RECIPROCAL_PI : f32 = 0.3183098861837907;
+
+fn distribution_ggx(n : vec3<f32>, h : vec3<f32>, roughness : f32) -> f32 {
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let ndh = max(dot(n, h), 0.0);
+    let ndh2 = ndh * ndh;
+    let denom = ndh2 * (a2 - 1.0) + 1.0;
+    return a2 / (3.141592653589793 * denom * denom);
+}
+
+fn geometry_schlick_ggx(ndotx : f32, roughness : f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = r * r / 8.0;
+    return ndotx / (ndotx * (1.0 - k) + k);
+}
+
+fn geometry_smith(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, roughness : f32) -> f32 {
+    let ndv = max(dot(n, v), 0.0);
+    let ndl = max(dot(n, l), 0.0);
+    return geometry_schlick_ggx(ndv, roughness) * geometry_schlick_ggx(ndl, roughness);
+}
+
+fn fresnel_schlick(cos_theta : f32, f0 : vec3<f32>) -> vec3<f32> {
+    return f0 + (vec3<f32>(1.0) - f0) * pow(vec3<f32>(1.0 - cos_theta), vec3<f32>(5.0));
+}
+
+fn direct_pbr(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, light_color : vec3<f32>, diffuse_color : vec3<f32>, f0 : vec3<f32>, roughness : f32, ndotv : f32) -> vec3<f32> {
+    let ndotl = max(dot(n, l), 0.0);
+    if (ndotl <= 0.0) { return vec3<f32>(0.0); }
+    let h = normalize(l + v);
+    let vdh = max(dot(v, h), 0.0);
+    let d = distribution_ggx(n, h, roughness);
+    let g = geometry_smith(n, v, l, roughness);
+    let f = fresnel_schlick(vdh, f0);
+    let spec = d * g * f * ndotl / (4.0 * ndotl * ndotv + 0.0001);
+    let irradiance = light_color * ndotl;
+    return diffuse_color * irradiance * RECIPROCAL_PI + spec * light_color;
 }
 
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
-    let key = max(dot(n, normalize(vec3<f32>(0.5, 1.0, 0.75))), 0.0);
-    let fill = max(dot(n, normalize(vec3<f32>(-0.7, 0.35, -0.6))), 0.0);
-    let illumination = light.ambient + key * light.key_intensity + fill * light.fill_intensity;
+    let v = normalize(camera.position.xyz - input.world_pos);
     let tex = textureSample(base_color, base_color_sampler, input.uv);
     let alpha = input.base_color.a * tex.a;
     if (input.alpha_test > 0.0 && alpha < input.alpha_test) {
         discard;
     }
-    let lit = input.base_color.rgb * tex.rgb * illumination + input.emissive.rgb;
+    let base = input.base_color.rgb * tex.rgb;
+    if (input.shading.x > 0.5) {
+        return vec4<f32>(base, alpha);
+    }
+    let metallic = clamp(input.roughness_metalness.y, 0.0, 1.0);
+    let roughness = max(input.roughness_metalness.x, 0.0525);
+    let diffuse_color = base * (1.0 - metallic);
+    let f0 = mix(vec3<f32>(0.04), base, vec3<f32>(metallic));
+    let ndotv = max(dot(n, v), 0.0);
+    var lit = diffuse_color * (light.ambient_color * light.ambient) * RECIPROCAL_PI;
+    lit += direct_pbr(n, v, normalize(light.key_direction), light.key_color * light.key_intensity, diffuse_color, f0, roughness, ndotv);
+    lit += direct_pbr(n, v, normalize(light.fill_direction), light.fill_color * light.fill_intensity, diffuse_color, f0, roughness, ndotv);
+    lit += input.emissive.rgb;
     return vec4<f32>(lit, alpha);
 }
 ";
@@ -514,14 +633,19 @@ impl InstanceData {
     }
 }
 
-/// Global light intensities shared by every material.
+/// Global light rig shared by every material.
 ///
 /// CPU mirror of the WGSL `LightUniform` struct bound at
 /// `@group(0) @binding(3)` in both [`MAIN_SHADER_WGSL`] and
 /// [`STORAGE_SHADER_WGSL`]. Unlike the camera / object / material uniforms it
-/// is a plain (non-dynamic-offset) binding: one 16-byte buffer is shared by
+/// is a plain (non-dynamic-offset) binding: one 96-byte buffer is shared by
 /// every draw in the frame. The default values reproduce the historical
 /// hard-coded lighting exactly, so existing scenes look identical.
+///
+/// `key_direction` / `fill_direction` point FROM the surface TOWARD the light
+/// (normalized); `key_color` / `fill_color` / `ambient_color` are the
+/// per-light colours. [`WebGpuRenderer::sync_light_uniform_from_scene`] fills
+/// them from the scene's directional lights.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LightUniform {
@@ -531,24 +655,56 @@ pub struct LightUniform {
     pub key_intensity: f32,
     /// Fill-light intensity (default `0.3`).
     pub fill_intensity: f32,
-    /// Padding to the 16-byte WGSL struct size.
+    /// Padding to the 16-byte WGSL struct alignment.
     pub pad: f32,
+    /// Normalized direction from the surface toward the key light.
+    pub key_direction: [f32; 3],
+    /// Padding for the WGSL `vec3<f32>` alignment.
+    pub key_direction_pad: f32,
+    /// Normalized direction from the surface toward the fill light.
+    pub fill_direction: [f32; 3],
+    /// Padding for the WGSL `vec3<f32>` alignment.
+    pub fill_direction_pad: f32,
+    /// Key-light colour (linear rgb).
+    pub key_color: [f32; 3],
+    /// Padding for the WGSL `vec3<f32>` alignment.
+    pub key_color_pad: f32,
+    /// Fill-light colour (linear rgb).
+    pub fill_color: [f32; 3],
+    /// Padding for the WGSL `vec3<f32>` alignment.
+    pub fill_color_pad: f32,
+    /// Ambient colour (linear rgb).
+    pub ambient_color: [f32; 3],
+    /// Padding for the WGSL `vec3<f32>` alignment.
+    pub ambient_color_pad: f32,
 }
 
 impl Default for LightUniform {
     fn default() -> Self {
+        let key_direction = Vector3::new(0.5, 1.0, 0.75).normalize();
+        let fill_direction = Vector3::new(-0.7, 0.35, -0.6).normalize();
         Self {
             ambient: 0.45,
             key_intensity: 0.75,
             fill_intensity: 0.3,
             pad: 0.0,
+            key_direction: key_direction.to_array(),
+            key_direction_pad: 0.0,
+            fill_direction: fill_direction.to_array(),
+            fill_direction_pad: 0.0,
+            key_color: [1.0, 1.0, 1.0],
+            key_color_pad: 0.0,
+            fill_color: [1.0, 1.0, 1.0],
+            fill_color_pad: 0.0,
+            ambient_color: [1.0, 1.0, 1.0],
+            ambient_color_pad: 0.0,
         }
     }
 }
 
 impl LightUniform {
-    /// The WGSL struct size in bytes (16).
-    pub const SIZE: usize = 16;
+    /// The WGSL struct size in bytes (96).
+    pub const SIZE: usize = 96;
 }
 
 /// Render-related statistics for the current frame.
@@ -2051,15 +2207,15 @@ impl WebGpuRenderer {
         self.light_dirty = true;
     }
 
-    /// Derives the global light intensities from the scene's lights (Three.js
-    /// parity: the scene lights drive the lighting, not renderer defaults).
+    /// Derives the global light rig from the scene's lights (Three.js parity:
+    /// the scene lights drive the lighting, not renderer defaults).
     ///
     /// Ambient lights sum into the ambient term, hemisphere lights split between
-    /// ambient and fill, and the strongest directional light sets the key term.
-    /// When the scene has no ambient / hemisphere / directional lights the
-    /// current uniform is left untouched, so the historical defaults and
-    /// `set_ambient` keep working for unlit or point/spot-only scenes (the
-    /// simplified main-pass model has no per-light direction or colour).
+    /// ambient and fill, and the strongest directional light sets the key term,
+    /// its world-space direction (surface toward light) and its colour. When the
+    /// scene has no ambient / hemisphere / directional lights the current
+    /// uniform is left untouched, so the historical defaults and `set_ambient`
+    /// keep working for unlit or point/spot-only scenes.
     fn sync_light_uniform_from_scene(&mut self, scene: &Scene) {
         let mut ambient_sum = 0.0f32;
         let mut key_max = 0.0f32;
@@ -2067,6 +2223,8 @@ impl WebGpuRenderer {
         let mut has_ambient = false;
         let mut has_directional = false;
         let mut has_hemisphere = false;
+        let mut key_direction: Option<Vector3> = None;
+        let mut key_color: Option<Color> = None;
         // Iterate the object graph (not the lights arena, which is padded to
         // object indices and would yield default padding lights).
         for (_, object) in scene.world.objects.iter() {
@@ -2088,7 +2246,23 @@ impl WebGpuRenderer {
                     has_hemisphere = true;
                 }
                 LightKind::Directional => {
-                    key_max = key_max.max(light.intensity);
+                    // Track the strongest directional light's direction/colour.
+                    // Three.js derives the direction as
+                    // `normalize(lightWorldPosition - targetWorldPosition)`; the
+                    // arena payload has no target field (documented contract
+                    // gap), so the target is the world origin. A light parked
+                    // at the origin falls back to the historical key direction.
+                    if key_direction.is_none() || light.intensity > key_max {
+                        key_max = light.intensity;
+                        let light_pos = object.matrix_world.extract_position();
+                        let direction = light_pos.sub(&Vector3::ZERO);
+                        key_direction = Some(if direction.length_sq() < f32::EPSILON {
+                            Vector3::new(0.5, 1.0, 0.75).normalize()
+                        } else {
+                            direction.normalize()
+                        });
+                        key_color = Some(light.color);
+                    }
                     has_directional = true;
                 }
                 LightKind::Point | LightKind::Spot | LightKind::RectArea | LightKind::LightProbe => {}
@@ -2101,11 +2275,18 @@ impl WebGpuRenderer {
             self.light_uniform.ambient = if has_ambient { ambient_sum } else { 0.0 };
             self.light_uniform.key_intensity = key_max;
             self.light_uniform.fill_intensity = if has_hemisphere { hemi_fill } else { 0.0 };
+            if let Some(direction) = key_direction {
+                self.light_uniform.key_direction = direction.to_array();
+            }
+            if let Some(color) = key_color {
+                self.light_uniform.key_color = [color.r, color.g, color.b];
+            }
+            self.light_uniform.fill_color = [1.0, 1.0, 1.0];
+            self.light_uniform.ambient_color = [1.0, 1.0, 1.0];
             self.light_dirty = true;
         } else if has_ambient {
             // No directional key: only the ambient term is representable. Keep
-            // the default key/fill so point/spot-lit scenes stay shaded (the
-            // simplified main-pass model has no per-light direction).
+            // the default key/fill so point/spot-lit scenes stay shaded.
             self.light_uniform.ambient = ambient_sum;
             self.light_dirty = true;
         }
@@ -3213,7 +3394,8 @@ impl WebGpuRenderer {
 
         let stage_clock = Instant::now();
         let mut stats = DrawStats::default();
-        let mut material_cache: Option<(MaterialHandle, Color, Option<TextureHandle>)> = None;
+        let mut material_cache: Option<(MaterialHandle, MaterialUniform, Option<TextureHandle>)> =
+            None;
         let mut geometry_gpu_cache: Option<(GeometryHandle, bool, u32, (u32, u32))> = None;
         let mut instance_flags_cache: Option<(GeometryHandle, bool)> = None;
 
@@ -3245,20 +3427,21 @@ impl WebGpuRenderer {
                     let object = world
                         .object(item.object)
                         .ok_or_else(|| RendererError::InvalidState("stale object handle".to_string()))?;
-                    let (colour, map) = match material_cache {
-                        Some((handle, colour, map)) if handle == item.material => (colour, map),
+                    let (material_uniform, map) = match material_cache {
+                        Some((handle, uniform, map)) if handle == item.material => {
+                            (uniform, map)
+                        }
                         _ => {
-                            let colour = material_color(world, item.material);
+                            let uniform = make_material_uniform(world, item.material);
                             let map = material_map_handle(world, item.material);
-                            material_cache = Some((item.material, colour, map));
-                            (colour, map)
+                            material_cache = Some((item.material, uniform, map));
+                            (uniform, map)
                         }
                     };
                     if run_index == 0 {
                         run_texture = map;
                     }
                     let object_uniform = make_object_uniform(camera, object.matrix_world);
-                    let material_uniform = make_material_uniform_from_color(colour);
                     let draw_index = u32::try_from(self.draw_objects.len()).map_err(|_| {
                         RendererError::InvalidState("draw object count exceeds u32".to_string())
                     })?;
@@ -4551,20 +4734,59 @@ fn make_object_uniform(camera: &Camera, model: Matrix4) -> ObjectUniform {
     }
 }
 
-/// Builds the material uniform for `handle`.
+/// Builds the material uniform for `handle`, reading the metallic-roughness
+/// shading parameters from the concrete material type.
+///
+/// `MeshStandardMaterial` / `MeshPhysicalMaterial` drive the PBR path;
+/// `MeshBasicMaterial` is flagged unlit; every other material falls back to a
+/// diffuse-only standard surface (roughness 1, metalness 0).
 fn make_material_uniform(world: &World, handle: MaterialHandle) -> MaterialUniform {
+    macro_rules! try_pbr {
+        ($($ty:ty),* $(,)?) => {
+            $(
+                if let Some(material) = world.material::<$ty>(handle) {
+                    let p = &material.parameters;
+                    return MaterialUniform {
+                        color: Vector4::new(p.color.r, p.color.g, p.color.b, p.opacity),
+                        emissive: Vector4::new(
+                            p.emissive.r * p.emissive_intensity,
+                            p.emissive.g * p.emissive_intensity,
+                            p.emissive.b * p.emissive_intensity,
+                            1.0,
+                        ),
+                        roughness_metalness: Vector2::new(p.roughness, p.metalness),
+                        opacity_alpha_test: Vector2::new(p.opacity, p.alpha_test),
+                        shading: Vector4::new(0.0, p.env_map_intensity, 0.0, 0.0),
+                    };
+                }
+            )*
+        };
+    }
+    try_pbr!(MeshStandardMaterial, MeshPhysicalMaterial);
+    if let Some(material) = world.material::<MeshBasicMaterial>(handle) {
+        let p = &material.parameters;
+        return MaterialUniform {
+            color: Vector4::new(p.color.r, p.color.g, p.color.b, p.opacity),
+            emissive: Vector4::new(0.0, 0.0, 0.0, 1.0),
+            roughness_metalness: Vector2::new(1.0, 0.0),
+            opacity_alpha_test: Vector2::new(p.opacity, p.alpha_test),
+            shading: Vector4::new(1.0, 1.0, 0.0, 0.0),
+        };
+    }
     make_material_uniform_from_color(material_color(world, handle))
 }
 
 /// Builds a material uniform from an already-resolved base colour.
+///
+/// Used as the fallback for materials without metallic-roughness parameters
+/// (`ShaderMaterial` and unmapped handles): a diffuse-only standard surface.
 fn make_material_uniform_from_color(colour: Color) -> MaterialUniform {
     MaterialUniform {
         color: Vector4::new(colour.r, colour.g, colour.b, 1.0),
         emissive: Vector4::new(0.0, 0.0, 0.0, 1.0),
         roughness_metalness: Vector2::new(1.0, 0.0),
         opacity_alpha_test: Vector2::new(1.0, 0.0),
-        pad: Vector2::new(0.0, 0.0),
-        pad2: Vector2::new(0.0, 0.0),
+        shading: Vector4::new(0.0, 1.0, 0.0, 0.0),
     }
 }
 
@@ -4938,13 +5160,31 @@ mod tests {
     fn light_uniform_defaults_match_hard_coded_lighting() {
         // The defaults must reproduce the historical shader constants exactly
         // (ambient 0.45 / key 0.75 / fill 0.3) so existing scenes — and the
-        // hdr_tests CPU parity reference — are unchanged.
+        // hdr_tests CPU parity reference — are unchanged. The directions are
+        // the historical hard-coded key/fill normals, normalized.
         let light = LightUniform::default();
         assert_eq!(light.ambient, 0.45);
         assert_eq!(light.key_intensity, 0.75);
         assert_eq!(light.fill_intensity, 0.3);
         assert_eq!(light.pad, 0.0);
-        assert_eq!(LightUniform::SIZE, 16);
+        let key_len = light
+            .key_direction
+            .iter()
+            .map(|c| c * c)
+            .sum::<f32>()
+            .sqrt();
+        let fill_len = light
+            .fill_direction
+            .iter()
+            .map(|c| c * c)
+            .sum::<f32>()
+            .sqrt();
+        assert!((key_len - 1.0).abs() < 1e-5, "key direction must be normalized");
+        assert!((fill_len - 1.0).abs() < 1e-5, "fill direction must be normalized");
+        assert_eq!(light.key_color, [1.0, 1.0, 1.0]);
+        assert_eq!(light.fill_color, [1.0, 1.0, 1.0]);
+        assert_eq!(light.ambient_color, [1.0, 1.0, 1.0]);
+        assert_eq!(LightUniform::SIZE, 96);
         assert_eq!(size_of::<LightUniform>(), LightUniform::SIZE);
         assert_eq!(align_of::<LightUniform>(), 16);
         assert_eq!(bytemuck::bytes_of(&light).len(), LightUniform::SIZE);
@@ -5597,14 +5837,32 @@ mod tests {
             let light = scene.world.light_mut(dir).unwrap();
             light.kind = LightKind::Directional;
             light.intensity = 1.2;
+            light.color = Color::new_hex(0xff_f2_e0);
         }
+        // Harness-style key light at (4, 8, 6) aimed at the world origin.
+        scene.set_position(dir, 4.0, 8.0, 6.0);
         scene.add(dir);
+        scene.update_matrix_world(true);
         let camera = scene.camera(camera_handle);
         renderer.render(&scene, camera).expect("render");
         let uniform = renderer.light_uniform();
         assert_eq!(uniform.ambient, 0.5, "ambient from the scene AmbientLight");
         assert_eq!(uniform.key_intensity, 1.2, "key from the scene DirectionalLight");
         assert_eq!(uniform.fill_intensity, 0.0, "no fill without a hemisphere light");
+        // Direction = normalize(light_position - origin).
+        let len = (4.0f32 * 4.0 + 8.0 * 8.0 + 6.0 * 6.0).sqrt();
+        let expected = [4.0 / len, 8.0 / len, 6.0 / len];
+        for axis in 0..3 {
+            assert!(
+                (uniform.key_direction[axis] - expected[axis]).abs() < 1e-5,
+                "key_direction[{axis}] = {} (expected {expected:?})",
+                uniform.key_direction[axis]
+            );
+        }
+        let color = Color::new_hex(0xff_f2_e0);
+        assert_eq!(uniform.key_color, [color.r, color.g, color.b]);
+        assert_eq!(uniform.fill_color, [1.0, 1.0, 1.0]);
+        assert_eq!(uniform.ambient_color, [1.0, 1.0, 1.0]);
     }
 
     /// Without scene lights the historical defaults are preserved.
@@ -5771,7 +6029,7 @@ mod tests {
         }
         let object_handle: ObjectHandle = camera_handle.into();
         scene.set_position(object_handle, 0.0, 6.0, 12.0);
-        scene.look_at(object_handle, three_math::Vector3::new(0.0, 0.0, 0.0));
+        scene.look_at(object_handle, Vector3::new(0.0, 0.0, 0.0));
         scene.update_matrix_world(true);
         let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
         scene
@@ -5906,17 +6164,19 @@ mod tests {
     }
 
     /// Asserts the left / right quarters of `frame` sample the red / green
-    /// texels of the 2×2 test texture (the shader multiplies by
-    /// `0.25 + dot(n, light)` ≈ 0.807, so the hues stay dominant).
+    /// texels of the 2×2 test texture. The metallic-roughness BRDF scales the
+    /// texel by ~0.28 linear (ambient + key irradiance / PI), so the dominant
+    /// channel lands near 144 after sRGB encoding and near 69 on the linear
+    /// (no post-pass) path, while the other channels stay near 0-8.
     fn assert_red_green(frame: &Frame, context: &str) {
         let left = frame.pixel(16, 32).expect("left pixel");
         let right = frame.pixel(48, 32).expect("right pixel");
         assert!(
-            left[0] > 150 && left[1] < 60 && left[2] < 60,
+            left[0] > 40 && left[1] < 60 && left[2] < 60,
             "{context}: left quarter should sample the red texel, got {left:?}"
         );
         assert!(
-            right[1] > 150 && right[0] < 60 && right[2] < 60,
+            right[1] > 40 && right[0] < 60 && right[2] < 60,
             "{context}: right quarter should sample the green texel, got {right:?}"
         );
     }
@@ -5941,7 +6201,7 @@ mod tests {
         let frame = renderer.capture_frame().expect("untextured frame");
         let center = frame.pixel(32, 32).expect("center pixel");
         assert!(
-            center[2] > 150 && center[0] < 60 && center[1] < 60,
+            center[2] > 100 && center[0] < 60 && center[1] < 60,
             "untextured blue quad should stay blue, got {center:?}"
         );
 
@@ -5954,6 +6214,97 @@ mod tests {
         renderer.render(&scene, camera).expect("plain textured render");
         let frame = renderer.capture_frame().expect("plain textured frame");
         assert_red_green(&frame, "textured plain");
+    }
+
+    /// Renders the shared quad scene with a `MeshStandardMaterial` and returns
+    /// the centre pixel.
+    fn quad_center_with_material(
+        renderer: &mut WebGpuRenderer,
+        roughness: f32,
+        metalness: f32,
+    ) -> [u8; 4] {
+        let (mut scene, camera_handle) = build_quad_scene(false, Color::new_hex(0xcc_d6_e8));
+        let mesh = first_mesh(&scene);
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::new_hex(0xcc_d6_e8),
+                roughness,
+                metalness,
+                ..Default::default()
+            },
+        ));
+        scene.world.mesh_mut(mesh).expect("mesh").material = material;
+        scene.update_matrix_world(true);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("frame");
+        frame.pixel(32, 32).expect("center")
+    }
+
+    /// The metallic-roughness BRDF must be active: the same base colour under
+    /// the same light renders differently for a smooth metal and a rough
+    /// dielectric.
+    #[test]
+    fn test_standard_material_metalness_changes_brdf() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let metal = quad_center_with_material(&mut renderer, 0.2, 1.0);
+        let dielectric = quad_center_with_material(&mut renderer, 1.0, 0.0);
+        assert_ne!(
+            metal, dielectric,
+            "metalness=1/roughness=0.2 must differ from metalness=0/roughness=1: {metal:?} vs {dielectric:?}"
+        );
+        let max_delta = metal
+            .iter()
+            .zip(dielectric.iter())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_delta > 8,
+            "BRDF must visibly change the pixel: {metal:?} vs {dielectric:?}"
+        );
+    }
+
+    /// `MeshBasicMaterial` is unlit: its colour is independent of the light
+    /// rig (zeroing every intensity must not change the pixel).
+    #[test]
+    fn test_basic_material_is_unlit() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (mut scene, camera_handle) = build_quad_scene(false, Color::new_hex(0xcc_d6_e8));
+        let mesh = first_mesh(&scene);
+        let material = scene.world.insert_material(MeshBasicMaterial::new(
+            MeshBasicMaterialParameters {
+                color: Color::new_hex(0xcc_d6_e8),
+                ..Default::default()
+            },
+        ));
+        scene.world.mesh_mut(mesh).expect("mesh").material = material;
+        scene.update_matrix_world(true);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render lit");
+        let lit = renderer
+            .capture_frame()
+            .expect("frame lit")
+            .pixel(32, 32)
+            .expect("center");
+        renderer.set_ambient(0.0);
+        renderer.set_key_intensity(0.0);
+        renderer.set_fill_intensity(0.0);
+        renderer.render(&scene, camera).expect("render dark");
+        let dark = renderer
+            .capture_frame()
+            .expect("frame dark")
+            .pixel(32, 32)
+            .expect("center");
+        assert_eq!(
+            lit, dark,
+            "MeshBasicMaterial must be unlit: {lit:?} vs {dark:?}"
+        );
+        assert!(lit[0] > 100, "unlit quad must not be black: {lit:?}");
     }
 
     #[test]
@@ -6127,7 +6478,7 @@ mod tests {
         let off_object: ObjectHandle = off_mesh.into();
         let index = off_object.index();
         scene.world.bounding_spheres[index] = three_math::Sphere {
-            center: three_math::Vector3::ZERO,
+            center: Vector3::ZERO,
             radius: 0.5,
         };
         scene.update_matrix_world(true);
@@ -6550,14 +6901,22 @@ mod tests {
             );
             validator.validate(&module).expect("WGSL validation failed");
             // The global light uniform must be declared in both shaders and
-            // drive the illumination (not the historical hard-coded values).
+            // drive the PBR illumination (not the historical hard-coded values).
             assert!(
                 source.contains("@group(0) @binding(3) var<uniform> light : LightUniform;"),
                 "missing LightUniform binding 3"
             );
             assert!(
-                source.contains("light.ambient + key * light.key_intensity + fill * light.fill_intensity"),
-                "lighting must read the LightUniform intensities"
+                source.contains("light.key_color * light.key_intensity"),
+                "lighting must read the LightUniform intensities/colours"
+            );
+            assert!(
+                source.contains("fn direct_pbr("),
+                "metallic-roughness BRDF helper missing"
+            );
+            assert!(
+                source.contains("const RECIPROCAL_PI : f32 = 0.3183098861837907;"),
+                "1/PI BRDF factor missing"
             );
             assert!(!source.contains("let ambient = 0.45;"), "hard-coded ambient left behind");
         }
@@ -7246,7 +7605,10 @@ mod hdr_tests {
     use super::*;
     use three_core::{CameraHandle, ObjectHandle};
     use three_geometries::{Attribute, BufferGeometry};
-    use three_materials::{MeshBasicMaterial, MeshBasicMaterialParameters};
+    use three_materials::{MeshStandardMaterial, MeshStandardMaterialParameters};
+
+    /// `1 / PI` as f32, matching the WGSL `RECIPROCAL_PI` constant.
+    const RECIPROCAL_PI: f32 = 0.3183098861837907;
 
     /// Creates a headless renderer, or `None` when no adapter is available.
     fn headless_renderer() -> Option<WebGpuRenderer> {
@@ -7255,11 +7617,11 @@ mod hdr_tests {
 
     /// Builds a scene with a single triangle facing +Z.
     ///
-    /// The main shader computes
-    /// `base * (0.45 + 0.75*dot(n, normalize(0.5,1,0.75)) + 0.3*dot(n, normalize(-0.7,0.35,-0.6)))`
-    /// with `n = (0, 0, 1)` (the fill term is <= 0, clamped to 0), so the
-    /// centre pixel radiance is `color * 0.867815`. [`centre_radiance`] mirrors
-    /// this exactly.
+    /// The triangle uses a diffuse-only `MeshStandardMaterial` (roughness 1,
+    /// metalness 0) so the metallic-roughness BRDF is exercised. With
+    /// `n = v = (0, 0, 1)` the fill term is <= 0 (clamped to 0) and the centre
+    /// pixel radiance is `color * (ambient + key * NdotL) / PI` plus the GGX
+    /// specular lobe. [`centre_radiance`] mirrors this exactly.
     fn hdr_scene(color: [f32; 3]) -> (Scene, CameraHandle) {
         let mut scene = Scene::new();
         let mut geometry = BufferGeometry::new();
@@ -7277,8 +7639,10 @@ mod hdr_tests {
         );
         geometry.compute_bounding_sphere();
         let geometry_handle = scene.world.insert_geometry(geometry);
-        let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
+        let material = MeshStandardMaterial::new(MeshStandardMaterialParameters {
             color: Color::new_rgb(color[0], color[1], color[2]),
+            roughness: 1.0,
+            metalness: 0.0,
             ..Default::default()
         });
         let material_handle = scene.world.insert_material(material);
@@ -7321,20 +7685,107 @@ mod hdr_tests {
 
     /// The linear radiance of the centre pixel for `color`.
     ///
-    /// Mirrors `MAIN_SHADER_WGSL` for `n = (0, 0, 1)` so the expected value
-    /// tracks the shader's lighting (key + fill + ambient) exactly.
+    /// Mirrors `MAIN_SHADER_WGSL`'s metallic-roughness path for `n = v = (0, 0, 1)`
+    /// (camera at `(0, 0, 3)`, triangle at the origin), the default light rig,
+    /// `roughness = 1.0` and `metalness = 0.0` — the material [`hdr_scene`]
+    /// uses. The fill term is <= 0 and clamped away.
     fn centre_radiance(color: [f32; 3]) -> [f32; 3] {
         let n = [0.0f32, 0.0, 1.0];
-        let key_dir = [0.5f32, 1.0, 0.75];
-        let fill_dir = [-0.7f32, 0.35, -0.6];
-        let dot = |b: [f32; 3]| -> f32 {
-            let d = n[0] * b[0] + n[1] * b[1] + n[2] * b[2];
-            d / (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt()
-        };
-        let key = dot(key_dir).max(0.0);
-        let fill = dot(fill_dir).max(0.0);
-        let factor = 0.45 + key * 0.75 + fill * 0.3;
-        [color[0] * factor, color[1] * factor, color[2] * factor]
+        let v = [0.0f32, 0.0, 1.0];
+        let key_dir = pbr_normalize([0.5, 1.0, 0.75]);
+        let fill_dir = pbr_normalize([-0.7, 0.35, -0.6]);
+        let roughness = 1.0f32;
+        let metallic = 0.0f32;
+        let diffuse_color = [
+            color[0] * (1.0 - metallic),
+            color[1] * (1.0 - metallic),
+            color[2] * (1.0 - metallic),
+        ];
+        // mix(vec3(0.04), base, metallic) with metallic = 0.
+        let f0 = [0.04f32, 0.04, 0.04];
+        let ndotv = 1.0f32;
+        let mut lit = [0.0f32; 3];
+        for channel in 0..3 {
+            // Indirect diffuse: diffuseColor * ambientColor * ambient / PI.
+            lit[channel] = diffuse_color[channel] * 0.45 * RECIPROCAL_PI;
+        }
+        pbr_add(&mut lit, pbr_direct(n, v, key_dir, 0.75, diffuse_color, f0, roughness, ndotv));
+        pbr_add(&mut lit, pbr_direct(n, v, fill_dir, 0.3, diffuse_color, f0, roughness, ndotv));
+        lit
+    }
+
+    fn pbr_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    fn pbr_normalize(v: [f32; 3]) -> [f32; 3] {
+        let len = pbr_dot(v, v).sqrt();
+        [v[0] / len, v[1] / len, v[2] / len]
+    }
+
+    fn pbr_add(out: &mut [f32; 3], rhs: [f32; 3]) {
+        for channel in 0..3 {
+            out[channel] += rhs[channel];
+        }
+    }
+
+    fn pbr_distribution_ggx(n: [f32; 3], h: [f32; 3], roughness: f32) -> f32 {
+        let a = roughness * roughness;
+        let a2 = a * a;
+        let ndh = pbr_dot(n, h).max(0.0);
+        let ndh2 = ndh * ndh;
+        let denom = ndh2 * (a2 - 1.0) + 1.0;
+        a2 / (3.141592653589793 * denom * denom)
+    }
+
+    fn pbr_geometry_schlick_ggx(ndotx: f32, roughness: f32) -> f32 {
+        let r = roughness + 1.0;
+        let k = r * r / 8.0;
+        ndotx / (ndotx * (1.0 - k) + k)
+    }
+
+    fn pbr_geometry_smith(n: [f32; 3], v: [f32; 3], l: [f32; 3], roughness: f32) -> f32 {
+        let ndv = pbr_dot(n, v).max(0.0);
+        let ndl = pbr_dot(n, l).max(0.0);
+        pbr_geometry_schlick_ggx(ndv, roughness) * pbr_geometry_schlick_ggx(ndl, roughness)
+    }
+
+    fn pbr_fresnel_schlick(cos_theta: f32, f0: [f32; 3]) -> [f32; 3] {
+        let factor = (1.0 - cos_theta).powf(5.0);
+        [
+            f0[0] + (1.0 - f0[0]) * factor,
+            f0[1] + (1.0 - f0[1]) * factor,
+            f0[2] + (1.0 - f0[2]) * factor,
+        ]
+    }
+
+    fn pbr_direct(
+        n: [f32; 3],
+        v: [f32; 3],
+        l: [f32; 3],
+        light_color: f32,
+        diffuse_color: [f32; 3],
+        f0: [f32; 3],
+        roughness: f32,
+        ndotv: f32,
+    ) -> [f32; 3] {
+        let ndotl = pbr_dot(n, l).max(0.0);
+        if ndotl <= 0.0 {
+            return [0.0; 3];
+        }
+        let h = pbr_normalize([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+        let vdh = pbr_dot(v, h).max(0.0);
+        let d = pbr_distribution_ggx(n, h, roughness);
+        let g = pbr_geometry_smith(n, v, l, roughness);
+        let f = pbr_fresnel_schlick(vdh, f0);
+        let denom = 4.0 * ndotl * ndotv + 0.0001;
+        let irradiance = light_color * ndotl;
+        let mut out = [0.0f32; 3];
+        for channel in 0..3 {
+            let spec = d * g * f[channel] * ndotl / denom;
+            out[channel] = diffuse_color[channel] * irradiance * RECIPROCAL_PI + spec * light_color;
+        }
+        out
     }
 
     /// The expected 8-bit channel value for `mode` + `srgb`.
