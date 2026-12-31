@@ -1018,44 +1018,6 @@ impl WebGPURenderer {
         }
     }
 
-    /// Debug: the current global light uniform (ambient / key / fill).
-    pub fn debug_light_uniform(&self) -> JsValue {
-        let obj = js_sys::Object::new();
-        if let Some(renderer) = &self.inner {
-            let uniform = renderer.light_uniform();
-            let _ = js_sys::Reflect::set(&obj, &"ambient".into(), &uniform.ambient.into());
-            let _ = js_sys::Reflect::set(&obj, &"key".into(), &uniform.key_intensity.into());
-            let _ = js_sys::Reflect::set(&obj, &"fill".into(), &uniform.fill_intensity.into());
-        }
-        obj.into()
-    }
-
-    /// Debug: census of the scene's lights (kind / intensity), as the sync sees them.
-    pub fn debug_scene_lights(&self, scene: &Scene) -> JsValue {
-        let lights = js_sys::Array::new();
-        let sc = scene.inner.borrow();
-        for (_, object) in sc.world.objects.iter() {
-            if let ObjectKind::Light(handle) = object.kind
-                && let Some(light) = sc.world.light(handle)
-            {
-                let entry = js_sys::Object::new();
-                let kind = match light.kind {
-                    three_core::LightKind::Ambient => "ambient",
-                    three_core::LightKind::Hemisphere => "hemisphere",
-                    three_core::LightKind::Directional => "directional",
-                    three_core::LightKind::Point => "point",
-                    three_core::LightKind::Spot => "spot",
-                    three_core::LightKind::RectArea => "rectarea",
-                    three_core::LightKind::LightProbe => "lightprobe",
-                };
-                let _ = js_sys::Reflect::set(&entry, &"kind".into(), &kind.into());
-                let _ = js_sys::Reflect::set(&entry, &"intensity".into(), &light.intensity.into());
-                lights.push(&entry);
-            }
-        }
-        lights.into()
-    }
-
     /// Returns `true` when the shadow pass is enabled.
     pub fn shadows_enabled(&self) -> bool {
         self.inner.as_ref().map_or(true, |renderer| renderer.enable_shadows)

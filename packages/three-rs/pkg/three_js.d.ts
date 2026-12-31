@@ -144,6 +144,11 @@ export class AnimationClip {
 
 /**
  * A player for animations on a scene object (Three.js `AnimationMixer`).
+ *
+ * When created with [`with_root`](AnimationMixer::with_root) the mixer
+ * captures the scene that owns the root and writes the animated values back
+ * into the scene graph on [`update`](AnimationMixer::update) /
+ * [`set_time`](AnimationMixer::set_time).
  */
 export class AnimationMixer {
     free(): void;
@@ -162,10 +167,17 @@ export class AnimationMixer {
     dispose(): void;
     /**
      * Creates a mixer with a null root.
+     *
+     * The mixer drives its actions but does not write to a scene graph (no
+     * root was supplied). Use [`with_root`](AnimationMixer::with_root) to
+     * animate scene objects.
      */
     constructor();
     /**
      * Sets the global mixer to a specific time.
+     *
+     * When the mixer was created with a root, the animated values are written
+     * into the scene graph (position / rotation / scale / morph weights).
      */
     set_time(time: number): void;
     /**
@@ -174,6 +186,9 @@ export class AnimationMixer {
     set_time_scale(time_scale: number): void;
     /**
      * Deactivates all scheduled actions.
+     *
+     * When the mixer was created with a root, the original property values
+     * are restored in the scene graph.
      */
     stop_all_action(): void;
     /**
@@ -186,10 +201,16 @@ export class AnimationMixer {
     time_scale(): number;
     /**
      * Advances the global mixer time and updates the animation.
+     *
+     * When the mixer was created with a root, the animated values are written
+     * into the scene graph (position / rotation / scale / morph weights).
      */
     update(delta_time: number): void;
     /**
      * Creates a mixer rooted at an attached node (the property binding root).
+     *
+     * The root's scene is captured so [`update`](AnimationMixer::update)
+     * writes the animated values into the scene graph.
      */
     static with_root(root: Object3D): AnimationMixer;
 }
@@ -364,6 +385,10 @@ export class GLTFLoader {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Frees the loader (no-op; the loader holds no resources). Three.js parity.
+     */
+    dispose(): void;
+    /**
      * Creates a glTF loader.
      */
     constructor();
@@ -399,6 +424,18 @@ export class InstancedMesh {
      * Returns `true` when shadow receiving is enabled.
      */
     receive_shadow(): boolean;
+    /**
+     * Sets one instance's colour (`0xRRGGBB`), Three.js `setColorAt` parity.
+     *
+     * Works before or after the mesh is added to a scene; the colour is
+     * uploaded as the `instanceColor` attribute.
+     */
+    set_color_at(index: number, hex: number): void;
+    /**
+     * Uploads all instance colours from a single `Float32Array` (3 floats per
+     * instance, linear RGB), mirroring `setMatricesFromFloat32Array`.
+     */
+    set_colors_from_float32_array(data: Float32Array): void;
     /**
      * **Zero-bottleneck:** uploads all instance matrices from a single
      * `Float32Array` (16 floats per instance, column-major) in ONE copy.
@@ -466,6 +503,26 @@ export class Light {
      * Sets the light position.
      */
     set_position(x: number, y: number, z: number): void;
+    /**
+     * Sets the shadow depth bias (Three.js `light.shadow.bias`).
+     */
+    set_shadow_bias(bias: number): void;
+    /**
+     * Sets the shadow camera frustum (Three.js `light.shadow.camera`).
+     */
+    set_shadow_camera(near: number, far: number, left: number, right: number, top: number, bottom: number): void;
+    /**
+     * Sets the shadow map resolution in pixels (Three.js `light.shadow.mapSize`).
+     */
+    set_shadow_map_size(width: number, height: number): void;
+    /**
+     * Sets the shadow normal offset (Three.js `light.shadow.normalBias`).
+     */
+    set_shadow_normal_bias(normal_bias: number): void;
+    /**
+     * Sets the PCF blur radius (Three.js `light.shadow.radius`).
+     */
+    set_shadow_radius(radius: number): void;
 }
 
 /**
@@ -1246,6 +1303,11 @@ export class WebGPURenderer {
      */
     height(): number;
     /**
+     * GPU render statistics (Three.js `renderer.info` parity): draw calls,
+     * triangles, points, lines, and GPU memory (geometries/textures/programs).
+     */
+    info(): any;
+    /**
      * Async initialisation: attaches a WebGPU surface to the canvas and builds
      * the renderer. Must be awaited before `render`.
      */
@@ -1259,6 +1321,11 @@ export class WebGPURenderer {
      * `composer.render(delta)` for manual post-processing loops).
      */
     present(): void;
+    /**
+     * Reads back the framebuffer as RGBA8 — forces a GPU sync (Three.js
+     * `readRenderTargetPixels` parity). Use for screenshots and benchmarks.
+     */
+    read_pixels(): Uint8Array;
     /**
      * Renders `scene` with `camera` and presents to the canvas.
      */
@@ -1277,6 +1344,10 @@ export class WebGPURenderer {
      */
     set_output_color_space(srgb: boolean): void;
     /**
+     * Enables/disables the shadow pass (Three.js `renderer.shadowMap.enabled`).
+     */
+    set_shadows_enabled(enabled: boolean): void;
+    /**
      * Resizes the drawing buffer (call on window resize).
      */
     set_size(width: number, height: number): void;
@@ -1289,6 +1360,10 @@ export class WebGPURenderer {
      * Sets the tone-mapping exposure multiplier.
      */
     set_tone_mapping_exposure(exposure: number): void;
+    /**
+     * Returns `true` when the shadow pass is enabled.
+     */
+    shadows_enabled(): boolean;
     /**
      * The drawing-buffer width.
      */

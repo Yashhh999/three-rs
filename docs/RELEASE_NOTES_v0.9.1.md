@@ -58,5 +58,9 @@ Three.js r188 vs three-rs v0.9.0 GPU comparison (`three-rs-compare`).
 - Morph target rendering (#2) and envMap/IBL (#4) are not yet implemented.
 - `read_pixels()` hangs in wasm (blocking `device.poll(wait_indefinitely)`
   deadlocks the single-threaded wasm main thread); native works.
-- The dense instanced lattice renders white in wasm/WebGPU (native is
-  correct); isolated to the wgpu-wasm backend.
+- **Shading model**: the main pass uses a simplified Lambert shader
+  (ambient + key + fill), while Three.js uses full PBR (metalness /
+  roughness). This is the dominant remaining visual-parity difference — the
+  scene-light sync now feeds the correct intensities, but three-rs renders
+  brighter than Three.js on metallic surfaces because Lambert ignores
+  metalness. Full PBR is a larger follow-up.
