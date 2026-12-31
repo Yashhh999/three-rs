@@ -96,6 +96,33 @@ impl Material {
         Ok(())
     }
 
+    /// Binds an environment map (must be added to the scene first).
+    ///
+    /// The renderer prefilters the equirectangular texture into a mip chain
+    /// and lights `MeshStandardMaterial` / `MeshPhysicalMaterial` with it
+    /// (diffuse irradiance + roughness-selected specular radiance).
+    pub fn set_env_map(&self, texture: &Texture) -> Result<(), JsValue> {
+        let handle = texture.handle()?;
+        let mut inner = self.inner.borrow_mut();
+        match &mut *inner {
+            MaterialSlot::Standard(m) => m.parameters.env_map = Some(handle),
+            MaterialSlot::Basic(m) => m.parameters.env_map = Some(handle),
+            MaterialSlot::Physical(m) => m.parameters.env_map = Some(handle),
+            MaterialSlot::Shader(_) => {}
+        }
+        Ok(())
+    }
+
+    /// Sets the environment-map intensity (default `1.0`).
+    pub fn set_env_map_intensity(&self, intensity: f32) {
+        let mut inner = self.inner.borrow_mut();
+        match &mut *inner {
+            MaterialSlot::Standard(m) => m.parameters.env_map_intensity = intensity,
+            MaterialSlot::Physical(m) => m.parameters.env_map_intensity = intensity,
+            MaterialSlot::Basic(_) | MaterialSlot::Shader(_) => {}
+        }
+    }
+
     /// Sets opacity in `[0, 1]` (enables transparency when `< 1`).
     pub fn set_opacity(&self, opacity: f32) {
         let mut inner = self.inner.borrow_mut();
