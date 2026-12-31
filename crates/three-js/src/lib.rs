@@ -902,6 +902,44 @@ impl WebGPURenderer {
             .map_err(|e| JsValue::from_str(&format!("present: {e}")))
     }
 
+    /// GPU render statistics (Three.js `renderer.info` parity): draw calls,
+    /// triangles, points, lines, and GPU memory (geometries/textures/programs).
+    pub fn info(&self) -> JsValue {
+        let Some(renderer) = &self.inner else {
+            return JsValue::NULL;
+        };
+        let info = &renderer.info;
+        let obj = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&obj, &"calls".into(), &info.calls.into());
+        let _ = js_sys::Reflect::set(&obj, &"frame".into(), &info.frame.into());
+        let render = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&render, &"calls".into(), &info.render.calls.into());
+        let _ = js_sys::Reflect::set(&render, &"draw_calls".into(), &info.render.draw_calls.into());
+        let _ = js_sys::Reflect::set(&render, &"triangles".into(), &info.render.triangles.into());
+        let _ = js_sys::Reflect::set(&render, &"points".into(), &info.render.points.into());
+        let _ = js_sys::Reflect::set(&render, &"lines".into(), &info.render.lines.into());
+        let _ = js_sys::Reflect::set(&obj, &"render".into(), &render);
+        let memory = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&memory, &"geometries".into(), &info.memory.geometries.into());
+        let _ = js_sys::Reflect::set(&memory, &"textures".into(), &info.memory.textures.into());
+        let _ = js_sys::Reflect::set(&memory, &"programs".into(), &info.memory.programs.into());
+        let _ = js_sys::Reflect::set(&obj, &"memory".into(), &memory);
+        obj.into()
+    }
+
+    /// Reads back the framebuffer as RGBA8 — forces a GPU sync (Three.js
+    /// `readRenderTargetPixels` parity). Use for screenshots and benchmarks.
+    pub fn read_pixels(&mut self) -> Result<js_sys::Uint8Array, JsValue> {
+        let renderer = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| JsValue::from_str("renderer not initialised; call init(canvas)"))?;
+        let data = renderer
+            .read_pixels()
+            .map_err(|e| JsValue::from_str(&format!("read_pixels: {e}")))?;
+        Ok(js_sys::Uint8Array::from(data.as_slice()))
+    }
+
     /// Resizes the drawing buffer (call on window resize).
     pub fn set_size(&mut self, width: u32, height: u32) {
         self.width = width.max(1);
