@@ -12,10 +12,15 @@
       "import": "./pkg/three_js.js",
       "default": "./pkg/three_js.js"
     },
+    "./browser": {
+      "types": "./pkg/three_js.d.ts",
+      "default": "./browser.mjs"
+    },
     "./pkg/three_js_bg.wasm": "./pkg/three_js_bg.wasm"
   },
   "files": [
     "pkg/",
+    "browser.mjs",
     "README.md",
     "examples/"
   ],
