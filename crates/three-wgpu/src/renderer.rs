@@ -5779,6 +5779,24 @@ mod tests {
             .camera_mut(camera_handle)
             .unwrap()
             .update_matrix_world_inverse(&matrix_world);
+        // Mirror the wasm debug page / harness scene: ambient 0.5 + directional
+        // 1.2. Without these the test silently renders with the historical
+        // default light uniform (0.45/0.75/0.3) and cannot be compared with the
+        // wasm/WebGPU reproduction.
+        let amb = scene.create_light();
+        {
+            let light = scene.world.light_mut(amb).unwrap();
+            light.kind = LightKind::Ambient;
+            light.intensity = 0.5;
+        }
+        scene.add(amb);
+        let dir = scene.create_light();
+        {
+            let light = scene.world.light_mut(dir).unwrap();
+            light.kind = LightKind::Directional;
+            light.intensity = 1.2;
+        }
+        scene.add(dir);
         let camera = scene.camera(camera_handle);
         renderer.render(&scene, camera).expect("render");
         let frame = renderer.capture_frame().expect("frame");
@@ -5799,104 +5817,6 @@ mod tests {
             center2[0] < 250 || center2[1] < 250 || center2[2] < 250,
             "dense lattice direct-draw path must not clip to pure white: {center2:?}"
         );
-    }
-
-    /// Temporary debugging aid: dumps the dense lattice at 1280x800 (the
-    /// harness viewport) to a PNG so the native Vulkan/DX12 render can be
-    /// compared pixel-for-pixel with the wasm/WebGPU render.
-    #[test]
-    fn test_dump_dense_lattice_png() {
-        let mut renderer =
-            WebGpuRenderer::new_headless(1280, 800).expect("headless renderer");
-        renderer.set_tone_mapping(ToneMappingMode::AcesFilmic);
-        renderer.set_tone_mapping_exposure(1.0);
-        let mut scene = Scene::new();
-        let box_geometry = three_geometries::BoxGeometry::new(
-            three_geometries::BoxGeometryParameters {
-                width: 0.12,
-                height: 0.12,
-                depth: 0.12,
-                ..Default::default()
-            },
-        );
-        let mut instanced =
-            InstancedBufferGeometry::from_buffer_geometry(box_geometry.geometry.clone());
-        let (nx, ny, nz, sp) = (50u32, 40u32, 50u32, 0.25f32);
-        let total = (nx * ny * nz) as usize;
-        let mut matrices = vec![0.0f32; total * 16];
-        let mut i = 0usize;
-        for x in 0..nx {
-            for y in 0..ny {
-                for z in 0..nz {
-                    let o = i * 16;
-                    matrices[o] = 1.0;
-                    matrices[o + 5] = 1.0;
-                    matrices[o + 10] = 1.0;
-                    matrices[o + 15] = 1.0;
-                    matrices[o + 12] = (x as f32 - (nx as f32 - 1.0) / 2.0) * sp;
-                    matrices[o + 13] = (y as f32 - (ny as f32 - 1.0) / 2.0) * sp;
-                    matrices[o + 14] = (z as f32 - (nz as f32 - 1.0) / 2.0) * sp;
-                    i += 1;
-                }
-            }
-        }
-        instanced.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
-        instanced.set_instance_count(total as u32);
-        let geometry_handle = scene.world.insert_geometry(instanced);
-        let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
-            color: Color::new_hex(0xcc_d6_e8),
-            ..Default::default()
-        });
-        let material_handle = scene.world.insert_material(material);
-        let mesh_handle = scene.create_mesh(geometry_handle, material_handle);
-        scene.mesh_mut(mesh_handle).instance_count = total as u32;
-        scene.add(mesh_handle);
-        scene.object_mut(mesh_handle.into()).frustum_culled = false;
-        let camera_handle = scene.create_camera();
-        scene.add(camera_handle);
-        {
-            let camera = scene.world.camera_mut(camera_handle).unwrap();
-            camera.kind = three_core::CameraKind::Perspective { fov: 50.0, aspect: 1.6 };
-            camera.near = 0.1;
-            camera.far = 500.0;
-            camera.update_projection_matrix();
-        }
-        let object_handle: ObjectHandle = camera_handle.into();
-        scene.set_position(object_handle, 0.0, 6.0, 12.0);
-        scene.look_at(object_handle, three_math::Vector3::new(0.0, 0.0, 0.0));
-        scene.update_matrix_world(true);
-        let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
-        scene
-            .world
-            .camera_mut(camera_handle)
-            .unwrap()
-            .update_matrix_world_inverse(&matrix_world);
-        let camera = scene.camera(camera_handle);
-        renderer.render(&scene, camera).expect("render");
-        let frame = renderer.capture_frame().expect("frame");
-        for (x, y) in [
-            (600u32, 400u32),
-            (700, 400),
-            (100, 100),
-            (1000, 700),
-            (100, 700),
-            (640, 400),
-        ] {
-            eprintln!("native 1280x800 pixel ({x},{y}) = {:?}", frame.pixel(x, y));
-        }
-        let path = std::env::var("THREE_RS_DUMP").unwrap_or_else(|_| {
-            r"C:\Users\gupta\AppData\Local\Temp\opencode\native_lattice.png".to_string()
-        });
-        let file = std::fs::File::create(&path).expect("create png");
-        let writer = std::io::BufWriter::new(file);
-        let mut encoder = png::Encoder::new(writer, frame.width, frame.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut png_writer = encoder.write_header().expect("png header");
-        png_writer
-            .write_image_data(&frame.rgba)
-            .expect("png data");
-        eprintln!("wrote {path}");
     }
 
     /// Builds a full-viewport quad scene (perspective camera, quad at z = 0).
