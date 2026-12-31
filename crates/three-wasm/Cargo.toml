@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "three-wasm"
 version.workspace = true
 edition.workspace = true
@@ -16,21 +16,21 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # Cross-platform deps (compile on native too). The crate *source* is gated
 # `#![cfg(target_arch = "wasm32")]` in src/lib.rs, so on native this is an empty
-# library — keeping it a workspace member without breaking the native gates.
-three-math = { path = "../three-math", version = "0.9.0" }
-three-core = { path = "../three-core", version = "0.9.0" }
-three-geometries = { path = "../three-geometries", version = "0.9.0" }
-three-materials = { path = "../three-materials", version = "0.9.0" }
-three-lights = { path = "../three-lights", version = "0.9.0" }
-three-animation = { path = "../three-animation", version = "0.9.0" }
-three-tsl = { path = "../three-tsl", version = "0.9.0" }
-three-wgpu = { path = "../three-wgpu", version = "0.9.0" }
-three-loaders = { path = "../three-loaders", version = "0.9.0" }
+# library â€” keeping it a workspace member without breaking the native gates.
+three-math = { path = "../three-math", version = "0.10.0" }
+three-core = { path = "../three-core", version = "0.10.0" }
+three-geometries = { path = "../three-geometries", version = "0.10.0" }
+three-materials = { path = "../three-materials", version = "0.10.0" }
+three-lights = { path = "../three-lights", version = "0.10.0" }
+three-animation = { path = "../three-animation", version = "0.10.0" }
+three-tsl = { path = "../three-tsl", version = "0.10.0" }
+three-wgpu = { path = "../three-wgpu", version = "0.10.0" }
+three-loaders = { path = "../three-loaders", version = "0.10.0" }
 serde_json = { workspace = true }
 bytemuck = { workspace = true }
 wgpu = { workspace = true }
 
-# Browser-only deps — built solely for wasm32.
+# Browser-only deps â€” built solely for wasm32.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }

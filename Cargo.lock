@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "three-addons"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3127,7 +3127,7 @@ dependencies = [
 
 [[package]]
 name = "three-animation"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "three-core"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3162,7 +3162,7 @@ dependencies = [
 
 [[package]]
 name = "three-cuda"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "three-geometries"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3195,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "three-js"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "js-sys",
  "three-addons",
@@ -3216,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "three-lights"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3231,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "three-loaders"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "draco-core",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "three-materials"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3277,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "three-math"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3290,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "three-rs-engine"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "three-addons",
  "three-animation",
@@ -3306,7 +3306,7 @@ dependencies = [
 
 [[package]]
 name = "three-tsl"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3321,7 +3321,7 @@ dependencies = [
 
 [[package]]
 name = "three-wasm"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "console_error_panic_hook",
@@ -3344,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "three-wgpu"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",

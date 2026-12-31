@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "three-cuda"
 version.workspace = true
 edition.workspace = true
@@ -16,9 +16,9 @@ default = []
 cuda = ["dep:cudarc", "dep:ash"]
 
 [dependencies]
-three-math = { path = "../three-math", version = "0.9.0" }
-three-core = { path = "../three-core", version = "0.9.0" }
-three-geometries = { path = "../three-geometries", version = "0.9.0" }
+three-math = { path = "../three-math", version = "0.10.0" }
+three-core = { path = "../three-core", version = "0.10.0" }
+three-geometries = { path = "../three-geometries", version = "0.10.0" }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }
@@ -28,7 +28,7 @@ num-traits = { workspace = true }
 cudarc = { workspace = true, optional = true }
 ash = { workspace = true, optional = true }
 # NOTE: `optional` is set here (crate level), not in the workspace dependency
-# table — Cargo rejects optional workspace dependencies.
+# table â€” Cargo rejects optional workspace dependencies.
 
 [dev-dependencies]
 anyhow = { workspace = true }

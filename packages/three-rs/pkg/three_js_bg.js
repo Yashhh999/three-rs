@@ -1119,6 +1119,44 @@ export class Material {
         return this;
     }
     /**
+     * Binds an emissive map (must be added to the scene first).
+     *
+     * The renderer samples it at the fragment UV and multiplies it by the
+     * material's emissive colour × intensity (Three.js `emissiveMap`
+     * parity). Materials without one sample a white fallback, so
+     * `emissive * white == emissive`.
+     * @param {Texture} texture
+     */
+    set_emissive_map(texture) {
+        _assertClass(texture, Texture);
+        const ret = wasm.material_set_emissive_map(this.__wbg_ptr_Material, texture.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Binds an environment map (must be added to the scene first).
+     *
+     * The renderer prefilters the equirectangular texture into a mip chain
+     * and lights `MeshStandardMaterial` / `MeshPhysicalMaterial` with it
+     * (diffuse irradiance + roughness-selected specular radiance).
+     * @param {Texture} texture
+     */
+    set_env_map(texture) {
+        _assertClass(texture, Texture);
+        const ret = wasm.material_set_env_map(this.__wbg_ptr_Material, texture.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Sets the environment-map intensity (default `1.0`).
+     * @param {number} intensity
+     */
+    set_env_map_intensity(intensity) {
+        wasm.material_set_env_map_intensity(this.__wbg_ptr_Material, intensity);
+    }
+    /**
      * Binds a colour map (must be added to the scene first).
      * @param {Texture} texture
      */
@@ -1181,6 +1219,22 @@ export class Mesh {
         wasm.mesh_look_at(this.__wbg_ptr, x, y, z);
     }
     /**
+     * Number of morph targets on this mesh (0 when not attached to a scene).
+     * @returns {number}
+     */
+    morph_target_count() {
+        const ret = wasm.mesh_morph_target_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Copies the morph target influences out as a `Float32Array`.
+     * @returns {Float32Array}
+     */
+    morph_target_influences() {
+        const ret = wasm.mesh_morph_target_influences(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Creates a mesh from any geometry + material.
      * @param {BufferGeometry} geometry
      * @param {Material} material
@@ -1208,6 +1262,29 @@ export class Mesh {
      */
     set_instance_count(count) {
         wasm.mesh_set_instance_count(this.__wbg_ptr, count);
+    }
+    /**
+     * Sets one morph target influence (Three.js `morphTargetInfluences[i]`).
+     *
+     * Grows the influence vector with zeros when `index` is past the end.
+     * @param {number} index
+     * @param {number} value
+     */
+    set_morph_target_influence(index, value) {
+        const ret = wasm.mesh_set_morph_target_influence(this.__wbg_ptr, index, value);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Replaces the morph target influences from a `Float32Array`.
+     * @param {Float32Array} data
+     */
+    set_morph_target_influences(data) {
+        const ret = wasm.mesh_set_morph_target_influences(this.__wbg_ptr, data);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Sets the mesh name.
@@ -1542,23 +1619,23 @@ export class Object3D {
         wasm.__wbg_object3d_free(ptr, 0);
     }
     /**
-     * Adds `child` (an `Object3D` or `Group`) as a child of this node.
-     * @param {Object3D} child
-     */
-    add(child) {
-        _assertClass(child, Object3D);
-        const ret = wasm.object3d_add(this.__wbg_ptr_Object3D, child.__wbg_ptr_Object3D);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
      * Adds a [`crate::PerspectiveCamera`] as a child of this node.
      * @param {PerspectiveCamera} child
      */
     add_camera(child) {
         _assertClass(child, PerspectiveCamera);
         const ret = wasm.object3d_add_camera(this.__wbg_ptr_Object3D, child.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds `child` (an `Object3D` or `Group`) as a child of this node.
+     * @param {Object3D} child
+     */
+    add(child) {
+        _assertClass(child, Object3D);
+        const ret = wasm.object3d_add(this.__wbg_ptr_Object3D, child.__wbg_ptr_Object3D);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1623,6 +1700,22 @@ export class Object3D {
         wasm.object3d_look_at(this.__wbg_ptr_Object3D, x, y, z);
     }
     /**
+     * Number of morph targets on the underlying mesh (0 when not a mesh).
+     * @returns {number}
+     */
+    morph_target_count() {
+        const ret = wasm.object3d_morph_target_count(this.__wbg_ptr_Object3D);
+        return ret >>> 0;
+    }
+    /**
+     * Copies the morph target influences out as a `Float32Array`.
+     * @returns {Float32Array}
+     */
+    morph_target_influences() {
+        const ret = wasm.object3d_morph_target_influences(this.__wbg_ptr_Object3D);
+        return ret;
+    }
+    /**
      * Returns the node name.
      * @returns {string}
      */
@@ -1654,6 +1747,30 @@ export class Object3D {
      */
     remove() {
         wasm.object3d_remove(this.__wbg_ptr_Object3D);
+    }
+    /**
+     * Sets one morph target influence (Three.js `morphTargetInfluences[i]`).
+     *
+     * Grows the influence vector with zeros when `index` is past the end; a
+     * no-op for non-mesh nodes.
+     * @param {number} index
+     * @param {number} value
+     */
+    set_morph_target_influence(index, value) {
+        const ret = wasm.object3d_set_morph_target_influence(this.__wbg_ptr_Object3D, index, value);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Replaces the morph target influences from a `Float32Array`.
+     * @param {Float32Array} data
+     */
+    set_morph_target_influences(data) {
+        const ret = wasm.object3d_set_morph_target_influences(this.__wbg_ptr_Object3D, data);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Sets the node name (usable with `scene.getObjectByName`).
@@ -2136,20 +2253,20 @@ export class Scene {
         wasm.__wbg_scene_free(ptr, 0);
     }
     /**
-     * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
-     * @param {Mesh} mesh
-     */
-    add(mesh) {
-        _assertClass(mesh, Mesh);
-        wasm.scene_add(this.__wbg_ptr, mesh.__wbg_ptr);
-    }
-    /**
      * Adds a [`PerspectiveCamera`].
      * @param {PerspectiveCamera} camera
      */
     add_camera(camera) {
         _assertClass(camera, PerspectiveCamera);
         wasm.scene_add_camera(this.__wbg_ptr, camera.__wbg_ptr);
+    }
+    /**
+     * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
+     * @param {Mesh} mesh
+     */
+    add(mesh) {
+        _assertClass(mesh, Mesh);
+        wasm.scene_add(this.__wbg_ptr, mesh.__wbg_ptr);
     }
     /**
      * Adds a [`Group`] node to the scene root.
@@ -2925,8 +3042,25 @@ export class WebGPURenderer {
         }
     }
     /**
+     * Async readback of the framebuffer as RGBA8 (Three.js
+     * `readRenderTargetPixelsAsync` parity). Resolves a `Promise<Uint8Array>`.
+     *
+     * The wasm main thread cannot block on the GPU, so the returned promise
+     * polls the device and yields to the JS event loop until the buffer
+     * mapping completes.
+     * @returns {Promise<any>}
+     */
+    read_pixels_async() {
+        const ret = wasm.webgpurenderer_read_pixels_async(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Reads back the framebuffer as RGBA8 — forces a GPU sync (Three.js
      * `readRenderTargetPixels` parity). Use for screenshots and benchmarks.
+     *
+     * **Wasm:** the synchronous readback deadlocks the single-threaded wasm
+     * main thread (blocking `device.poll`), so this method returns an error
+     * on wasm. Use [`WebGPURenderer::read_pixels_async`] instead.
      * @returns {Uint8Array}
      */
     read_pixels() {
@@ -2935,19 +3069,6 @@ export class WebGPURenderer {
             throw takeFromExternrefTable0(ret[1]);
         }
         return takeFromExternrefTable0(ret[0]);
-    }
-    /**
-     * Renders `scene` with `camera` and presents to the canvas.
-     * @param {Scene} scene
-     * @param {PerspectiveCamera} camera
-     */
-    render(scene, camera) {
-        _assertClass(scene, Scene);
-        _assertClass(camera, PerspectiveCamera);
-        const ret = wasm.webgpurenderer_render(this.__wbg_ptr, scene.__wbg_ptr, camera.__wbg_ptr);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
     }
     /**
      * Renders `scene` through `composer` (post-processing) and presents the
@@ -2962,6 +3083,19 @@ export class WebGPURenderer {
         _assertClass(camera, PerspectiveCamera);
         _assertClass(composer, EffectComposer);
         const ret = wasm.webgpurenderer_render_composed(this.__wbg_ptr, scene.__wbg_ptr, camera.__wbg_ptr, composer.__wbg_ptr, delta);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Renders `scene` with `camera` and presents to the canvas.
+     * @param {Scene} scene
+     * @param {PerspectiveCamera} camera
+     */
+    render(scene, camera) {
+        _assertClass(scene, Scene);
+        _assertClass(camera, PerspectiveCamera);
+        const ret = wasm.webgpurenderer_render(this.__wbg_ptr, scene.__wbg_ptr, camera.__wbg_ptr);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -3419,6 +3553,10 @@ export function __wbg_call_a3262fb19e5defc3() { return handleError(function (arg
     const ret = arg0.call(arg1, arg2);
     return ret;
 }, arguments); }
+export function __wbg_call_b2e2ed489b729391() { return handleError(function (arg0, arg1) {
+    const ret = arg0.call(arg1);
+    return ret;
+}, arguments); }
 export function __wbg_clearBufferfv_33bcb9f88de0c12f(arg0, arg1, arg2, arg3, arg4) {
     arg0.clearBufferfv(arg1 >>> 0, arg2, getArrayF32FromWasm0(arg3, arg4));
 }
@@ -3841,6 +3979,10 @@ export function __wbg_frontFace_19b73732a3749cdd(arg0, arg1) {
 export function __wbg_frontFace_da0c1329809faf2c(arg0, arg1) {
     arg0.frontFace(arg1 >>> 0);
 }
+export function __wbg_getBindGroupLayout_67e4ff736ba4729c(arg0, arg1) {
+    const ret = arg0.getBindGroupLayout(arg1 >>> 0);
+    return ret;
+}
 export function __wbg_getBufferSubData_542a42bd06b2d7f2(arg0, arg1, arg2, arg3) {
     arg0.getBufferSubData(arg1 >>> 0, arg2, arg3);
 }
@@ -4235,6 +4377,24 @@ export function __wbg_new_6c8302ee24a11b7b() {
     const ret = new Object();
     return ret;
 }
+export function __wbg_new_707fb093a71492f9(arg0, arg1) {
+    try {
+        var state0 = {a: arg0, b: arg1};
+        var cb0 = (arg0, arg1) => {
+            const a = state0.a;
+            state0.a = 0;
+            try {
+                return wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___js_sys_cdf50150c5521ac0___Function_fn_wasm_bindgen_c333afe6b8851316___JsValue_____wasm_bindgen_c333afe6b8851316___sys__Undefined___js_sys_cdf50150c5521ac0___Function_fn_wasm_bindgen_c333afe6b8851316___JsValue_____wasm_bindgen_c333afe6b8851316___sys__Undefined_______true_(a, state0.b, arg0, arg1);
+            } finally {
+                state0.a = a;
+            }
+        };
+        const ret = new Promise(cb0);
+        return ret;
+    } finally {
+        state0.a = 0;
+    }
+}
 export function __wbg_new_814b620467f04fed() { return handleError(function (arg0, arg1) {
     const ret = new OffscreenCanvas(arg0 >>> 0, arg1 >>> 0);
     return ret;
@@ -4374,6 +4534,10 @@ export function __wbg_readPixels_42cb8027c3647df6() { return handleError(functio
 export function __wbg_readPixels_9efcb5b548b3be4f() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
     arg0.readPixels(arg1, arg2, arg3, arg4, arg5 >>> 0, arg6 >>> 0, arg7);
 }, arguments); }
+export function __wbg_reject_4d05f0f5a3f3f8cd(arg0) {
+    const ret = Promise.reject(arg0);
+    return ret;
+}
 export function __wbg_renderbufferStorageMultisample_b8b8a2ff6f7558bf(arg0, arg1, arg2, arg3, arg4, arg5) {
     arg0.renderbufferStorageMultisample(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
 }
@@ -4424,6 +4588,10 @@ export function __wbg_setPipeline_6d973f4b18cd7b1d(arg0, arg1) {
 }
 export function __wbg_setPointerCapture_041109749f751c42() { return handleError(function (arg0, arg1) {
     arg0.setPointerCapture(arg1);
+}, arguments); }
+export function __wbg_setTimeout_7cb1d162df59ce43() { return handleError(function (arg0, arg1, arg2) {
+    const ret = arg0.setTimeout(arg1, arg2);
+    return ret;
 }, arguments); }
 export function __wbg_setVertexBuffer_6986cd9a499052ce(arg0, arg1, arg2, arg3, arg4) {
     arg0.setVertexBuffer(arg1 >>> 0, arg2, arg3, arg4);
@@ -5275,82 +5443,87 @@ export function __wbg_writeTexture_79caa0350c508976() { return handleError(funct
     arg0.writeTexture(arg1, getArrayU8FromWasm0(arg2, arg3), arg4, arg5);
 }, arguments); }
 export function __wbindgen_generic_0000000000000001(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 3310, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 3319, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000002(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 902, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 907, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuDevice__GpuDevice__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000003(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 878, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 883, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000004(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 878, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__265);
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 883, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__277);
     return ret;
 }
 export function __wbindgen_generic_0000000000000005(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 901, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 906, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_);
     return ret;
 }
 export function __wbindgen_generic_0000000000000006(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 901, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__267);
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 906, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__279);
     return ret;
 }
-export function __wbindgen_generic_0000000000000007(arg0) {
+export function __wbindgen_generic_0000000000000007(arg0, arg1) {
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 882, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c333afe6b8851316___convert__closures_____invoke_______true_);
+    return ret;
+}
+export function __wbindgen_generic_0000000000000008(arg0) {
     // Cast intrinsic for `F64 -> Externref`.
     const ret = arg0;
     return ret;
 }
-export function __wbindgen_generic_0000000000000008(arg0, arg1) {
+export function __wbindgen_generic_0000000000000009(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(F32)) -> NamedExternref("Float32Array")`.
     const ret = getArrayF32FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_0000000000000009(arg0, arg1) {
+export function __wbindgen_generic_000000000000000a(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(I16)) -> NamedExternref("Int16Array")`.
     const ret = getArrayI16FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_000000000000000a(arg0, arg1) {
+export function __wbindgen_generic_000000000000000b(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(I32)) -> NamedExternref("Int32Array")`.
     const ret = getArrayI32FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_000000000000000b(arg0, arg1) {
+export function __wbindgen_generic_000000000000000c(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(I8)) -> NamedExternref("Int8Array")`.
     const ret = getArrayI8FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_000000000000000c(arg0, arg1) {
+export function __wbindgen_generic_000000000000000d(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(U16)) -> NamedExternref("Uint16Array")`.
     const ret = getArrayU16FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_000000000000000d(arg0, arg1) {
+export function __wbindgen_generic_000000000000000e(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(U32)) -> NamedExternref("Uint32Array")`.
     const ret = getArrayU32FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_000000000000000e(arg0, arg1) {
+export function __wbindgen_generic_000000000000000f(arg0, arg1) {
     // Cast intrinsic for `Ref(Slice(U8)) -> NamedExternref("Uint8Array")`.
     const ret = getArrayU8FromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_000000000000000f(arg0, arg1) {
+export function __wbindgen_generic_0000000000000010(arg0, arg1) {
     // Cast intrinsic for `Ref(String) -> Externref`.
     const ret = getStringFromWasm0(arg0, arg1);
     return ret;
 }
-export function __wbindgen_generic_0000000000000010(arg0) {
-    // Cast intrinsic for `RustStruct { name: "Texture", unique_crate_identifier: "three-js-4950749ecceaf386" } -> Externref`.
+export function __wbindgen_generic_0000000000000011(arg0) {
+    // Cast intrinsic for `RustStruct { name: "Texture", unique_crate_identifier: "three-js-e8f6b33b227653ca" } -> Externref`.
     const ret = Texture.__wrap(arg0);
     return ret;
 }
@@ -5363,12 +5536,16 @@ export function __wbindgen_init_externref_table() {
     table.set(1027, false);
 }
 const __wbgSuperSkip = Symbol('wasm-bindgen.super-skip');
+function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke_______true_(arg0, arg1) {
+    wasm.wasm_bindgen_c333afe6b8851316___convert__closures_____invoke_______true_(arg0, arg1);
+}
+
 function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true_(arg0, arg1, arg2) {
     wasm.wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__265(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__265(arg0, arg1, arg2);
+function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__277(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___web_sys_a59da33573b70d13___features__gen_WheelEvent__WheelEvent______true__277(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true_(arg0, arg1, arg2) {
@@ -5392,8 +5569,8 @@ function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bin
     }
 }
 
-function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__267(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__267(arg0, arg1, arg2);
+function wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__279(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_c333afe6b8851316___convert__closures_____invoke___wasm_bindgen_c333afe6b8851316___sys__JsNullable_wgpu_2c85b87f5ee29121___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_6a51abefd5362b2___result__Result_____wasm_bindgen_c333afe6b8851316___JsError___true__279(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }

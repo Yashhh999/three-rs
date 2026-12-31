@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "three-animation"
 version.workspace = true
 edition.workspace = true
@@ -10,8 +10,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-three-math = { path = "../three-math", version = "0.9.0" }
-three-core = { path = "../three-core", version = "0.9.0" }
+three-math = { path = "../three-math", version = "0.10.0" }
+three-core = { path = "../three-core", version = "0.10.0" }
 bytemuck = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }

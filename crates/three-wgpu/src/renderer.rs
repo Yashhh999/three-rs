@@ -288,6 +288,9 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
     let v = normalize(camera.position.xyz - input.world_pos);
     let tex = textureSample(base_color, base_color_sampler, input.uv);
+    // Emissive map: sampled here (uniform control flow) because textureSample
+    // may not be called after the non-uniform discard / early-return branches.
+    let emissive_tex = textureSample(emissive_map, emissive_sampler, input.uv);
     let alpha = material.color.a * object.color.a * tex.a;
     let alpha_test = material.opacity_alpha_test.y;
     if (alpha_test > 0.0 && alpha < alpha_test) {
@@ -313,7 +316,6 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
         let radiance = textureSampleLevel(env_map, env_sampler, equirect_uv(r), roughness * max_lod).rgb;
         lit += radiance * material.shading.y * fresnel_schlick(ndotv, f0);
     }
-    let emissive_tex = textureSample(emissive_map, emissive_sampler, input.uv);
     lit += material.emissive.rgb * emissive_tex.rgb;
     return vec4<f32>(lit, alpha);
 }
@@ -524,6 +526,9 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
     let v = normalize(camera.position.xyz - input.world_pos);
     let tex = textureSample(base_color, base_color_sampler, input.uv);
+    // Emissive map: sampled here (uniform control flow) because textureSample
+    // may not be called after the non-uniform discard / early-return branches.
+    let emissive_tex = textureSample(emissive_map, emissive_sampler, input.uv);
     let alpha = input.base_color.a * tex.a;
     if (input.alpha_test > 0.0 && alpha < input.alpha_test) {
         discard;
@@ -548,7 +553,6 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
         let radiance = textureSampleLevel(env_map, env_sampler, equirect_uv(r), roughness * max_lod).rgb;
         lit += radiance * input.shading.y * fresnel_schlick(ndotv, f0);
     }
-    let emissive_tex = textureSample(emissive_map, emissive_sampler, input.uv);
     lit += input.emissive.rgb * emissive_tex.rgb;
     return vec4<f32>(lit, alpha);
 }

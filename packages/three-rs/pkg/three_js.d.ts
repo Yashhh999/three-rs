@@ -544,6 +544,27 @@ export class Material {
      */
     constructor();
     /**
+     * Binds an emissive map (must be added to the scene first).
+     *
+     * The renderer samples it at the fragment UV and multiplies it by the
+     * material's emissive colour × intensity (Three.js `emissiveMap`
+     * parity). Materials without one sample a white fallback, so
+     * `emissive * white == emissive`.
+     */
+    set_emissive_map(texture: Texture): void;
+    /**
+     * Binds an environment map (must be added to the scene first).
+     *
+     * The renderer prefilters the equirectangular texture into a mip chain
+     * and lights `MeshStandardMaterial` / `MeshPhysicalMaterial` with it
+     * (diffuse irradiance + roughness-selected specular radiance).
+     */
+    set_env_map(texture: Texture): void;
+    /**
+     * Sets the environment-map intensity (default `1.0`).
+     */
+    set_env_map_intensity(intensity: number): void;
+    /**
      * Binds a colour map (must be added to the scene first).
      */
     set_map(texture: Texture): void;
@@ -577,6 +598,14 @@ export class Mesh {
      */
     look_at(x: number, y: number, z: number): void;
     /**
+     * Number of morph targets on this mesh (0 when not attached to a scene).
+     */
+    morph_target_count(): number;
+    /**
+     * Copies the morph target influences out as a `Float32Array`.
+     */
+    morph_target_influences(): Float32Array;
+    /**
      * Creates a mesh from any geometry + material.
      */
     constructor(geometry: BufferGeometry, material: Material);
@@ -588,6 +617,16 @@ export class Mesh {
      * Sets the instance count (for instanced rendering).
      */
     set_instance_count(count: number): void;
+    /**
+     * Sets one morph target influence (Three.js `morphTargetInfluences[i]`).
+     *
+     * Grows the influence vector with zeros when `index` is past the end.
+     */
+    set_morph_target_influence(index: number, value: number): void;
+    /**
+     * Replaces the morph target influences from a `Float32Array`.
+     */
+    set_morph_target_influences(data: Float32Array): void;
     /**
      * Sets the mesh name.
      */
@@ -739,13 +778,13 @@ export class Object3D {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Adds `child` (an `Object3D` or `Group`) as a child of this node.
-     */
-    add(child: Object3D): void;
-    /**
      * Adds a [`crate::PerspectiveCamera`] as a child of this node.
      */
     add_camera(child: PerspectiveCamera): void;
+    /**
+     * Adds `child` (an `Object3D` or `Group`) as a child of this node.
+     */
+    add(child: Object3D): void;
     /**
      * Adds an [`crate::InstancedMesh`] as a child of this node.
      */
@@ -771,6 +810,14 @@ export class Object3D {
      */
     look_at(x: number, y: number, z: number): void;
     /**
+     * Number of morph targets on the underlying mesh (0 when not a mesh).
+     */
+    morph_target_count(): number;
+    /**
+     * Copies the morph target influences out as a `Float32Array`.
+     */
+    morph_target_influences(): Float32Array;
+    /**
      * Returns the node name.
      */
     name(): string;
@@ -782,6 +829,17 @@ export class Object3D {
      * Removes this node from its parent (the subtree stays intact).
      */
     remove(): void;
+    /**
+     * Sets one morph target influence (Three.js `morphTargetInfluences[i]`).
+     *
+     * Grows the influence vector with zeros when `index` is past the end; a
+     * no-op for non-mesh nodes.
+     */
+    set_morph_target_influence(index: number, value: number): void;
+    /**
+     * Replaces the morph target influences from a `Float32Array`.
+     */
+    set_morph_target_influences(data: Float32Array): void;
     /**
      * Sets the node name (usable with `scene.getObjectByName`).
      */
@@ -995,13 +1053,13 @@ export class Scene {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
-     */
-    add(mesh: Mesh): void;
-    /**
      * Adds a [`PerspectiveCamera`].
      */
     add_camera(camera: PerspectiveCamera): void;
+    /**
+     * Adds a [`Mesh`] (or [`InstancedMesh`]) to the scene.
+     */
+    add(mesh: Mesh): void;
     /**
      * Adds a [`Group`] node to the scene root.
      */
@@ -1322,19 +1380,32 @@ export class WebGPURenderer {
      */
     present(): void;
     /**
+     * Async readback of the framebuffer as RGBA8 (Three.js
+     * `readRenderTargetPixelsAsync` parity). Resolves a `Promise<Uint8Array>`.
+     *
+     * The wasm main thread cannot block on the GPU, so the returned promise
+     * polls the device and yields to the JS event loop until the buffer
+     * mapping completes.
+     */
+    read_pixels_async(): Promise<any>;
+    /**
      * Reads back the framebuffer as RGBA8 — forces a GPU sync (Three.js
      * `readRenderTargetPixels` parity). Use for screenshots and benchmarks.
+     *
+     * **Wasm:** the synchronous readback deadlocks the single-threaded wasm
+     * main thread (blocking `device.poll`), so this method returns an error
+     * on wasm. Use [`WebGPURenderer::read_pixels_async`] instead.
      */
     read_pixels(): Uint8Array;
-    /**
-     * Renders `scene` with `camera` and presents to the canvas.
-     */
-    render(scene: Scene, camera: PerspectiveCamera): void;
     /**
      * Renders `scene` through `composer` (post-processing) and presents the
      * composed frame to the canvas.
      */
     render_composed(scene: Scene, camera: PerspectiveCamera, composer: EffectComposer, delta: number): void;
+    /**
+     * Renders `scene` with `camera` and presents to the canvas.
+     */
+    render(scene: Scene, camera: PerspectiveCamera): void;
     /**
      * Sets the clear colour (`0xRRGGBB`) and alpha.
      */
