@@ -352,11 +352,17 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
     }
 
     // --- shared materials ---
+    // The hero and accents are genuinely emissive (the upstream ion drive is a
+    // glowing HDR model). With the physically-based 1/PI BRDF, bright *diffuse*
+    // materials no longer cross the 0.85 bloom threshold, so the bloom source
+    // must be emissive — which is also what the example doc describes.
     let hero = scene.world.insert_material(MeshStandardMaterial::new(
         MeshStandardMaterialParameters {
             color: Color::new_hex(0xff_ff_e0),
             roughness: 0.35,
             metalness: 0.1,
+            emissive: Color::new_hex(0xff_ff_e0),
+            emissive_intensity: 1.0,
             ..MeshStandardMaterialParameters::default()
         },
     ));
@@ -365,6 +371,8 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
             color: Color::new_hex(0x00_ff_ff),
             roughness: 0.4,
             metalness: 0.0,
+            emissive: Color::new_hex(0x00_ff_ff),
+            emissive_intensity: 1.0,
             ..MeshStandardMaterialParameters::default()
         },
     ));
@@ -373,6 +381,8 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
             color: Color::new_hex(0xff_00_ff),
             roughness: 0.4,
             metalness: 0.0,
+            emissive: Color::new_hex(0xff_00_ff),
+            emissive_intensity: 1.0,
             ..MeshStandardMaterialParameters::default()
         },
     ));
@@ -381,6 +391,8 @@ fn build_scene(width: u32, height: u32) -> BloomScene {
             color: Color::new_hex(0xff_ff_00),
             roughness: 0.4,
             metalness: 0.0,
+            emissive: Color::new_hex(0xff_ff_00),
+            emissive_intensity: 1.0,
             ..MeshStandardMaterialParameters::default()
         },
     ));
