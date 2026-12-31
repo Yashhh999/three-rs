@@ -516,6 +516,64 @@ impl Mesh {
     pub fn set_instance_count(&self, count: u32) {
         self.instance_count.set(Some(count));
     }
+    /// Number of morph targets on this mesh (0 when not attached to a scene).
+    pub fn morph_target_count(&self) -> u32 {
+        let (Some(link), Some(handle)) = (current_scene_link(&self.scene), *self.handle.borrow())
+        else {
+            return 0;
+        };
+        let scene = link.scene.borrow();
+        scene
+            .world
+            .mesh(handle)
+            .map_or(0, |mesh| mesh.morph_target_influences.len() as u32)
+    }
+    /// Sets one morph target influence (Three.js `morphTargetInfluences[i]`).
+    ///
+    /// Grows the influence vector with zeros when `index` is past the end.
+    pub fn set_morph_target_influence(&self, index: u32, value: f32) -> Result<(), JsValue> {
+        let (Some(link), Some(handle)) = (current_scene_link(&self.scene), *self.handle.borrow())
+        else {
+            return Ok(());
+        };
+        let mut scene = link.scene.borrow_mut();
+        let Some(mesh) = scene.world.mesh_mut(handle) else {
+            return Ok(());
+        };
+        let index = index as usize;
+        if mesh.morph_target_influences.len() <= index {
+            mesh.morph_target_influences.resize(index + 1, 0.0);
+        }
+        mesh.morph_target_influences[index] = value;
+        Ok(())
+    }
+    /// Copies the morph target influences out as a `Float32Array`.
+    pub fn morph_target_influences(&self) -> Float32Array {
+        let (Some(link), Some(handle)) = (current_scene_link(&self.scene), *self.handle.borrow())
+        else {
+            let empty: &[f32] = &[];
+            return Float32Array::from(empty);
+        };
+        let scene = link.scene.borrow();
+        let influences: &[f32] = scene
+            .world
+            .mesh(handle)
+            .map_or(&[], |mesh| mesh.morph_target_influences.as_slice());
+        Float32Array::from(influences)
+    }
+    /// Replaces the morph target influences from a `Float32Array`.
+    pub fn set_morph_target_influences(&self, data: &Float32Array) -> Result<(), JsValue> {
+        let (Some(link), Some(handle)) = (current_scene_link(&self.scene), *self.handle.borrow())
+        else {
+            return Ok(());
+        };
+        let mut scene = link.scene.borrow_mut();
+        let Some(mesh) = scene.world.mesh_mut(handle) else {
+            return Ok(());
+        };
+        mesh.morph_target_influences = copy_float32_array(data, "setMorphTargetInfluences")?;
+        Ok(())
+    }
     /// Returns `true` when the mesh is attached to a scene.
     pub(crate) fn is_attached(&self) -> bool {
         current_scene_link(&self.scene).is_some()
@@ -1020,7 +1078,7 @@ impl WebGPURenderer {
 
     /// Returns `true` when the shadow pass is enabled.
     pub fn shadows_enabled(&self) -> bool {
-        self.inner.as_ref().map_or(true, |renderer| renderer.enable_shadows)
+        self.inner.as_ref().is_none_or(|renderer| renderer.enable_shadows)
     }
 
     /// Resizes the drawing buffer (call on window resize).
