@@ -67,7 +67,8 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use std::mem::align_of;
 
 use three_core::{
-    Camera, GeometryHandle, LightKind, MaterialHandle, ObjectKind, Scene, TextureHandle, World,
+    Camera, GeometryHandle, LightKind, MaterialHandle, MeshHandle, ObjectKind, Scene, TextureHandle,
+    World,
 };
 use three_geometries::{Attribute, BufferGeometry, InstancedBufferGeometry};
 use three_materials::{
@@ -133,7 +134,7 @@ struct ObjectUniform {
     model_view : mat4x4<f32>,
     normal : mat4x4<f32>,
     color : vec4<f32>,
-    _pad : vec4<f32>,
+    morph_influences : vec4<f32>,
 }
 
 struct MaterialUniform {
@@ -166,6 +167,16 @@ struct VertexInput {
     @location(0) position : vec3<f32>,
     @location(1) normal : vec3<f32>,
     @location(2) uv : vec2<f32>,
+    // Morph-target deltas (vertex buffer 1, 96-byte stride): four
+    // interleaved (position, normal) pairs. Missing targets upload zeros.
+    @location(3) morph0_pos : vec3<f32>,
+    @location(4) morph0_nrm : vec3<f32>,
+    @location(5) morph1_pos : vec3<f32>,
+    @location(6) morph1_nrm : vec3<f32>,
+    @location(7) morph2_pos : vec3<f32>,
+    @location(8) morph2_nrm : vec3<f32>,
+    @location(9) morph3_pos : vec3<f32>,
+    @location(10) morph3_nrm : vec3<f32>,
 }
 
 struct VertexOutput {
@@ -178,9 +189,22 @@ struct VertexOutput {
 @vertex
 fn vs_main(input : VertexInput) -> VertexOutput {
     var output : VertexOutput;
-    let world_pos = object.model * vec4<f32>(input.position, 1.0);
+    // Morph-target blend (three.js morphtarget_vertex.glsl): the uploaded
+    // deltas are already relative to the base attribute, so a weighted sum
+    // reproduces both `morphTargetsRelative` modes.
+    let w0 = object.morph_influences.x;
+    let w1 = object.morph_influences.y;
+    let w2 = object.morph_influences.z;
+    let w3 = object.morph_influences.w;
+    let pos = input.position
+        + input.morph0_pos * w0 + input.morph1_pos * w1
+        + input.morph2_pos * w2 + input.morph3_pos * w3;
+    let nrm = input.normal
+        + input.morph0_nrm * w0 + input.morph1_nrm * w1
+        + input.morph2_nrm * w2 + input.morph3_nrm * w3;
+    let world_pos = object.model * vec4<f32>(pos, 1.0);
     output.clip_pos = camera.view_proj * world_pos;
-    output.world_normal = normalize((object.normal * vec4<f32>(input.normal, 0.0)).xyz);
+    output.world_normal = normalize((object.normal * vec4<f32>(nrm, 0.0)).xyz);
     output.world_pos = world_pos.xyz;
     output.uv = input.uv;
     return output;
@@ -232,7 +256,7 @@ struct ObjectUniform {
     model_view : mat4x4<f32>,
     normal : mat4x4<f32>,
     color : vec4<f32>,
-    _pad : vec4<f32>,
+    morph_influences : vec4<f32>,
 }
 
 struct MaterialUniform {
@@ -279,6 +303,16 @@ struct VertexInput {
     @location(0) position : vec3<f32>,
     @location(1) normal : vec3<f32>,
     @location(2) uv : vec2<f32>,
+    // Morph-target deltas (vertex buffer 1, 96-byte stride): four
+    // interleaved (position, normal) pairs. Missing targets upload zeros.
+    @location(3) morph0_pos : vec3<f32>,
+    @location(4) morph0_nrm : vec3<f32>,
+    @location(5) morph1_pos : vec3<f32>,
+    @location(6) morph1_nrm : vec3<f32>,
+    @location(7) morph2_pos : vec3<f32>,
+    @location(8) morph2_nrm : vec3<f32>,
+    @location(9) morph3_pos : vec3<f32>,
+    @location(10) morph3_nrm : vec3<f32>,
 }
 
 struct VertexOutput {
@@ -299,13 +333,22 @@ fn vs_main(
     var output : VertexOutput;
     let draw_object = draw_objects[draw_ids[instance_index]];
     let instance = instances[instance_index];
+    // Morph-target blend (three.js morphtarget_vertex.glsl). The storage
+    // shader reads the influences from the per-draw record, not the uniform.
+    let infl = draw_object.object.morph_influences;
+    let pos = input.position
+        + input.morph0_pos * infl.x + input.morph1_pos * infl.y
+        + input.morph2_pos * infl.z + input.morph3_pos * infl.w;
+    let nrm = input.normal
+        + input.morph0_nrm * infl.x + input.morph1_nrm * infl.y
+        + input.morph2_nrm * infl.z + input.morph3_nrm * infl.w;
     // v0.3.0: right-associate the transform chain. `model * instance * pos`
     // left-associates to a per-vertex mat4xmat4 (112 ops); forcing
     // `model * (instance * pos)` makes it two mat4xvec4 (56 ops) — ~60% less
     // vertex ALU, the dominant cost for large instanced batches.
-    let world_pos = draw_object.object.model * (instance.matrix * vec4<f32>(input.position, 1.0));
+    let world_pos = draw_object.object.model * (instance.matrix * vec4<f32>(pos, 1.0));
     output.clip_pos = camera.view_proj * world_pos;
-    output.world_normal = normalize((draw_object.object.normal * (instance.matrix * vec4<f32>(input.normal, 0.0))).xyz);
+    output.world_normal = normalize((draw_object.object.normal * (instance.matrix * vec4<f32>(nrm, 0.0))).xyz);
     output.world_pos = world_pos.xyz;
     output.base_color = draw_object.material.color * draw_object.object.color * instance.color;
     output.emissive = draw_object.material.emissive;
@@ -397,6 +440,17 @@ const INDIRECT_ARGS_SIZE: usize = if DRAW_INDIRECT_ARGS_SIZE > DRAW_INDEXED_INDI
 } else {
     DRAW_INDEXED_INDIRECT_ARGS_SIZE
 };
+
+/// Number of morph targets uploaded per vertex. WebGPU's `max_vertex_attributes`
+/// is 16; the 3 base attributes plus 8 morph attributes (4 targets × position
+/// + normal) use 11, leaving headroom for the other pipelines' attributes.
+const MORPH_TARGET_SLOTS: usize = 4;
+/// Bytes per vertex in the morph-target buffer: [`MORPH_TARGET_SLOTS`] ×
+/// (position delta + normal delta), each a `vec3<f32>`.
+const MORPH_VERTEX_STRIDE: u64 = 96;
+/// First shader location of the morph-target buffer. Locations 0-2 belong to
+/// the interleaved position/normal/uv buffer (vertex buffer 0).
+const MORPH_FIRST_LOCATION: u32 = 3;
 
 /// Capability snapshot controlling indirect and instanced rendering.
 ///
@@ -648,6 +702,10 @@ struct GeometrySignature {
     normal_count: Option<u32>,
     uv_count: Option<u32>,
     index_count: Option<u32>,
+    /// Fingerprint of the morph-target attributes (target count, versions and
+    /// backing allocations) plus `morph_targets_relative`. Zero when the
+    /// geometry has no morph targets.
+    morph_hash: u64,
 }
 
 /// GPU-side geometry buffers (interleaved position + normal + uv).
@@ -655,6 +713,11 @@ struct GeometrySignature {
 pub struct GeometryGpu {
     /// The interleaved vertex buffer (position + normal + uv).
     pub vertex_buffer: Buffer,
+    /// The optional morph-target buffer (vertex buffer slot 1): four
+    /// interleaved `(position delta, normal delta)` pairs per vertex. `None`
+    /// when the geometry has no morph targets; draws then bind the renderer's
+    /// shared zero-filled buffer.
+    pub morph_buffer: Option<Buffer>,
     /// The optional index buffer.
     pub index_buffer: Option<Buffer>,
     /// The index format.
@@ -832,6 +895,11 @@ pub struct WebGpuRenderer {
     readback_ring: Vec<Buffer>,
     readback_ring_index: usize,
     geometry_cache: HashMap<GeometryHandle, GeometryGpu>,
+    /// Zero-filled vertex buffer bound at slot 1 for geometries without morph
+    /// targets (the pipeline always declares the morph buffer). Grown on
+    /// demand; `morph_zero_vertex_count` is its capacity in vertices.
+    morph_zero_buffer: Option<Buffer>,
+    morph_zero_vertex_count: u32,
     /// Reusable per-frame storage-path draw plans (one per direct draw/batch).
     plans: Vec<DrawPlan>,
     draw_ids: Vec<u32>,
@@ -1015,6 +1083,31 @@ fn ensure_gpu_buffer(
     })))
 }
 
+/// Vertex layout of the morph-target buffer (vertex buffer slot 1).
+///
+/// One `vec3<f32>` position delta followed by one `vec3<f32>` normal delta per
+/// target slot, interleaved per vertex with a 96-byte stride. Geometries
+/// without morph targets bind a zero-filled buffer of the same shape, so the
+/// pipeline always declares the buffer.
+fn morph_vertex_buffer_layout() -> VertexBufferLayout {
+    let mut layout = VertexBufferLayout::new(MORPH_VERTEX_STRIDE, VertexStepMode::Vertex);
+    for target in 0..MORPH_TARGET_SLOTS {
+        let offset = (target * 24) as u64;
+        let location = MORPH_FIRST_LOCATION + (target * 2) as u32;
+        layout.push_attribute(VertexAttribute {
+            format: VertexFormat::Float32x3,
+            offset,
+            shader_location: location,
+        });
+        layout.push_attribute(VertexAttribute {
+            format: VertexFormat::Float32x3,
+            offset: offset + 12,
+            shader_location: location + 1,
+        });
+    }
+    layout
+}
+
 impl WebGpuRenderer {
     /// Creates a new renderer from a configuration.
     ///
@@ -1190,6 +1283,8 @@ impl WebGpuRenderer {
             readback_ring: Vec::new(),
             readback_ring_index: 0,
             geometry_cache: HashMap::new(),
+            morph_zero_buffer: None,
+            morph_zero_vertex_count: 0,
             plans: Vec::new(),
             draw_ids: Vec::new(),
             draw_objects: Vec::new(),
@@ -1948,6 +2043,8 @@ impl WebGpuRenderer {
         self.pipelines.clear();
         self.bind_groups.clear();
         self.geometry_cache.clear();
+        self.morph_zero_buffer = None;
+        self.morph_zero_vertex_count = 0;
         self.pipeline = None;
         self.legacy_pipeline = None;
         self.legacy_pipeline_layout = None;
@@ -2664,8 +2761,9 @@ impl WebGpuRenderer {
 
     /// Builds a main-pass render pipeline for the given colour / depth formats.
     ///
-    /// The vertex layout (position + normal + uv, 32-byte stride), primitive
-    /// state, depth-stencil state and multisample state are shared with
+    /// The vertex layout (position + normal + uv, 32-byte stride, plus the
+    /// 96-byte morph-target buffer at slot 1), primitive state, depth-stencil
+    /// state and multisample state are shared with
     /// [`WebGpuRenderer::ensure_pipeline`]; only the colour-target format, the
     /// depth-stencil format and the sample count differ. The HDR pass uses
     /// this with the floating-point target format.
@@ -2680,25 +2778,27 @@ impl WebGpuRenderer {
         front_face: wgpu::FrontFace,
     ) -> RenderPipeline {
         // Position (location 0) + normal (location 1) + uv (location 2),
-        // 32-byte stride.
-        let vertex_layout = VertexLayout::new().with_buffer(
-            VertexBufferLayout::new(32, VertexStepMode::Vertex)
-                .with_attribute(VertexAttribute {
-                    format: VertexFormat::Float32x3,
-                    offset: 0,
-                    shader_location: 0,
-                })
-                .with_attribute(VertexAttribute {
-                    format: VertexFormat::Float32x3,
-                    offset: 12,
-                    shader_location: 1,
-                })
-                .with_attribute(VertexAttribute {
-                    format: VertexFormat::Float32x2,
-                    offset: 24,
-                    shader_location: 2,
-                }),
-        );
+        // 32-byte stride, then the morph-target deltas (locations 3-10).
+        let vertex_layout = VertexLayout::new()
+            .with_buffer(
+                VertexBufferLayout::new(32, VertexStepMode::Vertex)
+                    .with_attribute(VertexAttribute {
+                        format: VertexFormat::Float32x3,
+                        offset: 0,
+                        shader_location: 0,
+                    })
+                    .with_attribute(VertexAttribute {
+                        format: VertexFormat::Float32x3,
+                        offset: 12,
+                        shader_location: 1,
+                    })
+                    .with_attribute(VertexAttribute {
+                        format: VertexFormat::Float32x2,
+                        offset: 24,
+                        shader_location: 2,
+                    }),
+            )
+            .with_buffer(morph_vertex_buffer_layout());
         let buffers = vertex_layout.to_wgpu_options();
         device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(label),
@@ -3257,7 +3357,11 @@ impl WebGpuRenderer {
                     if run_index == 0 {
                         run_texture = map;
                     }
-                    let object_uniform = make_object_uniform(camera, object.matrix_world);
+                    let object_uniform = make_object_uniform(
+                        camera,
+                        object.matrix_world,
+                        mesh_morph_influences(world, item.mesh),
+                    );
                     let material_uniform = make_material_uniform_from_color(colour);
                     let draw_index = u32::try_from(self.draw_objects.len()).map_err(|_| {
                         RendererError::InvalidState("draw object count exceeds u32".to_string())
@@ -3539,13 +3643,25 @@ impl WebGpuRenderer {
                 last_texture_version = texture_version;
             }
             if last_geometry != Some(plan.geometry) {
-                let gpu = self.geometry_cache.get(&plan.geometry).ok_or_else(|| {
-                    RendererError::InvalidState("geometry not uploaded".to_string())
-                })?;
-                render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
-                if let Some(index_buffer) = &gpu.index_buffer {
-                    render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
+                // Clone the handles out of the cache first: binding the morph
+                // buffer needs `&mut self` (it may grow the zero buffer).
+                let (vertex_buffer, index_buffer, index_format, morph_buffer, vertex_count) = {
+                    let gpu = self.geometry_cache.get(&plan.geometry).ok_or_else(|| {
+                        RendererError::InvalidState("geometry not uploaded".to_string())
+                    })?;
+                    (
+                        gpu.vertex_buffer.clone(),
+                        gpu.index_buffer.clone(),
+                        gpu.index_format,
+                        gpu.morph_buffer.clone(),
+                        gpu.vertex_count,
+                    )
+                };
+                render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                if let Some(index_buffer) = index_buffer {
+                    render_pass.set_index_buffer(index_buffer.slice(..), index_format);
                 }
+                self.bind_morph_vertex_buffer(render_pass, morph_buffer.as_ref(), vertex_count)?;
                 last_geometry = Some(plan.geometry);
             }
             if plan.indirect {
@@ -3647,7 +3763,11 @@ impl WebGpuRenderer {
         // v0.3.0: uniforms are staged in the pre-pass (`stage_uniforms`) and
         // bound here via the dynamic offset only — no per-draw uniform write.
         // They are still computed here for the storage-backed instancing path.
-        let object_uniform = make_object_uniform(camera, object.matrix_world);
+        let object_uniform = make_object_uniform(
+            camera,
+            object.matrix_world,
+            &mesh.morph_target_influences,
+        );
         let material_uniform = make_material_uniform(&scene.world, mesh.material);
 
         // Geometry buffers.
@@ -3700,6 +3820,7 @@ impl WebGpuRenderer {
         if let Some(index_buffer) = gpu.index_buffer.clone() {
             render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
         }
+        self.bind_morph_vertex_buffer(render_pass, gpu.morph_buffer.as_ref(), gpu.vertex_count)?;
 
         if use_storage {
             self.prepare_direct_storage(
@@ -3854,7 +3975,11 @@ impl WebGpuRenderer {
                 .ok_or_else(|| RendererError::InvalidState("stale mesh handle".to_string()))?;
             let geometry = geometry_view(&scene.world, mesh.geometry)
                 .ok_or_else(|| RendererError::InvalidState("stale geometry handle".to_string()))?;
-            let object_uniform = make_object_uniform(camera, object.matrix_world);
+            let object_uniform = make_object_uniform(
+                camera,
+                object.matrix_world,
+                &mesh.morph_target_influences,
+            );
             let material_uniform = make_material_uniform(&scene.world, mesh.material);
             // v0.3.0: uniforms are staged in the pre-pass (`stage_uniforms`);
             // the batch binds them via the dynamic offset only.
@@ -3965,6 +4090,11 @@ impl WebGpuRenderer {
         let texture_bind_group = self.base_color_bind_group(&scene.world, items[0].material)?;
         render_pass.set_bind_group(2, &texture_bind_group, &[]);
         render_pass.set_vertex_buffer(0, first_gpu.vertex_buffer.slice(..));
+        self.bind_morph_vertex_buffer(
+            render_pass,
+            first_gpu.morph_buffer.as_ref(),
+            first_gpu.vertex_count,
+        )?;
         if let Some(index_buffer) = first_gpu.index_buffer.clone() {
             render_pass.set_index_buffer(index_buffer.slice(..), first_gpu.index_format);
             render_pass.multi_draw_indexed_indirect(&indirect_buffer, 0, draw_count);
@@ -4037,7 +4167,11 @@ impl WebGpuRenderer {
                 .world
                 .mesh(item.mesh)
                 .ok_or_else(|| RendererError::InvalidState("stale mesh handle".to_string()))?;
-            let object_uniform = make_object_uniform(camera, object.matrix_world);
+            let object_uniform = make_object_uniform(
+                camera,
+                object.matrix_world,
+                &mesh.morph_target_influences,
+            );
             let material_uniform = make_material_uniform(&scene.world, mesh.material);
             self.write_item_uniforms(slot, &object_uniform, &material_uniform)?;
             *next_slot = next_slot.checked_add(1).ok_or_else(|| {
@@ -4218,6 +4352,57 @@ impl WebGpuRenderer {
         Ok(bind_group)
     }
 
+    /// Returns a zero-filled vertex buffer of at least `vertex_count` vertices
+    /// (96 bytes each), recreating it when it must grow.
+    ///
+    /// The main / storage pipelines always declare the morph-target buffer at
+    /// vertex slot 1, so every draw — including geometries without morph
+    /// targets — must bind something there. Binding a shared zero buffer keeps
+    /// the shader's `pos = position + 0 * influence` identity exact.
+    fn morph_zero_buffer(&mut self, vertex_count: u32) -> Result<Buffer, RendererError> {
+        if self.morph_zero_vertex_count < vertex_count || self.morph_zero_buffer.is_none() {
+            let needed = u64::from(vertex_count)
+                .checked_mul(MORPH_VERTEX_STRIDE)
+                .ok_or_else(|| {
+                    RendererError::InvalidState("morph zero buffer capacity overflow".to_string())
+                })?;
+            let size = needed.max(4);
+            let buffer = self.device.create_buffer(&BufferDescriptor {
+                label: Some("three-rs morph zero buffer"),
+                size,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let zeros = vec![0u8; size as usize];
+            self.queue.write_buffer(&buffer, 0, &zeros);
+            self.morph_zero_vertex_count = vertex_count;
+            self.morph_zero_buffer = Some(buffer);
+        }
+        self.morph_zero_buffer
+            .clone()
+            .ok_or_else(|| RendererError::InvalidState("morph zero buffer not initialised".to_string()))
+    }
+
+    /// Binds vertex buffer slot 1 (morph-target deltas) for one draw.
+    ///
+    /// Geometries without morph targets bind the shared zero-filled buffer
+    /// sized to the draw's vertex count.
+    fn bind_morph_vertex_buffer(
+        &mut self,
+        render_pass: &mut RenderPass<'_>,
+        morph_buffer: Option<&Buffer>,
+        vertex_count: u32,
+    ) -> Result<(), RendererError> {
+        match morph_buffer {
+            Some(buffer) => render_pass.set_vertex_buffer(1, buffer.slice(..)),
+            None => {
+                let buffer = self.morph_zero_buffer(vertex_count)?;
+                render_pass.set_vertex_buffer(1, buffer.slice(..));
+            }
+        }
+        Ok(())
+    }
+
     fn ensure_geometry(
         &mut self,
         handle: GeometryHandle,
@@ -4238,6 +4423,7 @@ impl WebGpuRenderer {
             normal_count: normals.map(|attribute| attribute.count()),
             uv_count: uvs.map(|attribute| attribute.count()),
             index_count: geometry.index().map(|index| index.count()),
+            morph_hash: morph_signature(geometry),
         };
         if let Some(gpu) = self.geometry_cache.get(&handle)
             && gpu.signature == signature
@@ -4279,6 +4465,24 @@ impl WebGpuRenderer {
         self.queue
             .write_buffer(&vertex_buffer, 0, bytemuck::cast_slice(&vertices));
 
+        // Morph-target deltas: one interleaved (position, normal) pair per
+        // target slot and vertex. `None` when the geometry has no morph
+        // attributes (draws then bind the shared zero buffer).
+        let morph_buffer = match morph_target_deltas(geometry, positions, normals, count) {
+            Some(deltas) => {
+                let buffer = self.device.create_buffer(&BufferDescriptor {
+                    label: Some("three-rs morph target buffer"),
+                    size: bytemuck::cast_slice::<f32, u8>(&deltas).len() as u64,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.queue
+                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&deltas));
+                Some(buffer)
+            }
+            None => None,
+        };
+
         let (index_buffer, index_format, index_count) = match geometry.index() {
             Some(index) => {
                 let indices = index.to_vec();
@@ -4297,6 +4501,7 @@ impl WebGpuRenderer {
 
         let gpu = GeometryGpu {
             vertex_buffer,
+            morph_buffer,
             index_buffer,
             index_format,
             vertex_count: count,
@@ -4501,10 +4706,26 @@ fn geometry_view(world: &World, handle: GeometryHandle) -> Option<&BufferGeometr
         .map(|geometry| &geometry.geometry)
 }
 
+/// Returns the mesh's morph-target influences (empty when the handle is stale).
+fn mesh_morph_influences(world: &World, mesh: MeshHandle) -> &[f32] {
+    world
+        .mesh(mesh)
+        .map_or(&[], |mesh| mesh.morph_target_influences.as_slice())
+}
+
 /// Builds the object uniform for `model` and `camera`.
-fn make_object_uniform(camera: &Camera, model: Matrix4) -> ObjectUniform {
+///
+/// `morph_influences` are the mesh's morph-target weights (Three.js
+/// `morphTargetInfluences`); the first four are packed into the uniform's
+/// `morph_influences` vec4 (zero-padded), matching the shader's four target
+/// slots.
+fn make_object_uniform(camera: &Camera, model: Matrix4, morph_influences: &[f32]) -> ObjectUniform {
     let mut model_view = Matrix4::identity();
     model_view.multiply_matrices(&camera.matrix_world_inverse, &model);
+    let mut influences = [0.0f32; 4];
+    for (slot, influence) in morph_influences.iter().take(4).enumerate() {
+        influences[slot] = *influence;
+    }
     // World-space normals require the inverse transpose of the model's upper
     // 3x3 so non-uniform scales and mirrored (negative determinant) transforms
     // do not skew or invert lighting. Translation-only models keep the identity
@@ -4546,8 +4767,12 @@ fn make_object_uniform(camera: &Camera, model: Matrix4) -> ObjectUniform {
         model_view,
         normal,
         color: Vector4::new(1.0, 1.0, 1.0, 1.0),
-        pad: Vector2::new(0.0, 0.0),
-        pad2: Vector2::new(0.0, 0.0),
+        morph_influences: Vector4::new(
+            influences[0],
+            influences[1],
+            influences[2],
+            influences[3],
+        ),
     }
 }
 
@@ -4674,6 +4899,105 @@ fn attribute_fingerprint(attribute: &Attribute) -> u64 {
             )
         }
     }
+}
+
+/// Fingerprints the morph-target attributes uploaded by
+/// [`morph_target_deltas`]: the target count, each attribute's version and
+/// backing allocation, and `morph_targets_relative`. Returns `0` when the
+/// geometry has no morph targets (so the signature is stable across scenes
+/// that reuse an arena slot).
+fn morph_signature(geometry: &BufferGeometry) -> u64 {
+    let mut hash = mix_hash(0, u64::from(geometry.morph_targets_relative));
+    let mut targets = 0u64;
+    for key in ["position", "normal"] {
+        hash = mix_hash(hash, fnv1a_str(key));
+        match geometry.morph_attributes.get(key) {
+            Some(attributes) => {
+                targets = targets.max(attributes.len() as u64);
+                hash = mix_hash(hash, attributes.len() as u64);
+                for attribute in attributes.iter().take(MORPH_TARGET_SLOTS) {
+                    hash = mix_hash(hash, attribute_fingerprint(attribute));
+                }
+            }
+            None => {
+                // Distinguish "absent" from "present but empty".
+                hash = mix_hash(hash, u64::MAX);
+            }
+        }
+    }
+    if targets == 0 {
+        return 0;
+    }
+    mix_hash(hash, targets)
+}
+
+/// Builds the interleaved morph-target delta stream for vertex buffer slot 1:
+/// for each vertex, [`MORPH_TARGET_SLOTS`] × (position delta, normal delta).
+/// Returns `None` when the geometry has no morph targets.
+///
+/// Delta rule (three.js `morphtarget_vertex.glsl`): with
+/// `morph_targets_relative == false` the attribute holds absolute target
+/// values, so `delta = target - base`; otherwise the attribute is already a
+/// relative offset. Missing targets / attributes upload zeros, and a missing
+/// base normal defaults to `(0, 1, 0)` — the same fallback as the base vertex
+/// buffer. Targets past [`MORPH_TARGET_SLOTS`] are ignored: four targets use
+/// 11 of the 16 `max_vertex_attributes` slots (3 base + 8 morph).
+fn morph_target_deltas(
+    geometry: &BufferGeometry,
+    positions: &Attribute,
+    normals: Option<&Attribute>,
+    count: u32,
+) -> Option<Vec<f32>> {
+    let morph_positions = geometry.morph_attributes.get("position");
+    let morph_normals = geometry.morph_attributes.get("normal");
+    let target_count = morph_positions
+        .map_or(0, Vec::len)
+        .max(morph_normals.map_or(0, Vec::len));
+    if target_count == 0 {
+        return None;
+    }
+    let slots = target_count.min(MORPH_TARGET_SLOTS);
+    let relative = geometry.morph_targets_relative;
+    let mut deltas = vec![0.0f32; count as usize * MORPH_TARGET_SLOTS * 6];
+    for index in 0..count {
+        let base = [
+            positions.get_x(index),
+            positions.get_y(index),
+            positions.get_z(index),
+        ];
+        let normal = normals.map_or([0.0, 1.0, 0.0], |attribute| {
+            [
+                attribute.get_x(index),
+                attribute.get_y(index),
+                attribute.get_z(index),
+            ]
+        });
+        let vertex = index as usize * MORPH_TARGET_SLOTS * 6;
+        for slot in 0..slots {
+            let offset = vertex + slot * 6;
+            if let Some(attribute) = morph_positions.and_then(|targets| targets.get(slot))
+                && index < attribute.count()
+                && attribute.item_size() >= 3
+            {
+                for component in 0..3 {
+                    let value = attribute.get_component(index, component);
+                    let base_value = if relative { 0.0 } else { base[component as usize] };
+                    deltas[offset + component as usize] = value - base_value;
+                }
+            }
+            if let Some(attribute) = morph_normals.and_then(|targets| targets.get(slot))
+                && index < attribute.count()
+                && attribute.item_size() >= 3
+            {
+                for component in 0..3 {
+                    let value = attribute.get_component(index, component);
+                    let base_value = if relative { 0.0 } else { normal[component as usize] };
+                    deltas[offset + 3 + component as usize] = value - base_value;
+                }
+            }
+        }
+    }
+    Some(deltas)
 }
 
 /// Builds a cache key for the single-item instance stream, returning `None`
@@ -5489,6 +5813,292 @@ mod tests {
             renderer.info.render.calls,
             renderer.info.render.draw_calls
         );
+    }
+
+    /// Builds a scene with one quad whose single morph target translates it by
+    /// `+1` in x. Returns the scene, camera and mesh handle so the test can
+    /// drive `morph_target_influences`.
+    ///
+    /// With `relative == false` the morph attribute holds absolute target
+    /// values (the three.js default); with `relative == true` it holds deltas.
+    fn build_morph_quad_scene(relative: bool) -> (Scene, CameraHandle, MeshHandle) {
+        let mut scene = Scene::new();
+        let half = 0.5f32;
+        let positions = vec![
+            [-half, -half, 0.0],
+            [half, -half, 0.0],
+            [-half, half, 0.0],
+            [half, -half, 0.0],
+            [half, half, 0.0],
+            [-half, half, 0.0],
+        ];
+        let morph: Vec<[f32; 3]> = positions
+            .iter()
+            .map(|position| {
+                if relative {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [position[0] + 1.0, position[1], position[2]]
+                }
+            })
+            .collect();
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute("position", Attribute::v3(positions));
+        geometry.set_attribute("normal", Attribute::v3(vec![[0.0, 0.0, 1.0]; 6]));
+        geometry
+            .morph_attributes
+            .insert("position".to_string(), vec![Attribute::v3(morph)]);
+        geometry.morph_targets_relative = relative;
+        geometry.compute_bounding_sphere();
+        let geometry_handle = scene.world.insert_geometry(geometry);
+        let material_handle = scene.world.insert_material(MeshBasicMaterial::new(
+            MeshBasicMaterialParameters {
+                color: Color::new_hex(0x00_ff_00),
+                ..Default::default()
+            },
+        ));
+        let mesh_handle = scene.create_mesh(geometry_handle, material_handle);
+        scene.add(mesh_handle);
+        // The morph moves the quad outside its (unmorphed) bounding sphere.
+        scene.object_mut(mesh_handle.into()).frustum_culled = false;
+        let camera_handle = scene.create_camera();
+        scene.add(camera_handle);
+        {
+            let camera = scene.world.camera_mut(camera_handle).unwrap();
+            camera.kind = three_core::CameraKind::Perspective { fov: 60.0, aspect: 1.0 };
+            camera.near = 0.1;
+            camera.far = 100.0;
+            camera.update_projection_matrix();
+        }
+        let object_handle: ObjectHandle = camera_handle.into();
+        scene.set_position(object_handle, 0.0, 0.0, 3.0);
+        scene.update_matrix_world(true);
+        let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
+        scene
+            .world
+            .camera_mut(camera_handle)
+            .unwrap()
+            .update_matrix_world_inverse(&matrix_world);
+        (scene, camera_handle, mesh_handle)
+    }
+
+    /// Morph targets must actually move vertices: influence 0 is the bind
+    /// pose, influence 1 applies the target delta. Both the absolute
+    /// (`morphTargetsRelative = false`) and relative glTF modes are covered.
+    #[test]
+    fn morph_target_influence_changes_render() {
+        for relative in [false, true] {
+            let Some(mut renderer) = headless_renderer() else {
+                return;
+            };
+            let (mut scene, camera_handle, mesh_handle) = build_morph_quad_scene(relative);
+            let geometry_handle = scene.world.mesh(mesh_handle).unwrap().geometry;
+
+            // Bind pose (no influences at all).
+            renderer
+                .render(&scene, scene.camera(camera_handle))
+                .expect("bind pose render");
+            let bind_pose = renderer.capture_frame().expect("bind pose frame");
+            assert!(
+                !bind_pose.is_blank(0),
+                "bind pose must render (relative={relative})"
+            );
+            let has_morph_buffer = renderer
+                .geometry_cache
+                .get(&geometry_handle)
+                .expect("geometry must be uploaded")
+                .morph_buffer
+                .is_some();
+            assert!(
+                has_morph_buffer,
+                "morph geometry must upload a morph buffer (relative={relative})"
+            );
+
+            // An explicit zero influence is byte-identical to the bind pose.
+            scene.mesh_mut(mesh_handle).morph_target_influences = vec![0.0];
+            renderer
+                .render(&scene, scene.camera(camera_handle))
+                .expect("zero influence render");
+            let zero = renderer.capture_frame().expect("zero influence frame");
+            assert_eq!(
+                bind_pose.rgba, zero.rgba,
+                "influence 0 must equal the bind pose (relative={relative})"
+            );
+
+            // Full influence must move the quad.
+            scene.mesh_mut(mesh_handle).morph_target_influences = vec![1.0];
+            renderer
+                .render(&scene, scene.camera(camera_handle))
+                .expect("influence render");
+            let full = renderer.capture_frame().expect("influence frame");
+            assert!(
+                bind_pose.rgba != full.rgba,
+                "influence 1 must change the pixels (relative={relative})"
+            );
+            assert!(
+                !full.is_blank(0),
+                "morphed quad must still render (relative={relative})"
+            );
+        }
+    }
+
+    /// The delta rule (three.js `morphtarget_vertex.glsl`): absolute targets
+    /// subtract the base attribute, relative targets are used verbatim.
+    /// Missing targets / attributes upload zeros, and targets past the
+    /// four-slot cap are dropped.
+    #[test]
+    fn morph_target_deltas_relative_and_absolute() {
+        fn build(relative: bool) -> BufferGeometry {
+            let mut geometry = BufferGeometry::new();
+            geometry.set_attribute(
+                "position",
+                Attribute::v3(vec![[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]]),
+            );
+            geometry.set_attribute(
+                "normal",
+                Attribute::v3(vec![[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]),
+            );
+            let target: Vec<[f32; 3]> = vec![[1.0, 0.0, 0.0], [3.0, 2.0, 3.0]];
+            geometry
+                .morph_attributes
+                .insert("position".to_string(), vec![Attribute::v3(target)]);
+            geometry
+                .morph_attributes
+                .insert(
+                    "normal".to_string(),
+                    vec![Attribute::v3(vec![
+                        [0.0, 0.0, 0.0],
+                        [0.0, -1.0, 0.0],
+                    ])],
+                );
+            geometry.morph_targets_relative = relative;
+            geometry
+        }
+        for relative in [false, true] {
+            let geometry = build(relative);
+            let deltas = morph_target_deltas(
+                &geometry,
+                geometry.get_attribute("position").unwrap(),
+                geometry.get_attribute("normal"),
+                2,
+            )
+            .expect("morph deltas");
+            // 2 vertices x 4 target slots x (position + normal) vec3s.
+            assert_eq!(deltas.len(), 2 * 4 * 6);
+            // Vertex 0, slot 0: position delta then normal delta.
+            let vertex0 = if relative {
+                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            } else {
+                [1.0, 0.0, 0.0, 0.0, 0.0, -1.0]
+            };
+            assert_eq!(
+                &deltas[0..6],
+                vertex0.as_slice(),
+                "relative={relative}"
+            );
+            // Vertex 1, slot 0.
+            let vertex1 = if relative {
+                [3.0, 2.0, 3.0, 0.0, -1.0, 0.0]
+            } else {
+                [2.0, 0.0, 0.0, 0.0, -2.0, 0.0]
+            };
+            assert_eq!(
+                &deltas[24..30],
+                vertex1.as_slice(),
+                "relative={relative}"
+            );
+            // Slots 1-3 are zero-padded for both vertices.
+            let zeros = [0.0f32; 18];
+            assert_eq!(
+                &deltas[6..24],
+                zeros.as_slice(),
+                "relative={relative}"
+            );
+            assert_eq!(
+                &deltas[30..48],
+                zeros.as_slice(),
+                "relative={relative}"
+            );
+        }
+    }
+
+    /// A geometry without morph attributes uploads no morph buffer; a
+    /// normal-only morph target still produces one.
+    #[test]
+    fn morph_target_deltas_absent_and_normal_only() {
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute(
+            "position",
+            Attribute::v3(vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]),
+        );
+        assert_eq!(
+            morph_target_deltas(
+                &geometry,
+                geometry.get_attribute("position").unwrap(),
+                None,
+                2
+            ),
+            None
+        );
+        geometry
+            .morph_attributes
+            .insert("normal".to_string(), vec![Attribute::v3(vec![
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+            ])]);
+        let deltas = morph_target_deltas(
+            &geometry,
+            geometry.get_attribute("position").unwrap(),
+            None,
+            2,
+        )
+        .expect("normal-only morph deltas");
+        // The default base normal is (0, 1, 0), so the absolute normal delta
+        // is (0, -1, 1) for both vertices.
+        assert_eq!(deltas.len(), 2 * 4 * 6);
+        let expected = [0.0f32, 0.0, 0.0, 0.0, -1.0, 1.0];
+        assert_eq!(&deltas[0..6], expected.as_slice());
+        assert_eq!(&deltas[24..30], expected.as_slice());
+    }
+
+    /// The morph-target vertex buffer layout: 96-byte stride, eight Float32x3
+    /// attributes at locations 3-10, interleaved (position, normal) per slot.
+    #[test]
+    fn test_vertex_layout_morph_targets() {
+        let layout = VertexLayout::new()
+            .with_buffer(
+                VertexBufferLayout::new(32, VertexStepMode::Vertex)
+                    .with_attribute(VertexAttribute {
+                        format: VertexFormat::Float32x3,
+                        offset: 0,
+                        shader_location: 0,
+                    })
+                    .with_attribute(VertexAttribute {
+                        format: VertexFormat::Float32x3,
+                        offset: 12,
+                        shader_location: 1,
+                    })
+                    .with_attribute(VertexAttribute {
+                        format: VertexFormat::Float32x2,
+                        offset: 24,
+                        shader_location: 2,
+                    }),
+            )
+            .with_buffer(morph_vertex_buffer_layout());
+        assert_eq!(layout.buffers.len(), 2);
+        let morph = &layout.buffers[1];
+        assert_eq!(morph.array_stride, 96);
+        assert_eq!(morph.step_mode, VertexStepMode::Vertex);
+        assert_eq!(morph.attributes.len(), 8);
+        for (index, attribute) in morph.attributes.iter().enumerate() {
+            assert_eq!(attribute.format, VertexFormat::Float32x3);
+            assert_eq!(attribute.shader_location, MORPH_FIRST_LOCATION + index as u32);
+            assert_eq!(
+                attribute.offset,
+                (index as u64 / 2) * 24 + (index as u64 % 2) * 12
+            );
+        }
+        assert_eq!(layout.to_wgpu().len(), 2);
     }
 
     /// Builds a scene with one instanced mesh of `count` identity instances,

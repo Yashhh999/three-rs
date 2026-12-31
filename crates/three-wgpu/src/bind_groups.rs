@@ -940,9 +940,10 @@ impl BindGroupEntries {
 /// the *raw member sums*. WGSL (and naga, the reference layout engine) rounds
 /// a struct's size **up to its alignment** (16 for a struct containing
 /// `mat4x4<f32>`), so the real GPU sizes are **224 / 224 / 64**. This module
-/// matches the GPU: `ObjectUniform` and `MaterialUniform` carry an extra
-/// `pad2` field that absorbs the alignment rounding the contract's `_pad`
-/// field does not cover. The field offsets of the contract's members are
+/// matches the GPU: `ObjectUniform` names the alignment rounding
+/// `morph_influences` (the four morph-target weights) and `MaterialUniform`
+/// carries an extra `pad2` field that absorbs the rounding its contract
+/// `_pad` does not cover. The field offsets of the contract's members are
 /// unchanged. See `uniform_struct_sizes_match_naga_layout` for the proof.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -974,10 +975,14 @@ impl CameraUniform {
 ///   model_view: mat4x4<f32>,  // 64
 ///   normal: mat4x4<f32>,      // 64
 ///   color: vec4<f32>,         // 16
-///   _pad: vec2<f32>,          // 8
-///   // + 8 bytes of WGSL alignment rounding => 224 bytes
+///   morph_influences: vec4<f32>, // 16  (the contract's `_pad` + rounding)
 /// }
 /// ```
+///
+/// The contract's trailing `_pad: vec2<f32>` plus the 8 bytes of WGSL
+/// alignment rounding are reused as the four morph-target influences
+/// (zero-padded past the fourth target), so the struct size and every
+/// contract field offset are unchanged.
 ///
 /// See [`CameraUniform`] for the contract-size discrepancy.
 #[repr(C, align(16))]
@@ -991,11 +996,10 @@ pub struct ObjectUniform {
     pub normal: Matrix4,
     /// `color` — the object's tint (rgb) + opacity (a).
     pub color: Vector4,
-    /// `_pad` — the contract's explicit padding (208..216).
-    pub pad: Vector2,
-    /// `pad2` — WGSL alignment rounding (216..224). Not in the contract's
-    /// field list; required because 216 is not a multiple of 16.
-    pub pad2: Vector2,
+    /// `morph_influences` — the first four morph-target weights (xyzw),
+    /// zero-padded when the mesh has fewer than four targets. Occupies the
+    /// contract's `_pad` (208..216) plus the alignment rounding (216..224).
+    pub morph_influences: Vector4,
 }
 
 impl ObjectUniform {
@@ -1670,7 +1674,7 @@ struct ObjectUniform {
     model_view: mat4x4<f32>,
     normal: mat4x4<f32>,
     color: vec4<f32>,
-    _pad: vec2<f32>,
+    morph_influences: vec4<f32>,
 }
 struct MaterialUniform {
     color: vec4<f32>,
@@ -1733,13 +1737,12 @@ struct MaterialUniform {
         assert_eq!(bytemuck::offset_of!(CameraUniform, near_far), 208);
         assert_eq!(bytemuck::offset_of!(CameraUniform, pad), 216);
 
-        // ObjectUniform: model@0, model_view@64, normal@128, color@192, pad@208, pad2@216.
+        // ObjectUniform: model@0, model_view@64, normal@128, color@192, morph_influences@208.
         assert_eq!(bytemuck::offset_of!(ObjectUniform, model), 0);
         assert_eq!(bytemuck::offset_of!(ObjectUniform, model_view), 64);
         assert_eq!(bytemuck::offset_of!(ObjectUniform, normal), 128);
         assert_eq!(bytemuck::offset_of!(ObjectUniform, color), 192);
-        assert_eq!(bytemuck::offset_of!(ObjectUniform, pad), 208);
-        assert_eq!(bytemuck::offset_of!(ObjectUniform, pad2), 216);
+        assert_eq!(bytemuck::offset_of!(ObjectUniform, morph_influences), 208);
 
         // MaterialUniform: color@0, emissive@16, roughness_metalness@32, opacity_alpha_test@40, pad@48, pad2@56.
         assert_eq!(bytemuck::offset_of!(MaterialUniform, color), 0);
@@ -1789,7 +1792,7 @@ struct MaterialUniform {
         assert_eq!(object.model, Matrix4::IDENTITY);
         assert_eq!(object.model_view, Matrix4::IDENTITY);
         assert_eq!(object.normal, Matrix4::IDENTITY);
-        assert_eq!(object.pad2, Vector2::default());
+        assert_eq!(object.morph_influences, Vector4::default());
 
         let material = MaterialUniform::default();
         assert_eq!(material.color, Vector4::default());
