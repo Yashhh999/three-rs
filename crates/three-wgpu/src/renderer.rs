@@ -176,6 +176,10 @@ struct LightUniform {
 @group(1) @binding(1) var base_color_sampler : sampler;
 @group(1) @binding(2) var env_map : texture_2d<f32>;
 @group(1) @binding(3) var env_sampler : sampler;
+// Emissive map (material.emissiveMap). Always present: materials without one
+// bind the shared 1x1 white fallback so `emissive * white == emissive`.
+@group(1) @binding(4) var emissive_map : texture_2d<f32>;
+@group(1) @binding(5) var emissive_sampler : sampler;
 
 struct VertexInput {
     @location(0) position : vec3<f32>,
@@ -309,7 +313,8 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
         let radiance = textureSampleLevel(env_map, env_sampler, equirect_uv(r), roughness * max_lod).rgb;
         lit += radiance * material.shading.y * fresnel_schlick(ndotv, f0);
     }
-    lit += material.emissive.rgb;
+    let emissive_tex = textureSample(emissive_map, emissive_sampler, input.uv);
+    lit += material.emissive.rgb * emissive_tex.rgb;
     return vec4<f32>(lit, alpha);
 }
 ";
@@ -394,6 +399,10 @@ struct InstanceData {
 @group(2) @binding(1) var base_color_sampler : sampler;
 @group(2) @binding(2) var env_map : texture_2d<f32>;
 @group(2) @binding(3) var env_sampler : sampler;
+// Emissive map (material.emissiveMap). Always present: materials without one
+// bind the shared 1x1 white fallback so `emissive * white == emissive`.
+@group(2) @binding(4) var emissive_map : texture_2d<f32>;
+@group(2) @binding(5) var emissive_sampler : sampler;
 
 struct VertexInput {
     @location(0) position : vec3<f32>,
@@ -539,7 +548,8 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
         let radiance = textureSampleLevel(env_map, env_sampler, equirect_uv(r), roughness * max_lod).rgb;
         lit += radiance * input.shading.y * fresnel_schlick(ndotv, f0);
     }
-    lit += input.emissive.rgb;
+    let emissive_tex = textureSample(emissive_map, emissive_sampler, input.uv);
+    lit += input.emissive.rgb * emissive_tex.rgb;
     return vec4<f32>(lit, alpha);
 }
 ";
@@ -947,6 +957,8 @@ struct DrawPlan {
     texture: Option<TextureHandle>,
     /// Environment-map handle captured during staging (`None` = black fallback).
     env_map: Option<TextureHandle>,
+    /// Emissive-map handle captured during staging (`None` = white fallback).
+    emissive_map: Option<TextureHandle>,
     /// Draw range start (indices or vertices) for a direct draw.
     start: u32,
     /// Draw range count for a direct draw.
@@ -995,9 +1007,9 @@ impl DrawStats {
 /// tagged with the source texture identities so a runtime `set_needs_update`
 /// re-upload replaces it.
 ///
-/// The cache key is the composite `(base_color, env_map)` handle pair: one
-/// bind group serves both texture slots, so a material that changes either
-/// map gets a fresh group.
+/// The cache key is the composite `(base_color, env_map, emissive_map)` handle
+/// triple: one bind group serves all three texture slots, so a material that
+/// changes any map gets a fresh group.
 struct TextureBinding {
     /// The CPU base-color texture identity (version + UUID), or `None` when
     /// the base color is the shared 1×1 white fallback.
@@ -1005,12 +1017,19 @@ struct TextureBinding {
     /// The CPU environment-map texture identity (version + UUID), or `None`
     /// when the environment is the shared 1×1 black fallback.
     env_identity: Option<(u32, three_core::Uuid)>,
-    /// The bind group holding the base-color + env texture views and samplers.
+    /// The CPU emissive-map texture identity (version + UUID), or `None` when
+    /// the emissive is the shared 1×1 white fallback.
+    emissive_identity: Option<(u32, three_core::Uuid)>,
+    /// The bind group holding the base-color + env + emissive views/samplers.
     bind_group: BindGroup,
 }
 
-/// Cache key for [`TextureBinding`]: `(base_color, env_map)` handles.
-type TextureBindingKey = (Option<TextureHandle>, Option<TextureHandle>);
+/// Cache key for [`TextureBinding`]: `(base_color, env_map, emissive_map)` handles.
+type TextureBindingKey = (
+    Option<TextureHandle>,
+    Option<TextureHandle>,
+    Option<TextureHandle>,
+);
 
 /// The WebGPU renderer.
 pub struct WebGpuRenderer {
@@ -3127,6 +3146,25 @@ impl WebGpuRenderer {
                     ty: BindingType::Sampler(SamplerBindingType::Filtering),
                     count: None,
                 },
+                // Emissive map (material.emissiveMap). Always present:
+                // materials without one bind the shared 1x1 white fallback so
+                // `emissive * white == emissive` (the historical behaviour).
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let bind_group_layouts: &[Option<&BindGroupLayout>] =
@@ -3730,9 +3768,10 @@ impl WebGpuRenderer {
                 .retain(|handle, _| world.geometries.contains_handle(handle.get()));
         }
         if self.texture_bind_groups.len() > world.textures.len() {
-            self.texture_bind_groups.retain(|(map, env), _| {
+            self.texture_bind_groups.retain(|(map, env, emissive), _| {
                 map.is_none_or(|handle| world.textures.contains_handle(handle.get()))
                     && env.is_none_or(|handle| world.textures.contains_handle(handle.get()))
+                    && emissive.is_none_or(|handle| world.textures.contains_handle(handle.get()))
             });
         }
 
@@ -3772,6 +3811,7 @@ impl WebGpuRenderer {
                 MaterialUniform,
                 Option<TextureHandle>,
                 Option<TextureHandle>,
+                Option<TextureHandle>,
             ),
         > = None;
         let mut geometry_gpu_cache: Option<(GeometryHandle, bool, u32, (u32, u32))> = None;
@@ -3794,7 +3834,7 @@ impl WebGpuRenderer {
                 } else {
                     0
                 };
-                let mut run_texture = (None, None);
+                let mut run_texture = (None, None, None);
                 let mut run_indexed = false;
                 let mut run_triangles = 0u32;
                 let mut run_instances = 0u32;
@@ -3805,20 +3845,21 @@ impl WebGpuRenderer {
                     let object = world
                         .object(item.object)
                         .ok_or_else(|| RendererError::InvalidState("stale object handle".to_string()))?;
-                    let (material_uniform, map, env_map) = match material_cache {
-                        Some((handle, uniform, map, env_map)) if handle == item.material => {
-                            (uniform, map, env_map)
+                    let (material_uniform, map, env_map, emissive_map) = match material_cache {
+                        Some((handle, uniform, map, env_map, emissive_map)) if handle == item.material => {
+                            (uniform, map, env_map, emissive_map)
                         }
                         _ => {
                             let uniform = make_material_uniform(world, item.material);
                             let map = material_map_handle(world, item.material);
                             let env_map = material_env_map_handle(world, item.material);
-                            material_cache = Some((item.material, uniform, map, env_map));
-                            (uniform, map, env_map)
+                            let emissive_map = material_emissive_map_handle(world, item.material);
+                            material_cache = Some((item.material, uniform, map, env_map, emissive_map));
+                            (uniform, map, env_map, emissive_map)
                         }
                     };
                     if run_index == 0 {
-                        run_texture = (map, env_map);
+                        run_texture = (map, env_map, emissive_map);
                     }
                     let object_uniform = make_object_uniform(
                         camera,
@@ -3934,6 +3975,7 @@ impl WebGpuRenderer {
                             geometry: item.geometry,
                             texture: map,
                             env_map,
+                            emissive_map,
                             start,
                             count,
                             instance_offset,
@@ -3961,6 +4003,7 @@ impl WebGpuRenderer {
                         geometry: key.geometry,
                         texture: run_texture.0,
                         env_map: run_texture.1,
+                        emissive_map: run_texture.2,
                         start: 0,
                         count: 0,
                         instance_offset: run_first_instance,
@@ -4080,6 +4123,7 @@ impl WebGpuRenderer {
         let mut last_texture: Option<TextureBindingKey> = None;
         let mut last_texture_version = 0u32;
         let mut last_env_version = 0u32;
+        let mut last_emissive_version = 0u32;
         for index in 0..self.plans.len() {
             let plan = self.plans[index];
             if plan.mirrored != mirrored_active {
@@ -4088,7 +4132,7 @@ impl WebGpuRenderer {
                 }
                 mirrored_active = plan.mirrored;
             }
-            let texture_key: TextureBindingKey = (plan.texture, plan.env_map);
+            let texture_key: TextureBindingKey = (plan.texture, plan.env_map, plan.emissive_map);
             let texture_version = plan
                 .texture
                 .and_then(|handle| world_texture_identity(world, handle))
@@ -4097,16 +4141,26 @@ impl WebGpuRenderer {
                 .env_map
                 .and_then(|handle| world_texture_identity(world, handle))
                 .map_or(0, |(version, _)| version);
+            let emissive_version = plan
+                .emissive_map
+                .and_then(|handle| world_texture_identity(world, handle))
+                .map_or(0, |(version, _)| version);
             if last_texture != Some(texture_key)
                 || (plan.texture.is_some() && texture_version != last_texture_version)
                 || (plan.env_map.is_some() && env_version != last_env_version)
+                || (plan.emissive_map.is_some() && emissive_version != last_emissive_version)
             {
-                let texture_group =
-                    self.texture_bind_group(world, plan.texture, plan.env_map)?;
+                let texture_group = self.texture_bind_group(
+                    world,
+                    plan.texture,
+                    plan.env_map,
+                    plan.emissive_map,
+                )?;
                 render_pass.set_bind_group(2, &texture_group, &[]);
                 last_texture = Some(texture_key);
                 last_texture_version = texture_version;
                 last_env_version = env_version;
+                last_emissive_version = emissive_version;
             }
             if last_geometry != Some(plan.geometry) {
                 // Clone the handles out of the cache first: binding the morph
@@ -4683,7 +4737,8 @@ impl WebGpuRenderer {
     ) -> Result<BindGroup, RendererError> {
         let map = material_map_handle(world, material);
         let env_map = material_env_map_handle(world, material);
-        self.texture_bind_group(world, map, env_map)
+        let emissive_map = material_emissive_map_handle(world, material);
+        self.texture_bind_group(world, map, env_map, emissive_map)
     }
 
     /// Shared implementation of [`Self::base_color_bind_group`] (the storage
@@ -4693,25 +4748,31 @@ impl WebGpuRenderer {
         world: &World,
         map: Option<TextureHandle>,
         env_map: Option<TextureHandle>,
+        emissive_map: Option<TextureHandle>,
     ) -> Result<BindGroup, RendererError> {
-        // No textures at all: the shared white-base / black-env fallback.
-        if map.is_none() && env_map.is_none() {
+        // No textures at all: the shared white-base / black-env / white-emissive
+        // fallback.
+        if map.is_none() && env_map.is_none() && emissive_map.is_none() {
             return self.white_bind_group();
         }
         let map_identity = map.and_then(|handle| world_texture_identity(world, handle));
         let env_identity = env_map.and_then(|handle| world_texture_identity(world, handle));
+        let emissive_identity = emissive_map.and_then(|handle| world_texture_identity(world, handle));
         // A stale base-color handle cannot be recovered: use the white fallback.
         if map.is_some() && map_identity.is_none() {
             return self.white_bind_group();
         }
-        let key: TextureBindingKey = (map, env_map);
+        let key: TextureBindingKey = (map, env_map, emissive_map);
         if let Some(binding) = self.texture_bind_groups.get(&key)
             && binding.map_identity == map_identity
             && binding.env_identity == env_identity
+            && binding.emissive_identity == emissive_identity
         {
             return Ok(binding.bind_group.clone());
         }
-        let Some(bind_group) = self.create_texture_bind_group(world, map, env_map)? else {
+        let Some(bind_group) =
+            self.create_texture_bind_group(world, map, env_map, emissive_map)?
+        else {
             return self.white_bind_group();
         };
         self.texture_bind_groups.insert(
@@ -4719,6 +4780,7 @@ impl WebGpuRenderer {
             TextureBinding {
                 map_identity,
                 env_identity,
+                emissive_identity,
                 bind_group: bind_group.clone(),
             },
         );
@@ -4726,16 +4788,19 @@ impl WebGpuRenderer {
     }
 
     /// Creates the GPU textures + samplers + bind group for an optional
-    /// base-color [`TextureHandle`] and optional environment map, or `None`
-    /// when the base-color handle is not a 2D texture.
+    /// base-color [`TextureHandle`], optional environment map and optional
+    /// emissive map, or `None` when the base-color handle is not a 2D texture.
     ///
     /// A missing base color binds the shared 1×1 white texture; a missing (or
-    /// unsupported) environment map binds the shared 1×1 black texture.
+    /// unsupported) environment map binds the shared 1×1 black texture; a
+    /// missing emissive map binds the shared 1×1 white texture (so
+    /// `emissive * white == emissive`).
     fn create_texture_bind_group(
         &mut self,
         world: &World,
         map: Option<TextureHandle>,
         env_map: Option<TextureHandle>,
+        emissive_map: Option<TextureHandle>,
     ) -> Result<Option<BindGroup>, RendererError> {
         let layout = self.texture_bind_group_layout.clone().ok_or_else(|| {
             RendererError::InvalidState("texture bind group layout not initialised".to_string())
@@ -4765,8 +4830,28 @@ impl WebGpuRenderer {
             },
             None => (self.black_env_view()?, self.env_fallback_sampler()?),
         };
+        // Emissive map: level-0 upload only (no prefiltering needed — it is
+        // sampled at UV, not by direction). Missing/unsupported -> white.
+        let (emissive_view, emissive_sampler) = match emissive_map {
+            Some(handle) => {
+                if let Some(texture) = world.texture::<Texture>(handle) {
+                    let gpu = upload_base_color_texture(&self.device, &self.queue, texture)?;
+                    (gpu.view, base_color_sampler(&self.device, texture))
+                } else if let Some(data_texture) = world.texture::<DataTexture>(handle) {
+                    let gpu =
+                        upload_base_color_data_texture(&self.device, &self.queue, data_texture)?;
+                    (
+                        gpu.view,
+                        base_color_sampler(&self.device, &data_texture.texture),
+                    )
+                } else {
+                    self.white_resources()?
+                }
+            }
+            None => self.white_resources()?,
+        };
         let bind_group = self.device.create_bind_group(&BindGroupDescriptor {
-            label: Some("three-rs base color + env bg"),
+            label: Some("three-rs base color + env + emissive bg"),
             layout: &layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -4784,6 +4869,14 @@ impl WebGpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&env_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&emissive_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&emissive_sampler),
                 },
             ],
         });
@@ -4943,7 +5036,8 @@ impl WebGpuRenderer {
     /// Returns the shared 1×1 white fallback bind group, creating it on first
     /// use (upstream `WebGPUTextureUtils._getDefaultTextureGPU`). The
     /// environment slot binds the 1×1 black fallback so the always-present
-    /// env bindings sample zero.
+    /// env bindings sample zero; the emissive slot binds the same white
+    /// fallback so `emissive * white == emissive`.
     fn white_bind_group(&mut self) -> Result<BindGroup, RendererError> {
         if let Some(bind_group) = &self.white_bind_group {
             return Ok(bind_group.clone());
@@ -4973,6 +5067,14 @@ impl WebGpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&env_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
         });
@@ -5232,6 +5334,23 @@ fn material_env_map_handle(world: &World, handle: MaterialHandle) -> Option<Text
         };
     }
     try_env_map!(MeshStandardMaterial, MeshPhysicalMaterial);
+    None
+}
+
+/// Returns the emissive-map [`TextureHandle`] of `handle`'s material, or
+/// `None` when the material has no emissive map (the shader then samples the
+/// shared 1×1 white fallback, so `emissive * white == emissive`).
+fn material_emissive_map_handle(world: &World, handle: MaterialHandle) -> Option<TextureHandle> {
+    macro_rules! try_emissive_map {
+        ($($ty:ty),* $(,)?) => {
+            $(
+                if let Some(material) = world.material::<$ty>(handle) {
+                    return material.parameters.emissive_map;
+                }
+            )*
+        };
+    }
+    try_emissive_map!(MeshStandardMaterial, MeshPhysicalMaterial);
     None
 }
 
@@ -7641,6 +7760,60 @@ mod tests {
             control.rgba, zero.rgba,
             "env_map_intensity = 0 must be identical to no env map"
         );
+    }
+
+    /// The emissive map must modulate the emissive term: a white emissive
+    /// factor with a black emissive map renders black (the map zeroes the
+    /// term), while the same material without a map samples the white
+    /// fallback and renders the factor.
+    #[test]
+    fn test_emissive_map_modulates_emissive_term() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        // Control: white emissive factor, no map (white fallback).
+        let (scene, camera_handle) = build_emissive_quad_scene(None);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("control render");
+        let control = renderer.capture_frame().expect("control frame");
+
+        renderer.clear_scene_caches();
+        // Black emissive map -> the emissive term vanishes.
+        let (scene, camera_handle) = build_emissive_quad_scene(Some(black_emissive_texture()));
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("emissive render");
+        let mapped = renderer.capture_frame().expect("emissive frame");
+        assert_ne!(
+            control.rgba, mapped.rgba,
+            "emissive map must modulate the emissive term"
+        );
+    }
+
+    /// Builds a full-viewport quad with a white emissive factor and an optional
+    /// emissive map (base colour black so only the emissive term contributes).
+    fn build_emissive_quad_scene(emissive: Option<DataTexture>) -> (Scene, CameraHandle) {
+        let (mut scene, camera_handle) = build_quad_scene(false, Color::BLACK);
+        let emissive_handle = emissive.map(|texture| scene.world.insert_texture(texture));
+        let mesh = first_mesh(&scene);
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::BLACK,
+                roughness: 1.0,
+                metalness: 0.0,
+                emissive: Color::WHITE,
+                emissive_intensity: 1.0,
+                emissive_map: emissive_handle,
+                ..Default::default()
+            },
+        ));
+        scene.world.mesh_mut(mesh).expect("mesh").material = material;
+        scene.update_matrix_world(true);
+        (scene, camera_handle)
+    }
+
+    /// A 4x4 fully-black RGBA8 data texture (zeroes the emissive term).
+    fn black_emissive_texture() -> DataTexture {
+        DataTexture::new(vec![0u8; 4 * 4 * 4], 4, 4)
     }
 
     /// `MeshBasicMaterial` is unlit: its colour is independent of the light

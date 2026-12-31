@@ -123,6 +123,23 @@ impl Material {
         }
     }
 
+    /// Binds an emissive map (must be added to the scene first).
+    ///
+    /// The renderer samples it at the fragment UV and multiplies it by the
+    /// material's emissive colour × intensity (Three.js `emissiveMap`
+    /// parity). Materials without one sample a white fallback, so
+    /// `emissive * white == emissive`.
+    pub fn set_emissive_map(&self, texture: &Texture) -> Result<(), JsValue> {
+        let handle = texture.handle()?;
+        let mut inner = self.inner.borrow_mut();
+        match &mut *inner {
+            MaterialSlot::Standard(m) => m.parameters.emissive_map = Some(handle),
+            MaterialSlot::Physical(m) => m.parameters.emissive_map = Some(handle),
+            MaterialSlot::Basic(_) | MaterialSlot::Shader(_) => {}
+        }
+        Ok(())
+    }
+
     /// Sets opacity in `[0, 1]` (enables transparency when `< 1`).
     pub fn set_opacity(&self, opacity: f32) {
         let mut inner = self.inner.borrow_mut();
