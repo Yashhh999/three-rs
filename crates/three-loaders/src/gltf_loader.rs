@@ -2610,6 +2610,13 @@ impl<'p, 's> SceneBuilder<'p, 's> {
                     .collect()
             })
             .unwrap_or_default();
+        // Create the mesh objects before the rest of the scene graph. The mesh
+        // arena is indexed by object dense index (the
+        // `MeshHandle::index() == ObjectHandle::index()` invariant), so
+        // creating the meshes first keeps the arena at one payload per mesh
+        // plus the root padding instead of one payload per scene object. The
+        // main pass reuses the cached mesh objects (`load_mesh`).
+        self.precreate_meshes(&node_ids)?;
         for node_index in node_ids {
             let node = self.load_node(node_index)?;
             object3d::add(&mut self.world.objects, root, node);
@@ -2631,6 +2638,37 @@ impl<'p, 's> SceneBuilder<'p, 's> {
         };
         scene.update_matrix_world(true);
         Ok((scene, textures, node_cache))
+    }
+
+    /// Creates the mesh objects for every scene-reachable mesh node before the
+    /// scene graph is built.
+    ///
+    /// `insert_mesh_object` pads `World::meshes` so the payload lands at the
+    /// object's dense index (the `MeshHandle::index() == ObjectHandle::index()`
+    /// invariant that `From<MeshHandle> for ObjectHandle` relies on). Loading
+    /// the meshes first therefore keeps the arena at one payload per mesh plus
+    /// the root padding, instead of one payload per scene object (bones,
+    /// empty nodes, groups). The main pass reuses the cached mesh objects via
+    /// `load_mesh` / `mesh_object_cache`; shared-mesh cloning still happens in
+    /// `create_node_mesh`.
+    fn precreate_meshes(&mut self, roots: &[usize]) -> Result<()> {
+        let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
+        let mut visited = HashSet::new();
+        while let Some(node_index) = stack.pop() {
+            if !visited.insert(node_index) {
+                continue;
+            }
+            let node = self.parser.node_def(node_index)?;
+            // A joint node is instantiated as a `Bone`; upstream ignores its
+            // mesh / camera / light, so there is nothing to pre-create.
+            if !self.bone_nodes.contains(&node_index)
+                && let Some(mesh_index) = node.mesh
+            {
+                self.load_mesh(mesh_index)?;
+            }
+            stack.extend(node.children.iter().rev().copied());
+        }
+        Ok(())
     }
 
     // -- nodes ---------------------------------------------------------------
@@ -5978,6 +6016,76 @@ mod tests {
         assert!(geometry.has_attribute("skinWeight"));
     }
 
+    /// The loader creates exactly one mesh object per glTF primitive.
+    ///
+    /// Regression test for the comparison-harness gap "the glTF loader creates
+    /// extra mesh objects" (Fox.glb: 28 meshes for 1 skinned mesh;
+    /// TransmissionTest: 27 meshes for 22 primitives). The scene graph must
+    /// contain one `ObjectKind::Mesh` per primitive, and the mesh arena must
+    /// stay dense: one payload per mesh object plus the root padding slot
+    /// (`insert_mesh_object` indexes payloads by object dense index). Loading
+    /// the meshes before the rest of the graph keeps the arena at 5 slots for
+    /// 4 primitives; without the pre-pass it grows to the full object count.
+    #[test]
+    fn gltf_mesh_count_matches_primitives() {
+        let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut bin = Vec::new();
+        for value in positions {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [
+                { "name": "Root", "children": [1, 2, 3, 4, 5] },
+                { "name": "Empty0" },
+                { "name": "Empty1" },
+                { "name": "Single0", "mesh": 0 },
+                { "name": "Single1", "mesh": 1 },
+                { "name": "Multi", "mesh": 2 }
+            ],
+            "meshes": [
+                { "name": "Mesh0", "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] },
+                { "name": "Mesh1", "primitives": [{ "attributes": { "POSITION": 0 }, "mode": 4 }] },
+                { "name": "Mesh2", "primitives": [
+                    { "attributes": { "POSITION": 0 }, "mode": 4 },
+                    { "attributes": { "POSITION": 0 }, "mode": 4 }
+                ] }
+            ],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]
+            }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+            "buffers": [{ "byteLength": 36, "uri": format!("data:application/octet-stream;base64,{}", base64_encode(&bin)) }]
+        });
+        let document = parse_value(json);
+        let scene = &document.scenes[0];
+        let mut meshes = Vec::new();
+        collect_meshes(scene, scene.root(), &mut meshes);
+        assert_eq!(meshes.len(), 4, "one mesh object per primitive");
+        // 4 mesh payloads + the root padding slot. The two empty nodes and the
+        // multi-primitive group must not add payloads.
+        assert_eq!(scene.world.meshes.len(), 5);
+    }
+
+    /// A skinned mesh is a single mesh object regardless of the bone count.
+    ///
+    /// Fox.glb has 24 bones and one skinned mesh; the bones are `Bone` objects,
+    /// not meshes.
+    #[test]
+    fn gltf_skinned_mesh_count() {
+        let (json, _) =
+            skinned_fixture([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        let document = parse_skinned(json);
+        let scene = &document.scenes[0];
+        let mut meshes = Vec::new();
+        collect_meshes(scene, scene.root(), &mut meshes);
+        assert_eq!(meshes.len(), 1, "one skinned mesh object");
+        // 1 mesh payload + the root padding slot; the bone node adds none.
+        assert_eq!(scene.world.meshes.len(), 2);
+    }
+
     #[test]
     fn gltf_skin_shared_skin_cache() {
         let (mut json, _) =
@@ -8568,48 +8676,5 @@ mod tests {
         // Unknown errors stay inside `LoaderError::Gltf`.
         let other = map_gltf_error(gltf::Error::UnsupportedScheme);
         assert!(matches!(other, LoaderError::Gltf(_)));
-    }
-
-    #[test]
-    fn gltf_probe_asset_counts() {
-        let base = r"C:\Users\gupta\Documents\Qoder\2026-12-14\93ea4c3b\three-rs-compare\assets-normalized";
-        for name in ["Fox.glb", "TransmissionTest.glb", "DamagedHelmet.glb", "MorphPrimitivesTest.glb"] {
-            let path = std::path::Path::new(base).join(name);
-            let data = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
-            let document = GltfLoader::new().parse(&data).unwrap_or_else(|e| panic!("parse {name}: {e}"));
-            let scene = &document.scenes[document.scene];
-            let mut meshes = 0usize;
-            let mut bones = 0usize;
-            let mut groups = 0usize;
-            let mut cameras = 0usize;
-            let mut lights = 0usize;
-            let mut other = 0usize;
-            let mut names: Vec<String> = Vec::new();
-            for (_i, object) in scene.world.objects.iter() {
-                match object.kind {
-                    ObjectKind::Mesh(_) => meshes += 1,
-                    ObjectKind::Bone => bones += 1,
-                    ObjectKind::Group => groups += 1,
-                    ObjectKind::Camera(_) => cameras += 1,
-                    ObjectKind::Light(_) => lights += 1,
-                    _ => other += 1,
-                }
-                if !object.name.is_empty() && names.len() < 8 {
-                    names.push(object.name.clone());
-                }
-            }
-            eprintln!(
-                "{name}: objects={} meshes={} bones={} groups={} cameras={} lights={} other={} arena_meshes={} arena_objects={} names={names:?}",
-                scene.world.objects.len(),
-                meshes,
-                bones,
-                groups,
-                cameras,
-                lights,
-                other,
-                scene.world.meshes.len(),
-                scene.world.objects.len(),
-            );
-        }
     }
 }
