@@ -630,11 +630,9 @@ const INDIRECT_ARGS_SIZE: usize = if DRAW_INDIRECT_ARGS_SIZE > DRAW_INDEXED_INDI
 /// is 16; the 3 base attributes plus 8 morph attributes (4 targets × position
 /// + normal) use 11, leaving headroom for the other pipelines' attributes.
 const MORPH_TARGET_SLOTS: usize = 4;
-/// Bytes per vertex in the morph-target buffer: [`MORPH_TARGET_SLOTS`] ×
-/// (position delta + normal delta), each a `vec3<f32>`.
-const MORPH_VERTEX_STRIDE: u64 = 96;
-/// First shader location of the morph-target buffer. Locations 0-2 belong to
-/// the interleaved position/normal/uv buffer (vertex buffer 0).
+/// First shader location of the morph-target attributes. Locations 0-2 belong
+/// to position/normal/uv; the morph deltas are interleaved into the same
+/// 128-byte vertex buffer at locations 3-10.
 const MORPH_FIRST_LOCATION: u32 = 3;
 
 /// Capability snapshot controlling indirect and instanced rendering.
@@ -930,16 +928,13 @@ struct GeometrySignature {
     morph_hash: u64,
 }
 
-/// GPU-side geometry buffers (interleaved position + normal + uv).
+/// GPU-side geometry buffers (interleaved position + normal + uv + morph deltas).
 #[derive(Clone, Debug)]
 pub struct GeometryGpu {
-    /// The interleaved vertex buffer (position + normal + uv).
+    /// The interleaved vertex buffer (position + normal + uv + the four
+    /// morph-target `(position delta, normal delta)` pairs, 128 bytes/vertex).
+    /// The morph deltas are zeros for geometries without morph targets.
     pub vertex_buffer: Buffer,
-    /// The optional morph-target buffer (vertex buffer slot 1): four
-    /// interleaved `(position delta, normal delta)` pairs per vertex. `None`
-    /// when the geometry has no morph targets; draws then bind the renderer's
-    /// shared zero-filled buffer.
-    pub morph_buffer: Option<Buffer>,
     /// The optional index buffer.
     pub index_buffer: Option<Buffer>,
     /// The index format.
@@ -1153,11 +1148,6 @@ pub struct WebGpuRenderer {
     readback_ring: Vec<Buffer>,
     readback_ring_index: usize,
     geometry_cache: HashMap<GeometryHandle, GeometryGpu>,
-    /// Zero-filled vertex buffer bound at slot 1 for geometries without morph
-    /// targets (the pipeline always declares the morph buffer). Grown on
-    /// demand; `morph_zero_vertex_count` is its capacity in vertices.
-    morph_zero_buffer: Option<Buffer>,
-    morph_zero_vertex_count: u32,
     /// Reusable per-frame storage-path draw plans (one per direct draw/batch).
     plans: Vec<DrawPlan>,
     draw_ids: Vec<u32>,
@@ -1349,31 +1339,6 @@ fn ensure_gpu_buffer(
     })))
 }
 
-/// Vertex layout of the morph-target buffer (vertex buffer slot 1).
-///
-/// One `vec3<f32>` position delta followed by one `vec3<f32>` normal delta per
-/// target slot, interleaved per vertex with a 96-byte stride. Geometries
-/// without morph targets bind a zero-filled buffer of the same shape, so the
-/// pipeline always declares the buffer.
-fn morph_vertex_buffer_layout() -> VertexBufferLayout {
-    let mut layout = VertexBufferLayout::new(MORPH_VERTEX_STRIDE, VertexStepMode::Vertex);
-    for target in 0..MORPH_TARGET_SLOTS {
-        let offset = (target * 24) as u64;
-        let location = MORPH_FIRST_LOCATION + (target * 2) as u32;
-        layout.push_attribute(VertexAttribute {
-            format: VertexFormat::Float32x3,
-            offset,
-            shader_location: location,
-        });
-        layout.push_attribute(VertexAttribute {
-            format: VertexFormat::Float32x3,
-            offset: offset + 12,
-            shader_location: location + 1,
-        });
-    }
-    layout
-}
-
 impl WebGpuRenderer {
     /// Creates a new renderer from a configuration.
     ///
@@ -1554,8 +1519,6 @@ impl WebGpuRenderer {
             readback_ring: Vec::new(),
             readback_ring_index: 0,
             geometry_cache: HashMap::new(),
-            morph_zero_buffer: None,
-            morph_zero_vertex_count: 0,
             plans: Vec::new(),
             draw_ids: Vec::new(),
             draw_objects: Vec::new(),
@@ -2480,8 +2443,6 @@ impl WebGpuRenderer {
         self.pipelines.clear();
         self.bind_groups.clear();
         self.geometry_cache.clear();
-        self.morph_zero_buffer = None;
-        self.morph_zero_vertex_count = 0;
         self.pipeline = None;
         self.legacy_pipeline = None;
         self.legacy_pipeline_layout = None;
@@ -3298,27 +3259,41 @@ impl WebGpuRenderer {
         front_face: wgpu::FrontFace,
     ) -> RenderPipeline {
         // Position (location 0) + normal (location 1) + uv (location 2),
-        // 32-byte stride, then the morph-target deltas (locations 3-10).
-        let vertex_layout = VertexLayout::new()
-            .with_buffer(
-                VertexBufferLayout::new(32, VertexStepMode::Vertex)
-                    .with_attribute(VertexAttribute {
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
-                        shader_location: 0,
-                    })
-                    .with_attribute(VertexAttribute {
-                        format: VertexFormat::Float32x3,
-                        offset: 12,
-                        shader_location: 1,
-                    })
-                    .with_attribute(VertexAttribute {
-                        format: VertexFormat::Float32x2,
-                        offset: 24,
-                        shader_location: 2,
-                    }),
-            )
-            .with_buffer(morph_vertex_buffer_layout());
+        // 32-byte stride, then the morph-target deltas (locations 3-10)
+        // interleaved into the SAME buffer (128-byte stride). One vertex
+        // buffer bind per draw instead of two; the morph deltas are zeros for
+        // non-morph geometries, so the blend is an exact identity.
+        let mut vertex_layout = VertexBufferLayout::new(128, VertexStepMode::Vertex)
+            .with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
+            })
+            .with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: 12,
+                shader_location: 1,
+            })
+            .with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x2,
+                offset: 24,
+                shader_location: 2,
+            });
+        for target in 0..MORPH_TARGET_SLOTS {
+            let offset = 32 + (target * 24) as u64;
+            let location = MORPH_FIRST_LOCATION + (target * 2) as u32;
+            vertex_layout = vertex_layout.with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset,
+                shader_location: location,
+            });
+            vertex_layout = vertex_layout.with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: offset + 12,
+                shader_location: location + 1,
+            });
+        }
+        let vertex_layout = VertexLayout::new().with_buffer(vertex_layout);
         let buffers = vertex_layout.to_wgpu_options();
         device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(label),
@@ -4194,9 +4169,7 @@ impl WebGpuRenderer {
                 last_emissive_version = emissive_version;
             }
             if last_geometry != Some(plan.geometry) {
-                // Clone the handles out of the cache first: binding the morph
-                // buffer needs `&mut self` (it may grow the zero buffer).
-                let (vertex_buffer, index_buffer, index_format, morph_buffer, vertex_count) = {
+                let (vertex_buffer, index_buffer, index_format) = {
                     let gpu = self.geometry_cache.get(&plan.geometry).ok_or_else(|| {
                         RendererError::InvalidState("geometry not uploaded".to_string())
                     })?;
@@ -4204,15 +4177,12 @@ impl WebGpuRenderer {
                         gpu.vertex_buffer.clone(),
                         gpu.index_buffer.clone(),
                         gpu.index_format,
-                        gpu.morph_buffer.clone(),
-                        gpu.vertex_count,
                     )
                 };
                 render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
                 if let Some(index_buffer) = index_buffer {
                     render_pass.set_index_buffer(index_buffer.slice(..), index_format);
                 }
-                self.bind_morph_vertex_buffer(render_pass, morph_buffer.as_ref(), vertex_count)?;
                 last_geometry = Some(plan.geometry);
             }
             if plan.indirect {
@@ -4376,7 +4346,6 @@ impl WebGpuRenderer {
             render_pass.set_index_buffer(index_buffer.slice(..), gpu.index_format);
             self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
         }
-        self.bind_morph_vertex_buffer(render_pass, gpu.morph_buffer.as_ref(), gpu.vertex_count)?;
 
         if use_storage {
             self.prepare_direct_storage(
@@ -4649,11 +4618,6 @@ impl WebGpuRenderer {
         let texture_bind_group = self.base_color_bind_group(&scene.world, items[0].material)?;
         render_pass.set_bind_group(2, &texture_bind_group, &[]);
         render_pass.set_vertex_buffer(0, first_gpu.vertex_buffer.slice(..));
-        self.bind_morph_vertex_buffer(
-            render_pass,
-            first_gpu.morph_buffer.as_ref(),
-            first_gpu.vertex_count,
-        )?;
         if let Some(index_buffer) = first_gpu.index_buffer.clone() {
             render_pass.set_index_buffer(index_buffer.slice(..), first_gpu.index_format);
             render_pass.multi_draw_indexed_indirect(&indirect_buffer, 0, draw_count);
@@ -5121,58 +5085,6 @@ impl WebGpuRenderer {
         Ok(bind_group)
     }
 
-    /// Returns a zero-filled vertex buffer of at least `vertex_count` vertices
-    /// (96 bytes each), recreating it when it must grow.
-    ///
-    /// The main / storage pipelines always declare the morph-target buffer at
-    /// vertex slot 1, so every draw — including geometries without morph
-    /// targets — must bind something there. Binding a shared zero buffer keeps
-    /// the shader's `pos = position + 0 * influence` identity exact.
-    fn morph_zero_buffer(&mut self, vertex_count: u32) -> Result<Buffer, RendererError> {
-        if self.morph_zero_vertex_count < vertex_count || self.morph_zero_buffer.is_none() {
-            let needed = u64::from(vertex_count)
-                .checked_mul(MORPH_VERTEX_STRIDE)
-                .ok_or_else(|| {
-                    RendererError::InvalidState("morph zero buffer capacity overflow".to_string())
-                })?;
-            let size = needed.max(4);
-            let buffer = self.device.create_buffer(&BufferDescriptor {
-                label: Some("three-rs morph zero buffer"),
-                size,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let zeros = vec![0u8; size as usize];
-            self.queue.write_buffer(&buffer, 0, &zeros);
-            self.morph_zero_vertex_count = vertex_count;
-            self.morph_zero_buffer = Some(buffer);
-        }
-        self.morph_zero_buffer
-            .clone()
-            .ok_or_else(|| RendererError::InvalidState("morph zero buffer not initialised".to_string()))
-    }
-
-    /// Binds vertex buffer slot 1 (morph-target deltas) for one draw.
-    ///
-    /// Geometries without morph targets bind the shared zero-filled buffer
-    /// sized to the draw's vertex count.
-    fn bind_morph_vertex_buffer(
-        &mut self,
-        render_pass: &mut RenderPass<'_>,
-        morph_buffer: Option<&Buffer>,
-        vertex_count: u32,
-    ) -> Result<(), RendererError> {
-        match morph_buffer {
-            Some(buffer) => render_pass.set_vertex_buffer(1, buffer.slice(..)),
-            None => {
-                let buffer = self.morph_zero_buffer(vertex_count)?;
-                render_pass.set_vertex_buffer(1, buffer.slice(..));
-            }
-        }
-        self.draw_path_calls = self.draw_path_calls.wrapping_add(1);
-        Ok(())
-    }
-
     fn ensure_geometry(
         &mut self,
         handle: GeometryHandle,
@@ -5202,7 +5114,13 @@ impl WebGpuRenderer {
         }
         let count = positions.count();
 
-        let mut vertices = Vec::with_capacity(count as usize * 8);
+        // Morph-target deltas (24 floats/vertex: 4 targets x (pos, nrm)),
+        // interleaved into the base vertex buffer. `None` for geometries
+        // without morph attributes (the deltas are then zeros, so the
+        // shader's blend is an exact identity).
+        let morph_deltas = morph_target_deltas(geometry, positions, normals, count);
+
+        let mut vertices = Vec::with_capacity(count as usize * 32);
         for index in 0..count {
             vertices.push(positions.get_x(index));
             vertices.push(positions.get_y(index));
@@ -5224,6 +5142,13 @@ impl WebGpuRenderer {
             } else {
                 vertices.extend_from_slice(&[0.0, 0.0]);
             }
+            // Morph-target deltas (4 targets x (pos delta, nrm delta)).
+            if let Some(deltas) = &morph_deltas {
+                let base = index as usize * MORPH_TARGET_SLOTS * 6;
+                vertices.extend_from_slice(&deltas[base..base + MORPH_TARGET_SLOTS * 6]);
+            } else {
+                vertices.extend_from_slice(&[0.0f32; MORPH_TARGET_SLOTS * 6]);
+            }
         }
 
         let vertex_buffer = self.device.create_buffer(&BufferDescriptor {
@@ -5234,24 +5159,6 @@ impl WebGpuRenderer {
         });
         self.queue
             .write_buffer(&vertex_buffer, 0, bytemuck::cast_slice(&vertices));
-
-        // Morph-target deltas: one interleaved (position, normal) pair per
-        // target slot and vertex. `None` when the geometry has no morph
-        // attributes (draws then bind the shared zero buffer).
-        let morph_buffer = match morph_target_deltas(geometry, positions, normals, count) {
-            Some(deltas) => {
-                let buffer = self.device.create_buffer(&BufferDescriptor {
-                    label: Some("three-rs morph target buffer"),
-                    size: bytemuck::cast_slice::<f32, u8>(&deltas).len() as u64,
-                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.queue
-                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&deltas));
-                Some(buffer)
-            }
-            None => None,
-        };
 
         let (index_buffer, index_format, index_count) = match geometry.index() {
             Some(index) => {
@@ -5271,7 +5178,6 @@ impl WebGpuRenderer {
 
         let gpu = GeometryGpu {
             vertex_buffer,
-            morph_buffer,
             index_buffer,
             index_format,
             vertex_count: count,
@@ -6898,15 +6804,23 @@ mod tests {
                 !bind_pose.is_blank(0),
                 "bind pose must render (relative={relative})"
             );
-            let has_morph_buffer = renderer
+            let vertex_count = scene
+                .world
+                .geometry::<BufferGeometry>(geometry_handle)
+                .expect("geometry")
+                .get_attribute("position")
+                .expect("position")
+                .count();
+            let vertex_size = renderer
                 .geometry_cache
                 .get(&geometry_handle)
                 .expect("geometry must be uploaded")
-                .morph_buffer
-                .is_some();
-            assert!(
-                has_morph_buffer,
-                "morph geometry must upload a morph buffer (relative={relative})"
+                .vertex_buffer
+                .size();
+            assert_eq!(
+                vertex_size,
+                u64::from(vertex_count) * 128,
+                "morph geometry must interleave the deltas into the 128-byte vertex buffer (relative={relative})"
             );
 
             // An explicit zero influence is byte-identical to the bind pose.
@@ -7056,44 +6970,59 @@ mod tests {
         assert_eq!(&deltas[24..30], expected.as_slice());
     }
 
-    /// The morph-target vertex buffer layout: 96-byte stride, eight Float32x3
-    /// attributes at locations 3-10, interleaved (position, normal) per slot.
+    /// The interleaved vertex layout: 128-byte stride, eleven attributes
+    /// (position, normal, uv, then four morph `(position, normal)` pairs at
+    /// locations 3-10) in a single buffer.
     #[test]
     fn test_vertex_layout_morph_targets() {
-        let layout = VertexLayout::new()
-            .with_buffer(
-                VertexBufferLayout::new(32, VertexStepMode::Vertex)
-                    .with_attribute(VertexAttribute {
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
-                        shader_location: 0,
-                    })
-                    .with_attribute(VertexAttribute {
-                        format: VertexFormat::Float32x3,
-                        offset: 12,
-                        shader_location: 1,
-                    })
-                    .with_attribute(VertexAttribute {
-                        format: VertexFormat::Float32x2,
-                        offset: 24,
-                        shader_location: 2,
-                    }),
-            )
-            .with_buffer(morph_vertex_buffer_layout());
-        assert_eq!(layout.buffers.len(), 2);
-        let morph = &layout.buffers[1];
-        assert_eq!(morph.array_stride, 96);
-        assert_eq!(morph.step_mode, VertexStepMode::Vertex);
-        assert_eq!(morph.attributes.len(), 8);
-        for (index, attribute) in morph.attributes.iter().enumerate() {
-            assert_eq!(attribute.format, VertexFormat::Float32x3);
-            assert_eq!(attribute.shader_location, MORPH_FIRST_LOCATION + index as u32);
-            assert_eq!(
-                attribute.offset,
-                (index as u64 / 2) * 24 + (index as u64 % 2) * 12
-            );
+        let mut layout = VertexBufferLayout::new(128, VertexStepMode::Vertex)
+            .with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
+            })
+            .with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: 12,
+                shader_location: 1,
+            })
+            .with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x2,
+                offset: 24,
+                shader_location: 2,
+            });
+        for target in 0..MORPH_TARGET_SLOTS {
+            let offset = 32 + (target * 24) as u64;
+            let location = MORPH_FIRST_LOCATION + (target * 2) as u32;
+            layout = layout.with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset,
+                shader_location: location,
+            });
+            layout = layout.with_attribute(VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: offset + 12,
+                shader_location: location + 1,
+            });
         }
-        assert_eq!(layout.to_wgpu().len(), 2);
+        let layout = VertexLayout::new().with_buffer(layout);
+        assert_eq!(layout.buffers.len(), 1);
+        let buffer = &layout.buffers[0];
+        assert_eq!(buffer.array_stride, 128);
+        assert_eq!(buffer.step_mode, VertexStepMode::Vertex);
+        assert_eq!(buffer.attributes.len(), 11);
+        for (index, attribute) in buffer.attributes.iter().enumerate() {
+            assert_eq!(attribute.shader_location, index as u32);
+            if index >= 3 {
+                let morph_index = index - 3;
+                assert_eq!(attribute.format, VertexFormat::Float32x3);
+                assert_eq!(
+                    attribute.offset,
+                    32 + (morph_index as u64 / 2) * 24 + (morph_index as u64 % 2) * 12
+                );
+            }
+        }
+        assert_eq!(layout.to_wgpu().len(), 1);
     }
 
     /// Builds a scene with one instanced mesh of `count` identity instances,
