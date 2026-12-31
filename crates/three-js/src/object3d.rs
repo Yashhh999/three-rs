@@ -14,10 +14,10 @@ use js_sys::{Float32Array, Function};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsValue;
 
-use three_core::{ObjectHandle, Scene as CoreScene};
+use three_core::{MeshHandle, ObjectHandle, ObjectKind, Scene as CoreScene, World};
 use three_math::{Euler, EulerOrder, Vector3};
 
-use crate::{current_scene_link, SceneLink};
+use crate::{copy_float32_array, current_scene_link, SceneLink};
 
 /// Cached transform + arena link shared by [`Object3D`] and [`Group`].
 #[derive(Clone)]
@@ -158,7 +158,7 @@ pub(crate) fn attach_node(
     state: &NodeState,
     scene: &mut CoreScene,
     link: SceneLink,
-    kind: three_core::ObjectKind,
+    kind: ObjectKind,
 ) -> ObjectHandle {
     let handle = scene.world.insert_object(three_core::Object3D::with_kind(kind));
     {
@@ -239,6 +239,87 @@ fn child_count(node: &NodeState, label: &str) -> Result<u32, JsValue> {
         return Err(JsValue::from_str("childCount: invalid handle"));
     };
     Ok(object.children.len() as u32)
+}
+
+/// Returns the arena mesh handle when `handle` is a mesh node.
+fn mesh_handle(world: &World, handle: ObjectHandle) -> Option<MeshHandle> {
+    match world.object(handle)?.kind {
+        ObjectKind::Mesh(mesh) => Some(mesh),
+        _ => None,
+    }
+}
+
+/// An empty `Float32Array` (the influence vector of a non-mesh node).
+fn empty_float32_array() -> Float32Array {
+    let empty: &[f32] = &[];
+    Float32Array::from(empty)
+}
+
+/// Number of morph targets on `node`'s mesh (0 for non-mesh / detached nodes).
+fn morph_target_count(node: &NodeState) -> u32 {
+    let (Some(link), Some(handle)) = (node.scene_link(), node.object_handle()) else {
+        return 0;
+    };
+    let sc = link.scene.borrow();
+    let Some(mesh) = mesh_handle(&sc.world, handle) else {
+        return 0;
+    };
+    sc.world
+        .mesh(mesh)
+        .map_or(0, |mesh| mesh.morph_target_influences.len() as u32)
+}
+
+/// Sets `node`'s morph target influence at `index`, growing the vector with
+/// zeros when needed (Three.js assigns past the end of the array).
+fn set_morph_target_influence(node: &NodeState, index: u32, value: f32) -> Result<(), JsValue> {
+    let (Some(link), Some(handle)) = (node.scene_link(), node.object_handle()) else {
+        return Ok(());
+    };
+    let mut sc = link.scene.borrow_mut();
+    let Some(mesh) = mesh_handle(&sc.world, handle) else {
+        return Ok(());
+    };
+    let Some(m) = sc.world.mesh_mut(mesh) else {
+        return Ok(());
+    };
+    let index = index as usize;
+    if m.morph_target_influences.len() <= index {
+        m.morph_target_influences.resize(index + 1, 0.0);
+    }
+    m.morph_target_influences[index] = value;
+    Ok(())
+}
+
+/// Copies `node`'s morph target influences out as a `Float32Array`.
+fn morph_target_influences(node: &NodeState) -> Float32Array {
+    let (Some(link), Some(handle)) = (node.scene_link(), node.object_handle()) else {
+        return empty_float32_array();
+    };
+    let sc = link.scene.borrow();
+    let Some(mesh) = mesh_handle(&sc.world, handle) else {
+        return empty_float32_array();
+    };
+    let influences: &[f32] = sc
+        .world
+        .mesh(mesh)
+        .map_or(&[], |mesh| mesh.morph_target_influences.as_slice());
+    Float32Array::from(influences)
+}
+
+/// Replaces `node`'s morph target influences from a `Float32Array`.
+fn set_morph_target_influences(node: &NodeState, data: &Float32Array) -> Result<(), JsValue> {
+    let (Some(link), Some(handle)) = (node.scene_link(), node.object_handle()) else {
+        return Ok(());
+    };
+    let mut sc = link.scene.borrow_mut();
+    let Some(mesh) = mesh_handle(&sc.world, handle) else {
+        return Ok(());
+    };
+    let Some(m) = sc.world.mesh_mut(mesh) else {
+        return Ok(());
+    };
+    m.morph_target_influences = copy_float32_array(data, "setMorphTargetInfluences")?;
+    Ok(())
 }
 
 /// Frees the arena slot of `node`.
@@ -387,6 +468,29 @@ impl Object3D {
     /// Returns the number of children.
     pub fn child_count(&self) -> Result<u32, JsValue> {
         child_count(&self.state, "node")
+    }
+
+    /// Number of morph targets on the underlying mesh (0 when not a mesh).
+    pub fn morph_target_count(&self) -> u32 {
+        morph_target_count(&self.state)
+    }
+
+    /// Sets one morph target influence (Three.js `morphTargetInfluences[i]`).
+    ///
+    /// Grows the influence vector with zeros when `index` is past the end; a
+    /// no-op for non-mesh nodes.
+    pub fn set_morph_target_influence(&self, index: u32, value: f32) -> Result<(), JsValue> {
+        set_morph_target_influence(&self.state, index, value)
+    }
+
+    /// Copies the morph target influences out as a `Float32Array`.
+    pub fn morph_target_influences(&self) -> Float32Array {
+        morph_target_influences(&self.state)
+    }
+
+    /// Replaces the morph target influences from a `Float32Array`.
+    pub fn set_morph_target_influences(&self, data: &Float32Array) -> Result<(), JsValue> {
+        set_morph_target_influences(&self.state, data)
     }
 
     /// Frees the node's arena slot. A second call is a safe no-op.
