@@ -106,8 +106,8 @@ use crate::render_target::{
 };
 use crate::shadow_pass::ShadowPass;
 use crate::texture::{
-    bytes_per_texel, sampler_descriptor, texture_format, GpuTexture, GpuTextureDescriptor,
-    TextureSize,
+    bytes_per_texel, get_mip_levels, is_rgba8_format, sampler_descriptor, texture_format, GpuTexture,
+    GpuTextureDescriptor, MipmapGenerator, TextureSize,
 };
 
 /// The WGSL shader used by the main render pass.
@@ -166,11 +166,16 @@ struct LightUniform {
 @group(0) @binding(2) var<uniform> material : MaterialUniform;
 @group(0) @binding(3) var<uniform> light : LightUniform;
 
-// Base-color texture (material.map) + sampler. The main shader binds this
-// layout at group 1; the storage shader binds the same layout at group 2
-// (its group 1 holds the storage buffers).
+// Base-color texture (material.map) + sampler, and the prefiltered
+// equirectangular environment map (material.envMap) + sampler. The main
+// shader binds this layout at group 1; the storage shader binds the same
+// layout at group 2 (its group 1 holds the storage buffers). The environment
+// bindings always exist: materials without an env map bind a shared 1x1 black
+// fallback and the IBL block is gated on `shading.y > 0.0`.
 @group(1) @binding(0) var base_color : texture_2d<f32>;
 @group(1) @binding(1) var base_color_sampler : sampler;
+@group(1) @binding(2) var env_map : texture_2d<f32>;
+@group(1) @binding(3) var env_sampler : sampler;
 
 struct VertexInput {
     @location(0) position : vec3<f32>,
@@ -260,6 +265,20 @@ fn direct_pbr(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, light_color : vec3<f3
     return diffuse_color * irradiance * RECIPROCAL_PI + spec * light_color;
 }
 
+// ── Image-based lighting (Three.js r188 parity) ───────────────────────────
+// The environment map is a prefiltered equirectangular texture: the highest
+// mip is the diffuse irradiance (already averaged over the sphere) and the
+// mip selected by `roughness` is the specular radiance. `PI` cancels against
+// the Lambertian `RECIPROCAL_PI` in the diffuse term, matching
+// `getIBLIrradiance` / `getIBLRadiance` in Three.js.
+const PI : f32 = 3.141592653589793;
+
+fn equirect_uv(dir : vec3<f32>) -> vec2<f32> {
+    let u = atan2(dir.z, dir.x) / (2.0 * PI) + 0.5;
+    let v = asin(clamp(dir.y, -1.0, 1.0)) / PI + 0.5;
+    return vec2<f32>(u, v);
+}
+
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
@@ -282,6 +301,14 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     var lit = diffuse_color * (light.ambient_color * light.ambient) * RECIPROCAL_PI;
     lit += direct_pbr(n, v, normalize(light.key_direction), light.key_color * light.key_intensity, diffuse_color, f0, roughness, ndotv);
     lit += direct_pbr(n, v, normalize(light.fill_direction), light.fill_color * light.fill_intensity, diffuse_color, f0, roughness, ndotv);
+    if (material.shading.y > 0.0) {
+        let max_lod = f32(textureNumLevels(env_map)) - 1.0;
+        let irradiance = textureSampleLevel(env_map, env_sampler, equirect_uv(n), max_lod).rgb;
+        lit += diffuse_color * irradiance * material.shading.y;
+        let r = reflect(-v, n);
+        let radiance = textureSampleLevel(env_map, env_sampler, equirect_uv(r), roughness * max_lod).rgb;
+        lit += radiance * material.shading.y * fresnel_schlick(ndotv, f0);
+    }
     lit += material.emissive.rgb;
     return vec4<f32>(lit, alpha);
 }
@@ -357,11 +384,16 @@ struct InstanceData {
 @group(1) @binding(1) var<storage, read> draw_objects : array<DrawObject>;
 @group(1) @binding(2) var<storage, read> instances : array<InstanceData>;
 
-// Base-color texture (material.map) + sampler. The storage shader binds this
-// layout at group 2 (group 1 holds the storage buffers above); the main
-// shader binds the same layout at group 1.
+// Base-color texture (material.map) + sampler, and the prefiltered
+// equirectangular environment map (material.envMap) + sampler. The storage
+// shader binds this layout at group 2 (group 1 holds the storage buffers
+// above); the main shader binds the same layout at group 1. The environment
+// bindings always exist: materials without an env map bind a shared 1x1
+// black fallback and the IBL block is gated on `shading.y > 0.0`.
 @group(2) @binding(0) var base_color : texture_2d<f32>;
 @group(2) @binding(1) var base_color_sampler : sampler;
+@group(2) @binding(2) var env_map : texture_2d<f32>;
+@group(2) @binding(3) var env_sampler : sampler;
 
 struct VertexInput {
     @location(0) position : vec3<f32>,
@@ -466,6 +498,18 @@ fn direct_pbr(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, light_color : vec3<f3
     return diffuse_color * irradiance * RECIPROCAL_PI + spec * light_color;
 }
 
+// ── Image-based lighting (Three.js r188 parity) ───────────────────────────
+// See MAIN_SHADER_WGSL: the highest mip is the diffuse irradiance and the
+// roughness-selected mip is the specular radiance. `PI` cancels against the
+// Lambertian `RECIPROCAL_PI` in the diffuse term.
+const PI : f32 = 3.141592653589793;
+
+fn equirect_uv(dir : vec3<f32>) -> vec2<f32> {
+    let u = atan2(dir.z, dir.x) / (2.0 * PI) + 0.5;
+    let v = asin(clamp(dir.y, -1.0, 1.0)) / PI + 0.5;
+    return vec2<f32>(u, v);
+}
+
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
@@ -487,6 +531,14 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     var lit = diffuse_color * (light.ambient_color * light.ambient) * RECIPROCAL_PI;
     lit += direct_pbr(n, v, normalize(light.key_direction), light.key_color * light.key_intensity, diffuse_color, f0, roughness, ndotv);
     lit += direct_pbr(n, v, normalize(light.fill_direction), light.fill_color * light.fill_intensity, diffuse_color, f0, roughness, ndotv);
+    if (input.shading.y > 0.0) {
+        let max_lod = f32(textureNumLevels(env_map)) - 1.0;
+        let irradiance = textureSampleLevel(env_map, env_sampler, equirect_uv(n), max_lod).rgb;
+        lit += diffuse_color * irradiance * input.shading.y;
+        let r = reflect(-v, n);
+        let radiance = textureSampleLevel(env_map, env_sampler, equirect_uv(r), roughness * max_lod).rgb;
+        lit += radiance * input.shading.y * fresnel_schlick(ndotv, f0);
+    }
     lit += input.emissive.rgb;
     return vec4<f32>(lit, alpha);
 }
@@ -893,6 +945,8 @@ struct DrawPlan {
     geometry: GeometryHandle,
     /// Base-color map handle captured during staging (`None` = white).
     texture: Option<TextureHandle>,
+    /// Environment-map handle captured during staging (`None` = black fallback).
+    env_map: Option<TextureHandle>,
     /// Draw range start (indices or vertices) for a direct draw.
     start: u32,
     /// Draw range count for a direct draw.
@@ -936,17 +990,27 @@ impl DrawStats {
     }
 }
 
-/// A cached base-color texture binding: the GPU texture view + sampler wrapped
-/// in a bind group, tagged with the source texture version so a runtime
-/// `set_needs_update` re-upload replaces it.
+/// A cached textured bind group: the base-color GPU texture view + sampler and
+/// the prefiltered environment-map view + sampler wrapped in one bind group,
+/// tagged with the source texture identities so a runtime `set_needs_update`
+/// re-upload replaces it.
+///
+/// The cache key is the composite `(base_color, env_map)` handle pair: one
+/// bind group serves both texture slots, so a material that changes either
+/// map gets a fresh group.
 struct TextureBinding {
-    /// The CPU texture version this binding was created for.
-    version: u32,
-    /// The source texture UUID (guards against cross-scene handle collisions).
-    uuid: three_core::Uuid,
-    /// The bind group holding the base-color texture view + sampler.
+    /// The CPU base-color texture identity (version + UUID), or `None` when
+    /// the base color is the shared 1×1 white fallback.
+    map_identity: Option<(u32, three_core::Uuid)>,
+    /// The CPU environment-map texture identity (version + UUID), or `None`
+    /// when the environment is the shared 1×1 black fallback.
+    env_identity: Option<(u32, three_core::Uuid)>,
+    /// The bind group holding the base-color + env texture views and samplers.
     bind_group: BindGroup,
 }
+
+/// Cache key for [`TextureBinding`]: `(base_color, env_map)` handles.
+type TextureBindingKey = (Option<TextureHandle>, Option<TextureHandle>);
 
 /// The WebGPU renderer.
 pub struct WebGpuRenderer {
@@ -1022,14 +1086,29 @@ pub struct WebGpuRenderer {
     bind_group_layout: Option<BindGroupLayout>,
     pipeline_layout: Option<PipelineLayout>,
     storage_bind_group_layout: Option<BindGroupLayout>,
-    /// Bind group layout for the base-color texture + sampler pair. Shared by
+    /// Bind group layout for the base-color + environment textures. Shared by
     /// the main pipeline (group 1) and the storage pipeline (group 2).
     texture_bind_group_layout: Option<BindGroupLayout>,
-    /// Cached per-texture base-color bind groups (texture view + sampler).
-    texture_bind_groups: HashMap<TextureHandle, TextureBinding>,
+    /// Cached per-`(base_color, env_map)` handle-pair bind groups.
+    texture_bind_groups: HashMap<TextureBindingKey, TextureBinding>,
+    /// Shared 1×1 white fallback texture (base color when a material has no
+    /// `map`).
+    white_texture: Option<GpuTexture>,
+    /// Shared sampler for the white fallback texture.
+    white_sampler: Option<Sampler>,
     /// Shared 1×1 white fallback bind group, bound when a material has no
-    /// `map` so untextured draws are byte-identical to the untextured path.
+    /// `map` and no `envMap` so untextured draws multiply by `(1, 1, 1, 1)`
+    /// and are byte-identical to the untextured path. Its environment slot is
+    /// a 1×1 black texture so the (always-present) env bindings sample zero.
     white_bind_group: Option<BindGroup>,
+    /// Shared 1×1 black environment fallback texture (sampled when a material
+    /// has no `env_map`; the IBL block is gated on `shading.y > 0.0`).
+    black_env_texture: Option<GpuTexture>,
+    /// Linear sampler for the black environment fallback.
+    env_fallback_sampler: Option<Sampler>,
+    /// Lazily-created GPU mipmap generator used to prefilter environment maps.
+    /// Owns a cloned `wgpu::Device` handle (see [`MipmapGenerator`]).
+    mipmap_generator: Option<MipmapGenerator>,
     camera_buffer: Option<Buffer>,
     dynamic_uniform_buffer: Option<Buffer>,
     dynamic_uniform_slots: usize,
@@ -1423,7 +1502,12 @@ impl WebGpuRenderer {
             storage_bind_group_layout: None,
             texture_bind_group_layout: None,
             texture_bind_groups: HashMap::new(),
+            white_texture: None,
+            white_sampler: None,
             white_bind_group: None,
+            black_env_texture: None,
+            env_fallback_sampler: None,
+            mipmap_generator: None,
             camera_buffer: None,
             dynamic_uniform_buffer: None,
             dynamic_uniform_slots: 0,
@@ -2376,7 +2460,12 @@ impl WebGpuRenderer {
         self.storage_bind_group_layout = None;
         self.texture_bind_group_layout = None;
         self.texture_bind_groups.clear();
+        self.white_texture = None;
+        self.white_sampler = None;
         self.white_bind_group = None;
+        self.black_env_texture = None;
+        self.env_fallback_sampler = None;
+        self.mipmap_generator = None;
         self.camera_buffer = None;
         self.dynamic_uniform_buffer = None;
         self.dynamic_uniform_slots = 0;
@@ -3001,7 +3090,7 @@ impl WebGpuRenderer {
         // (its group 1 holds the storage buffers). One layout object is shared
         // so the cached bind groups validate against every pipeline.
         let texture_bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("three-rs base color texture bgl"),
+            label: Some("three-rs base color + env texture bgl"),
             entries: &[
                 BindGroupLayoutEntry {
                     binding: 0,
@@ -3015,6 +3104,25 @@ impl WebGpuRenderer {
                 },
                 BindGroupLayoutEntry {
                     binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // Prefiltered equirectangular environment map (material.envMap).
+                // Always present: materials without one bind the 1x1 black
+                // fallback and the shader gates IBL on `shading.y > 0.0`.
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
                     visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Sampler(SamplerBindingType::Filtering),
                     count: None,
@@ -3622,8 +3730,10 @@ impl WebGpuRenderer {
                 .retain(|handle, _| world.geometries.contains_handle(handle.get()));
         }
         if self.texture_bind_groups.len() > world.textures.len() {
-            self.texture_bind_groups
-                .retain(|handle, _| world.textures.contains_handle(handle.get()));
+            self.texture_bind_groups.retain(|(map, env), _| {
+                map.is_none_or(|handle| world.textures.contains_handle(handle.get()))
+                    && env.is_none_or(|handle| world.textures.contains_handle(handle.get()))
+            });
         }
 
         self.plans.clear();
@@ -3656,8 +3766,14 @@ impl WebGpuRenderer {
 
         let stage_clock = Instant::now();
         let mut stats = DrawStats::default();
-        let mut material_cache: Option<(MaterialHandle, MaterialUniform, Option<TextureHandle>)> =
-            None;
+        let mut material_cache: Option<
+            (
+                MaterialHandle,
+                MaterialUniform,
+                Option<TextureHandle>,
+                Option<TextureHandle>,
+            ),
+        > = None;
         let mut geometry_gpu_cache: Option<(GeometryHandle, bool, u32, (u32, u32))> = None;
         let mut instance_flags_cache: Option<(GeometryHandle, bool)> = None;
 
@@ -3678,7 +3794,7 @@ impl WebGpuRenderer {
                 } else {
                     0
                 };
-                let mut run_texture = None;
+                let mut run_texture = (None, None);
                 let mut run_indexed = false;
                 let mut run_triangles = 0u32;
                 let mut run_instances = 0u32;
@@ -3689,19 +3805,20 @@ impl WebGpuRenderer {
                     let object = world
                         .object(item.object)
                         .ok_or_else(|| RendererError::InvalidState("stale object handle".to_string()))?;
-                    let (material_uniform, map) = match material_cache {
-                        Some((handle, uniform, map)) if handle == item.material => {
-                            (uniform, map)
+                    let (material_uniform, map, env_map) = match material_cache {
+                        Some((handle, uniform, map, env_map)) if handle == item.material => {
+                            (uniform, map, env_map)
                         }
                         _ => {
                             let uniform = make_material_uniform(world, item.material);
                             let map = material_map_handle(world, item.material);
-                            material_cache = Some((item.material, uniform, map));
-                            (uniform, map)
+                            let env_map = material_env_map_handle(world, item.material);
+                            material_cache = Some((item.material, uniform, map, env_map));
+                            (uniform, map, env_map)
                         }
                     };
                     if run_index == 0 {
-                        run_texture = map;
+                        run_texture = (map, env_map);
                     }
                     let object_uniform = make_object_uniform(
                         camera,
@@ -3816,6 +3933,7 @@ impl WebGpuRenderer {
                         direct_plan = Some(DrawPlan {
                             geometry: item.geometry,
                             texture: map,
+                            env_map,
                             start,
                             count,
                             instance_offset,
@@ -3841,7 +3959,8 @@ impl WebGpuRenderer {
                     })?;
                     self.plans.push(DrawPlan {
                         geometry: key.geometry,
-                        texture: run_texture,
+                        texture: run_texture.0,
+                        env_map: run_texture.1,
                         start: 0,
                         count: 0,
                         instance_offset: run_first_instance,
@@ -3958,8 +4077,9 @@ impl WebGpuRenderer {
         let world = &scene.world;
         let mut mirrored_active = false;
         let mut last_geometry: Option<GeometryHandle> = None;
-        let mut last_texture: Option<Option<(TextureHandle, three_core::Uuid)>> = None;
+        let mut last_texture: Option<TextureBindingKey> = None;
         let mut last_texture_version = 0u32;
+        let mut last_env_version = 0u32;
         for index in 0..self.plans.len() {
             let plan = self.plans[index];
             if plan.mirrored != mirrored_active {
@@ -3968,24 +4088,25 @@ impl WebGpuRenderer {
                 }
                 mirrored_active = plan.mirrored;
             }
-            let (texture_key, texture_version) = match plan.texture {
-                Some(handle) => match world_texture_identity(world, handle) {
-                    Some((version, uuid)) => (Some((handle, uuid)), version),
-                    None => (None, 0),
-                },
-                None => (None, 0),
-            };
+            let texture_key: TextureBindingKey = (plan.texture, plan.env_map);
+            let texture_version = plan
+                .texture
+                .and_then(|handle| world_texture_identity(world, handle))
+                .map_or(0, |(version, _)| version);
+            let env_version = plan
+                .env_map
+                .and_then(|handle| world_texture_identity(world, handle))
+                .map_or(0, |(version, _)| version);
             if last_texture != Some(texture_key)
-                || (texture_key.is_some() && texture_version != last_texture_version)
+                || (plan.texture.is_some() && texture_version != last_texture_version)
+                || (plan.env_map.is_some() && env_version != last_env_version)
             {
-                let texture_group = if let Some((handle, _)) = texture_key {
-                    self.base_color_bind_group_for(world, handle)?
-                } else {
-                    self.white_bind_group()?
-                };
+                let texture_group =
+                    self.texture_bind_group(world, plan.texture, plan.env_map)?;
                 render_pass.set_bind_group(2, &texture_group, &[]);
                 last_texture = Some(texture_key);
                 last_texture_version = texture_version;
+                last_env_version = env_version;
             }
             if last_geometry != Some(plan.geometry) {
                 // Clone the handles out of the cache first: binding the morph
@@ -4546,94 +4667,106 @@ impl WebGpuRenderer {
         Ok(())
     }
 
-    /// Returns the base-color bind group for `material`'s `map` texture.
+    /// Returns the textured bind group for `material`'s `map` + `envMap`.
     ///
     /// Materials without a `map` (and stale texture handles) bind the shared
     /// 1×1 white fallback, so untextured draws multiply by `(1, 1, 1, 1)` and
-    /// are byte-identical to the untextured path. Bind groups are cached per
-    /// [`TextureHandle`] and re-created when the texture version changes.
+    /// are byte-identical to the untextured path. Materials without an
+    /// `envMap` bind the shared 1×1 black environment fallback; the shader
+    /// gates IBL on `shading.y > 0.0`, so the black sample contributes
+    /// exactly zero. Bind groups are cached per `(base_color, env_map)` handle
+    /// pair and re-created when either texture version changes.
     fn base_color_bind_group(
         &mut self,
         world: &World,
         material: MaterialHandle,
     ) -> Result<BindGroup, RendererError> {
-        let Some(handle) = material_map_handle(world, material) else {
-            return self.white_bind_group();
-        };
-        let Some((version, uuid)) = world_texture_identity(world, handle) else {
-            return self.white_bind_group();
-        };
-        if let Some(binding) = self.texture_bind_groups.get(&handle)
-            && binding.version == version
-            && binding.uuid == uuid
-        {
-            return Ok(binding.bind_group.clone());
-        }
-        let Some(bind_group) = self.create_base_color_bind_group(world, handle)? else {
-            return self.white_bind_group();
-        };
-        self.texture_bind_groups.insert(
-            handle,
-            TextureBinding {
-                version,
-                uuid,
-                bind_group: bind_group.clone(),
-            },
-        );
-        Ok(bind_group)
+        let map = material_map_handle(world, material);
+        let env_map = material_env_map_handle(world, material);
+        self.texture_bind_group(world, map, env_map)
     }
 
-    /// Returns the base-color bind group for an explicit texture handle,
-    /// validating both version and UUID (cross-scene safe).
-    fn base_color_bind_group_for(
+    /// Shared implementation of [`Self::base_color_bind_group`] (the storage
+    /// path calls it directly with the plan's captured handles).
+    fn texture_bind_group(
         &mut self,
         world: &World,
-        handle: TextureHandle,
+        map: Option<TextureHandle>,
+        env_map: Option<TextureHandle>,
     ) -> Result<BindGroup, RendererError> {
-        let Some((version, uuid)) = world_texture_identity(world, handle) else {
+        // No textures at all: the shared white-base / black-env fallback.
+        if map.is_none() && env_map.is_none() {
             return self.white_bind_group();
-        };
-        if let Some(binding) = self.texture_bind_groups.get(&handle)
-            && binding.version == version
-            && binding.uuid == uuid
+        }
+        let map_identity = map.and_then(|handle| world_texture_identity(world, handle));
+        let env_identity = env_map.and_then(|handle| world_texture_identity(world, handle));
+        // A stale base-color handle cannot be recovered: use the white fallback.
+        if map.is_some() && map_identity.is_none() {
+            return self.white_bind_group();
+        }
+        let key: TextureBindingKey = (map, env_map);
+        if let Some(binding) = self.texture_bind_groups.get(&key)
+            && binding.map_identity == map_identity
+            && binding.env_identity == env_identity
         {
             return Ok(binding.bind_group.clone());
         }
-        let Some(bind_group) = self.create_base_color_bind_group(world, handle)? else {
+        let Some(bind_group) = self.create_texture_bind_group(world, map, env_map)? else {
             return self.white_bind_group();
         };
         self.texture_bind_groups.insert(
-            handle,
+            key,
             TextureBinding {
-                version,
-                uuid,
+                map_identity,
+                env_identity,
                 bind_group: bind_group.clone(),
             },
         );
         Ok(bind_group)
     }
 
-    /// Creates the GPU texture + sampler + bind group for a base-color
-    /// [`TextureHandle`], or `None` when the handle is not a 2D texture.
-    fn create_base_color_bind_group(
-        &self,
+    /// Creates the GPU textures + samplers + bind group for an optional
+    /// base-color [`TextureHandle`] and optional environment map, or `None`
+    /// when the base-color handle is not a 2D texture.
+    ///
+    /// A missing base color binds the shared 1×1 white texture; a missing (or
+    /// unsupported) environment map binds the shared 1×1 black texture.
+    fn create_texture_bind_group(
+        &mut self,
         world: &World,
-        handle: TextureHandle,
+        map: Option<TextureHandle>,
+        env_map: Option<TextureHandle>,
     ) -> Result<Option<BindGroup>, RendererError> {
         let layout = self.texture_bind_group_layout.clone().ok_or_else(|| {
             RendererError::InvalidState("texture bind group layout not initialised".to_string())
         })?;
-        let (view, sampler) = if let Some(texture) = world.texture::<Texture>(handle) {
-            let gpu = upload_base_color_texture(&self.device, &self.queue, texture)?;
-            (gpu.view, base_color_sampler(&self.device, texture))
-        } else if let Some(data_texture) = world.texture::<DataTexture>(handle) {
-            let gpu = upload_base_color_data_texture(&self.device, &self.queue, data_texture)?;
-            (gpu.view, base_color_sampler(&self.device, &data_texture.texture))
-        } else {
-            return Ok(None);
+        let (view, sampler) = match map {
+            Some(handle) => {
+                if let Some(texture) = world.texture::<Texture>(handle) {
+                    let gpu = upload_base_color_texture(&self.device, &self.queue, texture)?;
+                    (gpu.view, base_color_sampler(&self.device, texture))
+                } else if let Some(data_texture) = world.texture::<DataTexture>(handle) {
+                    let gpu =
+                        upload_base_color_data_texture(&self.device, &self.queue, data_texture)?;
+                    (
+                        gpu.view,
+                        base_color_sampler(&self.device, &data_texture.texture),
+                    )
+                } else {
+                    return Ok(None);
+                }
+            }
+            None => self.white_resources()?,
+        };
+        let (env_view, env_sampler) = match env_map {
+            Some(env_handle) => match self.env_bind_resources(world, env_handle)? {
+                Some(resources) => resources,
+                None => (self.black_env_view()?, self.env_fallback_sampler()?),
+            },
+            None => (self.black_env_view()?, self.env_fallback_sampler()?),
         };
         let bind_group = self.device.create_bind_group(&BindGroupDescriptor {
-            label: Some("three-rs base color bg"),
+            label: Some("three-rs base color + env bg"),
             layout: &layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -4644,13 +4777,173 @@ impl WebGpuRenderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&env_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&env_sampler),
+                },
             ],
         });
         Ok(Some(bind_group))
     }
 
+    /// Uploads the environment texture `handle` and returns its view +
+    /// sampler. `None` when the handle is not a 2D image / data texture (e.g.
+    /// a cube map, which this minimal IBL path does not support).
+    fn env_bind_resources(
+        &mut self,
+        world: &World,
+        handle: TextureHandle,
+    ) -> Result<Option<(TextureView, Sampler)>, RendererError> {
+        if let Some(texture) = world.texture::<Texture>(handle) {
+            let Some(gpu) = self.upload_env_texture(texture)? else {
+                return Ok(None);
+            };
+            let sampler = env_sampler(&self.device, texture);
+            Ok(Some((gpu.view, sampler)))
+        } else if let Some(data_texture) = world.texture::<DataTexture>(handle) {
+            let Some(gpu) = self.upload_env_data_texture(data_texture)? else {
+                return Ok(None);
+            };
+            let sampler = env_sampler(&self.device, &data_texture.texture);
+            Ok(Some((gpu.view, sampler)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Uploads an image-backed environment [`Texture`] with a full prefiltered
+    /// mip chain (see [`upload_env_texture`]).
+    fn upload_env_texture(
+        &mut self,
+        texture: &Texture,
+    ) -> Result<Option<GpuTexture>, RendererError> {
+        self.ensure_mipmap_generator();
+        let generator = self
+            .mipmap_generator
+            .as_mut()
+            .expect("mipmap generator is initialised");
+        upload_env_texture(&self.device, &self.queue, texture, generator)
+    }
+
+    /// Uploads a [`DataTexture`] environment map with a full prefiltered mip
+    /// chain (see [`upload_env_data_texture`]).
+    fn upload_env_data_texture(
+        &mut self,
+        data_texture: &DataTexture,
+    ) -> Result<Option<GpuTexture>, RendererError> {
+        self.ensure_mipmap_generator();
+        let generator = self
+            .mipmap_generator
+            .as_mut()
+            .expect("mipmap generator is initialised");
+        upload_env_data_texture(&self.device, &self.queue, data_texture, generator)
+    }
+
+    /// Creates the mipmap generator on first use, compiling the blit
+    /// pipelines.
+    fn ensure_mipmap_generator(&mut self) {
+        if self.mipmap_generator.is_none() {
+            let device = self.device.inner.clone();
+            self.mipmap_generator = Some(MipmapGenerator::new(device, &self.queue));
+        }
+    }
+
+    /// Returns the shared 1×1 black environment fallback view, creating it on
+    /// first use.
+    fn black_env_view(&mut self) -> Result<TextureView, RendererError> {
+        if self.black_env_texture.is_none() {
+            let descriptor = GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::one())
+                .with_label("three-rs black env fallback");
+            let gpu = GpuTexture::new(&self.device, &descriptor);
+            gpu.write_rgba8(&self.queue, &[0u8; 4], 1, 1, false, 0, 0)
+                .map_err(|error| {
+                    RendererError::InvalidState(format!(
+                        "black env fallback upload failed: {error}"
+                    ))
+                })?;
+            self.black_env_texture = Some(gpu);
+        }
+        Ok(self
+            .black_env_texture
+            .as_ref()
+            .expect("black env fallback is initialised")
+            .view
+            .clone())
+    }
+
+    /// Returns the shared linear sampler for the black environment fallback.
+    fn env_fallback_sampler(&mut self) -> Result<Sampler, RendererError> {
+        if let Some(sampler) = &self.env_fallback_sampler {
+            return Ok(sampler.clone());
+        }
+        let sampler = self.device.create_sampler(&SamplerDescriptor {
+            label: Some("three-rs env fallback sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 32.0,
+            compare: None,
+            anisotropy_clamp: 1,
+            border_color: None,
+        });
+        self.env_fallback_sampler = Some(sampler.clone());
+        Ok(sampler)
+    }
+
+    /// Returns the shared 1×1 white fallback texture view + sampler, creating
+    /// them on first use (upstream `WebGPUTextureUtils._getDefaultTextureGPU`).
+    fn white_resources(&mut self) -> Result<(TextureView, Sampler), RendererError> {
+        if self.white_texture.is_none() {
+            let descriptor = GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::one())
+                .with_label("three-rs white fallback");
+            let gpu = GpuTexture::new(&self.device, &descriptor);
+            gpu.write_rgba8(&self.queue, &[255u8; 4], 1, 1, false, 0, 0)
+                .map_err(|error| {
+                    RendererError::InvalidState(format!("white fallback upload failed: {error}"))
+                })?;
+            self.white_texture = Some(gpu);
+        }
+        if self.white_sampler.is_none() {
+            let sampler = self.device.create_sampler(&SamplerDescriptor {
+                label: Some("three-rs white fallback sampler"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                address_mode_w: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                lod_min_clamp: 0.0,
+                lod_max_clamp: 0.0,
+                compare: None,
+                anisotropy_clamp: 1,
+                border_color: None,
+            });
+            self.white_sampler = Some(sampler);
+        }
+        Ok((
+            self.white_texture
+                .as_ref()
+                .expect("white fallback is initialised")
+                .view
+                .clone(),
+            self.white_sampler
+                .clone()
+                .expect("white fallback sampler is initialised"),
+        ))
+    }
+
     /// Returns the shared 1×1 white fallback bind group, creating it on first
-    /// use (upstream `WebGPUTextureUtils._getDefaultTextureGPU`).
+    /// use (upstream `WebGPUTextureUtils._getDefaultTextureGPU`). The
+    /// environment slot binds the 1×1 black fallback so the always-present
+    /// env bindings sample zero.
     fn white_bind_group(&mut self) -> Result<BindGroup, RendererError> {
         if let Some(bind_group) = &self.white_bind_group {
             return Ok(bind_group.clone());
@@ -4658,38 +4951,28 @@ impl WebGpuRenderer {
         let layout = self.texture_bind_group_layout.clone().ok_or_else(|| {
             RendererError::InvalidState("texture bind group layout not initialised".to_string())
         })?;
-        let descriptor = GpuTextureDescriptor::new(TextureFormat::Rgba8Unorm, TextureSize::one())
-            .with_label("three-rs white fallback");
-        let gpu = GpuTexture::new(&self.device, &descriptor);
-        gpu.write_rgba8(&self.queue, &[255u8; 4], 1, 1, false, 0, 0)
-            .map_err(|error| {
-                RendererError::InvalidState(format!("white fallback upload failed: {error}"))
-            })?;
-        let sampler = self.device.create_sampler(&SamplerDescriptor {
-            label: Some("three-rs white fallback sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            lod_min_clamp: 0.0,
-            lod_max_clamp: 0.0,
-            compare: None,
-            anisotropy_clamp: 1,
-            border_color: None,
-        });
+        let (view, sampler) = self.white_resources()?;
+        let env_view = self.black_env_view()?;
+        let env_sampler = self.env_fallback_sampler()?;
         let bind_group = self.device.create_bind_group(&BindGroupDescriptor {
             label: Some("three-rs white fallback bg"),
             layout: &layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&gpu.view),
+                    resource: wgpu::BindingResource::TextureView(&view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&env_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&env_sampler),
                 },
             ],
         });
@@ -4932,6 +5215,26 @@ fn material_map_handle(world: &World, handle: MaterialHandle) -> Option<TextureH
     None
 }
 
+/// Returns the environment-map texture handle (`material.envMap`) for
+/// `handle`, or `None` when the material has no env map (or is an unmapped /
+/// unlit material type).
+///
+/// Only the metallic-roughness materials drive the PBR IBL path; every other
+/// material falls back to the shared black environment (zero contribution).
+fn material_env_map_handle(world: &World, handle: MaterialHandle) -> Option<TextureHandle> {
+    macro_rules! try_env_map {
+        ($($ty:ty),* $(,)?) => {
+            $(
+                if let Some(material) = world.material::<$ty>(handle) {
+                    return material.parameters.env_map;
+                }
+            )*
+        };
+    }
+    try_env_map!(MeshStandardMaterial, MeshPhysicalMaterial);
+    None
+}
+
 /// Returns the CPU version and UUID of the World texture `handle`, or `None`
 /// when the handle is stale or does not address a 2D base-color texture.
 fn world_texture_identity(world: &World, handle: TextureHandle) -> Option<(u32, three_core::Uuid)> {
@@ -5029,6 +5332,137 @@ fn upload_base_color_data_texture(
         RendererError::InvalidState(format!("base color texture upload failed: {error}"))
     })?;
     Ok(gpu)
+}
+
+/// Builds the sampler for an environment map: linear minification /
+/// magnification with a linear mipmap filter and the full LOD range, so the
+/// shader can select the prefiltered mip by roughness.
+fn env_sampler(device: &Device, texture: &Texture) -> Sampler {
+    let mut descriptor = sampler_descriptor(texture);
+    descriptor.mag_filter = wgpu::FilterMode::Linear;
+    descriptor.min_filter = wgpu::FilterMode::Linear;
+    descriptor.mipmap_filter = wgpu::MipmapFilterMode::Linear;
+    descriptor.lod_min_clamp = 0.0;
+    descriptor.lod_max_clamp = 32.0;
+    device.create_sampler(&descriptor)
+}
+
+/// Uploads an image-backed environment [`Texture`] with a full prefiltered
+/// mip chain.
+///
+/// The base level is uploaded from the decoded image (applying `flip_y` /
+/// `premultiply_alpha` on the CPU), then the GPU mipmap blit generates every
+/// remaining level. The resulting chain is sampled by the PBR shader as
+/// equirectangular irradiance (max LOD) / radiance (roughness LOD).
+///
+/// Returns `Ok(None)` for texture data this minimal path cannot upload
+/// (non-8-bit-RGBA formats, or a bare `TextureData::Data` without dimensions).
+fn upload_env_texture(
+    device: &Device,
+    queue: &wgpu::Queue,
+    texture: &Texture,
+    generator: &mut MipmapGenerator,
+) -> Result<Option<GpuTexture>, RendererError> {
+    let format = texture_format(texture.format, texture.type_, texture.color_space).map_err(
+        |error| RendererError::InvalidState(format!("unsupported env map texture: {error}")),
+    )?;
+    if !is_rgba8_format(format) {
+        return Ok(None);
+    }
+    let size = TextureSize::from_texture(texture);
+    let TextureData::Image(image) = texture.image() else {
+        return Ok(None);
+    };
+    let mut gpu = create_env_gpu_texture(device, texture.name.as_str(), format, size);
+    // `MipmapGenerator` selects its flip uniform from `GpuTexture::version`;
+    // the CPU upload already applied `flip_y`, so force the no-flip blit.
+    gpu.version = texture.version.max(1);
+    gpu.write_dynamic_image(queue, image, texture.flip_y, texture.premultiply_alpha, 0, 0)
+        .map_err(|error| {
+            RendererError::InvalidState(format!("env map texture upload failed: {error}"))
+        })?;
+    generate_env_mipmaps(&gpu, generator, queue)?;
+    Ok(Some(gpu))
+}
+
+/// Uploads a [`DataTexture`] environment map with a full prefiltered mip chain.
+fn upload_env_data_texture(
+    device: &Device,
+    queue: &wgpu::Queue,
+    data_texture: &DataTexture,
+    generator: &mut MipmapGenerator,
+) -> Result<Option<GpuTexture>, RendererError> {
+    let texture = &data_texture.texture;
+    let format = texture_format(texture.format, texture.type_, texture.color_space).map_err(
+        |error| RendererError::InvalidState(format!("unsupported env map texture: {error}")),
+    )?;
+    if !is_rgba8_format(format) {
+        return Ok(None);
+    }
+    let size = TextureSize::from_data_texture(data_texture);
+    let mut gpu = create_env_gpu_texture(device, texture.name.as_str(), format, size);
+    gpu.version = texture.version.max(1);
+    let bytes_per_row = data_texture.width.saturating_mul(4);
+    gpu.write_texture(
+        queue,
+        &data_texture.data,
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(bytes_per_row),
+            rows_per_image: None,
+        },
+        Extent3d {
+            width: data_texture.width,
+            height: data_texture.height,
+            depth_or_array_layers: 1,
+        },
+        0,
+        0,
+    )
+    .map_err(|error| {
+        RendererError::InvalidState(format!("env map texture upload failed: {error}"))
+    })?;
+    generate_env_mipmaps(&gpu, generator, queue)?;
+    Ok(Some(gpu))
+}
+
+/// Creates the GPU texture for an environment map: a full mip chain
+/// (`floor(log2(max_dim)) + 1` levels) with the usages required by the mipmap
+/// blit (`TEXTURE_BINDING | COPY_DST | COPY_SRC | RENDER_ATTACHMENT`).
+fn create_env_gpu_texture(
+    device: &Device,
+    label: &str,
+    format: TextureFormat,
+    size: TextureSize,
+) -> GpuTexture {
+    let mip_levels = get_mip_levels(&[], size.width, size.height);
+    let descriptor = GpuTextureDescriptor::new(format, size)
+        .with_label(label)
+        .with_mipmaps(mip_levels)
+        .with_usage(
+            TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC
+                | TextureUsages::RENDER_ATTACHMENT,
+        );
+    GpuTexture::new(device, &descriptor)
+}
+
+/// Generates the prefiltered mip chain after the base level upload.
+///
+/// A 1×1 texture has a single level and is already fully filtered.
+fn generate_env_mipmaps(
+    gpu: &GpuTexture,
+    generator: &mut MipmapGenerator,
+    queue: &wgpu::Queue,
+) -> Result<(), RendererError> {
+    if gpu.mip_level_count <= 1 {
+        return Ok(());
+    }
+    gpu.generate_mipmaps(generator, queue)
+        .map_err(|error| {
+            RendererError::InvalidState(format!("env map mipmap generation failed: {error}"))
+        })
 }
 
 /// Fast 64-bit FNV-1a hash of a string (used for cache fingerprints).
@@ -7039,6 +7473,176 @@ mod tests {
         );
     }
 
+    /// Builds a full-viewport quad with a white `MeshStandardMaterial`
+    /// (roughness / metalness / env-map intensity parameterised) and an
+    /// optional equirectangular environment map.
+    fn build_ibl_quad_scene(
+        env: Option<DataTexture>,
+        roughness: f32,
+        metalness: f32,
+        env_map_intensity: f32,
+    ) -> (Scene, CameraHandle) {
+        let (mut scene, camera_handle) = build_quad_scene(false, Color::WHITE);
+        let env_handle = env.map(|texture| scene.world.insert_texture(texture));
+        let mesh = first_mesh(&scene);
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::WHITE,
+                roughness,
+                metalness,
+                env_map: env_handle,
+                env_map_intensity,
+                ..Default::default()
+            },
+        ));
+        scene.world.mesh_mut(mesh).expect("mesh").material = material;
+        scene.update_matrix_world(true);
+        (scene, camera_handle)
+    }
+
+    /// The 4×4 equirectangular test environment as RGBA8 bytes: a bright top
+    /// half (red on the left, blue on the right) and a black bottom half. A
+    /// `+Z` normal reflects to equirect UV `(0.75, 0.5)` — the black
+    /// bottom-right texel at LOD 0, the non-zero chain average at the highest
+    /// LOD.
+    fn ibl_env_bytes() -> Vec<u8> {
+        let mut data = vec![0u8; 4 * 4 * 4];
+        for y in 0..4 {
+            for x in 0..4 {
+                let offset = ((y * 4 + x) * 4) as usize;
+                let texel = if y < 2 {
+                    if x < 2 {
+                        [255, 0, 0, 255]
+                    } else {
+                        [0, 0, 255, 255]
+                    }
+                } else {
+                    [0, 0, 0, 255]
+                };
+                data[offset..offset + 4].copy_from_slice(&texel);
+            }
+        }
+        data
+    }
+
+    fn ibl_env_texture() -> DataTexture {
+        DataTexture::new(ibl_env_bytes(), 4, 4)
+    }
+
+    fn ibl_env_image() -> image::DynamicImage {
+        image::DynamicImage::ImageRgba8(
+            image::ImageBuffer::from_raw(4, 4, ibl_env_bytes()).expect("4x4 rgba8"),
+        )
+    }
+
+    /// The environment map must light a metallic-roughness material: the same
+    /// scene with and without `envMap` produces different pixels.
+    #[test]
+    fn test_env_map_ibl_lights_scene() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_ibl_quad_scene(None, 0.2, 1.0, 1.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("control render");
+        let control = renderer.capture_frame().expect("control frame");
+
+        renderer.clear_scene_caches();
+        let (scene, camera_handle) = build_ibl_quad_scene(Some(ibl_env_texture()), 0.2, 1.0, 1.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("env render");
+        let lit = renderer.capture_frame().expect("env frame");
+        assert_ne!(
+            control.rgba, lit.rgba,
+            "env map must change the PBR output (IBL active)"
+        );
+    }
+
+    /// The image-backed (`Texture`) environment path must also light the
+    /// scene (exercises `write_dynamic_image` + the GPU mipmap chain).
+    #[test]
+    fn test_env_map_image_texture_lights_scene() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_ibl_quad_scene(None, 0.2, 1.0, 1.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("control render");
+        let control = renderer.capture_frame().expect("control frame");
+
+        renderer.clear_scene_caches();
+        let (mut scene, camera_handle) = build_ibl_quad_scene(None, 0.2, 1.0, 1.0);
+        let mesh = first_mesh(&scene);
+        let mut texture = Texture::with_image(ibl_env_image());
+        texture.flip_y = false;
+        texture.mark_needs_update();
+        let env_handle = scene.world.insert_texture(texture);
+        let material = scene.world.insert_material(MeshStandardMaterial::new(
+            MeshStandardMaterialParameters {
+                color: Color::WHITE,
+                roughness: 0.2,
+                metalness: 1.0,
+                env_map: Some(env_handle),
+                ..Default::default()
+            },
+        ));
+        scene.world.mesh_mut(mesh).expect("mesh").material = material;
+        scene.update_matrix_world(true);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("env render");
+        let lit = renderer.capture_frame().expect("env frame");
+        assert_ne!(
+            control.rgba, lit.rgba,
+            "image-backed env map must light the scene"
+        );
+    }
+
+    /// Roughness selects the prefiltered mip level: a smooth metal samples
+    /// LOD 0 while a rough metal samples the fully-blurred chain average.
+    #[test]
+    fn test_env_map_roughness_selects_mip_level() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_ibl_quad_scene(Some(ibl_env_texture()), 0.0, 1.0, 1.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("smooth render");
+        let smooth = renderer.capture_frame().expect("smooth frame");
+
+        renderer.clear_scene_caches();
+        let (scene, camera_handle) = build_ibl_quad_scene(Some(ibl_env_texture()), 1.0, 1.0, 1.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("rough render");
+        let rough = renderer.capture_frame().expect("rough frame");
+        assert_ne!(
+            smooth.rgba, rough.rgba,
+            "roughness must select a different prefiltered mip level"
+        );
+    }
+
+    /// `env_map_intensity = 0` must be byte-identical to no environment map:
+    /// the IBL block is gated on `shading.y > 0.0`.
+    #[test]
+    fn test_env_map_intensity_zero_is_identical_to_no_env_map() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_ibl_quad_scene(None, 0.2, 1.0, 1.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("control render");
+        let control = renderer.capture_frame().expect("control frame");
+
+        renderer.clear_scene_caches();
+        let (scene, camera_handle) = build_ibl_quad_scene(Some(ibl_env_texture()), 0.2, 1.0, 0.0);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("zero-intensity render");
+        let zero = renderer.capture_frame().expect("zero-intensity frame");
+        assert_eq!(
+            control.rgba, zero.rgba,
+            "env_map_intensity = 0 must be identical to no env map"
+        );
+    }
+
     /// `MeshBasicMaterial` is unlit: its colour is independent of the light
     /// rig (zeroing every intensity must not change the pixel).
     #[test]
@@ -7691,6 +8295,32 @@ mod tests {
                 "1/PI BRDF factor missing"
             );
             assert!(!source.contains("let ambient = 0.45;"), "hard-coded ambient left behind");
+            // Image-based lighting: the prefiltered equirectangular env map
+            // bindings and the equirect / irradiance / radiance helpers.
+            assert!(
+                source.contains("var env_map : texture_2d<f32>;"),
+                "environment map texture binding missing"
+            );
+            assert!(
+                source.contains("var env_sampler : sampler;"),
+                "environment map sampler binding missing"
+            );
+            assert!(
+                source.contains("fn equirect_uv("),
+                "equirectangular UV helper missing"
+            );
+            assert!(
+                source.contains("textureNumLevels(env_map)"),
+                "IBL max-LOD query missing"
+            );
+            assert!(
+                source.contains("textureSampleLevel(env_map, env_sampler, equirect_uv(n), max_lod)"),
+                "diffuse irradiance sample missing"
+            );
+            assert!(
+                source.contains("reflect(-v, n)"),
+                "specular reflection vector missing"
+            );
         }
         assert!(!STORAGE_SHADER_WGSL.contains("@builtin(draw_index)"));
         assert!(STORAGE_SHADER_WGSL.contains("@builtin(instance_index)"));
