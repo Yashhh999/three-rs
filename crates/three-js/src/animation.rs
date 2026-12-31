@@ -7,12 +7,16 @@
 //! `AnimationAction` is a clone. The bridge therefore keys actions by clip
 //! UUID and drives the authoritative copy through `AnimationMixer::with_action`.
 //!
-//! # Write-back limitation
+//! # Scene-graph write-back
 //!
-//! `three-animation`'s `PropertyMixer` writes to an internal `bound_value`
-//! seam (see its module docs), not to the scene graph. The bridge exposes the
-//! full mixer / action API, but keyframe tracks do **not** yet mutate scene
-//! objects; wiring `PropertyBinding` to the arena is an engine-side task.
+//! A mixer created with [`AnimationMixer::with_root`] captures the scene link
+//! of its root. [`AnimationMixer::update`] /
+//! [`AnimationMixer::set_time`] then drive the engine's
+//! `AnimationMixer::update_with_world` / `set_time_with_world`, which resolve
+//! every track path against the scene graph and write the animated
+//! position / rotation / scale / morph weights into the arena objects. A
+//! mixer created with [`AnimationMixer::new`] (null root) keeps the engine's
+//! `bound_value`-only behaviour.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -28,7 +32,7 @@ use three_animation::{
 };
 
 use crate::copy_float32_array;
-use crate::Object3D;
+use crate::{current_scene_link, Object3D, SceneLink};
 
 /// A reusable set of keyframe tracks (Three.js `AnimationClip`).
 #[wasm_bindgen]
@@ -98,33 +102,51 @@ impl AnimationClip {
 }
 
 /// A player for animations on a scene object (Three.js `AnimationMixer`).
+///
+/// When created with [`with_root`](AnimationMixer::with_root) the mixer
+/// captures the scene that owns the root and writes the animated values back
+/// into the scene graph on [`update`](AnimationMixer::update) /
+/// [`set_time`](AnimationMixer::set_time).
 #[wasm_bindgen]
 pub struct AnimationMixer {
     pub(crate) inner: Rc<RefCell<CoreMixer>>,
     /// Clip UUID -> action arena index (the mixer owns the authoritative copy).
     action_index: RefCell<HashMap<u128, usize>>,
+    /// The scene that owns the mixer root, when the mixer was created with a
+    /// root. Property write-back resolves track paths against this scene.
+    scene: RefCell<Option<SceneLink>>,
 }
 
 #[wasm_bindgen]
 impl AnimationMixer {
     /// Creates a mixer with a null root.
+    ///
+    /// The mixer drives its actions but does not write to a scene graph (no
+    /// root was supplied). Use [`with_root`](AnimationMixer::with_root) to
+    /// animate scene objects.
     #[wasm_bindgen(constructor)]
     pub fn new() -> AnimationMixer {
         AnimationMixer {
             inner: Rc::new(RefCell::new(CoreMixer::new())),
             action_index: RefCell::new(HashMap::new()),
+            scene: RefCell::new(None),
         }
     }
 
     /// Creates a mixer rooted at an attached node (the property binding root).
+    ///
+    /// The root's scene is captured so [`update`](AnimationMixer::update)
+    /// writes the animated values into the scene graph.
     pub fn with_root(root: &Object3D) -> AnimationMixer {
-        let mixer = match (root.state.scene_link(), root.state.object_handle()) {
-            (Some(_), Some(handle)) => CoreMixer::with_root(handle),
+        let scene = root.state.scene_link();
+        let mixer = match (scene.is_some(), root.state.object_handle()) {
+            (true, Some(handle)) => CoreMixer::with_root(handle),
             _ => CoreMixer::new(),
         };
         AnimationMixer {
             inner: Rc::new(RefCell::new(mixer)),
             action_index: RefCell::new(HashMap::new()),
+            scene: RefCell::new(scene),
         }
     }
 
@@ -148,13 +170,33 @@ impl AnimationMixer {
     }
 
     /// Advances the global mixer time and updates the animation.
+    ///
+    /// When the mixer was created with a root, the animated values are written
+    /// into the scene graph (position / rotation / scale / morph weights).
     pub fn update(&self, delta_time: f32) {
-        self.inner.borrow_mut().update(delta_time);
+        if let Some(link) = current_scene_link(&self.scene) {
+            let mut scene = link.scene.borrow_mut();
+            self.inner
+                .borrow_mut()
+                .update_with_world(delta_time, &mut scene.world);
+        } else {
+            self.inner.borrow_mut().update(delta_time);
+        }
     }
 
     /// Sets the global mixer to a specific time.
+    ///
+    /// When the mixer was created with a root, the animated values are written
+    /// into the scene graph (position / rotation / scale / morph weights).
     pub fn set_time(&self, time: f32) {
-        self.inner.borrow_mut().set_time(time);
+        if let Some(link) = current_scene_link(&self.scene) {
+            let mut scene = link.scene.borrow_mut();
+            self.inner
+                .borrow_mut()
+                .set_time_with_world(time, &mut scene.world);
+        } else {
+            self.inner.borrow_mut().set_time(time);
+        }
     }
 
     /// The global mixer time in seconds.
@@ -173,8 +215,16 @@ impl AnimationMixer {
     }
 
     /// Deactivates all scheduled actions.
+    ///
+    /// When the mixer was created with a root, the original property values
+    /// are restored in the scene graph.
     pub fn stop_all_action(&self) {
-        self.inner.borrow_mut().stop_all_action();
+        let mut mixer = self.inner.borrow_mut();
+        mixer.stop_all_action();
+        if let Some(link) = current_scene_link(&self.scene) {
+            let mut scene = link.scene.borrow_mut();
+            mixer.write_back(&mut scene.world);
+        }
     }
 
     /// The number of actions ever created.
@@ -185,6 +235,7 @@ impl AnimationMixer {
     /// Frees the mixer (actions are dropped with it).
     pub fn dispose(&self) {
         self.action_index.borrow_mut().clear();
+        *self.scene.borrow_mut() = None;
         *self.inner.borrow_mut() = CoreMixer::new();
     }
 }

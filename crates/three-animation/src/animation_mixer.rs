@@ -45,12 +45,20 @@
 //! # Property write-back seam
 //!
 //! Upstream `PropertyBinding.getValue` / `setValue` resolve a track path against
-//! the scene graph. In this crate [`crate::keyframe_track::PropertyBinding`] is
-//! a parse-only handle (see its documentation), so [`PropertyMixer`] keeps the
-//! bound value in [`PropertyMixer::bound_value`]. `save_original_state` reads
-//! from it and `apply` writes to it; a `World`-backed binding can be plugged in
-//! by replacing the two private helpers. This is the single integration seam
-//! between the mixer and the scene graph.
+//! the scene graph. In this crate [`crate::keyframe_track::PropertyBinding`]
+//! is a parse-only handle (see its documentation), so [`PropertyMixer`] keeps
+//! the bound value in [`PropertyMixer::bound_value`].
+//!
+//! The scene-graph write-through lives in [`crate::world_binding`]:
+//! [`AnimationMixer::update_with_world`] (and
+//! [`AnimationMixer::set_time_with_world`] /
+//! [`AnimationMixer::write_back`]) resolve every active binding against a
+//! `three_core::World` and write the accumulated value into the arena objects.
+//! The original state is read from the scene graph once, when a binding is
+//! first activated ([`PropertyMixer::read_original_state`]), so partial
+//! weights blend from the object's current value. `AnimationMixer::update`
+//! (no `World`) keeps the historical `bound_value`-only behaviour for
+//! allocators that do not own a scene graph.
 //!
 //! # Integration contract
 //!
@@ -97,6 +105,7 @@
 use std::collections::HashMap;
 
 use three_core::handle::{Arena, Handle, ObjectHandle};
+use three_core::World;
 use three_math::Quaternion;
 use uuid::Uuid;
 
@@ -220,6 +229,22 @@ pub struct PropertyMixer {
     /// `setValue`. See the module documentation.
     pub bound_value: Vec<f32>,
 
+    /// `true` when the original state has not yet been read from the scene
+    /// graph.
+    ///
+    /// [`save_original_state`](Self::save_original_state) sets it (the
+    /// activation path has no `World`); [`read_original_state`](Self::read_original_state)
+    /// fills [`bound_value`](Self::bound_value) from the arena and clears it.
+    pub original_state_pending: bool,
+
+    /// `true` when [`bound_value`](Self::bound_value) changed since the last
+    /// scene-graph write-back.
+    ///
+    /// [`apply`](Self::apply) sets it when the accumulated value differs from
+    /// the previous frame; [`write_back`](Self::write_back) clears it after
+    /// writing the value into the arena.
+    pub value_dirty: bool,
+
     mix_function: MixKind,
     mix_function_additive: MixKind,
     set_identity: IdentityKind,
@@ -282,6 +307,8 @@ impl PropertyMixer {
             root_key,
             path: path.to_string(),
             bound_value: vec![0.0; value_size],
+            original_state_pending: false,
+            value_dirty: false,
             mix_function,
             mix_function_additive,
             set_identity,
@@ -415,6 +442,7 @@ impl PropertyMixer {
                     self.bound_value
                         .extend_from_slice(&self.buffer[offset..(offset + stride)]);
                 }
+                self.value_dirty = true;
                 break;
             }
         }
@@ -448,6 +476,10 @@ impl PropertyMixer {
 
         self.cumulative_weight = 0.0;
         self.cumulative_weight_additive = 0.0;
+
+        // The activation path has no `World`; the caller reads the original
+        // state from the scene graph with `read_original_state`.
+        self.original_state_pending = true;
     }
 
     /// Applies the state previously taken via [`save_original_state`](Self::save_original_state).
@@ -463,6 +495,51 @@ impl PropertyMixer {
         self.bound_value.extend_from_slice(
             &self.buffer[original_value_offset..(original_value_offset + self.value_size)],
         );
+        // The restore must reach the scene graph on the next write-back.
+        self.value_dirty = true;
+        self.original_state_pending = false;
+    }
+
+    /// Reads the bound property from `world` into
+    /// [`bound_value`](Self::bound_value) and refreshes the original state.
+    ///
+    /// This is the read half of the scene-graph write-back seam. It runs once
+    /// when a binding is first activated (see
+    /// [`AnimationMixer::update_with_world`]), so partial weights blend from
+    /// the object's current value instead of zero. Returns `true` when the
+    /// binding resolved.
+    pub fn read_original_state(&mut self, world: &World) -> bool {
+        let Some(resolved) = crate::world_binding::resolve_binding(world, &mut self.binding) else {
+            self.original_state_pending = false;
+            return false;
+        };
+        crate::world_binding::read_property(world, &resolved, &mut self.bound_value);
+        self.save_original_state();
+        self.original_state_pending = false;
+        true
+    }
+
+    /// Writes [`bound_value`](Self::bound_value) into `world` when it changed
+    /// since the last write-back.
+    ///
+    /// This is the write half of the scene-graph write-back seam. Returns
+    /// `true` when a property was written.
+    pub fn write_back(&mut self, world: &mut World) -> bool {
+        if self.is_discrete {
+            // Discrete (string/bool) tracks are not written by the numeric
+            // seam; clear the flag so it does not stay set forever.
+            self.value_dirty = false;
+            return false;
+        }
+        if !self.value_dirty {
+            return false;
+        }
+        self.value_dirty = false;
+        let Some(resolved) = crate::world_binding::resolve_binding(world, &mut self.binding) else {
+            return false;
+        };
+        crate::world_binding::write_property(world, &resolved, &self.bound_value);
+        true
     }
 
     /// Writes the additive identity into the `addAccu` region.
@@ -943,6 +1020,38 @@ impl MixerInner {
     /// Identity of the root object.
     fn root_key(&self) -> u64 {
         handle_key(self.root)
+    }
+
+    /// Reads the original state of every pending binding from `world`.
+    ///
+    /// Runs before the first accumulation of a newly activated binding so
+    /// partial weights blend from the object's current value instead of zero.
+    /// Iterates the whole binding region (active followed by inactive): a
+    /// binding that was restored and deactivated in the same call must still
+    /// reach the scene graph.
+    fn refresh_original_states(&mut self, world: &World) {
+        for handle in self.bindings.iter().copied() {
+            let Some(binding) = self.binding_arena.get_mut_handle(handle) else {
+                continue;
+            };
+            if binding.original_state_pending {
+                binding.read_original_state(world);
+            }
+        }
+    }
+
+    /// Writes every dirty binding into `world`.
+    ///
+    /// Iterates the whole binding region (active followed by inactive) so a
+    /// binding restored by `stop_all_action` (which deactivates it) is still
+    /// written back.
+    fn write_back(&mut self, world: &mut World) {
+        for handle in self.bindings.iter().copied() {
+            let Some(binding) = self.binding_arena.get_mut_handle(handle) else {
+                continue;
+            };
+            binding.write_back(world);
+        }
     }
 
     // -- action memory manager ------------------------------------------------
@@ -1936,6 +2045,45 @@ impl AnimationMixer {
     pub fn set_time(&mut self, time: f32) -> &mut Self {
         let events = self.inner.set_time(time);
         self.dispatch_events(events);
+        self
+    }
+
+    /// Advances the global mixer time and writes the active property bindings
+    /// into `world`.
+    ///
+    /// This is the scene-graph write-back path: track paths are resolved
+    /// against `world` and the animated values are written into the arena
+    /// objects, so playing a clip actually moves the scene graph. Use
+    /// [`update`](AnimationMixer::update) when no scene graph is available
+    /// (the mixer then keeps its internal `bound_value` seam).
+    pub fn update_with_world(&mut self, delta_time: f32, world: &mut World) -> &mut Self {
+        self.inner.refresh_original_states(world);
+        let events = self.inner.update(delta_time);
+        self.inner.write_back(world);
+        self.dispatch_events(events);
+        self
+    }
+
+    /// Sets the global mixer to a specific time and writes the active
+    /// property bindings into `world`.
+    ///
+    /// The input parameter is scaled by [`time_scale`](AnimationMixer::time_scale).
+    pub fn set_time_with_world(&mut self, time: f32, world: &mut World) -> &mut Self {
+        self.inner.refresh_original_states(world);
+        let events = self.inner.set_time(time);
+        self.inner.write_back(world);
+        self.dispatch_events(events);
+        self
+    }
+
+    /// Writes the active property bindings into `world` without advancing
+    /// time.
+    ///
+    /// Call this after [`stop_all_action`](AnimationMixer::stop_all_action) to
+    /// restore the original property values, or after mutating an action
+    /// without advancing the mixer.
+    pub fn write_back(&mut self, world: &mut World) -> &mut Self {
+        self.inner.write_back(world);
         self
     }
 

@@ -30,6 +30,9 @@
 //! * [`skeleton`] — [`Skeleton`, `SkeletonStore`]
 //! * [`skinned_mesh`] — [`SkinnedMesh`, `InstancedMesh`, `Points`, `Line`,
 //!   `Sprite`, `LOD`, `BatchedMesh`, `BindMode`]
+//! * [`world_binding`] — the scene-graph write-back seam
+//!   ([`ResolvedProperty`], [`PropertyAccessor`], [`resolve_binding`],
+//!   [`read_property`], [`write_property`])
 
 // NOTE: `prelude` itself is intentionally NOT re-exported (that would be a
 // self-referential glob). Every other public module is.
@@ -64,6 +67,8 @@ pub use crate::morph_targets::*;
 pub use crate::skeleton::*;
 #[allow(unused_imports)]
 pub use crate::skinned_mesh::*;
+#[allow(unused_imports)]
+pub use crate::world_binding::*;
 
 #[cfg(test)]
 mod tests {

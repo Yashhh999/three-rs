@@ -36,6 +36,7 @@ pub mod morph_targets;
 pub mod prelude;
 pub mod skeleton;
 pub mod skinned_mesh;
+pub mod world_binding;
 
 #[allow(unused_imports)]
 pub use animation_action::*;
@@ -57,3 +58,5 @@ pub use morph_targets::*;
 pub use skeleton::*;
 #[allow(unused_imports)]
 pub use skinned_mesh::*;
+#[allow(unused_imports)]
+pub use world_binding::*;
