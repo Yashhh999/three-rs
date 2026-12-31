@@ -763,6 +763,8 @@ pub struct WebGpuRenderer {
     pub clear_alpha: f32,
     /// Whether to clear automatically before each render.
     pub auto_clear: bool,
+    /// Whether the shadow pass runs (Three.js `renderer.shadowMap.enabled`).
+    pub enable_shadows: bool,
     /// Render statistics.
     pub info: RenderInfo,
     /// The tone mapping operator applied to the final output
@@ -1205,6 +1207,7 @@ impl WebGpuRenderer {
             frame_instances: 0,
             colour_format,
             sort_objects: true,
+            enable_shadows: config.enable_shadows,
             disposed: false,
             profile_render: false,
             draw_call_count: 0,
@@ -1477,7 +1480,9 @@ impl WebGpuRenderer {
 
         // 3. Shadow pass (the render-list traversal already collected lights).
         let lights = std::mem::take(&mut self.render_list.lights);
-        self.shadow_pass.render(&mut encoder, scene, &lights, camera);
+        if self.enable_shadows {
+            self.shadow_pass.render(&mut encoder, scene, &lights, camera);
+        }
         self.render_list.lights = lights;
         let t_shadow = Instant::now();
 
@@ -5333,6 +5338,182 @@ mod tests {
         );
         let png = frame.to_png().expect("png");
         assert!(png.len() > 8);
+    }
+
+    /// Builds a scene with one procedural primitive mesh, mirroring the JS
+    /// bridge's `Scene::add` path (the geometry is cloned on insert).
+    fn build_primitive_scene(geometry: BufferGeometry) -> (Scene, CameraHandle) {
+        let mut scene = Scene::new();
+        let geometry_handle = scene.world.insert_geometry(geometry);
+        let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
+            color: Color::new_hex(0x00_ff_00),
+            ..Default::default()
+        });
+        let material_handle = scene.world.insert_material(material);
+        let mesh_handle = scene.create_mesh(geometry_handle, material_handle);
+        scene.add(mesh_handle);
+        scene.set_position(mesh_handle, 0.0, 0.0, 0.0);
+        let camera_handle = scene.create_camera();
+        scene.add(camera_handle);
+        {
+            let camera = scene.world.camera_mut(camera_handle).unwrap();
+            camera.kind = three_core::CameraKind::Perspective { fov: 60.0, aspect: 1.0 };
+            camera.near = 0.1;
+            camera.far = 100.0;
+            camera.update_projection_matrix();
+        }
+        let object_handle: ObjectHandle = camera_handle.into();
+        scene.set_position(object_handle, 0.0, 0.0, 3.0);
+        scene.update_matrix_world(true);
+        let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
+        scene
+            .world
+            .camera_mut(camera_handle)
+            .unwrap()
+            .update_matrix_world_inverse(&matrix_world);
+        (scene, camera_handle)
+    }
+
+    /// Regression: a procedural `BoxGeometry` (indexed, six material groups)
+    /// must render when added through the same clone path the JS bridge uses.
+    #[test]
+    fn test_renderer_render_procedural_box() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let box_geometry = three_geometries::BoxGeometry::new(
+            three_geometries::BoxGeometryParameters::default(),
+        );
+        // The bridge clones the inner BufferGeometry on `Scene::add`.
+        let geometry = box_geometry.geometry.clone();
+        let (scene, camera_handle) = build_primitive_scene(geometry);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("capture frame");
+        assert!(
+            !frame.is_blank(0),
+            "procedural box must render (calls={}, draws={})",
+            renderer.info.render.calls,
+            renderer.info.render.draw_calls
+        );
+    }
+
+    /// Control: a non-indexed, group-less custom geometry must render.
+    #[test]
+    fn test_renderer_render_custom_geometry() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let mut geometry = BufferGeometry::new();
+        geometry.set_attribute(
+            "position",
+            Attribute::v3(vec![
+                [-0.5, -0.5, 0.0],
+                [0.5, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+            ]),
+        );
+        geometry.set_attribute(
+            "normal",
+            Attribute::v3(vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]),
+        );
+        let (scene, camera_handle) = build_primitive_scene(geometry);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("capture frame");
+        assert!(
+            !frame.is_blank(0),
+            "custom geometry must render (calls={}, draws={})",
+            renderer.info.render.calls,
+            renderer.info.render.draw_calls
+        );
+    }
+
+    /// Builds a scene with one instanced mesh of `count` identity instances,
+    /// mirroring the JS bridge's `Scene::add_instanced` path.
+    fn build_instanced_scene(count: u32) -> (Scene, CameraHandle) {
+        let mut scene = Scene::new();
+        let box_geometry = three_geometries::BoxGeometry::new(
+            three_geometries::BoxGeometryParameters::default(),
+        );
+        let mut instanced = three_geometries::InstancedBufferGeometry::from_buffer_geometry(
+            box_geometry.geometry.clone(),
+        );
+        let mut matrices = vec![0.0f32; count as usize * 16];
+        for i in 0..count as usize {
+            let o = i * 16;
+            matrices[o] = 1.0;
+            matrices[o + 5] = 1.0;
+            matrices[o + 10] = 1.0;
+            matrices[o + 15] = 1.0;
+        }
+        instanced.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
+        instanced.set_instance_count(count);
+        let geometry_handle = scene.world.insert_geometry(instanced);
+        let material = MeshBasicMaterial::new(MeshBasicMaterialParameters {
+            color: Color::new_hex(0x00_ff_00),
+            ..Default::default()
+        });
+        let material_handle = scene.world.insert_material(material);
+        let mesh_handle = scene.create_mesh(geometry_handle, material_handle);
+        scene.mesh_mut(mesh_handle).instance_count = count;
+        scene.add(mesh_handle);
+        scene.object_mut(mesh_handle.into()).frustum_culled = false;
+        let camera_handle = scene.create_camera();
+        scene.add(camera_handle);
+        {
+            let camera = scene.world.camera_mut(camera_handle).unwrap();
+            camera.kind = three_core::CameraKind::Perspective { fov: 60.0, aspect: 1.0 };
+            camera.near = 0.1;
+            camera.far = 100.0;
+            camera.update_projection_matrix();
+        }
+        let object_handle: ObjectHandle = camera_handle.into();
+        scene.set_position(object_handle, 0.0, 0.0, 3.0);
+        scene.update_matrix_world(true);
+        let matrix_world = scene.world.object(object_handle).unwrap().matrix_world;
+        scene
+            .world
+            .camera_mut(camera_handle)
+            .unwrap()
+            .update_matrix_world_inverse(&matrix_world);
+        (scene, camera_handle)
+    }
+
+    /// Regression: an instanced mesh with `count == 1` must render.
+    #[test]
+    fn test_renderer_render_instanced_count_one() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_instanced_scene(1);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("capture frame");
+        assert!(
+            !frame.is_blank(0),
+            "instanced count==1 must render (calls={}, draws={})",
+            renderer.info.render.calls,
+            renderer.info.render.draw_calls
+        );
+    }
+
+    /// Control: an instanced mesh with `count == 4` must render.
+    #[test]
+    fn test_renderer_render_instanced_count_four() {
+        let Some(mut renderer) = headless_renderer() else {
+            return;
+        };
+        let (scene, camera_handle) = build_instanced_scene(4);
+        let camera = scene.camera(camera_handle);
+        renderer.render(&scene, camera).expect("render");
+        let frame = renderer.capture_frame().expect("capture frame");
+        assert!(
+            !frame.is_blank(0),
+            "instanced count==4 must render (calls={}, draws={})",
+            renderer.info.render.calls,
+            renderer.info.render.draw_calls
+        );
     }
 
     /// Builds a full-viewport quad scene (perspective camera, quad at z = 0).

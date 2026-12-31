@@ -60,7 +60,7 @@ use js_sys::{Float32Array, Function};
 // NOTE: the Rust engine types are aliased (`Core*`) because the public
 // wasm-bindgen wrappers reuse the Three.js names (`Scene`, `BufferGeometry`, …).
 use three_core::{
-    Background, CameraHandle, CameraKind, MeshHandle, ObjectHandle, Scene as CoreScene,
+    Background, CameraHandle, CameraKind, MeshHandle, ObjectHandle, ObjectKind, Scene as CoreScene,
 };
 use three_geometries::{Attribute, BufferGeometry as CoreBufferGeometry, InstancedBufferGeometry, Bvh};
 use three_math::{Color, Matrix4, Ray, Vector3};
@@ -177,6 +177,9 @@ impl Scene {
         let mut instanced = InstancedBufferGeometry::from_buffer_geometry(base);
         let matrices = mesh.matrices.borrow().clone();
         instanced.set_attribute("instanceMatrix", Attribute::f32(matrices, 16));
+        if let Some(colors) = &*mesh.colors.borrow() {
+            instanced.set_attribute("instanceColor", Attribute::f32(colors.clone(), 3));
+        }
         instanced.set_instance_count(mesh.count.get());
         instanced.compute_bounding_sphere();
         let geo = scene.world.insert_geometry(instanced);
@@ -297,7 +300,16 @@ impl Scene {
 
     /// Number of live meshes currently in the scene.
     pub fn mesh_count(&self) -> u32 {
-        self.inner.borrow().world.meshes.len() as u32
+        // The mesh arena is padded to object indices (`create_mesh`), so its
+        // slot count is not a mesh count. Count the objects that actually
+        // carry a mesh payload.
+        self.inner
+            .borrow()
+            .world
+            .objects
+            .iter()
+            .filter(|(_, object)| matches!(object.kind, ObjectKind::Mesh(_)))
+            .count() as u32
     }
 
     /// Number of objects currently in the scene graph.
@@ -624,6 +636,9 @@ pub struct InstancedMesh {
     pub(crate) base: Rc<RefCell<CoreBufferGeometry>>,
     pub(crate) material: RefCell<MaterialSlot>,
     matrices: RefCell<Vec<f32>>,
+    /// Per-instance RGB colours (`None` until `set_color_at` /
+    /// `set_colors_from_float32_array`); uploaded as `instanceColor`.
+    colors: RefCell<Option<Vec<f32>>>,
     count: Cell<u32>,
     /// API-parity flag; the renderer applies shadows to every object.
     receive_shadow: Cell<bool>,
@@ -650,6 +665,7 @@ impl InstancedMesh {
             base: geometry.inner.clone(),
             material: RefCell::new(material.inner.borrow().clone()),
             matrices: RefCell::new(matrices),
+            colors: RefCell::new(None),
             count: Cell::new(count),
             receive_shadow: Cell::new(false),
             scene: RefCell::new(None),
@@ -668,6 +684,61 @@ impl InstancedMesh {
         *self.matrices.borrow_mut() = values;
         self.count.set(count);
         Ok(())
+    }
+
+    /// Sets one instance's colour (`0xRRGGBB`), Three.js `setColorAt` parity.
+    ///
+    /// Works before or after the mesh is added to a scene; the colour is
+    /// uploaded as the `instanceColor` attribute.
+    pub fn set_color_at(&self, index: u32, hex: u32) {
+        let count = self.count.get();
+        let need = (index.max(count.saturating_sub(1)) + 1) as usize * 3;
+        {
+            let mut colors = self.colors.borrow_mut();
+            let vec = colors
+                .get_or_insert_with(|| vec![1.0; count as usize * 3]);
+            if vec.len() < need {
+                vec.resize(need, 1.0);
+            }
+            let color = Color::new_hex(hex);
+            let offset = index as usize * 3;
+            vec[offset] = color.r;
+            vec[offset + 1] = color.g;
+            vec[offset + 2] = color.b;
+        }
+        self.write_colors_to_arena();
+    }
+
+    /// Uploads all instance colours from a single `Float32Array` (3 floats per
+    /// instance, linear RGB), mirroring `setMatricesFromFloat32Array`.
+    pub fn set_colors_from_float32_array(&self, data: &Float32Array) -> Result<(), JsValue> {
+        let values = copy_float32_array(data, "instance colors")?;
+        *self.colors.borrow_mut() = Some(values);
+        self.write_colors_to_arena();
+        Ok(())
+    }
+
+    /// Writes the stored colours into the arena geometry's `instanceColor`
+    /// attribute (no-op when detached). The renderer re-hashes the attribute
+    /// each frame, so the change is picked up on the next draw.
+    fn write_colors_to_arena(&self) {
+        let Some(link) = current_scene_link(&self.scene) else {
+            return;
+        };
+        let Some(handle) = *self.handle.borrow() else {
+            return;
+        };
+        let colors = self.colors.borrow().clone();
+        let Some(colors) = colors else {
+            return;
+        };
+        let mut sc = link.scene.borrow_mut();
+        let geometry = sc.world.mesh(handle).map(|mesh| mesh.geometry);
+        if let Some(geometry) = geometry
+            && let Some(instanced) = sc.world.geometry_mut::<InstancedBufferGeometry>(geometry)
+        {
+            instanced.set_attribute("instanceColor", Attribute::f32(colors, 3));
+        }
     }
 
     /// Returns the instance count.
@@ -938,6 +1009,18 @@ impl WebGPURenderer {
             .read_pixels()
             .map_err(|e| JsValue::from_str(&format!("read_pixels: {e}")))?;
         Ok(js_sys::Uint8Array::from(data.as_slice()))
+    }
+
+    /// Enables/disables the shadow pass (Three.js `renderer.shadowMap.enabled`).
+    pub fn set_shadows_enabled(&mut self, enabled: bool) {
+        if let Some(renderer) = &mut self.inner {
+            renderer.enable_shadows = enabled;
+        }
+    }
+
+    /// Returns `true` when the shadow pass is enabled.
+    pub fn shadows_enabled(&self) -> bool {
+        self.inner.as_ref().map_or(true, |renderer| renderer.enable_shadows)
     }
 
     /// Resizes the drawing buffer (call on window resize).

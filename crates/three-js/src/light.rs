@@ -31,6 +31,8 @@ pub(crate) struct LightNode {
     pub z: Cell<f32>,
     /// Whether the light casts shadows.
     pub cast_shadow: Cell<bool>,
+    /// Shadow map configuration (Three.js `light.shadow` parity).
+    pub shadow: RefCell<ShadowConfig>,
     /// The engine light kind.
     pub kind: LightKind,
     /// The scene that owns the arena handle, once attached.
@@ -48,6 +50,10 @@ impl LightNode {
             y: Cell::new(1.0),
             z: Cell::new(0.0),
             cast_shadow: Cell::new(false),
+            shadow: RefCell::new(ShadowConfig {
+                map_size: [2048, 2048],
+                ..ShadowConfig::default()
+            }),
             kind,
             scene: RefCell::new(None),
             handle: RefCell::new(None),
@@ -71,10 +77,7 @@ impl LightNode {
         light.intensity = self.intensity.get();
         light.cast_shadow = self.cast_shadow.get();
         if light.cast_shadow {
-            light.shadow = Some(ShadowConfig {
-                map_size: [2048, 2048],
-                ..ShadowConfig::default()
-            });
+            light.shadow = Some(*self.shadow.borrow());
         } else {
             light.shadow = None;
         }
@@ -116,10 +119,7 @@ pub(crate) fn attach_light(
         light.intensity = node.intensity.get();
         light.cast_shadow = node.cast_shadow.get();
         if light.cast_shadow {
-            light.shadow = Some(ShadowConfig {
-                map_size: [2048, 2048],
-                ..ShadowConfig::default()
-            });
+            light.shadow = Some(*node.shadow.borrow());
         }
     }
     scene.set_position(handle, node.x.get(), node.y.get(), node.z.get());
@@ -183,6 +183,52 @@ impl Light {
     /// Returns `true` when the light casts shadows.
     pub fn cast_shadow(&self) -> bool {
         self.node.cast_shadow.get()
+    }
+
+    /// Sets the shadow map resolution in pixels (Three.js `light.shadow.mapSize`).
+    pub fn set_shadow_map_size(&self, width: u32, height: u32) {
+        self.node.shadow.borrow_mut().map_size = [width, height];
+        self.node.apply();
+    }
+
+    /// Sets the shadow depth bias (Three.js `light.shadow.bias`).
+    pub fn set_shadow_bias(&self, bias: f32) {
+        self.node.shadow.borrow_mut().bias = bias;
+        self.node.apply();
+    }
+
+    /// Sets the shadow normal offset (Three.js `light.shadow.normalBias`).
+    pub fn set_shadow_normal_bias(&self, normal_bias: f32) {
+        self.node.shadow.borrow_mut().normal_bias = normal_bias;
+        self.node.apply();
+    }
+
+    /// Sets the PCF blur radius (Three.js `light.shadow.radius`).
+    pub fn set_shadow_radius(&self, radius: f32) {
+        self.node.shadow.borrow_mut().radius = radius;
+        self.node.apply();
+    }
+
+    /// Sets the shadow camera frustum (Three.js `light.shadow.camera`).
+    pub fn set_shadow_camera(
+        &self,
+        near: f32,
+        far: f32,
+        left: f32,
+        right: f32,
+        top: f32,
+        bottom: f32,
+    ) {
+        {
+            let mut shadow = self.node.shadow.borrow_mut();
+            shadow.camera_near = near;
+            shadow.camera_far = far;
+            shadow.camera_left = left;
+            shadow.camera_right = right;
+            shadow.camera_top = top;
+            shadow.camera_bottom = bottom;
+        }
+        self.node.apply();
     }
 
     /// Frees the light's arena slot. A second call is a safe no-op.
